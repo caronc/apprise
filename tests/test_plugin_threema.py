@@ -84,6 +84,16 @@ apprise_url_tests = (
         },
     ),
     (
+        "threema://THEGWID@secret/{targets}/".format(
+            targets="/".join(["16134442222"])
+        ),
+        {
+            # Valid - asterisk prepended automatically when omitted
+            "instance": NotifyThreema,
+            "privacy_url": "threema://*THEGWID@****/16134442222",
+        },
+    ),
+    (
         "threema://*THEGWID@secret/{targets}/".format(
             targets="/".join(["2222"])
         ),
