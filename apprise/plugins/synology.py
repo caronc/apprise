@@ -153,7 +153,9 @@ class NotifySynology(NotifyBase):
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 
-        self.fullpath = kwargs.get("fullpath")
+        # A URL without any path, such as synology://localhost?token=abc,
+        # has no fullpath at all; it is the same as an empty one
+        self.fullpath = kwargs.get("fullpath") or ""
 
         # A URL to an attachment you want to upload (must be less then 32MB
         # Acording to API details (at the time of writing plugin)

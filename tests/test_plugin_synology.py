@@ -34,6 +34,7 @@ from urllib.parse import parse_qs
 from helpers import AppriseURLTester
 import requests
 
+from apprise import Apprise
 from apprise.exception import AppriseImproperlyConfigured
 from apprise.plugins.synology import NotifySynology
 
@@ -251,3 +252,24 @@ def test_plugin_synology_payload_is_url_encoded(mock_post):
     form = parse_qs(body)
     assert list(form.keys()) == ["payload"]
     assert "AT&T 50% off + more" in loads(form["payload"][0])["text"]
+
+
+@mock.patch("requests.post")
+def test_plugin_synology_token_argument_without_path(mock_post):
+    """NotifySynology() takes ?token= on a URL that has no path at all."""
+
+    response = requests.Request()
+    response.status_code = requests.codes.ok
+    mock_post.return_value = response
+
+    obj = Apprise.instantiate("synology://localhost?token=abc")
+    assert isinstance(obj, NotifySynology)
+    assert obj.fullpath == ""
+    assert isinstance(obj.url(), str)
+    assert isinstance(obj.url_identifier, tuple)
+
+    assert obj.notify(body="body") is True
+    assert mock_post.call_count == 1
+    assert mock_post.call_args_list[0][0][0] == (
+        "http://localhost/webapi/entry.cgi"
+    )
