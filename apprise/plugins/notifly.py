@@ -84,7 +84,7 @@ NOTIFLY_HTTP_ERROR_MAP = {
     403: "The API key is not permitted to do this.",
     404: "The workflow was not found.",
     409: "The request is already being processed.",
-    422: "The request was rejected or the Idempotency-Key was reused.",
+    422: "The workflow was not found or the request was rejected.",
     429: "The rate limit was exceeded.",
 }
 

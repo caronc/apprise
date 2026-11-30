@@ -356,3 +356,25 @@ def test_plugin_notifly_debug_logging(mock_post, caplog):
     assert "Notifly POST URL" in caplog.text
     assert "Notifly Payload" in caplog.text
     assert APIKEY not in caplog.text
+
+
+@mock.patch("requests.post")
+def test_plugin_notifly_unknown_workflow(mock_post, caplog):
+    """NotifyNotifly() names the workflow when Notifly answers 422."""
+
+    request = mock.Mock()
+    request.status_code = requests.codes.unprocessable_entity
+    request.content = b'{"statusCode":422,"message":"workflow_not_found"}'
+    mock_post.return_value = request
+
+    obj = NotifyNotifly(apikey=APIKEY, workflow="typo", targets="s1")
+
+    logging.disable(logging.NOTSET)
+    try:
+        with caplog.at_level(logging.WARNING):
+            assert obj.notify(body="body") is False
+
+    finally:
+        logging.disable(logging.CRITICAL)
+
+    assert "workflow was not found" in caplog.text
