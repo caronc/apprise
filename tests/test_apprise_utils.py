@@ -26,6 +26,7 @@
 # POSSIBILITY OF SUCH DAMAGE.
 
 from datetime import tzinfo
+from email.header import decode_header, make_header
 from inspect import cleandoc
 
 # Disable logging for a cleaner testing output
@@ -1898,6 +1899,31 @@ def test_parse_url_ipv6_round_trip():
         assert second["url"] == first["url"]
 
 
+def test_is_email_never_reads_part_of_an_address():
+    """An address must be read whole, or it is no address at all."""
+    # A letter the address can't hold would otherwise cut the domain short
+    assert utils.parse.is_email("me@test.exämple") is False
+    assert utils.parse.is_email("me@test.exampleé") is False
+    assert utils.parse.is_email("victim@example.com@evil.com") is False
+
+    # A look-alike letter (the Kelvin sign, the long s or the dotless i)
+    # is not the plain letter it resembles
+    assert utils.parse.is_email("\u212aelvin@example.com") is False
+    assert utils.parse.is_email("\u017fam@example.com") is False
+    assert utils.parse.is_email("me@exam\u0131ple.com") is False
+
+    # The label before the + is plain ASCII too; the display name is not
+    assert utils.parse.is_email("caf\u00e9+owner@example.com") is False
+    results = utils.parse.is_email("Caf\u00e9 <tag+owner@example.com>")
+    assert results["name"] == "Caf\u00e9"
+    assert results["full_email"] == "tag+owner@example.com"
+    assert results["label"] == "tag"
+
+    # Spaces after the address are fine
+    results = utils.parse.is_email("Me <me@test.example>  ")
+    assert results["full_email"] == "me@test.example"
+
+
 def test_is_email():
     """
     API: is_email() function
@@ -2470,6 +2496,66 @@ def test_parse_phone_no():
     results = utils.parse.parse_phone_no("+12345678901" + " " * 1000)
     assert time.monotonic() - t0 < 5.0
     assert results == ["+12345678901"]
+
+
+def test_parse_phone_no_mixed_entries():
+    """utils: parse_phone_no() keeps every entry of a mixed list."""
+
+    # A bad entry no longer hides the phone number before it, and is kept
+    # (in order) so the caller can report it
+    mixed = "+12025550123, rubbish, +12025550124"
+    assert utils.parse.parse_phone_no(mixed) == [
+        "+12025550123",
+        "rubbish",
+        "+12025550124",
+    ]
+    assert utils.parse.parse_phone_no(mixed, store_unparseable=False) == [
+        "+12025550123",
+        "+12025550124",
+    ]
+    assert utils.parse.parse_phone_no("rubbish, +12025550123") == [
+        "rubbish",
+        "+12025550123",
+    ]
+
+    # A number followed by a separator and nothing else
+    assert utils.parse.parse_phone_no(
+        "+12025550123,", store_unparseable=False
+    ) == ["+12025550123"]
+
+    # Semicolons and brackets separate numbers just as commas do
+    assert utils.parse.parse_phone_no(
+        "+12025550123,+12025550124;+12025550125"
+    ) == ["+12025550123", "+12025550124", "+12025550125"]
+    assert utils.parse.parse_phone_no(
+        "[+12025550123][+12025550124]", store_unparseable=False
+    ) == ["+12025550123", "+12025550124"]
+
+    # A number written with spaces is kept whole beside other targets
+    assert utils.parse.parse_phone_no("+1 202 555 0123, @group, #chan") == [
+        "+1 202 555 0123",
+        "@group",
+        "#chan",
+    ]
+
+    # The same holds when numbers carry a prefix
+    assert utils.parse.parse_phone_no(
+        "sms:+12025550123, bogus, tel:+12025550124", prefix=True
+    ) == ["sms:+12025550123", "bogus", "tel:+12025550124"]
+
+    # Numbers separated by spaces alone still read as before
+    assert utils.parse.parse_phone_no("+12025550123 +12025550124") == [
+        "+12025550123",
+        "+12025550124",
+    ]
+
+    # Many short entries are still read in reasonable time
+    t0 = time.monotonic()
+    results = utils.parse.parse_phone_no(
+        "+12025550123, rubbish; " * 20000, store_unparseable=False
+    )
+    assert time.monotonic() - t0 < 5.0
+    assert len(results) == 20000
 
 
 def test_parse_emails():
@@ -4247,3 +4333,49 @@ def test_time_zoneinfo():
     assert utils.time.zoneinfo(1) is None
     assert utils.time.zoneinfo("") is None
     assert utils.time.zoneinfo("invalid") is None
+
+
+def test_time_zoneinfo_path_not_searched():
+    """A file path is refused without searching every timezone."""
+    with mock.patch("zoneinfo.available_timezones") as scan:
+        assert utils.time.zoneinfo("/etc/passwd") is None
+        assert utils.time.zoneinfo("../../etc/passwd") is None
+    assert scan.call_count == 0
+
+    # A file path is never a timezone, and is never read
+    assert utils.time.zoneinfo("/etc/passwd") is None
+    assert utils.time.zoneinfo("../../etc/passwd") is None
+
+
+def test_formataddr():
+    """A display name and address are written as one sender."""
+    # The name is quoted where email needs it
+    assert (
+        utils.parse.formataddr(("Doe, J", "a@test.example"))
+        == '"Doe, J" <a@test.example>'
+    )
+
+    # An accented address is joined as written instead of raising
+    assert (
+        utils.parse.formataddr(("Me", "é@test.example"))
+        == "Me <é@test.example>"
+    )
+
+    # Its name is still quoted or encoded the way email needs
+    assert (
+        utils.parse.formataddr(("Doe, J", "é@test.example"))
+        == '"Doe, J" <é@test.example>'
+    )
+
+    # An accented name is encoded (as base64 or quoted-printable, whichever
+    # the email module is set up for) and reads back as written
+    named = utils.parse.formataddr(("Jöhn", "é@test.example"))
+    name, address = named.rsplit(" ", 1)
+    assert name.startswith("=?utf-8?")
+    assert str(make_header(decode_header(name))) == "Jöhn"
+    assert address == "<é@test.example>"
+
+    # Without a name, the address is given alone
+    assert (
+        utils.parse.formataddr((False, "é@test.example")) == "é@test.example"
+    )

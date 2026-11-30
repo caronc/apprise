@@ -77,8 +77,16 @@ RESPONSES = {
             "data": {"url": "https://cdn.example/x", "id": "1"},
         }
     },
+    "notifly": {
+        "status": 201,
+        "body": {"data": {"acknowledged": True, "status": "processed"}},
+    },
     "octopush": {"status": 201},
     "smseagle": {"body": {"result": {"status": "ok"}}},
+    "sparetext": {
+        "status": 202,
+        "body": {"media": {"id": "med_abcdefghjkmn"}},
+    },
     "pushplus": {"body": {"code": 200}},
     "pushsafer": {"body": {"status": 1}},
     "sns": {"raw": SNS_XML},
@@ -161,6 +169,7 @@ TRACKED = {
     "nextcloud": "ncloud://user@localhost?to=user1,user2",
     "nextcloudtalk": "nctalk://user:pass@localhost/room1",
     "notifiarr": "notifiarr://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/#1001",
+    "notifly": "notifly://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/workflow/subscriber1",
     "ntfy": "ntfy://localhost/topic0001/topic9999",
     "octopush": (
         "octopush://sender:user@myaccount.com/apikey/1111111111/"
@@ -233,6 +242,7 @@ TRACKED = {
     "smseagle": "smseagle://token@localhost/12512222222/@contact/%23group",
     "smsmanager": "smsmgr://zzzzzzzzzz@123/33333333333/+44444444444",
     "smstunnel": "smstunnel://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/12125550001",
+    "sparetext": "sparetext://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/+12125550001",
     "smtp2go": (
         "smtp2go://user@example.com/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/"
         "one@example.ca"
