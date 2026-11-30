@@ -390,8 +390,8 @@ class NotifyTelegram(NotifyBase):
     # The services URL
     service_url = "https://telegram.org/"
 
-    # The default secure protocol
-    secure_protocol = "tgram"
+    # The default secure protocol; telegram:// is accepted as an alias
+    secure_protocol = ("tgram", "telegram")
 
     # A URL that takes you to the setup/help of the specific protocol
     setup_url = "https://appriseit.com/services/telegram/"
@@ -2318,7 +2318,7 @@ class NotifyTelegram(NotifyBase):
 
         Targets or end points should never be identified here.
         """
-        return (self.secure_protocol, self.bot_token)
+        return (self.secure_protocol[0], self.bot_token)
 
     def url(self, privacy=False, *args, **kwargs):
         """Returns the URL built dynamically based on specified arguments."""
@@ -2368,7 +2368,7 @@ class NotifyTelegram(NotifyBase):
         # No need to check the user token because the user automatically gets
         # appended into the list of chat ids
         return "{schema}://{bot_token}/{targets}/?{params}".format(
-            schema=self.secure_protocol,
+            schema=self.secure_protocol[0],
             bot_token=self.pprint(self.bot_token, privacy, safe=""),
             targets="/".join(targets),
             params=NotifyTelegram.urlencode(params),
@@ -2393,8 +2393,10 @@ class NotifyTelegram(NotifyBase):
         # we also check for %3A (incase the URL is encoded) as %3A == :
         try:
             tgram = re.match(
-                rf"(?P<protocol>{NotifyTelegram.secure_protocol}://)"
-                r"(bot)?(?P<prefix>([a-z0-9_-]+)"
+                r"(?P<protocol>(?:{})://)".format(
+                    "|".join(NotifyTelegram.secure_protocol)
+                )
+                + r"(bot)?(?P<prefix>([a-z0-9_-]+)"
                 r"(:[a-z0-9_-]+)?@)?(?P<btoken_a>[0-9]+)(:|%3A)+"
                 r"(?P<remaining>.*)$",
                 url,
