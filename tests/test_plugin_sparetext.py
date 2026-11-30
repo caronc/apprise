@@ -29,18 +29,23 @@ from json import dumps, loads
 
 # Disable logging for a cleaner testing output
 import logging
+import os
 from unittest import mock
+from urllib.parse import urlparse
 
 from helpers import AppriseURLTester
 import pytest
 import requests
 
-from apprise import Apprise, NotifyType
+from apprise import Apprise, AppriseAttachment, NotifyType
 from apprise.exception import AppriseImproperlyConfigured
-from apprise.plugins.base import _delivery_tracker
+from apprise.plugins.base import _delivery_memo, _delivery_tracker
 from apprise.plugins.sparetext import NotifySparetext
 
 logging.disable(logging.CRITICAL)
+
+# Attachment Directory
+TEST_VAR_DIR = os.path.join(os.path.dirname(__file__), "var")
 
 # A key in the format Sparetext hands out
 APIKEY = "spt_live_" + "a" * 43
@@ -54,6 +59,19 @@ ACCEPTED = {
     "messages": [{"id": "msg_20261125_abcdefgh", "status": "queued"}],
     "estimatedCompletionAt": "2026-11-25T12:00:00.000Z",
 }
+
+# What Sparetext answers when it stores a picture
+UPLOADED = {
+    "media": {
+        "id": "med_abcdefghjkmn",
+        "contentType": "image/gif",
+        "size": 1024,
+        "expiresAt": "2026-12-25T12:00:00.000Z",
+    },
+}
+
+# One answer that suits both a picture upload and a send
+OK = {**ACCEPTED, **UPLOADED}
 
 # Our Testing URLs
 apprise_url_tests = (
@@ -102,6 +120,7 @@ apprise_url_tests = (
             "instance": NotifySparetext,
             # Our expected url(privacy=True) startswith() response:
             "privacy_url": "sparetext://s...a/+12025550123",
+            "requests_response_text": OK,
         },
     ),
     (
@@ -110,6 +129,7 @@ apprise_url_tests = (
             # A garbage string (abcd) is dropped
             "instance": NotifySparetext,
             "privacy_url": "sparetext://s...a/+12025550123/12025550124/abcd",
+            "requests_response_text": OK,
         },
     ),
     (
@@ -120,6 +140,7 @@ apprise_url_tests = (
             "privacy_url": (
                 "sparetext://s...a/12025550123/+12025550124/12025550125"
             ),
+            "requests_response_text": OK,
         },
     ),
     (
@@ -127,6 +148,7 @@ apprise_url_tests = (
         {
             # No host at all
             "instance": NotifySparetext,
+            "requests_response_text": OK,
         },
     ),
     (
@@ -137,30 +159,13 @@ apprise_url_tests = (
             "privacy_url": (
                 f"sparetext://s...a/+12025550123?batch=yes&device={DEVICE}"
             ),
+            "requests_response_text": OK,
         },
     ),
     (
         f"sparetext://{APIKEY}/+12025550123?device=bad%20id",
         {
             # A Device ID may not contain spaces
-            "instance": AppriseImproperlyConfigured,
-        },
-    ),
-    (
-        f"sparetext://{APIKEY}/+12025550123?server=http://127.0.0.1:8787/",
-        {
-            # Another Sparetext server, such as a local test server
-            "instance": NotifySparetext,
-            "privacy_url": (
-                "sparetext://s...a/+12025550123?batch=yes"
-                "&server=http%3A%2F%2F127.0.0.1%3A8787"
-            ),
-        },
-    ),
-    (
-        f"sparetext://{APIKEY}/+12025550123?server=ftp://example.com",
-        {
-            # Only http and https servers
             "instance": AppriseImproperlyConfigured,
         },
     ),
@@ -172,6 +177,7 @@ apprise_url_tests = (
             "privacy_url": (
                 "sparetext://s...a/+12025550123/+12025550124?batch=no"
             ),
+            "requests_response_text": OK,
         },
     ),
     (
@@ -180,16 +186,27 @@ apprise_url_tests = (
             "instance": NotifySparetext,
             # What Sparetext answers when it accepts a send
             "requests_response_code": requests.codes.accepted,
-            "requests_response_text": ACCEPTED,
+            "requests_response_text": OK,
         },
     ),
     (
         f"sparetext://{APIKEY}/+12025550123",
         {
             "instance": NotifySparetext,
-            # A JSON answer that is not an object is ignored
+            # A JSON answer that is not an object is ignored; a text still
+            # goes out, but a picture upload has no id to go on
             "requests_response_code": requests.codes.accepted,
             "requests_response_text": ["unexpected"],
+            "attach_response": False,
+        },
+    ),
+    (
+        f"sparetext://{APIKEY}/+12025550123",
+        {
+            "instance": NotifySparetext,
+            # A send that is accepted, but tells us nothing at all
+            "requests_response_code": requests.codes.accepted,
+            "attach_response": False,
         },
     ),
     (
@@ -300,26 +317,6 @@ def test_plugin_sparetext_edge_cases(mock_post):
     payload = loads(mock_post.call_args_list[0][1]["data"])
     assert payload == {"to": ["+12025550123"], "text": "body"}
 
-    # Another server
-    mock_post.reset_mock()
-    obj = Apprise.instantiate(
-        f"sparetext://{APIKEY}/+12025550123"
-        "?server=https://staging.example.com/"
-    )
-    assert obj.server == "https://staging.example.com"
-    assert obj.notify(body="body") is True
-    assert (
-        mock_post.call_args_list[0][0][0]
-        == "https://staging.example.com/api/v1/messages"
-    )
-
-    # The default server is not written into the URL
-    obj = NotifySparetext(
-        apikey=APIKEY, targets="+12025550123", server="https://sparetext.dev/"
-    )
-    assert obj.server == "https://sparetext.dev"
-    assert "server=" not in obj.url()
-
 
 @mock.patch("requests.post")
 def test_plugin_sparetext_batches(mock_post):
@@ -401,26 +398,15 @@ def test_plugin_sparetext_phone_numbers():
     assert obj.invalid_targets == ["12", "abcd"]
     assert len(obj) == 1
 
-    # A blank Device ID or server is treated as unset
-    obj = NotifySparetext(
-        apikey=APIKEY, targets="+12025550123", device="  ", server="  "
-    )
+    # A blank Device ID is treated as unset
+    obj = NotifySparetext(apikey=APIKEY, targets="+12025550123", device="  ")
     assert obj.device is None
-    assert obj.server == "https://sparetext.dev"
     assert obj.batch is True
     assert "device=" not in obj.url()
-    assert "server=" not in obj.url()
 
     # A missing API Key
     with pytest.raises(AppriseImproperlyConfigured):
         NotifySparetext(apikey=None, targets="+12025550123")
-
-    # A bad server
-    for server in ("sparetext.dev", "https://", "https://a b", "https://u@x"):
-        with pytest.raises(AppriseImproperlyConfigured):
-            NotifySparetext(
-                apikey=APIKEY, targets="+12025550123", server=server
-            )
 
     # The URL we build loads back into the same targets
     obj = NotifySparetext(
@@ -428,105 +414,19 @@ def test_plugin_sparetext_phone_numbers():
         targets=["+12025550123", "2025550124", "abcd"],
         device=DEVICE,
         batch=False,
-        server="http://127.0.0.1:8787",
     )
     clone = Apprise.instantiate(obj.url())
     assert clone.targets == obj.targets == ["+12025550123", "2025550124"]
     assert clone.invalid_targets == obj.invalid_targets == ["abcd"]
     assert clone.device == DEVICE
     assert clone.batch is False
-    assert clone.server == "http://127.0.0.1:8787"
     assert clone.url_identifier == obj.url_identifier
 
-    # The phone that sends and the server are part of what identifies us
+    # The phone that sends is part of what identifies us
     one = NotifySparetext(apikey=APIKEY, targets="+12025550123")
     two = NotifySparetext(apikey=APIKEY, targets="+12025550123", device=DEVICE)
-    three = NotifySparetext(
-        apikey=APIKEY, targets="+12025550123", server="http://127.0.0.1:8787"
-    )
     assert one.url_identifier != two.url_identifier
-    assert one.url_identifier != three.url_identifier
     assert one.url_id() != two.url_id()
-
-
-def test_plugin_sparetext_sms_parts():
-    """NotifySparetext() SMS parts and their encoding."""
-
-    # The GSM-7 alphabet fits 160 characters in one part
-    assert NotifySparetext.sms_parts("a" * 160) == ("GSM-7", 1, [])
-    assert NotifySparetext.sms_parts("a" * 161) == ("GSM-7", 2, [])
-    assert NotifySparetext.sms_parts("a" * 307) == ("GSM-7", 3, [])
-
-    # Its extension table takes the room of two
-    assert NotifySparetext.sms_parts("€" * 80) == ("GSM-7", 1, [])
-    assert NotifySparetext.sms_parts("€" * 81) == ("GSM-7", 2, [])
-
-    # A title joins the body with a line break, which is in GSM-7
-    assert NotifySparetext.sms_parts("title\r\nbody") == ("GSM-7", 1, [])
-
-    # One emoji makes it UCS-2: 70 in one part, 67 a part once split, and
-    # the emoji itself takes two
-    assert NotifySparetext.sms_parts("é" * 70) == ("GSM-7", 1, [])
-    assert NotifySparetext.sms_parts("ā" * 70) == ("UCS-2", 1, ["ā"] * 70)
-    assert NotifySparetext.sms_parts("ā" * 71) == ("UCS-2", 2, ["ā"] * 71)
-    assert NotifySparetext.sms_parts("\U0001f534" + "a" * 68) == (
-        "UCS-2",
-        1,
-        ["\U0001f534"],
-    )
-    assert NotifySparetext.sms_parts("\U0001f534" + "a" * 69) == (
-        "UCS-2",
-        2,
-        ["\U0001f534"],
-    )
-
-
-@mock.patch("requests.post")
-def test_plugin_sparetext_logging(mock_post):
-    """NotifySparetext() What is logged about a send."""
-
-    response = requests.Request()
-    response.status_code = requests.codes.accepted
-    response.content = dumps(ACCEPTED)
-    mock_post.return_value = response
-
-    obj = NotifySparetext(apikey=APIKEY, targets="+12025550123")
-
-    # The encoding and the number of parts are told
-    with mock.patch.object(obj.logger, "debug") as mock_debug:
-        assert obj.notify(body="[\U0001f534 Down] example.com") is True
-
-    lines = [call[0][0] % call[0][1:] for call in mock_debug.call_args_list]
-    assert "Sparetext text is UCS-2 because of \U0001f534: 1 part(s)." in lines
-    assert (
-        "Sparetext batch b_abcdefghjkmn; the last text is expected to go out"
-        " by 2026-11-25T12:00:00.000Z." in lines
-    )
-
-    with mock.patch.object(obj.logger, "debug") as mock_debug:
-        assert obj.notify(body="[Down] example.com") is True
-
-    lines = [call[0][0] % call[0][1:] for call in mock_debug.call_args_list]
-    assert "Sparetext text is GSM-7: 1 part(s)." in lines
-
-    # Without a batch id, there is nothing to tell about it
-    response.content = dumps({"messages": []})
-    with mock.patch.object(obj.logger, "debug") as mock_debug:
-        assert obj.notify(body="body") is True
-
-    lines = [call[0][0] % call[0][1:] for call in mock_debug.call_args_list]
-    assert not [line for line in lines if line.startswith("Sparetext batch")]
-
-    # Nor of when it finishes when Sparetext can not tell (tap to send)
-    response.content = dumps({"batchId": "b_abcd", "messages": []})
-    with mock.patch.object(obj.logger, "debug") as mock_debug:
-        assert obj.notify(body="body") is True
-
-    lines = [call[0][0] % call[0][1:] for call in mock_debug.call_args_list]
-    assert (
-        "Sparetext batch b_abcd; the last text is expected to go out by"
-        " (unknown)." in lines
-    )
 
 
 @mock.patch("requests.post")
@@ -560,7 +460,10 @@ def test_plugin_sparetext_skipped(mock_post):
     )
 
     # The others got the text, so the notification went out
-    with mock.patch.object(obj.logger, "warning") as mock_warning:
+    with (
+        mock.patch.object(obj.logger, "warning") as mock_warning,
+        mock.patch.object(obj.logger, "info") as mock_info,
+    ):
         assert obj.notify(body="body") is True
 
     lines = [call[0][0] % call[0][1:] for call in mock_warning.call_args_list]
@@ -569,32 +472,6 @@ def test_plugin_sparetext_skipped(mock_post):
         "Sparetext did not text +12025550125: something_new.",
         "Sparetext did not text +12025550126: skipped.",
     ]
-
-    # Only the numbers Sparetext queued a text for are named as sent, as
-    # Sparetext wrote them, each once
-    response.content = dumps(
-        {
-            **ACCEPTED,
-            "messages": [
-                {"id": "msg_20261125_aaaaaaaa", "contact": "+12025550123"},
-                {"id": "msg_20261125_bbbbbbbb", "contact": "+12025550123"},
-                # Entries we can not read are ignored
-                {"id": "msg_20261125_cccccccc"},
-                "msg_20261125_dddddddd",
-            ],
-            "skipped": [{"to": "+12025550124", "reason": "opted_out"}],
-        }
-    )
-    with mock.patch.object(obj.logger, "info") as mock_info:
-        assert obj.notify(body="body") is True
-
-    lines = [call[0][0] % call[0][1:] for call in mock_info.call_args_list]
-    assert "Sent Sparetext notification to +12025550123." in lines
-
-    # Without that list, the numbers we sent are named
-    response.content = dumps({**ACCEPTED, "messages": "unexpected"})
-    with mock.patch.object(obj.logger, "info") as mock_info:
-        assert obj.notify(body="body") is True
 
     lines = [call[0][0] % call[0][1:] for call in mock_info.call_args_list]
     assert (
@@ -621,12 +498,11 @@ def test_plugin_sparetext_errors(mock_post):
     # No delays between our requests
     obj.request_rate_per_sec = 0
 
-    def answer(status_code, content, headers=None):
+    def answer(status_code, content):
         """Prepare the response Sparetext gives."""
         response = requests.Request()
         response.status_code = status_code
         response.content = content
-        response.headers = headers or {}
         mock_post.return_value = response
 
     def warning():
@@ -656,7 +532,7 @@ def test_plugin_sparetext_errors(mock_post):
         ),
     )
     args = warning()
-    assert args[1] == "+12025550123"
+    assert args[1] == "notification to +12025550123"
     assert args[2].startswith("+12025550123 opted out")
     assert args[4] == 409
 
@@ -678,31 +554,460 @@ def test_plugin_sparetext_errors(mock_post):
     assert args[2] == "This API key was revoked"
 
     # An error without an explanation falls back to the status code
-    answer(requests.codes.forbidden, dumps({"error": {"code": "forbidden"}}))
+    answer(requests.codes.forbidden, dumps({"error": {"code": "suspended"}}))
     args = warning()
-    assert args[2] == (
-        "Forbidden - The API Key is not allowed to send this text."
-    )
+    assert args[2] == "Forbidden - Your Sparetext number is suspended."
 
     answer(requests.codes.bad_request, dumps({"error": "unexpected"}))
     args = warning()
-    assert args[2] == "Bad Request - Check the phone numbers and the message."
-
-    # Too many requests, without a JSON body; how long to wait is told
-    answer(
-        requests.codes.too_many_requests,
-        b"Too Many Requests",
-        {"Retry-After": "3"},
+    assert args[2] == (
+        "Bad Request - Check the phone numbers, the message and pictures."
     )
-    with mock.patch.object(obj.logger, "debug") as mock_debug:
-        args = warning()
 
-    assert args[2] == "Too many requests were made; try again later."
-    assert args[4] == 429
-    lines = [call[0][0] % call[0][1:] for call in mock_debug.call_args_list]
-    assert "Sparetext asked to retry after 3 second(s)." in lines
+    # The plan's texts are used up, and the answer is not JSON
+    answer(requests.codes.payment_required, b"Payment Required")
+    args = warning()
+    assert args[2] == (
+        "Payment Required - Your plan's texts for the month are used up."
+    )
+    assert args[4] == 402
 
     # Sparetext is busy and gave no body at all
     answer(requests.codes.service_unavailable, None)
     args = warning()
-    assert args[2] == "Sparetext is busy; try again later."
+    assert args[4] == 503
+
+
+@mock.patch("requests.post")
+def test_plugin_sparetext_attachments(mock_post):
+    """NotifySparetext() Pictures sent as MMS."""
+
+    # Our pictures
+    gif = os.path.join(TEST_VAR_DIR, "apprise-test.gif")
+    png = os.path.join(TEST_VAR_DIR, "apprise-test.png")
+    jpeg = os.path.join(TEST_VAR_DIR, "apprise-test.jpeg")
+
+    # Something Sparetext can not send
+    mp4 = os.path.join(TEST_VAR_DIR, "apprise-test.mp4")
+
+    def _mk_resp(d, code=requests.codes.accepted):
+        """Prepare a response Sparetext gives."""
+        response = requests.Request()
+        response.status_code = code
+        response.content = dumps(d) if d is not None else None
+        return response
+
+    def answer(url, *args, **kwargs):
+        """Give each picture its own id, and accept every send."""
+        if urlparse(url).path == "/api/v1/media":
+            no = len(
+                [
+                    c
+                    for c in mock_post.call_args_list
+                    if urlparse(c[0][0]).path == "/api/v1/media"
+                ]
+            )
+            return _mk_resp(
+                {"media": {"id": f"med_{no:04d}"}}, requests.codes.created
+            )
+
+        return _mk_resp(ACCEPTED)
+
+    def calls(path):
+        """Return the requests made to one endpoint."""
+        return [
+            c
+            for c in mock_post.call_args_list
+            if urlparse(c[0][0]).path == path
+        ]
+
+    obj = NotifySparetext(apikey=APIKEY, targets="+12025550123")
+    obj.request_rate_per_sec = 0
+    assert obj.attachment_support is True
+
+    # One picture is uploaded, then sent with the message
+    mock_post.side_effect = answer
+    assert obj.notify(body="body", attach=AppriseAttachment(gif)) is True
+    assert mock_post.call_count == 2
+
+    upload = calls("/api/v1/media")[0]
+    assert urlparse(upload[0][0]).hostname == "sparetext.dev"
+    assert upload[1]["headers"]["Content-Type"] == "image/gif"
+    assert upload[1]["headers"]["x-api-key"] == APIKEY
+
+    # The file handle was closed once the upload was done
+    assert upload[1]["data"].closed
+
+    send = calls("/api/v1/messages")[0]
+    assert send[1]["headers"]["Content-Type"] == "application/json"
+    assert loads(send[1]["data"]) == {
+        "to": ["+12025550123"],
+        "text": "body",
+        "media": ["med_0001"],
+    }
+
+    # A picture on its own goes out with an empty text
+    mock_post.reset_mock()
+    assert obj.notify(body="", attach=AppriseAttachment(png)) is True
+    assert mock_post.call_count == 2
+    assert calls("/api/v1/media")[0][1]["headers"]["Content-Type"] == (
+        "image/png"
+    )
+    assert loads(calls("/api/v1/messages")[0][1]["data"]) == {
+        "to": ["+12025550123"],
+        "text": "",
+        "media": ["med_0001"],
+    }
+
+    # A text holds 3 pictures; the 4th follows in a text of its own, and
+    # each picture is uploaded once for every phone number
+    mock_post.reset_mock()
+    obj = NotifySparetext(
+        apikey=APIKEY,
+        targets=["+12025550123", "+12025550124"],
+        batch=False,
+        device=DEVICE,
+    )
+    obj.request_rate_per_sec = 0
+    attach = AppriseAttachment([gif, png, jpeg, gif])
+    assert obj.notify(body="body", attach=attach) is True
+    assert len(calls("/api/v1/media")) == 4
+    sends = [loads(c[1]["data"]) for c in calls("/api/v1/messages")]
+    assert sends == [
+        {
+            "to": ["+12025550123"],
+            "text": "body",
+            "media": ["med_0001", "med_0002", "med_0003"],
+            "deviceId": DEVICE,
+        },
+        {
+            "to": ["+12025550123"],
+            "text": "",
+            "media": ["med_0004"],
+            "deviceId": DEVICE,
+        },
+        {
+            "to": ["+12025550124"],
+            "text": "body",
+            "media": ["med_0001", "med_0002", "med_0003"],
+            "deviceId": DEVICE,
+        },
+        {
+            "to": ["+12025550124"],
+            "text": "",
+            "media": ["med_0004"],
+            "deviceId": DEVICE,
+        },
+    ]
+
+    # Every picture is sent, however many there are; 7 go out in groups
+    # of 3, 3 and 1
+    mock_post.reset_mock()
+    obj = NotifySparetext(apikey=APIKEY, targets="+12025550123")
+    obj.request_rate_per_sec = 0
+    assert (
+        obj.notify(
+            body="body",
+            attach=AppriseAttachment([gif, png, jpeg, gif, png, jpeg, gif]),
+        )
+        is True
+    )
+    assert len(calls("/api/v1/media")) == 7
+    sends = [loads(c[1]["data"]) for c in calls("/api/v1/messages")]
+    assert [(s["text"], s["media"]) for s in sends] == [
+        ("body", ["med_0001", "med_0002", "med_0003"]),
+        ("", ["med_0004", "med_0005", "med_0006"]),
+        ("", ["med_0007"]),
+    ]
+
+    # When the message is refused, its pictures are not sent on their own
+    obj = NotifySparetext(
+        apikey=APIKEY,
+        targets=["+12025550123", "+12025550124"],
+        batch=False,
+        device=DEVICE,
+    )
+    obj.request_rate_per_sec = 0
+    attach = AppriseAttachment([gif, png, jpeg, gif])
+    mock_post.reset_mock()
+    mock_post.side_effect = [
+        _mk_resp(UPLOADED, requests.codes.created),
+        _mk_resp(UPLOADED, requests.codes.created),
+        _mk_resp(UPLOADED, requests.codes.created),
+        _mk_resp(UPLOADED, requests.codes.created),
+        _mk_resp(None, requests.codes.internal_server_error),
+        _mk_resp(None, requests.codes.internal_server_error),
+    ]
+    assert obj.notify(body="body", attach=attach) is False
+    assert len(calls("/api/v1/media")) == 4
+    assert len(calls("/api/v1/messages")) == 2
+
+    # A file Sparetext can not send is left out, and the message still goes
+    obj = NotifySparetext(apikey=APIKEY, targets="+12025550123")
+    obj.request_rate_per_sec = 0
+    mock_post.reset_mock()
+    mock_post.side_effect = answer
+    with mock.patch.object(obj.logger, "warning") as mock_warning:
+        assert obj.notify(body="body", attach=AppriseAttachment(mp4)) is True
+
+    assert mock_warning.call_count == 1
+    assert mock_warning.call_args[0][0].startswith("Ignoring unsupported")
+    assert mock_post.call_count == 1
+    assert loads(mock_post.call_args[1]["data"]) == {
+        "to": ["+12025550123"],
+        "text": "body",
+    }
+
+    # With no message and nothing Sparetext can send, nothing goes out
+    mock_post.reset_mock()
+    assert obj.notify(body="", attach=AppriseAttachment(mp4)) is False
+    assert mock_post.call_count == 0
+
+    # A picture we can not access
+    mock_post.reset_mock()
+    attach = AppriseAttachment(gif)
+    with mock.patch("os.path.isfile", return_value=False):
+        assert obj.notify(body="body", attach=attach) is False
+
+    assert mock_post.call_count == 0
+
+    # A picture we can not read
+    mock_post.reset_mock()
+    attach = AppriseAttachment(gif)
+    with mock.patch("builtins.open", side_effect=OSError()):
+        assert obj.notify(body="body", attach=attach) is False
+
+    assert mock_post.call_count == 0
+
+    # A picture over 5 MB, or an empty one, is never uploaded
+    for size in (5 * 1024 * 1024 + 1, 0):
+        mock_post.reset_mock()
+        attach = AppriseAttachment(gif)
+        with mock.patch("os.path.getsize", return_value=size):
+            assert obj.notify(body="body", attach=attach) is False
+
+        assert mock_post.call_count == 0
+
+    # A picture of exactly 5 MB is uploaded
+    mock_post.reset_mock()
+    attach = AppriseAttachment(gif)
+    with mock.patch("os.path.getsize", return_value=5 * 1024 * 1024):
+        assert obj.notify(body="body", attach=attach) is True
+
+    assert mock_post.call_count == 2
+
+    # Sparetext refuses the picture
+    mock_post.reset_mock()
+    mock_post.side_effect = None
+    mock_post.return_value = _mk_resp(
+        {
+            "error": {
+                "code": "too_large",
+                "message": "Pictures are limited to 5 MB.",
+            }
+        },
+        requests.codes.request_entity_too_large,
+    )
+    with mock.patch.object(obj.logger, "warning") as mock_warning:
+        assert obj.notify(body="body", attach=AppriseAttachment(gif)) is False
+
+    # The message is not sent without its picture
+    assert mock_post.call_count == 1
+    args = mock_warning.call_args[0]
+    assert args[1] == "attachment apprise-test.gif"
+    assert args[2] == "Pictures are limited to 5 MB"
+    assert args[4] == 413
+
+    # Sparetext stored the picture, but did not say under which id
+    mock_post.reset_mock()
+    mock_post.return_value = _mk_resp({"media": "unexpected"}, 201)
+    assert obj.notify(body="body", attach=AppriseAttachment(gif)) is False
+    assert mock_post.call_count == 1
+
+    # The upload could not reach Sparetext
+    mock_post.reset_mock()
+    mock_post.side_effect = requests.RequestException("refused")
+    assert obj.notify(body="body", attach=AppriseAttachment(gif)) is False
+    assert mock_post.call_count == 1
+
+
+@mock.patch("requests.post")
+def test_plugin_sparetext_attach_retry(mock_post):
+    """NotifySparetext() A retry reuses the picture it already uploaded."""
+
+    def _mk_resp(d, code=requests.codes.accepted):
+        """Prepare a response Sparetext gives."""
+        response = requests.Request()
+        response.status_code = code
+        response.content = dumps(d)
+        return response
+
+    obj = NotifySparetext(apikey=APIKEY, targets="+12025550123")
+    obj.request_rate_per_sec = 0
+    attach = AppriseAttachment(os.path.join(TEST_VAR_DIR, "apprise-test.gif"))
+
+    # The picture is stored, but the text is refused
+    mock_post.side_effect = [
+        _mk_resp(UPLOADED, requests.codes.created),
+        _mk_resp({}, requests.codes.internal_server_error),
+    ]
+
+    tracker = _delivery_tracker.set(set())
+    memo = _delivery_memo.set({})
+    try:
+        assert obj.notify(body="body", attach=attach) is False
+        assert mock_post.call_count == 2
+
+        # The retry sends the text with the picture already stored, even
+        # when the file now sits at another path (as an uncached download
+        # fetched again would)
+        mock_post.reset_mock()
+        mock_post.side_effect = [_mk_resp(ACCEPTED)]
+        moved = os.path.join(TEST_VAR_DIR, "apprise-test.png")
+        with mock.patch(
+            "apprise.attachment.base.AttachBase.path",
+            new_callable=mock.PropertyMock,
+            return_value=moved,
+        ):
+            assert obj.notify(body="body", attach=attach) is True
+
+        assert mock_post.call_count == 1
+        assert urlparse(mock_post.call_args[0][0]).path == "/api/v1/messages"
+        assert loads(mock_post.call_args[1]["data"])["media"] == [
+            "med_abcdefghjkmn"
+        ]
+
+    finally:
+        _delivery_memo.reset(memo)
+        _delivery_tracker.reset(tracker)
+
+
+@mock.patch("requests.post")
+def test_plugin_sparetext_idempotency(mock_post):
+    """NotifySparetext() A retry reuses the Idempotency-Key it sent."""
+
+    def _mk_resp(d, code=requests.codes.accepted):
+        """Prepare a response Sparetext gives."""
+        response = requests.Request()
+        response.status_code = code
+        response.content = dumps(d)
+        return response
+
+    def keys():
+        """Return the Idempotency-Key of every request made."""
+        return [
+            c[1]["headers"].get("Idempotency-Key")
+            for c in mock_post.call_args_list
+        ]
+
+    # Two phone numbers, one request each
+    obj = NotifySparetext(
+        apikey=APIKEY, targets=["+12025550123", "+12025550124"], batch=False
+    )
+    obj.request_rate_per_sec = 0
+
+    # Without retries, each request still carries a key of its own
+    mock_post.return_value = _mk_resp(ACCEPTED)
+    assert obj.notify(body="body") is True
+    first, second = keys()
+    assert first and second and first != second
+
+    # The first text is accepted, but its answer never arrives
+    mock_post.reset_mock()
+    mock_post.side_effect = [
+        requests.exceptions.ReadTimeout("lost"),
+        _mk_resp(ACCEPTED),
+    ]
+
+    tracker = _delivery_tracker.set(set())
+    memo = _delivery_memo.set({})
+    try:
+        assert obj.notify(body="body") is False
+        lost, delivered = keys()
+
+        # The retry sends the first text again with the same key, so
+        # Sparetext does not text that number twice
+        mock_post.reset_mock()
+        mock_post.side_effect = [_mk_resp(ACCEPTED)]
+        assert obj.notify(body="body") is True
+        assert keys() == [lost]
+        assert loads(mock_post.call_args[1]["data"])["to"] == ["+12025550123"]
+        assert lost != delivered
+
+    finally:
+        _delivery_memo.reset(memo)
+        _delivery_tracker.reset(tracker)
+
+    # A picture upload carries no key
+    mock_post.reset_mock()
+    mock_post.side_effect = [
+        _mk_resp(UPLOADED, requests.codes.created),
+        _mk_resp(ACCEPTED),
+    ]
+    obj = NotifySparetext(apikey=APIKEY, targets="+12025550123")
+    attach = AppriseAttachment(os.path.join(TEST_VAR_DIR, "apprise-test.gif"))
+    assert obj.notify(body="body", attach=attach) is True
+    upload, send = keys()
+    assert upload is None
+    assert send
+
+
+@mock.patch("requests.post")
+def test_plugin_sparetext_attach_uncached(mock_post):
+    """NotifySparetext() Uploads a picture whose caching is turned off.
+
+    Each lookup of an uncached attachment fetches it again, which closes any
+    handle already open, so the upload must read an open file.
+    """
+
+    def answer(url, data=None, **kwargs):
+        """Read the upload the way requests does, then accept it."""
+        response = requests.Request()
+        if urlparse(url).path == "/api/v1/media":
+            uploaded.append(data.read())
+            response.status_code = requests.codes.created
+            response.content = dumps(UPLOADED)
+
+        else:
+            response.status_code = requests.codes.accepted
+            response.content = dumps(ACCEPTED)
+
+        return response
+
+    uploaded = []
+    mock_post.side_effect = answer
+
+    gif = os.path.join(TEST_VAR_DIR, "apprise-test.gif")
+    obj = NotifySparetext(apikey=APIKEY, targets="+12025550123")
+    attach = AppriseAttachment(gif, cache=False)
+    assert obj.notify(body="body", attach=attach) is True
+
+    # The whole picture was read from an open file
+    with open(gif, "rb") as f:
+        assert uploaded == [f.read()]
+
+
+def test_plugin_sparetext_batch_setting():
+    """NotifySparetext() Reads batch the same way from every source."""
+
+    url = f"sparetext://{APIKEY}/+12025550123"
+
+    # Text from a configuration file is read as yes or no
+    for value, expected in (("no", False), ("yes", True), (False, False)):
+        obj = Apprise.instantiate(
+            {
+                "schema": "sparetext",
+                "apikey": APIKEY,
+                "targets": "+12025550123",
+                "batch": value,
+            }
+        )
+        assert obj.batch is expected
+
+    # The URL gives the same answers
+    assert Apprise.instantiate(f"{url}?batch=no").batch is False
+    assert Apprise.instantiate(f"{url}?batch=yes").batch is True
+
+    # A value we can not read keeps the default (batching on)
+    assert Apprise.instantiate(f"{url}?batch=garbage").batch is True
+    assert NotifySparetext(apikey=APIKEY, batch="garbage").batch is True

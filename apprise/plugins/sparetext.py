@@ -48,7 +48,11 @@
 #     curl -H "x-api-key: {apikey}" https://sparetext.dev/api/v1/devices
 #
 #  Up to 100 phone numbers go in one request; ?batch=no sends one request
-#  per phone number instead.  Attachments are not supported.
+#  per phone number instead.
+#
+#  JPEG, PNG and GIF attachments are sent as pictures (MMS), however many
+#  there are.  Sparetext fits 3 in one text, so more are spread over
+#  follow-up texts.
 #
 # Resources:
 # - https://sparetext.dev/docs
@@ -57,10 +61,12 @@ from __future__ import annotations
 
 from json import dumps, loads
 import re
-from typing import Any, Optional
+from typing import Any, Optional, Union
+from uuid import uuid4
 
 import requests
 
+from ..attachment.base import AttachBase
 from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
@@ -75,28 +81,19 @@ from .base import NotifyBase
 # Extend HTTP Error Messages; Sparetext's own explanation is shown instead
 # whenever it gives one
 SPARETEXT_HTTP_ERROR_MAP = {
-    400: "Bad Request - Check the phone numbers and the message.",
-    401: "Unauthorized - The API Key is invalid, revoked or expired.",
-    403: "Forbidden - The API Key is not allowed to send this text.",
-    409: "Conflict - The text can not be sent right now.",
-    429: "Too many requests were made; try again later.",
-    503: "Sparetext is busy; try again later.",
+    400: "Bad Request - Check the phone numbers, the message and pictures.",
+    401: "Unauthorized - The API Key is missing or revoked.",
+    402: "Payment Required - Your plan's texts for the month are used up.",
+    403: "Forbidden - Your Sparetext number is suspended.",
+    409: "Conflict - No phone can send this text, or all opted out.",
+    413: "Payload Too Large - A picture is over 5 MB.",
 }
 
 # A phone number written with its leading + (international format)
 IS_INTERNATIONAL = re.compile(r"^[\s(]*\+")
 
-# The GSM-7 alphabet (GSM 03.38).  A text that keeps to it fits 160
-# characters in one SMS part (153 a part once split); a single character
-# outside it sends the whole text as UCS-2, at 70 characters in one part
-# (67 a part once split).
-GSM7_BASIC = frozenset(
-    "@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !\"#¤%&'()*+,-./0123456789:;<=>?"
-    "¡ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà"
-)
-
-# The GSM-7 extension table; each of these takes the room of two
-GSM7_EXTENDED = frozenset("^{}\\[~]|€")
+# The kinds of pictures Sparetext can send
+SPARETEXT_MEDIA_TYPES = ("image/gif", "image/jpeg", "image/png")
 
 
 class NotifySparetext(NotifyBase):
@@ -114,15 +111,23 @@ class NotifySparetext(NotifyBase):
     # A URL that takes you to the setup/help of the specific protocol
     setup_url = "https://appriseit.com/services/sparetext/"
 
-    # The Sparetext server the texts are handed to; ?server= can point
-    # Apprise at another one (such as a test server)
-    default_server = "https://sparetext.dev"
+    # Sparetext uses the http protocol with JSON requests
+    notify_url = "https://sparetext.dev/api/v1/messages"
 
-    # The path of the send endpoint on that server
-    notify_path = "/api/v1/messages"
+    # Pictures are uploaded here before they are sent
+    media_url = "https://sparetext.dev/api/v1/media"
+
+    # Pictures can be sent (MMS)
+    attachment_support = True
 
     # Sparetext takes up to 100 phone numbers in one request
     default_batch_size = 100
+
+    # Sparetext takes up to 3 pictures in one text
+    media_per_text = 3
+
+    # The largest picture Sparetext takes (5 MB)
+    media_max_size_bytes = 5242880
 
     # The maximum length of the body; Sparetext accepts up to 1600
     # characters in one text
@@ -181,12 +186,6 @@ class NotifySparetext(NotifyBase):
                 "type": "bool",
                 "default": True,
             },
-            "server": {
-                "name": _("URL"),
-                "type": "string",
-                "default": default_server,
-                "regex": (r"^https?://[^\s/?#@]+(/[^\s?#]*)?$", "i"),
-            },
         },
     )
 
@@ -196,7 +195,6 @@ class NotifySparetext(NotifyBase):
         targets: Optional[Any] = None,
         device: Optional[str] = None,
         batch: Optional[bool] = None,
-        server: Optional[str] = None,
         **kwargs: Any,
     ) -> None:
         """Initialize Sparetext Object."""
@@ -225,27 +223,11 @@ class NotifySparetext(NotifyBase):
                 self.logger.warning(msg)
                 raise AppriseImproperlyConfigured(msg)
 
-        # The Sparetext server; a blank value is the same as none
-        self.server = self.default_server
-        if server and str(server).strip():
-            result = validate_regex(
-                str(server).strip(), *self.template_args["server"]["regex"]
-            )
-            if not result:
-                msg = (
-                    f"An invalid Sparetext server URL ({server}) was "
-                    "specified."
-                )
-                self.logger.warning(msg)
-                raise AppriseImproperlyConfigured(msg)
-
-            self.server = result.rstrip("/")
-
         # Send up to 100 phone numbers in one request, or one at a time
         self.batch = (
             self.template_args["batch"]["default"]
             if batch is None
-            else bool(batch)
+            else parse_bool(batch, self.template_args["batch"]["default"])
         )
 
         # The phone numbers we will notify, as Sparetext reads them: with a
@@ -281,6 +263,7 @@ class NotifySparetext(NotifyBase):
         body: str,
         title: str = "",
         notify_type: NotifyType = NotifyType.INFO,
+        attach: Optional[Any] = None,
         **kwargs: Any,
     ) -> bool:
         """Perform Sparetext Notification."""
@@ -290,32 +273,33 @@ class NotifySparetext(NotifyBase):
             self.logger.warning("There are no Sparetext targets to notify.")
             return False
 
-        # Prepare our headers
-        headers = {
-            "User-Agent": self.app_id,
-            "Accept": "application/json",
-            "Content-Type": "application/json",
-            "x-api-key": self.apikey,
-        }
+        # The Sparetext ids of the pictures this notification carries
+        media = []
 
-        # Our endpoint
-        notify_url = self.server + self.notify_path
+        if attach and self.attachment_support:
+            for position, attachment in enumerate(attach):
+                # Upload each picture once; every text below refers to it
+                media_id = self._upload(attachment, position)
+                if media_id is False:
+                    # The notification can not go out as it was asked for
+                    return False
 
-        # Tell how the text will be split into SMS parts; one emoji (or any
-        # other character outside the GSM-7 alphabet) makes it UCS-2
-        encoding, parts, outside = self.sms_parts(body)
-        if outside:
-            self.logger.debug(
-                "Sparetext text is %s because of %s: %d part(s).",
-                encoding,
-                " ".join(sorted(set(outside))[:5]),
-                parts,
+                if media_id:
+                    media.append(media_id)
+
+        if not (body or media):
+            # Every attachment was ignored and there is no message left
+            self.logger.warning(
+                "There is no message or picture to send with Sparetext."
             )
+            return False
 
-        else:
-            self.logger.debug(
-                "Sparetext text is %s: %d part(s).", encoding, parts
-            )
+        # Every picture is sent.  Sparetext fits 3 in one text, so they go
+        # out in groups of 3, and only the first text carries the message.
+        texts = [
+            media[index : index + self.media_per_text]
+            for index in range(0, len(media), self.media_per_text)
+        ] or [[]]
 
         # error tracking (used for function return)
         has_error = False
@@ -327,48 +311,51 @@ class NotifySparetext(NotifyBase):
             # The phone numbers in this request
             batch = self.targets[index : index + batch_size]
 
-            # Skip a batch that already accepted this message so a retry
-            # does not deliver it twice.
-            key = tuple(batch)
-            if self.is_delivered(key):
-                continue
+            for no, pictures in enumerate(texts):
+                # Skip a text that this batch already accepted so a retry
+                # does not deliver it twice.
+                key = (tuple(batch), no)
+                if self.is_delivered(key):
+                    continue
 
-            # Prepare our payload
-            payload = {
-                "to": batch,
-                "text": body,
-            }
+                # Prepare our payload; only the first text carries the
+                # message
+                payload = {
+                    "to": batch,
+                    "text": "" if no else body,
+                }
 
-            if self.device:
-                payload["deviceId"] = self.device
+                if pictures:
+                    payload["media"] = pictures
 
-            # Some Debug Logging
-            self.logger.debug(
-                "Sparetext POST URL: %s (cert_verify=%r)",
-                notify_url,
-                self.verify_certificate,
-            )
-            self.logger.debug("Sparetext Payload: %s", payload)
+                if self.device:
+                    payload["deviceId"] = self.device
 
-            # Always call throttle before any remote server i/o is made
-            self.throttle()
+                # Sparetext honours an Idempotency-Key header.  The key is
+                # kept across retries of this notification, so if a
+                # response is lost after the text was accepted, the retry
+                # does not send it a second time.
+                idempotency_key = self.recall(("idempotency", key))
+                if idempotency_key is None:
+                    idempotency_key = str(uuid4())
+                    self.remember(("idempotency", key), idempotency_key)
 
-            try:
-                r = requests.post(
-                    notify_url,
-                    data=dumps(payload),
-                    headers=headers,
-                    verify=self.verify_certificate,
-                    timeout=self.request_timeout,
-                    allow_redirects=self.redirects,
+                # Some Debug Logging
+                self.logger.debug("Sparetext Payload: %s", payload)
+
+                okay, content = self._send(
+                    self.notify_url,
+                    dumps(payload),
+                    "application/json",
+                    "notification to {}".format(", ".join(batch)),
+                    idempotency_key=idempotency_key,
                 )
 
-                try:
-                    content = loads(r.content)
-
-                except (AttributeError, TypeError, ValueError):
-                    # The response was not JSON; rely on the status code
-                    content = {}
+                if not okay:
+                    # Mark our failure; the pictures that follow are left
+                    # for a retry so they never arrive without the message
+                    has_error = True
+                    break
 
                 # A successful response (202) looks like:
                 # {"batchId": "b_...", "messages": [{...}, ...],
@@ -376,55 +363,8 @@ class NotifySparetext(NotifyBase):
                 #  "skipped": [{"to": "+12025550123",
                 #               "reason": "opted_out", ...}]}
                 #
-                # An error response looks like:
-                # {"error": {"code": "unauthorized",
-                #            "message": "Sign in or send an API key."}}
-                if not isinstance(content, dict):
-                    content = {}
-
-                if r.status_code not in (
-                    requests.codes.ok,
-                    requests.codes.accepted,
-                ):
-                    # We had a problem
-                    status_str = NotifySparetext.http_response_code_lookup(
-                        r.status_code, SPARETEXT_HTTP_ERROR_MAP
-                    )
-
-                    # Sparetext explains each refusal in a sentence; it
-                    # says more than the status code does
-                    error = content.get("error")
-                    if isinstance(error, dict) and error.get("message"):
-                        status_str = str(error["message"]).rstrip(".")
-
-                    self.logger.warning(
-                        "Failed to send Sparetext notification to %s: "
-                        "%s%serror=%s.",
-                        ", ".join(batch),
-                        status_str,
-                        ", " if status_str else "",
-                        r.status_code,
-                    )
-
-                    # A 429 or 503 says how long to wait before trying
-                    # again; ?retry= and ?wait= do that for you
-                    retry_after = r.headers.get("Retry-After")
-                    if retry_after:
-                        self.logger.debug(
-                            "Sparetext asked to retry after %s second(s).",
-                            retry_after,
-                        )
-
-                    self.logger.debug(
-                        "Response Details:\r\n%r", (r.content or b"")[:2000]
-                    )
-
-                    # Mark our failure
-                    has_error = True
-                    continue
-
                 # Sparetext never texts a number on the account's opt-out
-                # list (it replied STOP, or was added by hand); the others
+                # list (it replied STOP, or was added by hand).  The others
                 # in the request still get the text, so this is not
                 # counted as a failure.  When every number in a request
                 # opted out, Sparetext refuses it (409) instead.
@@ -439,73 +379,206 @@ class NotifySparetext(NotifyBase):
                             else entry.get("reason") or "skipped",
                         )
 
-                if content.get("batchId"):
-                    self.logger.debug(
-                        "Sparetext batch %s; the last text is expected to "
-                        "go out by %s.",
-                        content["batchId"],
-                        content.get("estimatedCompletionAt") or "(unknown)",
-                    )
-
-                # Name the numbers Sparetext queued a text for, as it wrote
-                # them (with their country code); the numbers we sent
-                # otherwise
-                messages = content.get("messages")
-                if not isinstance(messages, list):
-                    messages = []
-
-                sent = list(
-                    dict.fromkeys(
-                        str(m["contact"])
-                        for m in messages
-                        if isinstance(m, dict) and m.get("contact")
-                    )
-                )
                 self.logger.info(
-                    "Sent Sparetext notification to %s.",
-                    ", ".join(sent or batch),
+                    "Sent Sparetext notification to %s.", ", ".join(batch)
                 )
 
-            except requests.RequestException as e:
-                self.logger.warning(
-                    "A Connection error occurred sending Sparetext "
-                    "notification to %s.",
-                    ", ".join(batch),
-                )
-                self.logger.debug("Socket Exception: %s", str(e))
-
-                # Mark our failure
-                has_error = True
-                continue
-
-            # Delivered; a retry can safely skip this batch.
-            self.mark_delivered(key)
+                # Delivered; a retry can safely skip this text.
+                self.mark_delivered(key)
 
         return not has_error
 
-    @staticmethod
-    def sms_parts(text: str) -> tuple[str, int, list[str]]:
-        """Returns the encoding a text goes out in, how many SMS parts it
-        takes and the characters (if any) that made it UCS-2."""
+    def _upload(
+        self, attachment: AttachBase, position: int
+    ) -> Union[str, bool, None]:
+        """Upload the picture at ``position`` and return its id, ``None`` if
+        it was ignored or ``False`` on failure."""
 
-        # Sparetext sends a line break as \n alone, and trims the text
-        text = text.replace("\r\n", "\n").strip()
+        # Verify we can access the attachment before opening it
+        if not attachment:
+            self.logger.warning(
+                "Could not access Sparetext attachment %s.",
+                attachment.url(privacy=True),
+            )
+            return False
 
-        outside = [
-            c for c in text if c not in GSM7_BASIC and c not in GSM7_EXTENDED
-        ]
+        # Sparetext only sends JPEG, PNG and GIF pictures
+        mimetype = attachment.mimetype.lower()
+        if mimetype not in SPARETEXT_MEDIA_TYPES:
+            self.logger.warning(
+                "Ignoring unsupported Sparetext attachment %s.",
+                attachment.url(privacy=True),
+            )
+            return None
 
-        if outside:
-            # UCS-2 counts UTF-16 code units; an emoji takes two
-            encoding, single, split = "UCS-2", 70, 67
-            length = len(text.encode("utf-16-le")) // 2
+        # Sparetext takes pictures of up to 5 MB.  Checking first saves
+        # sending a large file only to have it refused.
+        file_size = len(attachment)
+        if not (0 < file_size <= self.media_max_size_bytes):
+            self.logger.warning(
+                "Sparetext can not send an attachment of %d bytes (empty, "
+                "or over 5 MB): %s",
+                file_size,
+                attachment.url(privacy=True),
+            )
+            return False
 
-        else:
-            encoding, single, split = "GSM-7", 160, 153
-            length = sum(2 if c in GSM7_EXTENDED else 1 for c in text)
+        # Look up the name before the file is opened.  With caching turned
+        # off, each lookup fetches the attachment again, which would close
+        # a handle that is already open.
+        name = attachment.name or "attachment"
 
-        parts = 1 if length <= single else -(-length // split)
-        return encoding, parts, outside
+        # A retry finds the picture by its place among the attachments.
+        # Its path can change each time an uncached file is fetched again,
+        # and a new upload would change the text that the retry resends.
+        media_key = ("media", position)
+
+        # Reuse the picture an earlier attempt already uploaded
+        media_id = self.recall(media_key)
+        if media_id:
+            return media_id
+
+        self.logger.debug(
+            "Uploading Sparetext attachment %s.",
+            attachment.url(privacy=True),
+        )
+
+        try:
+            # Sparetext takes the picture's bytes as they are, with its
+            # type in the Content-Type header.  The handle is closed
+            # whether the upload worked or not.
+            with attachment.open() as handle:
+                okay, content = self._send(
+                    self.media_url,
+                    handle,
+                    mimetype,
+                    f"attachment {name}",
+                )
+
+        except OSError as e:
+            self.logger.warning(
+                "An I/O error occurred while reading %s.",
+                name,
+            )
+            self.logger.debug("I/O Exception: %s", str(e))
+            return False
+
+        if not okay:
+            # The reason was already logged
+            return False
+
+        # A successful response (201) looks like:
+        # {"media": {"id": "...", "contentType": "image/png",
+        #            "size": 1024, "expiresAt": "..."}}
+        media = content.get("media")
+        media_id = media.get("id") if isinstance(media, dict) else None
+        if not media_id:
+            self.logger.warning(
+                "Sparetext did not return an id for attachment %s.",
+                name,
+            )
+            return False
+
+        # Keep it so a retry of this notification does not upload it again
+        self.remember(media_key, media_id)
+        return media_id
+
+    def _send(
+        self,
+        url: str,
+        data: Any,
+        content_type: str,
+        name: str,
+        idempotency_key: Optional[str] = None,
+    ) -> tuple[bool, dict[str, Any]]:
+        """POST ``data`` to Sparetext ``url`` and return whether it was
+        accepted, with the answer it gave."""
+
+        # Prepare our headers
+        headers = {
+            "User-Agent": self.app_id,
+            "Accept": "application/json",
+            "Content-Type": content_type,
+            "x-api-key": self.apikey,
+        }
+
+        if idempotency_key:
+            # Sparetext answers a repeated key with its first result
+            headers["Idempotency-Key"] = idempotency_key
+
+        # Some Debug Logging
+        self.logger.debug(
+            "Sparetext POST URL: %s (cert_verify=%r)",
+            url,
+            self.verify_certificate,
+        )
+
+        # Always call throttle before any remote server i/o is made
+        self.throttle()
+
+        try:
+            r = requests.post(
+                url,
+                data=data,
+                headers=headers,
+                verify=self.verify_certificate,
+                timeout=self.request_timeout,
+                allow_redirects=self.redirects,
+            )
+
+            try:
+                content = loads(r.content)
+
+            except (AttributeError, TypeError, ValueError):
+                # The response was not JSON; rely on the status code
+                content = {}
+
+            if not isinstance(content, dict):
+                # Any other JSON tells us nothing we can use
+                content = {}
+
+            if r.status_code not in (
+                requests.codes.ok,
+                requests.codes.created,
+                requests.codes.accepted,
+            ):
+                # We had a problem
+                status_str = NotifySparetext.http_response_code_lookup(
+                    r.status_code, SPARETEXT_HTTP_ERROR_MAP
+                )
+
+                # An error response looks like:
+                # {"error": {"code": "unauthorized",
+                #            "message": "Sign in or send an API key."}}
+                #
+                # Sparetext explains each refusal in a sentence; it says
+                # more than the status code does
+                error = content.get("error")
+                if isinstance(error, dict) and error.get("message"):
+                    status_str = str(error["message"]).rstrip(".")
+
+                self.logger.warning(
+                    "Failed to send Sparetext %s: %s%serror=%s.",
+                    name,
+                    status_str,
+                    ", " if status_str else "",
+                    r.status_code,
+                )
+
+                self.logger.debug(
+                    "Response Details:\r\n%r", (r.content or b"")[:2000]
+                )
+                return (False, content)
+
+        except requests.RequestException as e:
+            self.logger.warning(
+                "A Connection error occurred sending Sparetext %s.", name
+            )
+            self.logger.debug("Socket Exception: %s", str(e))
+            return (False, {})
+
+        # We were successful
+        return (True, content)
 
     @property
     def url_identifier(self) -> tuple[Any, ...]:
@@ -514,9 +587,8 @@ class NotifySparetext(NotifyBase):
 
         Targets or end points should never be identified here.
         """
-        # The server, the API Key and the phone that sends identify the
-        # sender
-        return (self.secure_protocol, self.server, self.apikey, self.device)
+        # The API Key and the phone that sends identify the sender
+        return (self.secure_protocol, self.apikey, self.device)
 
     def url(self, privacy: bool = False, *args: Any, **kwargs: Any) -> str:
         """Returns the URL built dynamically based on specified arguments."""
@@ -528,9 +600,6 @@ class NotifySparetext(NotifyBase):
 
         if self.device:
             params["device"] = self.device
-
-        if self.server != self.default_server:
-            params["server"] = self.server
 
         # Extend our parameters
         params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
@@ -594,17 +663,11 @@ class NotifySparetext(NotifyBase):
                 results["qsd"]["device"]
             )
 
-        # The Sparetext server
-        if "server" in results["qsd"] and len(results["qsd"]["server"]):
-            results["server"] = NotifySparetext.unquote(
-                results["qsd"]["server"]
-            )
-
-        # One request for up to 100 phone numbers, or one each
+        # One request for up to 100 phone numbers, or one each; a value
+        # we can not read keeps the default
+        default_batch = NotifySparetext.template_args["batch"]["default"]
         results["batch"] = parse_bool(
-            results["qsd"].get(
-                "batch", NotifySparetext.template_args["batch"]["default"]
-            )
+            results["qsd"].get("batch", default_batch), default_batch
         )
 
         return results
