@@ -34,8 +34,8 @@ from urllib.parse import parse_qs
 from helpers import AppriseURLTester
 import requests
 
-from apprise.exception import AppriseImproperlyConfigured
 import apprise
+from apprise.exception import AppriseImproperlyConfigured
 from apprise.plugins.synology import NotifySynology
 
 logging.disable(logging.CRITICAL)
@@ -132,6 +132,15 @@ apprise_url_tests = (
             "instance": NotifySynology,
             # Our expected url(privacy=True) startswith() response:
             "privacy_url": "synologys://localhost:8080/t...n/path/",
+        },
+    ),
+    (
+        # An escaped token keeps the path that follows it intact
+        "synologys://localhost:8080/a%20b/path/",
+        {
+            "instance": NotifySynology,
+            # Our expected url(privacy=True) startswith() response:
+            "privacy_url": "synologys://localhost:8080/a...b/path/",
         },
     ),
     (
@@ -263,8 +272,8 @@ def test_plugin_synology_token_escapes_in_path(mock_post):
     response.status_code = requests.codes.ok
     mock_post.return_value = response
 
-    # The token carries a percent-encoded space; the fullpath must be
-    # sliced by its quoted length and not the unquoted one
+    # The token holds an escaped space, which must not eat into the
+    # path that follows it
     results = NotifySynology.parse_url("synology://host/a%20b/custom/path/")
     assert results["token"] == "a b"
     assert results["fullpath"] == "/custom/path/"

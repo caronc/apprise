@@ -377,11 +377,10 @@ class NotifySynology(NotifyBase):
                 # Pop the first element
                 results["token"] = entries.pop(0)
 
-                # Update our fullpath to not include our token. The
-                # fullpath is kept in its quoted form while the token
-                # above is not, so the offset must be measured from the
-                # re-quoted token; otherwise an escape sequence inside
-                # it shifts the slice into the wrong position.
+                # Update our fullpath to not include our token.  The
+                # fullpath still holds escapes (such as %20) that the
+                # token no longer has, so measure the token the way it
+                # is written there.
                 results["fullpath"] = results["fullpath"][
                     len(
                         NotifySynology.quote(
