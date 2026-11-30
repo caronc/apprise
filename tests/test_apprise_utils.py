@@ -2498,6 +2498,66 @@ def test_parse_phone_no():
     assert results == ["+12345678901"]
 
 
+def test_parse_phone_no_mixed_entries():
+    """utils: parse_phone_no() keeps every entry of a mixed list."""
+
+    # A bad entry no longer hides the phone number before it, and is kept
+    # (in order) so the caller can report it
+    mixed = "+12025550123, rubbish, +12025550124"
+    assert utils.parse.parse_phone_no(mixed) == [
+        "+12025550123",
+        "rubbish",
+        "+12025550124",
+    ]
+    assert utils.parse.parse_phone_no(mixed, store_unparseable=False) == [
+        "+12025550123",
+        "+12025550124",
+    ]
+    assert utils.parse.parse_phone_no("rubbish, +12025550123") == [
+        "rubbish",
+        "+12025550123",
+    ]
+
+    # A number followed by a separator and nothing else
+    assert utils.parse.parse_phone_no(
+        "+12025550123,", store_unparseable=False
+    ) == ["+12025550123"]
+
+    # Semicolons and brackets separate numbers just as commas do
+    assert utils.parse.parse_phone_no(
+        "+12025550123,+12025550124;+12025550125"
+    ) == ["+12025550123", "+12025550124", "+12025550125"]
+    assert utils.parse.parse_phone_no(
+        "[+12025550123][+12025550124]", store_unparseable=False
+    ) == ["+12025550123", "+12025550124"]
+
+    # A number written with spaces is kept whole beside other targets
+    assert utils.parse.parse_phone_no("+1 202 555 0123, @group, #chan") == [
+        "+1 202 555 0123",
+        "@group",
+        "#chan",
+    ]
+
+    # The same holds when numbers carry a prefix
+    assert utils.parse.parse_phone_no(
+        "sms:+12025550123, bogus, tel:+12025550124", prefix=True
+    ) == ["sms:+12025550123", "bogus", "tel:+12025550124"]
+
+    # Numbers separated by spaces alone still read as before
+    assert utils.parse.parse_phone_no("+12025550123 +12025550124") == [
+        "+12025550123",
+        "+12025550124",
+    ]
+
+    # Many short entries are still read in reasonable time
+    t0 = time.monotonic()
+    results = utils.parse.parse_phone_no(
+        "+12025550123, rubbish; " * 20000, store_unparseable=False
+    )
+    assert time.monotonic() - t0 < 5.0
+    assert len(results) == 20000
+
+
 def test_parse_emails():
     """utils: parse_emails() testing"""
     # A simple single array entry (As str)

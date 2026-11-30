@@ -1140,24 +1140,41 @@ def parse_domain_service_targets(
     return result
 
 
-def parse_phone_no(*args, store_unparseable=True, prefix=False, **kwargs):
+def parse_phone_no(
+    *args: Any,
+    store_unparseable: bool = True,
+    prefix: bool = False,
+    **kwargs: Any,
+) -> list[str]:
     """Takes a string containing phone numbers separated by comma's and/or
     spaces and returns a list."""
+
+    # Pick the pattern that finds our phone numbers
+    detect = (
+        PHONE_NO_DETECTION_RE if not prefix else PHONE_NO_WPREFIX_DETECTION_RE
+    )
 
     result = []
     for arg in _flatten_values(*args):
         if isinstance(arg, str) and arg:
-            result_ = (
-                PHONE_NO_DETECTION_RE
-                if not prefix
-                else PHONE_NO_WPREFIX_DETECTION_RE
-            ).findall(arg)
-            if result_:
-                result += result_
+            # A phone number never holds a comma, a semicolon or a bracket,
+            # so each entry between them is read on its own.  A bad entry
+            # then can not hide the phone number written next to it.
+            for entry in re.split(STRING_DELIMITERS_NO_WS, arg):
+                # Trim the spaces around the entry, so a number can end
+                # where the entry does
+                entry = entry.strip()
 
-            elif not result_ and store_unparseable:
-                # Keep invalid values so callers can report them to the user.
-                result += list(filter(bool, re.split(STRING_DELIMITERS, arg)))
+                result_ = detect.findall(entry)
+                if result_:
+                    result += result_
+
+                elif store_unparseable:
+                    # Keep invalid values so callers can report them to the
+                    # user.
+                    result += list(
+                        filter(bool, re.split(STRING_DELIMITERS, entry))
+                    )
 
     return result
 
