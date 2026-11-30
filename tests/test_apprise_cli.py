@@ -4059,17 +4059,24 @@ def test_apprise_cli_email_attachments(mock_request, tmpdir):
         "linepara.pdf",
     ]
 
-    # A forwarded email Python will not write out again is left out
-    _, calls = sent(
-        b'Content-Type: multipart/mixed; boundary="m"\r\n'
-        b"\r\n"
-        b"--m\r\n"
-        b"Content-Type: message/rfc822\r\n"
-        b"\r\n"
-        b"X-Odd: a\x1cb\r\n\r\ninner\r\n"
-        b"--m--\r\n",
-        "json://localhost",
-    )
+    # A forwarded email Python will not write out again is left out.  Not
+    # every Python refuses the same headers, so the refusal is forced.
+    with mock.patch.object(
+        email_utils.EmailPart,
+        "as_bytes",
+        side_effect=email_utils.MessageError("broken header"),
+    ):
+        _, calls = sent(
+            b'Content-Type: multipart/mixed; boundary="m"\r\n'
+            b"\r\n"
+            b"--m\r\n"
+            b"Content-Type: message/rfc822\r\n"
+            b"\r\n"
+            b"X-Odd: a\r\n\r\ninner\r\n"
+            b"--m--\r\n",
+            "json://localhost",
+        )
+
     assert calls[0] == (
         "From: (unknown sender)\n\n(empty body)\n\n"
         "(1 attachment was not sent.)",
@@ -4126,7 +4133,7 @@ def test_apprise_cli_email_attachments(mock_request, tmpdir):
         b"<b>Hi</b>\r\n"
         b"--m\r\n"
         b'Content-Type: multipart/mixed; boundary="n"\r\n'
-        b'Content-Disposition: inline; filename="bundle.mime"\r\n'
+        b'Content-Disposition: inline; filename="bundle"\r\n'
         b"\r\n"
         b"--n\r\n"
         b"Content-Type: text/plain\r\n"
@@ -4143,7 +4150,7 @@ def test_apprise_cli_email_attachments(mock_request, tmpdir):
     )
     assert calls[0][0] == "From: (unknown sender)\n\n<b>Hi</b>"
     assert [(n, t) for n, t, _ in calls[0][1]] == [
-        ("bundle.mime", "application/octet-stream"),
+        ("bundle", "application/octet-stream"),
         ("attachment-2.txt", "text/plain"),
     ]
     assert b"inner" in calls[0][1][0][2]
