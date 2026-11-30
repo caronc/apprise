@@ -914,11 +914,16 @@ class ConfigBase(URLBase):
             result = yaml.load(content, Loader=yaml.SafeLoader)
 
         except (
+            # A typed value PyYAML cannot build raises a plain Python error:
+            # "!!timestamp x" (AttributeError), "!!bool x" (KeyError),
+            # "!!int ''" (IndexError) or a date that does not exist
+            # (ValueError)
             AttributeError,
+            LookupError,
+            ValueError,
             # PyYAML runs out of stack on very deeply nested lists or maps
             RecursionError,
-            yaml.parser.ParserError,
-            yaml.error.MarkedYAMLError,
+            yaml.YAMLError,
         ) as e:
             # Invalid content
             ConfigBase.logger.error("Invalid Apprise YAML data specified.")
