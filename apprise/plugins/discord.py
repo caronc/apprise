@@ -1284,14 +1284,24 @@ class NotifyDiscord(NotifyBase):
         )
 
         # Show each section as a code block.  An empty one stays empty.
-        fields = [
-            {
-                "name": name,
-                "value": "```md\n{}\n```".format(value.rstrip())
-                if value
-                else "```\n```",
-            }
-            for name, value in sections
-        ]
+        fields = []
+        for name, value in sections:
+            if not value:
+                fields.append({"name": name, "value": "```\n```"})
+                continue
+
+            value = value.rstrip()
+
+            # Discord ends a code block at the first ``` it finds, so a
+            # section holding its own code block is sent as it is.  The
+            # code block inside it then shows just as it was written.
+            fields.append(
+                {
+                    "name": name,
+                    "value": value
+                    if "```" in value
+                    else "```md\n{}\n```".format(value),
+                }
+            )
 
         return description, fields
