@@ -663,6 +663,7 @@ def test_attach_http_download_dir(mock_get, tmpdir):
         ("attachment; filename=report.pdf; size=100", "report.pdf"),
         ('attachment; filename="a;b.pdf"', "a;b.pdf"),
         ("attachment; filename*=UTF-8''na%C3%AFve.pdf", "na\u00efve.pdf"),
+        ('attachment; filename="  "', "download"),
     ],
 )
 @mock.patch("requests.Session.get")

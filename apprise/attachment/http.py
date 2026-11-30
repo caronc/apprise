@@ -270,9 +270,10 @@ class AttachHTTP(AttachBase):
                     header["Content-Disposition"] = r.headers.get(
                         "Content-Disposition", ""
                     )
+                    # An empty name keeps the one taken from the URL path
                     name = header.get_filename()
-                    if name and name.strip():
-                        self.detected_name = name.strip()
+                    if name:
+                        self.detected_name = name
 
                     # Keep the file on Windows; __del__ cleans it up.
                     self._temp_file = NamedTemporaryFile(  # noqa: SIM115
