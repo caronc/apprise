@@ -102,6 +102,33 @@ apprise_url_tests = (
             "instance": NotifyTelegram,
         },
     ),
+    # telegram:// is an alias of tgram://
+    (
+        "telegram://",
+        {
+            "instance": None,
+        },
+    ),
+    (
+        "telegram://123456789:abcdefg_hijklmnop/12345/67890/",
+        {
+            "instance": NotifyTelegram,
+            # The URL is always written back using tgram://
+            "privacy_url": "tgram://1...p/12345/67890/",
+        },
+    ),
+    (
+        "telegram://bot123456789:abcdefg_hijklmnop/?to=id1",
+        {
+            "instance": NotifyTelegram,
+        },
+    ),
+    (
+        "TELEGRAM://123456789%3Aabcdefg_hijklmnop/id1/",
+        {
+            "instance": NotifyTelegram,
+        },
+    ),
     # Simple Message with an invalid chat ID
     (
         "tgram://123456789:abcdefg_hijklmnop/%$/",
@@ -375,6 +402,30 @@ def test_plugin_telegram_urls():
 
     # Run our general tests
     AppriseURLTester(tests=apprise_url_tests).run_all()
+
+
+def test_plugin_telegram_schema_alias():
+    """telegram:// loads the same connection as tgram://."""
+
+    # Load the same bot and chat through both schemas
+    tgram = Apprise.instantiate("tgram://123456789:abcdefg_hijklmnop/id1/")
+    alias = Apprise.instantiate("telegram://123456789:abcdefg_hijklmnop/id1/")
+    assert isinstance(tgram, NotifyTelegram)
+    assert isinstance(alias, NotifyTelegram)
+
+    # Both schemas identify the same bot and the same chats
+    assert alias.url_identifier == tgram.url_identifier
+    assert alias.bot_token == "123456789:abcdefg_hijklmnop"
+    assert alias.targets == tgram.targets
+
+    # The alias is always written back as tgram://
+    assert alias.url().startswith("tgram://")
+    assert alias.url() == tgram.url()
+
+    # The written URL loads back to the same connection
+    again = Apprise.instantiate(alias.url())
+    assert isinstance(again, NotifyTelegram)
+    assert again.url_identifier == alias.url_identifier
 
 
 @mock.patch("requests.post")
