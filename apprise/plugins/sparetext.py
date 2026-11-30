@@ -39,6 +39,21 @@
 #     sparetext://{apikey}/{to_phone}
 #     sparetext://{apikey}/{to_phone1}/{to_phone2}/{to_phoneN}
 #
+#  These always reach sparetext.dev over https, whether written as
+#  sparetext:// or sparetexts://.
+#
+#  To send through a Sparetext server of your own (such as a local or
+#  staging server), write its host first, followed by the API Key:
+#     sparetext://{host}/{apikey}/{to_phone}
+#     sparetexts://{user}:{pass}@{host}:{port}/{apikey}/{to_phone}
+#
+#  sparetext:// talks http to that server and sparetexts:// talks https.
+#  A user and password, when given, are sent to it as HTTP Basic auth
+#  (for a server behind a reverse proxy that asks for one).
+#
+#  Apprise works out which of the two is meant from the URL.  When it
+#  guesses wrong, ?mode=cloud or ?mode=private says which.
+#
 #  Write each phone number with its country code (+12025550123).  A number
 #  written without one is read in the country set on your Sparetext
 #  account.
@@ -71,12 +86,30 @@ from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
 from ..utils.parse import (
+    is_hostname,
     is_phone_no,
     parse_bool,
     parse_phone_no,
     validate_regex,
 )
 from .base import NotifyBase
+
+
+class SparetextMode:
+    """Tracks the Sparetext server a URL sends through."""
+
+    # The hosted Sparetext service at sparetext.dev
+    CLOUD = "cloud"
+
+    # A Sparetext server of your own, such as a local or staging server
+    PRIVATE = "private"
+
+
+# Define our Sparetext Modes
+SPARETEXT_MODES = (
+    SparetextMode.CLOUD,
+    SparetextMode.PRIVATE,
+)
 
 # Extend HTTP Error Messages; Sparetext's own explanation is shown instead
 # whenever it gives one
@@ -92,6 +125,13 @@ SPARETEXT_HTTP_ERROR_MAP = {
 # A phone number written with its leading + (international format)
 IS_INTERNATIONAL = re.compile(r"^[\s(]*\+")
 
+# Sparetext API Keys start with spt_ (spt_live_, or spt_test_ on staging).
+# Only used to guess the mode; any key the API Key check allows is sent.
+IS_SPARETEXT_APIKEY = re.compile(r"^spt_[a-z0-9]+_", re.I)
+
+# The hosted Sparetext service, written out as the host
+IS_SPARETEXT_HOST = re.compile(r"^(www\.)?sparetext\.dev\.?$", re.I)
+
 # The kinds of pictures Sparetext can send
 SPARETEXT_MEDIA_TYPES = ("image/gif", "image/jpeg", "image/png")
 
@@ -105,17 +145,23 @@ class NotifySparetext(NotifyBase):
     # The services URL
     service_url = "https://sparetext.dev"
 
-    # All notification requests are secure
-    secure_protocol = "sparetext"
+    # The insecure protocol; only a private server is ever reached over
+    # http with it, sparetext.dev is always reached over https
+    protocol = "sparetext"
+
+    # The secure protocol
+    secure_protocol = "sparetexts"
 
     # A URL that takes you to the setup/help of the specific protocol
     setup_url = "https://appriseit.com/services/sparetext/"
 
-    # Sparetext uses the http protocol with JSON requests
-    notify_url = "https://sparetext.dev/api/v1/messages"
+    # The hosted Sparetext service (cloud mode)
+    cloud_url = "https://sparetext.dev"
 
-    # Pictures are uploaded here before they are sent
-    media_url = "https://sparetext.dev/api/v1/media"
+    # Where the API lives on every Sparetext server.  Sparetext uses the
+    # http protocol with JSON requests, posted to {api_path}/messages.
+    # Pictures are uploaded to {api_path}/media before they are sent.
+    api_path = "/api/v1"
 
     # Pictures can be sent (MMS)
     attachment_support = True
@@ -138,12 +184,41 @@ class NotifySparetext(NotifyBase):
     title_maxlen = 0
 
     # Define object templates
-    templates = ("{schema}://{apikey}/{targets}",)
+    templates = (
+        # Cloud mode (the default) sends through sparetext.dev
+        "{schema}://{apikey}/{targets}",
+        # Private mode (?mode=private) sends through a server of your own
+        "{schema}://{host}/{apikey}/{targets}",
+        "{schema}://{host}:{port}/{apikey}/{targets}",
+        "{schema}://{user}@{host}/{apikey}/{targets}",
+        "{schema}://{user}@{host}:{port}/{apikey}/{targets}",
+        "{schema}://{user}:{password}@{host}/{apikey}/{targets}",
+        "{schema}://{user}:{password}@{host}:{port}/{apikey}/{targets}",
+    )
 
     # Define our template tokens
     template_tokens = dict(
         NotifyBase.template_tokens,
         **{
+            "host": {
+                "name": _("Hostname"),
+                "type": "string",
+            },
+            "port": {
+                "name": _("Port"),
+                "type": "int",
+                "min": 1,
+                "max": 65535,
+            },
+            "user": {
+                "name": _("Username"),
+                "type": "string",
+            },
+            "password": {
+                "name": _("Password"),
+                "type": "string",
+                "private": True,
+            },
             "apikey": {
                 "name": _("API Key"),
                 "type": "string",
@@ -176,6 +251,12 @@ class NotifySparetext(NotifyBase):
             "to": {
                 "alias_of": "targets",
             },
+            "mode": {
+                "name": _("Mode"),
+                "type": "choice:string",
+                "values": SPARETEXT_MODES,
+                "default": SparetextMode.CLOUD,
+            },
             "device": {
                 "name": _("Device ID"),
                 "type": "string",
@@ -195,10 +276,37 @@ class NotifySparetext(NotifyBase):
         targets: Optional[Any] = None,
         device: Optional[str] = None,
         batch: Optional[bool] = None,
+        mode: Optional[str] = None,
         **kwargs: Any,
     ) -> None:
         """Initialize Sparetext Object."""
         super().__init__(**kwargs)
+
+        # The Sparetext server we send through
+        if isinstance(mode, str) and mode.strip():
+            # Asked for by name
+            self.mode = mode.strip().lower()
+
+        elif self.host:
+            # A host of our own was given, so it is a server of our own
+            self.mode = SparetextMode.PRIVATE
+
+        else:
+            # sparetext.dev
+            self.mode = self.template_args["mode"]["default"]
+
+        if self.mode not in SPARETEXT_MODES:
+            msg = f"An invalid Sparetext Mode ({mode}) was specified."
+            self.logger.warning(msg)
+            raise AppriseImproperlyConfigured(msg)
+
+        if self.mode == SparetextMode.PRIVATE and not (
+            self.host and is_hostname(self.host)
+        ):
+            # A server of our own can not be reached without its address
+            msg = "A private Sparetext server requires a valid host."
+            self.logger.warning(msg)
+            raise AppriseImproperlyConfigured(msg)
 
         # Our API Key
         self.apikey = validate_regex(
@@ -344,7 +452,7 @@ class NotifySparetext(NotifyBase):
                 self.logger.debug("Sparetext Payload: %s", payload)
 
                 okay, content = self._send(
-                    self.notify_url,
+                    f"{self.api_url}/messages",
                     dumps(payload),
                     "application/json",
                     "notification to {}".format(", ".join(batch)),
@@ -449,7 +557,7 @@ class NotifySparetext(NotifyBase):
             # whether the upload worked or not.
             with attachment.open() as handle:
                 okay, content = self._send(
-                    self.media_url,
+                    f"{self.api_url}/media",
                     handle,
                     mimetype,
                     f"attachment {name}",
@@ -521,6 +629,13 @@ class NotifySparetext(NotifyBase):
                 url,
                 data=data,
                 headers=headers,
+                # A user and password only ever go to a server of our own,
+                # never to sparetext.dev
+                auth=(
+                    self.request_auth
+                    if self.mode == SparetextMode.PRIVATE
+                    else None
+                ),
                 verify=self.verify_certificate,
                 timeout=self.request_timeout,
                 allow_redirects=self.redirects,
@@ -537,8 +652,10 @@ class NotifySparetext(NotifyBase):
                 # Any other JSON tells us nothing we can use
                 content = {}
 
+            # Sparetext answers 202 for a text and 201 for a picture.  It
+            # never answers 200, so a 200 usually means a proxy in front of
+            # a private server answered instead (such as its sign-in page).
             if r.status_code not in (
-                requests.codes.ok,
                 requests.codes.created,
                 requests.codes.accepted,
             ):
@@ -581,14 +698,43 @@ class NotifySparetext(NotifyBase):
         return (True, content)
 
     @property
+    def api_url(self) -> str:
+        """Return the address of the Sparetext API this URL sends through."""
+        if self.mode == SparetextMode.CLOUD:
+            # sparetext.dev is always reached over https
+            return f"{self.cloud_url}{self.api_path}"
+
+        # A server of our own; sparetexts:// uses https, sparetext:// http
+        return "{schema}://{host}{port}{path}".format(
+            schema="https" if self.secure else "http",
+            host=self.host,
+            port=f":{self.port}" if self.port else "",
+            path=self.api_path,
+        )
+
+    @property
     def url_identifier(self) -> tuple[Any, ...]:
         """Returns all of the identifiers that make this URL unique from
         another simliar one.
 
         Targets or end points should never be identified here.
         """
-        # The API Key and the phone that sends identify the sender
-        return (self.secure_protocol, self.apikey, self.device)
+        if self.mode == SparetextMode.CLOUD:
+            # Both schemas reach sparetext.dev the same way, so the API Key
+            # and the phone that sends identify the sender
+            return (self.protocol, self.mode, self.apikey, self.device)
+
+        # A server of our own is told apart by how it is reached too
+        return (
+            self.secure_protocol if self.secure else self.protocol,
+            self.mode,
+            self.host,
+            self.port if self.port else (443 if self.secure else 80),
+            self.user,
+            self.password,
+            self.apikey,
+            self.device,
+        )
 
     def url(self, privacy: bool = False, *args: Any, **kwargs: Any) -> str:
         """Returns the URL built dynamically based on specified arguments."""
@@ -598,14 +744,18 @@ class NotifySparetext(NotifyBase):
             "batch": "yes" if self.batch else "no",
         }
 
+        if self.mode == SparetextMode.PRIVATE:
+            # Cloud is the default, so only a server of our own is written
+            params["mode"] = self.mode
+
         if self.device:
             params["device"] = self.device
 
         # Extend our parameters
         params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
 
-        return "{schema}://{apikey}/{targets}?{params}".format(
-            schema=self.secure_protocol,
+        # Our API Key, then every phone number we were given
+        path = "{apikey}/{targets}".format(
             apikey=self.pprint(self.apikey, privacy, safe=""),
             targets="/".join(
                 [
@@ -613,6 +763,22 @@ class NotifySparetext(NotifyBase):
                     for x in self.targets + self.invalid_targets
                 ]
             ),
+        )
+
+        if self.mode == SparetextMode.CLOUD:
+            # sparetext.dev needs no host of its own in the URL
+            return "{schema}://{path}?{params}".format(
+                schema=self.protocol,
+                path=path,
+                params=NotifySparetext.urlencode(params),
+            )
+
+        return "{schema}://{auth}{host}{port}/{path}?{params}".format(
+            schema=self.secure_protocol if self.secure else self.protocol,
+            auth=self.url_auth(privacy),
+            host=self.host,
+            port=f":{self.port}" if self.port else "",
+            path=path,
             params=NotifySparetext.urlencode(params),
         )
 
@@ -635,20 +801,91 @@ class NotifySparetext(NotifyBase):
         # Our phone numbers are in the path
         results["targets"] = NotifySparetext.split_path(results["fullpath"])
 
-        if "key" in results["qsd"] and len(results["qsd"]["key"]):
-            # Allow the API Key to be given as ?key= instead; the host is
-            # then a phone number to notify too
-            results["apikey"] = NotifySparetext.unquote(results["qsd"]["key"])
-            results["targets"] = [
-                *NotifySparetext.parse_phone_no(
-                    NotifySparetext.unquote(results["host"])
-                ),
-                *results["targets"],
-            ]
+        # Allow the API Key to be given as ?key= instead
+        key = (
+            NotifySparetext.unquote(results["qsd"]["key"])
+            if "key" in results["qsd"] and len(results["qsd"]["key"])
+            else None
+        )
+
+        # The host as written (an API Key, a phone number or a server)
+        host = NotifySparetext.unquote(results["host"] or "")
+
+        # sparetext.dev itself may be written out as the host
+        official = bool(IS_SPARETEXT_HOST.match(host))
+
+        # The Sparetext server we send through
+        if "mode" in results["qsd"] and results["qsd"]["mode"]:
+            # Asked for by name, so no guessing is done
+            results["mode"] = NotifySparetext.unquote(
+                results["qsd"]["mode"].strip().lower()
+            )
+
+        elif official or IS_SPARETEXT_APIKEY.match(host):
+            # sparetext.dev, or our API Key in the host
+            results["mode"] = SparetextMode.CLOUD
+
+        elif results["user"] or results["password"] or results["port"]:
+            # sparetext.dev never needs a login or a port, so this is a
+            # server of our own
+            results["mode"] = SparetextMode.PRIVATE
+
+        elif (
+            is_hostname(host)
+            and not is_phone_no(host)
+            and (
+                # ?key= gave our API Key, so the host is a server
+                key
+                # An API Key never holds a dot, so this host is a server
+                or not validate_regex(
+                    host, *NotifySparetext.template_tokens["apikey"]["regex"]
+                )
+                # A host name followed by our API Key
+                or (
+                    results["targets"]
+                    and IS_SPARETEXT_APIKEY.match(results["targets"][0])
+                )
+            )
+        ):
+            # A server of our own
+            results["mode"] = SparetextMode.PRIVATE
 
         else:
-            # The host is our API Key
-            results["apikey"] = NotifySparetext.unquote(results["host"])
+            # Anything else is our API Key (or a phone number) on
+            # sparetext.dev
+            results["mode"] = SparetextMode.CLOUD
+
+        if results["mode"] == SparetextMode.PRIVATE:
+            # The host is our own server, and the API Key leads the path
+            # unless ?key= gave it
+            if key:
+                results["apikey"] = key
+
+            elif results["targets"]:
+                results["apikey"] = results["targets"].pop(0)
+
+        else:
+            if key:
+                # The host is then a phone number to notify too, unless it
+                # is sparetext.dev itself
+                results["apikey"] = key
+                results["targets"] = [
+                    *NotifySparetext.parse_phone_no("" if official else host),
+                    *results["targets"],
+                ]
+
+            elif not official:
+                # The host is our API Key
+                results["apikey"] = host
+
+            elif results["targets"]:
+                # sparetext.dev was written out, so the API Key leads the
+                # path
+                results["apikey"] = results["targets"].pop(0)
+
+            # Cloud mode always sends through sparetext.dev, so there is no
+            # host of our own; reporting one would read the API Key twice
+            results["host"] = None
 
         # Support the 'to' variable so that we can support targets this way too
         # The 'to' makes it easier to use yaml configuration

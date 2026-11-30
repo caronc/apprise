@@ -83,7 +83,10 @@ RESPONSES = {
     },
     "octopush": {"status": 201},
     "smseagle": {"body": {"result": {"status": "ok"}}},
-    "sparetext": {"body": {"media": {"id": "med_abcdefghjkmn"}}},
+    "sparetext": {
+        "status": 202,
+        "body": {"media": {"id": "med_abcdefghjkmn"}},
+    },
     "pushplus": {"body": {"code": 200}},
     "pushsafer": {"body": {"status": 1}},
     "sns": {"raw": SNS_XML},

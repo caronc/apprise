@@ -120,6 +120,7 @@ apprise_url_tests = (
             "instance": NotifySparetext,
             # Our expected url(privacy=True) startswith() response:
             "privacy_url": "sparetext://s...a/+12025550123",
+            "requests_response_code": requests.codes.accepted,
             "requests_response_text": OK,
         },
     ),
@@ -129,6 +130,7 @@ apprise_url_tests = (
             # A garbage string (abcd) is dropped
             "instance": NotifySparetext,
             "privacy_url": "sparetext://s...a/+12025550123/12025550124/abcd",
+            "requests_response_code": requests.codes.accepted,
             "requests_response_text": OK,
         },
     ),
@@ -140,6 +142,7 @@ apprise_url_tests = (
             "privacy_url": (
                 "sparetext://s...a/12025550123/+12025550124/12025550125"
             ),
+            "requests_response_code": requests.codes.accepted,
             "requests_response_text": OK,
         },
     ),
@@ -148,6 +151,7 @@ apprise_url_tests = (
         {
             # No host at all
             "instance": NotifySparetext,
+            "requests_response_code": requests.codes.accepted,
             "requests_response_text": OK,
         },
     ),
@@ -159,6 +163,7 @@ apprise_url_tests = (
             "privacy_url": (
                 f"sparetext://s...a/+12025550123?batch=yes&device={DEVICE}"
             ),
+            "requests_response_code": requests.codes.accepted,
             "requests_response_text": OK,
         },
     ),
@@ -177,6 +182,7 @@ apprise_url_tests = (
             "privacy_url": (
                 "sparetext://s...a/+12025550123/+12025550124?batch=no"
             ),
+            "requests_response_code": requests.codes.accepted,
             "requests_response_text": OK,
         },
     ),
@@ -240,6 +246,123 @@ apprise_url_tests = (
             # Throws a series of i/o exceptions with this flag
             # is set and tests that we gracefully handle them
             "test_requests_exceptions": True,
+        },
+    ),
+    (
+        f"sparetexts://{APIKEY}/+12025550123",
+        {
+            # The secure schema reaches sparetext.dev the same way
+            "instance": NotifySparetext,
+            "privacy_url": "sparetext://s...a/+12025550123",
+            "requests_response_code": requests.codes.accepted,
+            "requests_response_text": OK,
+        },
+    ),
+    (
+        f"sparetext://{APIKEY}/+12025550123?mode=invalid",
+        {
+            # An unknown mode
+            "instance": AppriseImproperlyConfigured,
+        },
+    ),
+    (
+        f"sparetext://?key={APIKEY}&to=+12025550123&mode=private",
+        {
+            # A private server needs a host
+            "instance": AppriseImproperlyConfigured,
+        },
+    ),
+    (
+        f"sparetext://bad_host!/{APIKEY}/+12025550123?mode=private",
+        {
+            # A private server needs a valid host
+            "instance": AppriseImproperlyConfigured,
+        },
+    ),
+    (
+        "sparetext://localhost?mode=private",
+        {
+            # A private server still needs an API Key
+            "instance": AppriseImproperlyConfigured,
+        },
+    ),
+    (
+        f"sparetext://localhost/{APIKEY}/+12025550123?mode=private",
+        {
+            # A private server; the API Key leads the path
+            "instance": NotifySparetext,
+            "privacy_url": (
+                "sparetext://localhost/s...a/+12025550123?batch=yes"
+                "&mode=private"
+            ),
+            "requests_response_code": requests.codes.accepted,
+            "requests_response_text": OK,
+        },
+    ),
+    (
+        f"sparetext://localhost:8080/{APIKEY}/+12025550123?mode=private",
+        {
+            # A private server on its own port
+            "instance": NotifySparetext,
+            "privacy_url": "sparetext://localhost:8080/s...a/+12025550123",
+            "requests_response_code": requests.codes.accepted,
+            "requests_response_text": OK,
+        },
+    ),
+    (
+        f"sparetexts://user@sms.example.com/{APIKEY}/+12025550123"
+        "?mode=private",
+        {
+            # A private server with a user only
+            "instance": NotifySparetext,
+            "privacy_url": (
+                "sparetexts://user@sms.example.com/s...a/+12025550123"
+            ),
+            "requests_response_code": requests.codes.accepted,
+            "requests_response_text": OK,
+        },
+    ),
+    (
+        f"sparetexts://user:pass@sms.example.com:8443/{APIKEY}/+12025550123"
+        f"?mode=private&device={DEVICE}",
+        {
+            # A private server with a user and password
+            "instance": NotifySparetext,
+            "privacy_url": (
+                "sparetexts://user:****@sms.example.com:8443/s...a/"
+                "+12025550123"
+            ),
+            "requests_response_code": requests.codes.accepted,
+            "requests_response_text": OK,
+        },
+    ),
+    (
+        f"sparetext://sms.example.com/+12025550123?mode=private&key={APIKEY}",
+        {
+            # ?key= leaves every path entry as a phone number
+            "instance": NotifySparetext,
+            "privacy_url": "sparetext://sms.example.com/s...a/+12025550123",
+            "requests_response_code": requests.codes.accepted,
+            "requests_response_text": OK,
+        },
+    ),
+    (
+        f"sparetext://localhost/{APIKEY}/+12025550123?mode=private",
+        {
+            "instance": NotifySparetext,
+            # A private server that is not reachable
+            "test_requests_exceptions": True,
+        },
+    ),
+    (
+        f"sparetexts://user:pass@sms.example.com/{APIKEY}/+12025550123"
+        "?mode=private",
+        {
+            "instance": NotifySparetext,
+            # A proxy's sign-in page (200) is not Sparetext accepting it
+            "response": False,
+            "requests_response_code": requests.codes.ok,
+            "requests_response_text": "<html>Sign in</html>",
         },
     ),
 )
@@ -316,6 +439,202 @@ def test_plugin_sparetext_edge_cases(mock_post):
     assert mock_post.call_count == 1
     payload = loads(mock_post.call_args_list[0][1]["data"])
     assert payload == {"to": ["+12025550123"], "text": "body"}
+
+
+@mock.patch("requests.post")
+def test_plugin_sparetext_private_server(mock_post):
+    """NotifySparetext() Sends through the server the URL names."""
+
+    # Prepare our response
+    response = requests.Request()
+    response.status_code = requests.codes.accepted
+    response.content = dumps(OK)
+    mock_post.return_value = response
+
+    # Cloud mode always reaches sparetext.dev over https, and never sends
+    # a user or password there
+    for schema in ("sparetext", "sparetexts"):
+        mock_post.reset_mock()
+        obj = Apprise.instantiate(
+            f"{schema}://user:pass@{APIKEY}/+12025550123"
+        )
+        assert obj.notify(body="body") is True
+        details = mock_post.call_args_list[0]
+        assert details[0][0] == "https://sparetext.dev/api/v1/messages"
+        assert details[1]["auth"] is None
+
+    # sparetext:// talks http to a private server
+    mock_post.reset_mock()
+    obj = Apprise.instantiate(
+        f"sparetext://localhost:8080/{APIKEY}/+12025550123?mode=private"
+    )
+    assert obj.notify(body="body") is True
+    details = mock_post.call_args_list[0]
+    assert details[0][0] == "http://localhost:8080/api/v1/messages"
+    assert details[1]["auth"] is None
+    assert details[1]["headers"]["x-api-key"] == APIKEY
+
+    # sparetexts:// talks https to it, with the user and password as
+    # Basic auth, and pictures are uploaded to the same server
+    mock_post.reset_mock()
+    obj = Apprise.instantiate(
+        f"sparetexts://user:pass@sms.example.com/{APIKEY}/+12025550123"
+        "?mode=private"
+    )
+    path = os.path.join(TEST_VAR_DIR, "apprise-test.gif")
+    assert obj.notify(body="body", attach=AppriseAttachment(path)) is True
+    assert mock_post.call_count == 2
+    upload, send = mock_post.call_args_list
+    assert upload[0][0] == "https://sms.example.com/api/v1/media"
+    assert send[0][0] == "https://sms.example.com/api/v1/messages"
+    assert upload[1]["auth"] == ("user", "pass")
+    assert send[1]["auth"] == ("user", "pass")
+
+    # The same API Key on another server is another connection
+    cloud = Apprise.instantiate(f"sparetext://{APIKEY}/+12025550123")
+    assert cloud.url_identifier != obj.url_identifier
+
+    # Both schemas name the same cloud connection
+    assert (
+        Apprise.instantiate(f"sparetexts://{APIKEY}").url_identifier
+        == cloud.url_identifier
+    )
+
+    # A private server survives a url() round trip
+    result = NotifySparetext.parse_url(obj.url())
+    assert NotifySparetext(**result).url_identifier == obj.url_identifier
+
+
+def test_plugin_sparetext_mode_detection():
+    """NotifySparetext() Works out the server from the URL."""
+
+    for url, mode, host, apikey, targets in (
+        # Our API Key in the host
+        (f"sparetext://{APIKEY}/+12025550123", "cloud", None, APIKEY, 1),
+        # A login never goes to sparetext.dev, but an API Key host wins
+        (
+            f"sparetext://user:pass@{APIKEY}/+12025550123",
+            "cloud",
+            None,
+            APIKEY,
+            1,
+        ),
+        # A key that does not start with spt_, followed by a phone number
+        ("sparetext://abc123/+12025550123", "cloud", None, "abc123", 1),
+        # sparetext.dev written out; the API Key leads the path
+        (
+            f"sparetexts://sparetext.dev/{APIKEY}/+12025550123",
+            "cloud",
+            None,
+            APIKEY,
+            1,
+        ),
+        # sparetext.dev with ?key=; it is not a phone number to notify
+        (
+            f"sparetexts://sparetext.dev/+12025550123?key={APIKEY}",
+            "cloud",
+            None,
+            APIKEY,
+            1,
+        ),
+        # A phone number in the host with ?key=
+        (f"sparetext://12025550123?key={APIKEY}", "cloud", None, APIKEY, 1),
+        # A host name followed by our API Key
+        (
+            f"sparetext://localhost/{APIKEY}/+12025550123",
+            "private",
+            "localhost",
+            APIKEY,
+            1,
+        ),
+        # A host that can not be an API Key (it holds a dot)
+        (
+            "sparetext://sms.example.com/abc123/+12025550123",
+            "private",
+            "sms.example.com",
+            "abc123",
+            1,
+        ),
+        (
+            "sparetext://10.0.0.5/abc123/+12025550123",
+            "private",
+            "10.0.0.5",
+            "abc123",
+            1,
+        ),
+        # A port or a login
+        (
+            "sparetext://localhost:8080/abc123/+12025550123",
+            "private",
+            "localhost",
+            "abc123",
+            1,
+        ),
+        (
+            "sparetexts://user@localhost/abc123/+12025550123",
+            "private",
+            "localhost",
+            "abc123",
+            1,
+        ),
+        # A host name with ?key=
+        (
+            "sparetext://localhost/+12025550123?key=abc123",
+            "private",
+            "localhost",
+            "abc123",
+            1,
+        ),
+        # Too close to call, so sparetext.dev is assumed ...
+        (
+            "sparetext://localhost/abc123/+12025550123",
+            "cloud",
+            None,
+            "localhost",
+            2,
+        ),
+        # ... until ?mode= says otherwise
+        (
+            "sparetext://localhost/abc123/+12025550123?mode=private",
+            "private",
+            "localhost",
+            "abc123",
+            1,
+        ),
+        # ?mode= also beats a host that looks like sparetext.dev
+        (
+            f"sparetext://sparetext.dev/{APIKEY}/+12025550123?mode=private",
+            "private",
+            "sparetext.dev",
+            APIKEY,
+            1,
+        ),
+    ):
+        obj = Apprise.instantiate(url)
+        assert isinstance(obj, NotifySparetext), url
+        assert obj.mode == mode, url
+        assert (obj.host or None) == host, url
+        assert obj.apikey == apikey, url
+        assert len(obj.targets + obj.invalid_targets) == targets, url
+
+        # The guess holds after a url() round trip
+        result = NotifySparetext.parse_url(obj.url())
+        assert NotifySparetext(**result).url_identifier == obj.url_identifier
+
+    # sparetext.dev with nothing after it has no API Key
+    assert Apprise.instantiate("sparetexts://sparetext.dev") is None
+
+    # A configuration that gives a host is a server of our own
+    obj = Apprise.instantiate(
+        {
+            "schema": "sparetext",
+            "host": "sms.example.com",
+            "apikey": APIKEY,
+            "targets": "+12025550123",
+        }
+    )
+    assert obj.mode == "private"
+    assert obj.api_url == "http://sms.example.com/api/v1"
 
 
 @mock.patch("requests.post")
