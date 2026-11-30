@@ -26,6 +26,7 @@
 # POSSIBILITY OF SUCH DAMAGE.
 
 from datetime import datetime
+from email import message_from_string
 from email.header import decode_header
 from inspect import cleandoc
 import logging
@@ -4275,6 +4276,70 @@ def test_plugin_email_starttls_certificate_failure_handling(mock_smtp):
     assert bool(obj.notify(body="body", title="title")) is False
     response.login.assert_not_called()
     response.sendmail.assert_not_called()
+
+
+@mock.patch("smtplib.SMTP")
+def test_plugin_email_attachment_filename(mock_smtplib):
+    """Email: an attachment name is sent as one intact filename."""
+    sent_messages = []
+
+    class SMTPMock:
+        def __init__(self, *a, **kw):
+            pass
+
+        def sendmail(self, from_addr, to_addrs, message):
+            sent_messages.append(message)
+
+        def quit(self, *a, **kw):
+            pass
+
+        def starttls(self, *a, **kw):
+            pass
+
+        def login(self, *a, **kw):
+            pass
+
+    mock_smtplib.return_value = SMTPMock()
+
+    # A quote can not add a second parameter, and accents survive, both
+    # for a regular attachment and for one shown inline
+    quoted = 'a"; name="evil.exe'
+    for url in (
+        "mailto://user:pass@gmail.com",
+        "mailto://user:pass@gmail.com?inline=yes",
+    ):
+        sent_messages.clear()
+        obj = Apprise.instantiate(url, suppress_exceptions=False)
+        assert obj.notify(
+            body='<img src="cid:r\u00e9sum\u00e9.png">',
+            title="test",
+            notify_type=NotifyType.INFO,
+            attach=[
+                AttachMemory(
+                    content=b"%PDF", name=quoted, mimetype="application/pdf"
+                ),
+                AttachMemory(
+                    content=b"PNG",
+                    name="r\u00e9sum\u00e9.png",
+                    mimetype="image/png",
+                ),
+            ],
+        )
+        assert len(sent_messages) == 1
+        found = {}
+        for part in message_from_string(sent_messages[0]).walk():
+            disposition = part.get_params(header="content-disposition")
+            if disposition:
+                # Only one name, and it is the one given
+                assert [k for k, _ in disposition[1:]] == ["filename"]
+                found[part.get_filename()] = disposition[0][0]
+
+        assert found == {
+            quoted: "attachment",
+            "r\u00e9sum\u00e9.png": (
+                "inline" if "inline=yes" in url else "attachment"
+            ),
+        }
 
 
 @mock.patch("smtplib.SMTP")
