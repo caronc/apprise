@@ -28,8 +28,8 @@
 from __future__ import annotations
 
 import contextlib
+from email.message import Message
 import os
-import re
 from tempfile import NamedTemporaryFile
 import threading
 import time
@@ -39,7 +39,6 @@ import requests
 
 from ..common import ContentLocation
 from ..locale import gettext_lazy as _
-from ..url import PrivacyMode
 from ..utils.http import (
     ConnectionTracker,
     WatchdogUnavailableError,
@@ -140,9 +139,8 @@ class AttachHTTP(AttachBase):
         # Apply any/all header over-rides defined
         headers.update(self.headers)
 
-        auth = None
-        if self.user:
-            auth = (self.user, self.password)
+        # Basic Auth support handling for request
+        auth = self.request_auth
 
         url = f"{self.schema}://{self.host}"
         if isinstance(self.port, int):
@@ -263,12 +261,17 @@ class AttachHTTP(AttachBase):
                     # already enforced
                     self.detected_mimetype = r.headers.get("Content-Type")
 
-                    d = r.headers.get("Content-Disposition", "")
-                    result = re.search(
-                        r"filename=['\"]?(?P<name>[^'\"]+)['\"]?", d, re.I
+                    # Parse the header the standard way so a quoted name
+                    # may hold an apostrophe and trailing parameters
+                    # (; size=10) are not read as part of the name.
+                    header = Message()
+                    header["Content-Disposition"] = r.headers.get(
+                        "Content-Disposition", ""
                     )
-                    if result:
-                        self.detected_name = result.group("name").strip()
+                    # An empty name keeps the one taken from the URL path
+                    name = header.get_filename()
+                    if name:
+                        self.detected_name = name
 
                     # Keep the file on Windows; __del__ cleans it up.
                     self._temp_file = NamedTemporaryFile(  # noqa: SIM115
@@ -455,18 +458,7 @@ class AttachHTTP(AttachBase):
         params.update(self.qsd)
 
         # Determine Authentication
-        auth = ""
-        if self.user and self.password:
-            auth = "{user}:{password}@".format(
-                user=self.quote(self.user, safe=""),
-                password=self.pprint(
-                    self.password, privacy, mode=PrivacyMode.Secret, safe=""
-                ),
-            )
-        elif self.user:
-            auth = "{user}@".format(
-                user=self.quote(self.user, safe=""),
-            )
+        auth = self.url_auth(privacy)
 
         default_port = 443 if self.secure else 80
         return "{schema}://{auth}{hostname}{port}{fullpath}?{params}".format(

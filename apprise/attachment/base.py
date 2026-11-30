@@ -184,7 +184,9 @@ class AttachBase(URLBase):
             )
             is None
         ):
-            err = f"An invalid mime-type ({mimetype}) was specified."
+            # The type may come from someone else (such as an email's
+            # sender), so it is quoted to keep it on one readable line
+            err = f"An invalid mime-type ({mimetype!r}) was specified."
             self.logger.warning(err)
             raise AppriseImproperlyConfigured(err)
 

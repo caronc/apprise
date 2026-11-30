@@ -3025,6 +3025,19 @@ def test_yaml_deep_nesting_is_refused():
     assert config == []
 
 
+@pytest.mark.parametrize(
+    "value",
+    ("!!timestamp x", "!!bool x", "!!int ''", "2020-02-30", "\x01"),
+)
+def test_yaml_value_that_cannot_be_built_is_refused(value):
+    """A typed value PyYAML cannot build is refused without crashing."""
+    result, config = ConfigBase.config_parse_yaml(
+        f"version: 1\ntag: {value}\nurls: [json://localhost]"
+    )
+    assert result == []
+    assert config == []
+
+
 def test_yaml_shared_alias_still_loads():
     """A list shared between several entries through an alias still works."""
     result, _ = ConfigBase.config_parse_yaml("""

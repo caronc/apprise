@@ -41,7 +41,7 @@ import zlib
 
 import pytest
 
-from apprise import Apprise, exception
+from apprise import Apprise, exception, persistent_store
 from apprise.asset import AppriseAsset
 from apprise.persistent_store import (
     CacheJSONEncoder,
@@ -1879,3 +1879,29 @@ def test_persistent_storage_read_renews_served_file(
         )
     else:
         assert not results["abc"]
+
+
+def test_persistent_storage_auto_saved_at_exit(tmpdir):
+    """AUTO mode stores save their unsaved changes when Python exits."""
+    auto = PersistentStore(
+        namespace="abc", path=str(tmpdir), mode=PersistentStoreMode.AUTO
+    )
+    flush = PersistentStore(
+        namespace="def", path=str(tmpdir), mode=PersistentStoreMode.FLUSH
+    )
+
+    # Only the AUTO mode store waits for Python to exit
+    assert auto in persistent_store._AUTO_STORES
+    assert flush not in persistent_store._AUTO_STORES
+
+    # Nothing is on disk until the exit hook runs
+    assert auto.set("key", "value") is True
+    assert not os.path.isfile(auto.cache_file)
+    persistent_store._flush_auto_stores()
+    assert os.path.isfile(auto.cache_file)
+
+    # A new store reads back what was saved
+    reloaded = PersistentStore(
+        namespace="abc", path=str(tmpdir), mode=PersistentStoreMode.AUTO
+    )
+    assert reloaded.get("key") == "value"
