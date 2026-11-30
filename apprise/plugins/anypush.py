@@ -384,11 +384,12 @@ class NotifyAnypush(NotifyBase):
     @staticmethod
     def parse_native_url(url: str) -> Optional[dict[str, Any]]:
         """
-        Support https://anypush.app/h/{token}
+        Support https://api.anypush.app/h/{token}
+        and https://anypush.app/h/{token}
         """
 
         result = re.match(
-            r"^https?://anypush\.app/h/(?P<token>[a-z2-7]{24,52})/?"
+            r"^https?://(api\.)?anypush\.app/h/(?P<token>[a-z2-7]{24,52})/?"
             r"(?P<params>\?[^#]+)?(#.*)?$",
             url,
             re.I,

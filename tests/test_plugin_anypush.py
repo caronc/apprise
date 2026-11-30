@@ -149,6 +149,14 @@ apprise_url_tests = (
         },
     ),
     (
+        # Native URL on the API host anypush publishes
+        "https://api.anypush.app/h/{}".format(TOKEN),
+        {
+            "instance": NotifyAnypush,
+            "privacy_url": "anypush://a...x/",
+        },
+    ),
+    (
         # Native URL with a trailing slash and our options
         "https://anypush.app/h/{}/?priority=low".format(TOKEN),
         {
@@ -283,6 +291,9 @@ def test_plugin_anypush_native_url():
     for url in (
         "https://anypush.app/h/{}".format(TOKEN),
         "https://anypush.app/h/{}/".format(TOKEN),
+        # The address anypush publishes for its API
+        "https://api.anypush.app/h/{}".format(TOKEN),
+        "https://API.anypush.app/h/{}/?priority=low".format(TOKEN),
         "https://ANYPUSH.app/h/{}".format(TOKEN.upper()),
         "https://anypush.app/h/{}#fragment".format(TOKEN),
     ):
@@ -305,6 +316,7 @@ def test_plugin_anypush_native_url():
         "https://anypush.app/h/{}/messages/1042".format(TOKEN),
         # Another host
         "https://example.com/h/{}".format(TOKEN),
+        "https://www.anypush.app/h/{}".format(TOKEN),
         # Too short to be a token
         "https://anypush.app/h/{}".format(TOKEN[:-1]),
     ):
