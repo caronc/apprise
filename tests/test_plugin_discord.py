@@ -741,27 +741,20 @@ def test_plugin_discord_general(mock_sleep, mock_post):
     assert results[4]["name"] == "Heading 5"
     assert results[4]["value"] == "```\n```"
 
-    # A section containing a fenced code block must not have its fence
-    # closed early by the inner code block markers
-    fenced_md = '# Heading\n```python\nprint("hi")\n```\n'
+    # A section holding its own code block is not wrapped in another one,
+    # since Discord would end the outer block at the inner ```
+    fenced_md = '# Heading\nOutput:\n```python\nprint("hi")\n```\n'
     desc, results = obj.extract_markdown_sections(fenced_md)
     assert isinstance(results, list) is True
     assert len(results) == 1
     assert results[0]["name"] == "Heading"
-    assert (
-        results[0]["value"]
-        == '````md\n```python\nprint("hi")\n```\n````'
-    )
+    assert results[0]["value"] == 'Output:\n```python\nprint("hi")\n```'
 
-    # A section too large to wrap in the longer fence is sent as plain
-    # text rather than overflowing the field limit
-    long_code = "```" + "x" * (obj.discord_field_value_maxlen - 13)
-    oversized_md = "# Heading\n" + long_code + "\n"
-    desc, results = obj.extract_markdown_sections(oversized_md)
-    assert isinstance(results, list) is True
+    # Inline code cannot end a code block, so it is still wrapped
+    inline_md = "# Heading\nRun `ls` or ``a`b``\n"
+    desc, results = obj.extract_markdown_sections(inline_md)
     assert len(results) == 1
-    assert results[0]["name"] == "Heading"
-    assert results[0]["value"] == long_code
+    assert results[0]["value"] == "```md\nRun `ls` or ``a`b``\n```"
 
     # Create an apprise instance
     a = Apprise()

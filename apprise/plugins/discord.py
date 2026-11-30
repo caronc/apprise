@@ -1291,21 +1291,17 @@ class NotifyDiscord(NotifyBase):
                 continue
 
             value = value.rstrip()
-            # The fence must be longer than any run of backticks inside
-            # the value; otherwise an inner code fence closes the block
-            # early and the leftover markers render as stray text.
-            fence = (
-                max((len(run) for run in re.findall(r"`+", value)), default=2)
-                + 1
-            )
-            fence = max(fence, 3)
-            wrapped = "{}md\n{}\n{}".format("`" * fence, value, "`" * fence)
-            if len(wrapped) > cls.discord_field_value_maxlen:
-                # The longer fence no longer fits within the field limit;
-                # send the section as plain text instead.
-                fields.append({"name": name, "value": value})
 
-            else:
-                fields.append({"name": name, "value": wrapped})
+            # Discord ends a code block at the first ``` it finds, so a
+            # section holding its own code block is sent as it is.  The
+            # code block inside it then shows just as it was written.
+            fields.append(
+                {
+                    "name": name,
+                    "value": value
+                    if "```" in value
+                    else "```md\n{}\n```".format(value),
+                }
+            )
 
         return description, fields

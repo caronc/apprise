@@ -871,10 +871,7 @@ def test_plugin_fluxer_general(
     assert isinstance(results, list) is True
     assert len(results) == 1
     assert results[0]["name"] == "Heading"
-    assert (
-        results[0]["value"]
-        == '````md\n```python\nprint("hi")\n```\n````'
-    )
+    assert results[0]["value"] == '````md\n```python\nprint("hi")\n```\n````'
 
     # A section too large to wrap in the longer fence is sent as plain
     # text rather than overflowing the field limit
