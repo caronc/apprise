@@ -550,11 +550,12 @@ class NotifySES(NotifyBase):
                             else f"file{no:03}.dat"
                         )
 
+                        # The name is passed as a parameter, so quotes in it
+                        # are escaped and accents are encoded
                         app.add_header(
                             "Content-Disposition",
-                            'attachment; filename="{}"'.format(
-                                Header(filename, "utf-8")
-                            ),
+                            "attachment",
+                            filename=filename,
                         )
 
                         base.attach(app)

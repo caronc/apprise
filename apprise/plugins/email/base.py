@@ -1401,11 +1401,12 @@ class NotifyEmail(NotifyBase):
                             # Filename is referenced by a cid: anchor in
                             # the HTML body; embed it inline so clients
                             # render it in-place rather than as a download
+                            # The name is passed as a parameter, so quotes
+                            # in it are escaped and accents are encoded
                             app.add_header(
                                 "Content-Disposition",
-                                'inline; filename="{}"'.format(
-                                    Header(filename, "utf-8")
-                                ),
+                                "inline",
+                                filename=filename,
                             )
                             app.add_header(
                                 "Content-ID",
@@ -1417,11 +1418,12 @@ class NotifyEmail(NotifyBase):
                         else:
                             # Non-image or plain-text-email attachment;
                             # keep it as a regular downloadable file
+                            # The name is passed as a parameter, so quotes
+                            # in it are escaped and accents are encoded
                             app.add_header(
                                 "Content-Disposition",
-                                'attachment; filename="{}"'.format(
-                                    Header(filename, "utf-8")
-                                ),
+                                "attachment",
+                                filename=filename,
                             )
                         mixed.attach(app)
 

@@ -26,16 +26,20 @@
 # POSSIBILITY OF SUCH DAMAGE.
 
 # Disable logging for a cleaner testing output
+import base64
+from email import message_from_bytes
 import logging
 import os
 import sys
 from unittest import mock
+from urllib.parse import parse_qs
 
 from helpers import AppriseURLTester
 import pytest
 import requests
 
 from apprise import Apprise, AppriseAttachment
+from apprise.attachment.file import AttachFile
 from apprise.exception import AppriseImproperlyConfigured
 from apprise.plugins.ses import NotifySES
 
@@ -548,6 +552,49 @@ def test_plugin_ses_attachments(mock_post):
     path = os.path.join(TEST_VAR_DIR, "/invalid/path/to/an/invalid/file.jpg")
     attach = AppriseAttachment(path)
     assert bool(obj.notify(body="test", attach=attach)) is False
+
+
+@mock.patch("requests.post")
+def test_plugin_ses_attachment_filename(mock_post, tmpdir):
+    """NotifySES() sends an attachment name as one intact filename."""
+    response = mock.Mock()
+    response.content = AWS_SES_GOOD_RESPONSE
+    response.status_code = requests.codes.ok
+    mock_post.return_value = response
+
+    obj = Apprise.instantiate(
+        "ses://{}/{}/{}/{}/".format(
+            "user@example.com",
+            TEST_ACCESS_KEY_ID,
+            TEST_ACCESS_KEY_SECRET,
+            TEST_REGION,
+        )
+    )
+
+    # A quote can not add a second parameter, and accents survive
+    names = ['a"; name="evil.exe', "r\u00e9sum\u00e9.pdf"]
+    path = tmpdir.join("file.pdf")
+    path.write_binary(b"%PDF")
+    assert obj.notify(
+        body="test",
+        attach=[
+            AttachFile(str(path), name=n, mimetype="application/pdf")
+            for n in names
+        ],
+    )
+    assert mock_post.call_count == 1
+    raw = base64.b64decode(
+        parse_qs(mock_post.call_args[1]["data"])["RawMessage.Data"][0]
+    )
+    found = []
+    for part in message_from_bytes(raw).walk():
+        disposition = part.get_params(header="content-disposition")
+        if disposition:
+            # Only one name, and it is the one given
+            assert [k for k, _ in disposition[1:]] == ["filename"]
+            found.append(part.get_filename())
+
+    assert found == names
 
 
 @mock.patch("requests.post")

@@ -25,17 +25,22 @@
 # ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 # POSSIBILITY OF SUCH DAMAGE.
 
+import base64
+import contextlib
 from importlib import reload
 from importlib.metadata import PackageNotFoundError
 from inspect import cleandoc
+import io
 import json
 
 # Disable logging for a cleaner testing output
 import logging
 import os
 from os.path import dirname, join
+import quopri
 import re
 import sys
+import time
 from typing import ClassVar
 from unittest import mock
 
@@ -54,6 +59,8 @@ from apprise import (
 )
 from apprise.locale import gettext_lazy as _
 from apprise.plugins.base import RequirementsSpec
+from apprise.result import AppriseResult, NotifyAttempt, NotifyResult
+from apprise.utils import email as email_utils
 
 logging.disable(logging.CRITICAL)
 
@@ -3488,3 +3495,1362 @@ def test_apprise_cli_service_limit_option_omitted(
     )
     assert result.exit_code == 0
     assert mock_asset_cls.call_args.kwargs.get("service_timeout") is None
+
+
+@mock.patch("requests.request")
+def test_apprise_cli_email_input(mock_request, tmpdir):
+    """CLI: --email-input reads the title and body from an email."""
+    response = mock.Mock()
+    response.status_code = requests.codes.ok
+    response.content = b""
+    mock_request.return_value = response
+
+    runner = CliRunner()
+
+    def sent(raw, *args):
+        """Return the title and message the email produced."""
+        mock_request.reset_mock()
+        result = runner.invoke(
+            cli.main, ["--email-input", *args, "json://localhost"], input=raw
+        )
+        assert result.exit_code == 0
+        assert mock_request.call_count == 1
+        payload = json.loads(mock_request.call_args_list[0][1]["data"])
+        return payload["title"], payload["message"]
+
+    # A simple message, as cron sends it
+    title, body = sent(
+        b"From: Cron Daemon <root@example.com>\r\n"
+        b"Date: Mon, 23 Nov 2026 03:10:01 +0000\r\n"
+        b"Subject: Cron <root@host> run-parts /etc/cron.daily\r\n"
+        b"\r\n"
+        b"logrotate failed\r\n"
+    )
+    assert title == "Cron <root@host> run-parts /etc/cron.daily"
+    assert body == (
+        "From: Cron Daemon <root@example.com>\n"
+        "Date: Mon, 23 Nov 2026 03:10:01 +0000\n\n"
+        "logrotate failed"
+    )
+
+    # An encoded subject and a multipart message with a non UTF-8 charset
+    title, body = sent(
+        b"From: smartd <root@example.com>\r\n"
+        b"Subject: =?utf-8?q?Disk_warning_=E2=9A=A0?=\r\n"
+        b"MIME-Version: 1.0\r\n"
+        b'Content-Type: multipart/alternative; boundary="b"\r\n'
+        b"\r\n"
+        b"--b\r\n"
+        b"Content-Type: text/html; charset=utf-8\r\n"
+        b"\r\n"
+        b"<p>ignored</p>\r\n"
+        b"--b\r\n"
+        b"Content-Type: text/plain; charset=iso-8859-1\r\n"
+        b"Content-Transfer-Encoding: quoted-printable\r\n"
+        b"\r\n"
+        b"Temp=E9rature high\r\n"
+        b"--b--\r\n"
+    )
+    assert title == "Disk warning ⚠"
+    assert body == "From: smartd <root@example.com>\n\nTemp\xe9rature high"
+
+    # A message without headers
+    title, body = sent(b"\r\n")
+    assert title == "(no subject)"
+    assert body == "From: (unknown sender)\n\n(empty body)"
+
+    # A message without a plain text part keeps its HTML
+    title, body = sent(
+        b"Subject: html only\r\n"
+        b"MIME-Version: 1.0\r\n"
+        b'Content-Type: multipart/alternative; boundary="b"\r\n'
+        b"\r\n"
+        b"--b\r\n"
+        b"Content-Type: text/html\r\n"
+        b"\r\n"
+        b"<p>only html</p>\r\n"
+        b"--b--\r\n"
+    )
+    assert title == "html only"
+    assert body == "From: (unknown sender)\n\n<p>only html</p>"
+
+    # A message with no text at all
+    title, body = sent(
+        b"Subject: attachment only\r\n"
+        b"MIME-Version: 1.0\r\n"
+        b'Content-Type: multipart/mixed; boundary="b"\r\n'
+        b"\r\n"
+        b"--b\r\n"
+        b"Content-Type: application/pdf\r\n"
+        b"Content-Disposition: attachment\r\n"
+        b"\r\n"
+        b"%PDF\r\n"
+        b"--b--\r\n"
+    )
+    assert title == "attachment only"
+    assert body == "From: (unknown sender)\n\n(empty body)"
+
+    # A charset Python does not know falls back to UTF-8
+    title, body = sent(
+        b"Subject: odd charset\r\n"
+        b"Content-Type: text/plain; charset=x-unknown\r\n"
+        b"\r\n"
+        b"caf\xc3\xa9\r\n"
+    )
+    assert body == "From: (unknown sender)\n\ncaf\xe9"
+
+    # So does one that can not replace bad bytes, or a broken charset name
+    for charset in (b"idna", b"undefined", b"utf\x00"):
+        _, body = sent(
+            b"Content-Type: text/plain; charset=" + charset + b"\r\n"
+            b"\r\n"
+            b"caf\xc3\xa9 \xff\r\n"
+        )
+        assert body == "From: (unknown sender)\n\ncaf\xe9 \ufffd"
+
+    # A decoded Subject that holds line breaks stays on one line
+    title, _ = sent(
+        b"Subject: =?utf-8?q?Hi=0D=0ABcc:_x@example.com?=\r\n\r\nbody\r\n"
+    )
+    assert title == "Hi Bcc: x@example.com"
+
+    # Indented output keeps its layout
+    _, body = sent(
+        b"Subject: df\r\n\r\n  /dev/sda1   91%\r\n  /dev/sdb1    4%\r\n"
+    )
+    assert body == (
+        "From: (unknown sender)\n\n  /dev/sda1   91%\n  /dev/sdb1    4%"
+    )
+
+    # A sender in a charset Python does not know falls back to UTF-8
+    _, body = sent(b"From: =?x-bogus?q?Cron?= <root@host>\r\n\r\nok\r\n")
+    assert body == "From: Cron <root@host>\n\nok"
+
+    # Folded headers stay on one line
+    _, body = sent(
+        b"From: Cron Daemon\r\n <root@host>\r\n"
+        b"Date: Mon, 23 Nov 2026\r\n 03:10:01 +0000\r\n"
+        b"\r\n"
+        b"ok\r\n"
+    )
+    assert body == (
+        "From: Cron Daemon <root@host>\n"
+        "Date: Mon, 23 Nov 2026 03:10:01 +0000\n\nok"
+    )
+
+    # So does a sender whose decoded name holds a line break
+    _, body = sent(
+        b"From: =?utf-8?q?Cron=0ADate:_forged?= <root@host>\r\n\r\nok\r\n"
+    )
+    assert body == "From: Cron Date: forged <root@host>\n\nok"
+
+    # Headers written in raw UTF-8 keep their characters
+    title, body = sent(
+        "Subject: Résumé\r\nFrom: José <j@host>\r\n\r\nok\r\n".encode()
+    )
+    assert title == "Résumé"
+    assert body == "From: José <j@host>\n\nok"
+
+    # A message that is only an attachment, or only binary, has no text
+    for raw in (
+        b"Content-Type: text/plain\r\n"
+        b"Content-Disposition: attachment\r\n\r\nsecret\r\n",
+        b"Content-Type: application/octet-stream\r\n\r\n\x00\xff\r\n",
+    ):
+        _, body = sent(raw)
+        assert body == "From: (unknown sender)\n\n(empty body)"
+
+    # A forwarded email inside the message never replaces its own text
+    _, body = sent(
+        b'Content-Type: multipart/mixed; boundary="b"\r\n'
+        b"\r\n"
+        b"--b\r\n"
+        b"Content-Type: text/html\r\n\r\n<p>outer</p>\r\n"
+        b"--b\r\n"
+        b"Content-Type: message/rfc822\r\n"
+        b"\r\n"
+        b"Subject: inner\r\n\r\ninner text\r\n"
+        b"--b--\r\n"
+    )
+    assert body == "From: (unknown sender)\n\n<p>outer</p>"
+
+    # Plain text that mentions MIME settings is still just text
+    report = b"Content-Type: multipart/mixed; boundary=x\r\n" * 200
+    _, body = sent(b"Subject: config\r\n\r\n" + report)
+    assert body.count("boundary=x") == 200
+
+    # An empty plain text part gives way to the HTML beside it
+    _, body = sent(
+        b'Content-Type: multipart/alternative; boundary="b"\r\n'
+        b"\r\n"
+        b"--b\r\n"
+        b"Content-Type: text/plain\r\n\r\n\r\n"
+        b"--b\r\n"
+        b"Content-Type: text/html\r\n\r\n<p>html</p>\r\n"
+        b"--b--\r\n"
+    )
+    assert body == "From: (unknown sender)\n\n<p>html</p>"
+
+    # So does an empty plain text part to the next plain text part
+    _, body = sent(
+        b'Content-Type: multipart/mixed; boundary="b"\r\n'
+        b"\r\n"
+        b"--b\r\n"
+        b"Content-Type: text/plain\r\n\r\n \r\n"
+        b"--b\r\n"
+        b"Content-Type: text/plain\r\n\r\nsecond\r\n"
+        b"--b--\r\n"
+    )
+    assert body == "From: (unknown sender)\n\nsecond"
+
+    # A part with no headers of its own is plain text
+    _, body = sent(
+        b'Content-Type: multipart/alternative; boundary="b"\r\n'
+        b"\r\n"
+        b"--b\r\n"
+        b"\r\n"
+        b"plain\r\n"
+        b"--b\r\n"
+        b"Content-Type: text/html\r\n\r\n<p>html</p>\r\n"
+        b"--b--\r\n"
+    )
+    assert body == "From: (unknown sender)\n\nplain"
+
+    # Any other kind of text is used when there is no plain text or HTML
+    _, body = sent(
+        b'Content-Type: multipart/mixed; boundary="b"\r\n'
+        b"\r\n"
+        b"--b\r\n"
+        b"Content-Type: image/png\r\n\r\n\x89PNG\r\n"
+        b"--b\r\n"
+        b"Content-Type: text/csv\r\n\r\na,b\r\n"
+        b"--b--\r\n"
+    )
+    assert body == "From: (unknown sender)\n\na,b"
+
+    # Plain text beside an encoded word is kept exactly as written
+    title, _ = sent(
+        b"Subject: C:\\u1234 =?utf-8?q?caf=C3=A9?=\r\n\r\nbody\r\n"
+    )
+    assert title == "C:\\u1234 café"
+
+    # An encoded word that can not be decoded is shown as written
+    title, _ = sent(b"Subject: =?utf-8?b?Q?=\r\n\r\nbody\r\n")
+    assert title == "=?utf-8?b?Q?="
+
+    # An explicit title still wins over the Subject
+    title, _ = sent(b"Subject: from the mail\r\n\r\nbody\r\n", "-t", "mine")
+    assert title == "mine"
+
+    # The body can not come from both the email and --body (-b)
+    mock_request.reset_mock()
+    result = runner.invoke(
+        cli.main,
+        ["--email-input", "-b", "body", "json://localhost"],
+        input=b"Subject: test\r\n\r\nbody\r\n",
+    )
+    assert result.exit_code == 2
+    assert mock_request.call_count == 0
+
+    # A dry run never reads the message
+    result = runner.invoke(
+        cli.main, ["--email-input", "--dry-run", "json://localhost"], input=b""
+    )
+    assert result.exit_code == 0
+    assert mock_request.call_count == 0
+
+
+@mock.patch("requests.request")
+def test_apprise_cli_email_attachments(mock_request, tmpdir):
+    """CLI: --email-input sends the files an email holds."""
+    ok = mock.Mock(status_code=requests.codes.ok, content=b"")
+    mock_request.return_value = ok
+    runner = CliRunner()
+
+    def sent(raw, *args):
+        """Return the message and files of each request sent."""
+        mock_request.reset_mock()
+        result = runner.invoke(
+            cli.main,
+            ["--email-input", "--exit-codes=sysexits", *args],
+            input=raw,
+        )
+        calls = []
+        for call in mock_request.call_args_list:
+            if isinstance(call[1]["data"], dict):
+                # A form upload is checked by the test itself
+                continue
+
+            payload = json.loads(call[1]["data"])
+            calls.append(
+                (
+                    payload["message"],
+                    [
+                        (
+                            f["filename"],
+                            f["mimetype"],
+                            base64.b64decode(f["base64"]),
+                        )
+                        for f in payload.get("attachments") or []
+                    ],
+                )
+            )
+
+        return result.exit_code, calls
+
+    # Attachments, inline images and forwarded emails are sent, while the
+    # HTML copy of the text is not
+    raw = (
+        b'Content-Type: multipart/mixed; boundary="m"\r\n'
+        b"\r\n"
+        b"--m\r\n"
+        b'Content-Type: multipart/related; boundary="r"\r\n'
+        b"\r\n"
+        b"--r\r\n"
+        b'Content-Type: multipart/alternative; boundary="a"\r\n'
+        b"\r\n"
+        b"--a\r\n"
+        b"Content-Type: text/plain\r\n\r\nsee attached\r\n"
+        b"--a\r\n"
+        b"Content-Type: text/html\r\n\r\n<img src=cid:logo>\r\n"
+        b"--a--\r\n"
+        b"--r\r\n"
+        b"Content-Type: image/png\r\n"
+        b"Content-ID: <logo>\r\n"
+        b"Content-Transfer-Encoding: base64\r\n"
+        b"\r\n"
+        b"iVBORw==\r\n"
+        b"--r--\r\n"
+        b"--m\r\n"
+        b"Content-Type: application/pdf\r\n"
+        b'Content-Disposition: attachment; filename="report.pdf"\r\n'
+        b"\r\n"
+        b"%PDF-1.4\r\n"
+        b"--m\r\n"
+        b"Content-Type: text/plain\r\n"
+        b"Content-Disposition: attachment;"
+        b' filename="=?utf-8?q?r=C3=A9sum=C3=A9.txt?="\r\n'
+        b"\r\n"
+        b"notes\r\n"
+        b"--m\r\n"
+        b"Content-Type: message/rfc822\r\n"
+        b"Content-Disposition: attachment\r\n"
+        b"\r\n"
+        b"Subject: forwarded\r\n\r\ninner\r\n"
+        b"--m--\r\n"
+    )
+    code, calls = sent(raw, "json://localhost")
+    assert code == 0
+    assert len(calls) == 1
+    message, files = calls[0]
+    assert message == "From: (unknown sender)\n\nsee attached"
+    assert files == [
+        ("attachment-1.png", "image/png", b"\x89PNG"),
+        ("report.pdf", "application/pdf", b"%PDF-1.4"),
+        ("résumé.txt", "text/plain", b"notes"),
+        (
+            "attachment-4.eml",
+            "message/rfc822",
+            b"Subject: forwarded\n\ninner",
+        ),
+    ]
+
+    # A message that is only a file is sent as one, and an empty file or a
+    # multipart section marked as an attachment is handled too.  An empty
+    # file is left out, and the body says so.
+    _, calls = sent(
+        b"Content-Type: application/pdf\r\n\r\n%PDF\r\n", "json://localhost"
+    )
+    assert calls[0] == (
+        "From: (unknown sender)\n\n(empty body)",
+        [("attachment-1.pdf", "application/pdf", b"%PDF\r\n")],
+    )
+    _, calls = sent(
+        b'Content-Type: multipart/mixed; boundary="m"\r\n'
+        b"\r\n"
+        b"--m\r\n"
+        b"Content-Type: image/png\r\n\r\n"
+        b"--m\r\n"
+        b'Content-Type: multipart/mixed; boundary="i"\r\n'
+        b"Content-Disposition: attachment\r\n"
+        b"\r\n"
+        b"--i\r\n\r\nx\r\n--i--\r\n"
+        b"--m--\r\n",
+        "json://localhost",
+    )
+    assert calls[0][0] == (
+        "From: (unknown sender)\n\n(empty body)\n\n"
+        "(1 more attachment was not sent.)"
+    )
+    ((name, ctype, content),) = calls[0][1]
+    assert (name, ctype) == ("attachment-1.dat", "application/octet-stream")
+    assert content.startswith(b"Content-Type: multipart/mixed")
+
+    # A forwarded email encoded for sending is saved exactly as it was
+    # written, even where the encoding wraps a long line (here, inside a
+    # UTF-8 character of the Subject) or its name has a comment
+    inner = (
+        "From: Zo\u00eb <z@example.com>\r\n"
+        "Subject: " + "\u00e9" * 40 + "\r\n"
+        "\r\n"
+        "h\u00e9llo\r\n"
+    ).encode()
+    for ctype, cte, encoded in (
+        ("message/global", "base64", base64.encodebytes(inner)),
+        ("message/rfc822", "quoted-printable", quopri.encodestring(inner)),
+        ("message/global", "Base64 (note)", base64.encodebytes(inner)),
+        ("message/global", "((a) \\)) base64", base64.encodebytes(inner)),
+    ):
+        _, calls = sent(
+            b'Content-Type: multipart/mixed; boundary="m"\r\n'
+            b"\r\n"
+            b"--m\r\n"
+            b"Content-Type: " + ctype.encode() + b"\r\n"
+            b"Content-Transfer-Encoding: " + cte.encode() + b"\r\n"
+            b"\r\n" + encoded + b"\r\n"
+            b"--m--\r\n",
+            "json://localhost",
+        )
+        assert [(t, c) for _, t, c in calls[0][1]] == [(ctype, inner)]
+
+    # A text part that names a file is sent as a file, never as the body
+    _, calls = sent(
+        b'Content-Type: multipart/mixed; boundary="m"\r\n'
+        b"\r\n"
+        b"--m\r\n"
+        b"Content-Type: text/plain\r\n"
+        b'Content-Disposition: inline; filename="report.txt"\r\n'
+        b"\r\n"
+        b"disk report\r\n"
+        b"--m\r\n"
+        b"Content-Type: text/html\r\n\r\n<p>the message</p>\r\n"
+        b"--m--\r\n",
+        "json://localhost",
+    )
+    assert calls[0] == (
+        "From: (unknown sender)\n\n<p>the message</p>",
+        [("report.txt", "text/plain", b"disk report")],
+    )
+
+    # So is a part with a disposition mail programs do not know, while one
+    # shown inline (in any case, and with any comment) can still be the body
+    for disposition, body, files in (
+        (b"x-unknown", "<p>the message</p>", ["attachment-1.txt"]),
+        (b"INLINE; x=y", "disk report", []),
+        (b"inline (display note)", "disk report", []),
+        (b"((a) \\)) inline", "disk report", []),
+    ):
+        _, calls = sent(
+            b'Content-Type: multipart/mixed; boundary="m"\r\n'
+            b"\r\n"
+            b"--m\r\n"
+            b"Content-Type: text/plain\r\n"
+            b"Content-Disposition: " + disposition + b"\r\n"
+            b"\r\n"
+            b"disk report\r\n"
+            b"--m\r\n"
+            b"Content-Type: text/html\r\n\r\n<p>the message</p>\r\n"
+            b"--m--\r\n",
+            "json://localhost",
+        )
+        assert calls[0][0] == "From: (unknown sender)\n\n" + body
+        assert [name for name, _, _ in calls[0][1]] == files
+
+    # A type Apprise does not know is guessed from the file name
+    _, calls = sent(
+        b"Content-Type: application/x-unheard-of\r\n"
+        b'Content-Disposition: attachment; filename="data.csv"\r\n'
+        b"\r\n"
+        b"a,b\r\n",
+        "json://localhost",
+    )
+    assert calls[0][1] == [("data.csv", "text/csv", b"a,b\r\n")]
+
+    # Files past --email-attach-max are left out, and the body says so
+    image = b"--m\r\nContent-Type: image/gif\r\n\r\nGIF\r\n"
+    raw = (
+        b'Content-Type: multipart/mixed; boundary="m"\r\n\r\n'
+        + image * 12
+        + b"--m--\r\n"
+    )
+    _, calls = sent(raw, "--email-attach-max=10", "json://localhost")
+    message, files = calls[0]
+    assert len(files) == 10
+    assert message.endswith("\n\n(2 more attachments were not sent.)")
+    _, calls = sent(raw, "--email-attach-max=11", "json://localhost")
+    assert calls[0][0].endswith("\n\n(1 more attachment was not sent.)")
+
+    # The default limit sends every file of a normal email
+    assert email_utils.EMAIL_ATTACH_MAX > 12
+    _, calls = sent(raw, "json://localhost")
+    message, files = calls[0]
+    assert len(files) == 12
+    assert "not sent" not in message
+
+    # Zero sends no files at all, and the body says so
+    exit_code, calls = sent(raw, "--email-attach-max=0", "json://localhost")
+    assert exit_code == 0
+    message, files = calls[0]
+    assert not files
+    assert message.endswith("\n\n(12 attachments were not sent.)")
+
+    # A negative limit is refused
+    exit_code, calls = sent(raw, "--email-attach-max=-1", "json://localhost")
+    assert exit_code == 2
+    assert not calls
+
+    # Only the names of the files sent on are decoded, since a hostile name
+    # is slow to decode and an email can name thousands of files
+    raw = (
+        b'Content-Type: multipart/mixed; boundary="m"\r\n\r\n'
+        + b"".join(
+            b"--m\r\nContent-Type: image/gif\r\nContent-Disposition: "
+            b'attachment; filename="file%02d.gif"\r\n\r\nGIF\r\n' % no
+            for no in range(1, 13)
+        )
+        + b"--m--\r\n"
+    )
+    with mock.patch(
+        "apprise.utils.email.email_text", wraps=email_utils.email_text
+    ) as spy:
+        _, calls = sent(raw, "--email-attach-max=10", "json://localhost")
+
+    decoded = [c.args[0] for c in spy.call_args_list if c.kwargs.get("spaces")]
+    assert decoded == [f"file{no:02d}.gif" for no in range(1, 11)]
+    assert [name for name, _, _ in calls[0][1]] == decoded
+
+    # File names are safe to show: raw UTF-8 keeps its characters, only
+    # the last part of a path is kept, and control characters and text
+    # direction marks (and Unicode line breaks) are taken out.  A name with
+    # nothing left is replaced.
+    # The spaces in a name are kept, even when its header is folded.
+    dispositions = [
+        'filename="r\xc3\xa9sum\xc3\xa9.pdf"'.encode("latin-1"),
+        b'filename="../../etc/passwd"',
+        b'filename="C:\\Users\\a\\x.pdf"',
+        b"filename*=utf-8''invoice%E2%80%AEfdp.exe",
+        b'filename="a\x00b.pdf"',
+        b'filename=".."',
+        b'filename="dir/"',
+        b'filename="Q4  Report  (Final).pdf"',
+        b'filename="a long\r\n name.pdf"',
+        'filename="line\u2028para\u2029.pdf"'.encode(),
+    ]
+    raw = (
+        b'Content-Type: multipart/mixed; boundary="m"\r\n\r\n'
+        + b"".join(
+            b"--m\r\nContent-Type: application/pdf\r\n"
+            b"Content-Disposition: attachment; " + d + b"\r\n\r\n%PDF\r\n"
+            for d in dispositions
+        )
+        + b"--m--\r\n"
+    )
+    _, calls = sent(raw, "json://localhost")
+    assert [name for name, _, _ in calls[0][1]] == [
+        "résumé.pdf",
+        "passwd",
+        "x.pdf",
+        "invoicefdp.exe",
+        "ab.pdf",
+        "attachment-6.pdf",
+        "attachment-7.pdf",
+        "Q4  Report  (Final).pdf",
+        "a long name.pdf",
+        "linepara.pdf",
+    ]
+
+    # A forwarded email Python will not write out again is left out.  Not
+    # every Python refuses the same headers, so the refusal is forced.
+    with mock.patch.object(
+        email_utils.EmailPart,
+        "as_bytes",
+        side_effect=email_utils.MessageError("broken header"),
+    ):
+        _, calls = sent(
+            b'Content-Type: multipart/mixed; boundary="m"\r\n'
+            b"\r\n"
+            b"--m\r\n"
+            b"Content-Type: message/rfc822\r\n"
+            b"\r\n"
+            b"X-Odd: a\r\n\r\ninner\r\n"
+            b"--m--\r\n",
+            "json://localhost",
+        )
+
+    assert calls[0] == (
+        "From: (unknown sender)\n\n(empty body)\n\n"
+        "(1 attachment was not sent.)",
+        [],
+    )
+
+    # A forwarded email keeps its own headers as written
+    _, calls = sent(
+        b'Content-Type: multipart/mixed; boundary="m"\r\n'
+        b"\r\n"
+        b"--m\r\n"
+        b"Content-Type: message/rfc822\r\n"
+        b"\r\n"
+        b"Content-Type: application/pdf\r\n"
+        b"Content-Transfer-Encoding: base64 (encoding note)\r\n"
+        b"\r\n"
+        b"JVBERg==\r\n"
+        b"--m--\r\n",
+        "json://localhost",
+    )
+    assert b"base64 (encoding note)" in calls[0][1][0][2]
+
+    # Any other file whose encoding has a comment is decoded too
+    _, calls = sent(
+        b"Content-Type: application/pdf\r\n"
+        b"Content-Transfer-Encoding: base64 (encoding note)\r\n"
+        b"\r\n"
+        b"JVBERg==\r\n",
+        "json://localhost",
+    )
+    assert calls[0][1] == [("attachment-1.pdf", "application/pdf", b"%PDF")]
+
+    # A file name Python can not read gives the file a plain name
+    _, calls = sent(
+        b"Content-Type: application/pdf\r\n"
+        b"Content-Disposition: attachment; filename*" + b"9" * 5000 + b"=a\r\n"
+        b"\r\n"
+        b"%PDF\r\n",
+        "json://localhost",
+    )
+    assert calls[0][1] == [
+        ("attachment-1.pdf", "application/pdf", b"%PDF\r\n")
+    ]
+
+    # A multipart section or text part that names a file is sent as one,
+    # even when nothing usable is left of its name, and never becomes the
+    # body
+    _, calls = sent(
+        b'Content-Type: multipart/mixed; boundary="m"\r\n'
+        b"\r\n"
+        b"--m\r\n"
+        b"Content-Type: text/html\r\n"
+        b"\r\n"
+        b"<b>Hi</b>\r\n"
+        b"--m\r\n"
+        b'Content-Type: multipart/mixed; boundary="n"\r\n'
+        b'Content-Disposition: inline; filename="bundle"\r\n'
+        b"\r\n"
+        b"--n\r\n"
+        b"Content-Type: text/plain\r\n"
+        b"\r\n"
+        b"inner\r\n"
+        b"--n--\r\n"
+        b"--m\r\n"
+        b"Content-Type: text/plain\r\n"
+        b'Content-Disposition: inline; filename=".."\r\n'
+        b"\r\n"
+        b"notes\r\n"
+        b"--m--\r\n",
+        "json://localhost",
+    )
+    assert calls[0][0] == "From: (unknown sender)\n\n<b>Hi</b>"
+    assert [(n, t) for n, t, _ in calls[0][1]] == [
+        ("bundle", "application/octet-stream"),
+        ("attachment-2.txt", "text/plain"),
+    ]
+    assert b"inner" in calls[0][1][0][2]
+
+    # A file name Python 3.9 can not read gives the file a plain name
+    with mock.patch.object(
+        email_utils.Message, "get_filename", side_effect=TypeError
+    ):
+        _, calls = sent(
+            b"Content-Type: application/pdf\r\n"
+            b'Content-Disposition: attachment; filename*0="a"; filename*\r\n'
+            b"\r\n"
+            b"%PDF\r\n",
+            "json://localhost",
+        )
+    assert calls[0][1] == [
+        ("attachment-1.pdf", "application/pdf", b"%PDF\r\n")
+    ]
+
+    # A file name chosen by the sender never decides what is read from
+    # disk, even for plugins that open the file by its path
+    uploads = []
+
+    def upload(*args, **kwargs):
+        """Note the name and content of each uploaded file."""
+        for _, (name, fp, _) in kwargs["files"]:
+            uploads.append((name, fp.read()))
+
+        return ok
+
+    mock_request.side_effect = upload
+    folders = []
+    real_save = cli.email_attachments
+
+    def save(folder, files):
+        """Note the folder the files are saved in."""
+        folders.append(folder)
+        return real_save(folder, files)
+
+    with mock.patch("apprise.cli.email_attachments", side_effect=save):
+        code, _ = sent(
+            b"Content-Type: text/plain\r\n"
+            b"Content-Disposition: attachment;"
+            b' filename="../../../../etc/hostname"\r\n'
+            b"\r\n"
+            b"mine\r\n",
+            "form://localhost",
+        )
+    mock_request.side_effect = None
+    assert code == 0
+    assert uploads == [("hostname", b"mine\r\n")]
+
+    # The saved files are removed once sent
+    assert len(folders) == 1
+    assert not os.path.exists(folders[0])
+
+    # Nothing sent with the files: the text goes out once more without
+    # them (keeping any given with --attach)
+    extra = tmpdir.join("extra.txt")
+    extra.write("extra")
+    raw = b"Subject: s\r\nContent-Type: application/pdf\r\n\r\n%PDF\r\n"
+    fail = mock.Mock(status_code=500, content=b"")
+    mock_request.side_effect = [fail, ok]
+    code, calls = sent(raw, "--attach", str(extra), "json://localhost")
+    assert code == 0
+    assert [len(files) for _, files in calls] == [2, 1]
+    assert calls[1][1] == [("extra.txt", "text/plain", b"extra")]
+    assert calls[1][0].endswith("\n\n" + cli.EMAIL_ATTACH_FAILED)
+
+    # When that fails too, the mail server tries again later
+    mock_request.side_effect = [fail, fail]
+    code, calls = sent(raw, "json://localhost")
+    assert code == cli.EX_TEMPFAIL
+    assert len(calls) == 2
+
+    # Files that can not be saved are left out, and the body says so
+    mock_request.side_effect = None
+    with mock.patch(
+        "apprise.cli.email_attachments", side_effect=OSError("disk full")
+    ):
+        code, calls = sent(raw, "json://localhost")
+    assert code == 0
+    assert calls == [
+        (
+            "From: (unknown sender)\n\n(empty body)\n\n"
+            + cli.EMAIL_ATTACH_FAILED,
+            [],
+        )
+    ]
+
+
+def notify_result(status, *attempts):
+    """Return a real notify() result for one service.
+
+    - ``status`` is the overall outcome.
+    - ``attempts`` are the outcomes of each try (``status`` by default).
+    """
+    return AppriseResult(
+        status=status,
+        results=[
+            NotifyResult(
+                "JSON",
+                "json://localhost",
+                attempts=[NotifyAttempt(a) for a in attempts or (status,)],
+            )
+        ],
+    )
+
+
+@mock.patch("requests.request")
+def test_apprise_cli_email_folder_left_behind(mock_request, tmpdir):
+    """CLI: a folder of files that can not be removed is only a warning."""
+    mock_request.return_value = mock.Mock(
+        status_code=requests.codes.ok, content=b""
+    )
+    folder = str(tmpdir.mkdir("files"))
+    raw = (
+        b'Content-Type: multipart/mixed; boundary="m"\r\n\r\n'
+        b"--m\r\nContent-Type: image/gif\r\n\r\nGIF\r\n--m--\r\n"
+    )
+    with (
+        mock.patch("apprise.cli.tempfile.mkdtemp", return_value=folder),
+        mock.patch("apprise.cli.shutil.rmtree"),
+        mock.patch("apprise.cli.logger.warning") as warning,
+    ):
+        result = CliRunner().invoke(
+            cli.main, ["--email-input", "json://localhost"], input=raw
+        )
+
+    # The notification still counts as sent
+    assert result.exit_code == 0
+    warning.assert_called_once_with(
+        "The email's attachments could not be removed from %s.", folder
+    )
+
+
+@mock.patch("requests.request")
+def test_apprise_cli_email_content_type_comments(mock_request):
+    """CLI: comments in a content type do not change how it is read."""
+    mock_request.return_value = mock.Mock(
+        status_code=requests.codes.ok, content=b""
+    )
+    runner = CliRunner()
+
+    def sent(raw):
+        """Return the message and file names of the request sent."""
+        mock_request.reset_mock()
+        result = runner.invoke(
+            cli.main, ["--email-input", "json://localhost"], input=raw
+        )
+        assert result.exit_code == 0
+        payload = json.loads(mock_request.call_args[1]["data"])
+        return payload["message"].split("\n\n", 1)[1], [
+            f["filename"] for f in payload.get("attachments") or []
+        ]
+
+    # After a boundary without quotes
+    assert sent(
+        b"Content-Type: multipart/alternative; boundary=m (note)\r\n"
+        b"\r\n"
+        b"--m\r\n"
+        b"Content-Type: text/plain\r\n\r\nplain\r\n"
+        b"--m\r\n"
+        b"Content-Type: text/html\r\n\r\n<b>html</b>\r\n"
+        b"--m--\r\n"
+    ) == ("plain", [])
+
+    # After a charset
+    assert sent(
+        b"Content-Type: text/plain; charset=iso-8859-1 (Latin)\r\n"
+        b"\r\n"
+        b"Caf\xe9\r\n"
+    ) == ("Caf\u00e9", [])
+
+    # Around the "/" of the type
+    assert sent(
+        b"Content-Type: multipart (note)/alternative; boundary=m\r\n"
+        b"\r\n"
+        b"--m\r\n"
+        b"Content-Type: text (note) / plain\r\n\r\nplain\r\n"
+        b"--m\r\n"
+        b"Content-Type: text/html\r\n\r\n<b>html</b>\r\n"
+        b"--m--\r\n"
+    ) == ("plain", [])
+
+    # Before the type
+    assert sent(
+        b'Content-Type: multipart/mixed; boundary="m"\r\n'
+        b"\r\n"
+        b"--m\r\n"
+        b"Content-Type: (note) text/plain\r\n\r\nplain\r\n"
+        b"--m\r\n"
+        b"Content-Type: text/html\r\n\r\n<b>html</b>\r\n"
+        b"--m--\r\n"
+    ) == ("plain", [])
+
+    # A boundary or file name in quotes keeps its brackets, while one
+    # without quotes ends at a comment
+    assert sent(
+        b'Content-Type: multipart/mixed; boundary="(m)"\r\n'
+        b"\r\n"
+        b"--(m)\r\n"
+        b"Content-Type: text/plain\r\n\r\nplain\r\n"
+        b"--(m)\r\n"
+        b"Content-Type: application/pdf\r\n"
+        b'Content-Disposition: attachment; filename="report (1).pdf"\r\n'
+        b"\r\n"
+        b"%PDF\r\n"
+        b"--(m)\r\n"
+        b"Content-Type: application/pdf; name=a.pdf (note)\r\n"
+        b"\r\n"
+        b"%PDF\r\n"
+        b"--(m)--\r\n"
+    ) == ("plain", ["report (1).pdf", "a.pdf"])
+
+
+def test_apprise_cli_email_retry_without_attachments():
+    """CLI: the text is resent without the email's files only when safe."""
+    runner = CliRunner()
+    raw = b"Content-Type: application/pdf\r\n\r\n%PDF\r\n"
+    args = ["--email-input", "--exit-codes=sysexits", "json://localhost"]
+    failure = AppriseResultStatus.FAILURE
+    timeout = AppriseResultStatus.TIMEOUT
+    failed = notify_result(failure)
+
+    # A service that ran out of time on any try may still be sending, so
+    # nothing is sent again, even when a later try failed outright
+    for attempts in ((timeout,), (failure, timeout), (timeout, failure)):
+        with mock.patch.object(
+            cli.Apprise,
+            "notify",
+            return_value=notify_result(failure, *attempts),
+        ) as notify:
+            result = runner.invoke(cli.main, args, input=raw)
+        assert result.exit_code == cli.EX_TEMPFAIL
+        assert notify.call_count == 1
+
+    # So is one still running in the background from an earlier call
+    with (
+        mock.patch.object(
+            cli.Apprise, "notify", return_value=failed
+        ) as notify,
+        mock.patch(
+            "apprise.cli.any_abandoned_calls_still_running", return_value=True
+        ),
+        mock.patch("apprise.cli._wait_for_abandoned_calls", return_value=True),
+    ):
+        result = runner.invoke(cli.main, args, input=raw)
+    assert result.exit_code == cli.EX_TEMPFAIL
+    assert notify.call_count == 1
+
+    # The second try only gets the time left under --limit
+    with mock.patch.object(
+        cli.Apprise,
+        "notify",
+        side_effect=[failed, notify_result(AppriseResultStatus.SUCCESS)],
+    ) as notify:
+        result = runner.invoke(cli.main, [*args, "--limit=60"], input=raw)
+    assert result.exit_code == 0
+    assert notify.call_count == 2
+    assert notify.call_args_list[0][1]["timeout"] == 60
+    assert 0 < notify.call_args_list[1][1]["timeout"] < 60
+
+    # Saving the files is not counted against --limit
+    real = cli.email_attachments
+
+    def slow_save(*args):
+        """Take longer than the whole time limit to save the files."""
+        time.sleep(0.3)
+        return real(*args)
+
+    with (
+        mock.patch.object(
+            cli.Apprise,
+            "notify",
+            side_effect=[failed, notify_result(AppriseResultStatus.SUCCESS)],
+        ) as notify,
+        mock.patch("apprise.cli.email_attachments", side_effect=slow_save),
+    ):
+        result = runner.invoke(cli.main, [*args, "--limit=0.2"], input=raw)
+    assert result.exit_code == 0
+    assert notify.call_count == 2
+
+    # With no time left, there is no second try
+    def slow(*args, **kwargs):
+        """Use up the whole time limit, then fail."""
+        time.sleep(0.05)
+        return failed
+
+    with mock.patch.object(cli.Apprise, "notify", side_effect=slow) as notify:
+        result = runner.invoke(cli.main, [*args, "--limit=0.01"], input=raw)
+    assert result.exit_code == cli.EX_TEMPFAIL
+    assert notify.call_count == 1
+
+
+def test_apprise_cli_email_files_kept_while_sending():
+    """CLI: the email's files stay until timed-out services finish."""
+    runner = CliRunner()
+    raw = b"Content-Type: application/pdf\r\n\r\n%PDF\r\n"
+    args = ["--email-input", "--exit-codes=sysexits", "json://localhost"]
+    folders = []
+
+    def send(*args, **kwargs):
+        """Note the folder the email's files were saved in."""
+        folders.append(os.path.dirname(kwargs["attach"][0].path))
+        return notify_result(AppriseResultStatus.SUCCESS)
+
+    seen = []
+
+    def wait(timeout):
+        """Note whether the files still exist while waiting."""
+        seen.append(os.path.isdir(folders[-1]))
+        return outcome
+
+    for outcome in (True, False):
+        with (
+            mock.patch.object(cli.Apprise, "notify", side_effect=send),
+            mock.patch(
+                "apprise.cli.any_abandoned_calls_still_running",
+                return_value=True,
+            ),
+            mock.patch(
+                "apprise.cli._wait_for_abandoned_calls", side_effect=wait
+            ),
+            mock.patch("apprise.cli._force_exit") as force_exit,
+        ):
+            result = runner.invoke(cli.main, args, input=raw)
+
+        assert result.exit_code == 0
+        assert seen[-1] is True
+        assert not os.path.exists(folders[-1])
+        # A service still running after the grace period ends the process
+        assert force_exit.call_count == (0 if outcome else 1)
+
+
+def test_apprise_cli_email_files_removed_when_interrupted():
+    """CLI: the email's files are removed when Apprise is interrupted.
+
+    - While the files are being saved.
+    - While sending.
+    - While waiting for services that ran out of time.
+    """
+    real = cli.email_attachments
+    folders = []
+
+    def interrupt_save(folder, files):
+        """Save the files, then stop as Ctrl+C would."""
+        folders.append(folder)
+        real(folder, files)
+        raise KeyboardInterrupt
+
+    def interrupt_send(*args, **kwargs):
+        """Note the folder, then stop as Ctrl+C would."""
+        folders.append(os.path.dirname(kwargs["attach"][0].path))
+        raise KeyboardInterrupt
+
+    def interrupt_wait(timeout):
+        """Stop as Ctrl+C would while waiting."""
+        raise KeyboardInterrupt
+
+    def send(*args, **kwargs):
+        """Note the folder, then report a timeout."""
+        folders.append(os.path.dirname(kwargs["attach"][0].path))
+        return notify_result(
+            AppriseResultStatus.TIMEOUT, AppriseResultStatus.TIMEOUT
+        )
+
+    for patches in (
+        (mock.patch("apprise.cli.email_attachments", interrupt_save),),
+        (mock.patch.object(cli.Apprise, "notify", interrupt_send),),
+        (
+            mock.patch.object(cli.Apprise, "notify", send),
+            mock.patch(
+                "apprise.cli._wait_for_abandoned_calls", interrupt_wait
+            ),
+        ),
+    ):
+        folders.clear()
+        with contextlib.ExitStack() as stack:
+            for patch in patches:
+                stack.enter_context(patch)
+
+            result = CliRunner().invoke(
+                cli.main,
+                ["--email-input", "json://localhost"],
+                input=b"Content-Type: application/pdf\r\n\r\n%PDF\r\n",
+            )
+        assert isinstance(result.exception, (KeyboardInterrupt, SystemExit))
+        assert len(folders) == 1
+        assert not os.path.exists(folders[0])
+
+
+@mock.patch("requests.request")
+def test_apprise_cli_email_bad_headers(mock_request):
+    """CLI: malformed email headers never stop the notification."""
+    response = mock.Mock()
+    response.status_code = requests.codes.ok
+    response.content = b""
+    mock_request.return_value = response
+
+    # Python 3.9 can not read this From or Date header
+    result = CliRunner().invoke(
+        cli.main,
+        ["--email-input", "--exit-codes=sysexits", "json://localhost"],
+        input=(
+            b"From: <root@\r\n"
+            b"Date: 23 Nov 2026\r\n"
+            b"Subject: bad headers\r\n"
+            b"\r\n"
+            b"disk failing\r\n"
+        ),
+    )
+    assert result.exit_code == 0
+    assert mock_request.call_count == 1
+    payload = json.loads(mock_request.call_args_list[0][1]["data"])
+    assert payload["title"] == "bad headers"
+    assert payload["message"].endswith("\n\ndisk failing")
+
+
+@mock.patch("requests.request")
+def test_apprise_cli_email_hostile(mock_request):
+    """CLI: hostile but readable email is still delivered, and quickly."""
+    response = mock.Mock()
+    response.status_code = requests.codes.ok
+    response.content = b""
+    mock_request.return_value = response
+
+    raw = (
+        # A Subject too long to decode counts as missing
+        b"Subject: " + b"=?utf-8?q?a?= " * 2000 + b"\r\n"
+        b"MIME-Version: 1.0\r\n"
+        b'Content-Type: multipart/mixed; boundary="b"\r\n'
+        b"\r\n"
+        # A forwarded email is an attachment, so its text is never used
+        b"--b\r\n"
+        b"Content-Type: message/rfc822\r\n"
+        b"Content-Disposition: attachment\r\n"
+        b"\r\n"
+        b"Subject: forwarded\r\n\r\nnot this text\r\n"
+        # A huge Content-Type that slows down Python's newer header parser
+        b"--b\r\n"
+        b"Content-Type: text/plain" + b";" * 200000 + b"\r\n"
+        b"\r\n"
+        b"the real text\r\n"
+        b"--b--\r\n"
+    )
+
+    start = time.process_time()
+    result = CliRunner().invoke(
+        cli.main, ["--email-input", "json://localhost"], input=raw
+    )
+    assert time.process_time() - start < 5
+    assert result.exit_code == 0
+    payload = json.loads(mock_request.call_args_list[0][1]["data"])
+    assert payload["title"] == "(no subject)"
+    assert payload["message"] == "From: (unknown sender)\n\nthe real text"
+
+    # Nested as deeply as allowed, followed by many short lines
+    raw = b"".join(
+        b"Content-Type: multipart/mixed; boundary=n%d\r\n\r\n--n%d\r\n"
+        % (n, n)
+        for n in range(email_utils.EMAIL_NESTING_MAX)
+    )
+    raw += b"\r\n" + b"x\r\n" * 20000
+    mock_request.reset_mock()
+    start = time.process_time()
+    result = CliRunner().invoke(
+        cli.main, ["--email-input", "json://localhost"], input=raw
+    )
+    assert time.process_time() - start < 5
+    assert result.exit_code == 0
+    payload = json.loads(mock_request.call_args_list[0][1]["data"])
+    assert payload["message"].endswith("\nx\nx")
+
+    # As many parts as allowed, side by side
+    raw = (
+        b'Content-Type: multipart/mixed; boundary="b"\r\n\r\n'
+        + b"--b\r\n\r\nx\r\n" * email_utils.EMAIL_PARTS_MAX
+        + b"--b--\r\n"
+    )
+    mock_request.reset_mock()
+    result = CliRunner().invoke(
+        cli.main, ["--email-input", "json://localhost"], input=raw
+    )
+    assert result.exit_code == 0
+    payload = json.loads(mock_request.call_args_list[0][1]["data"])
+    assert payload["message"] == "From: (unknown sender)\n\nx"
+
+
+@mock.patch("requests.request")
+def test_apprise_cli_email_unreadable(mock_request):
+    """CLI: an email that can not be read is refused, never sent."""
+    runner = CliRunner()
+
+    # Nested far deeper than real mail, so a mail transfer agent returns it
+    # to the sender
+    raw = b"Content-Type: message/rfc822\r\n\r\n" * 3000 + b"\r\nx\r\n"
+    result = runner.invoke(
+        cli.main,
+        ["--email-input", "--exit-codes=sysexits", "json://localhost"],
+        input=raw,
+    )
+    assert result.exit_code == cli.EX_DATAERR
+    result = runner.invoke(
+        cli.main, ["--email-input", "json://localhost"], input=raw
+    )
+    assert result.exit_code == AppriseResultStatus.FAILURE
+
+    # One level too deep is refused before the slow reading starts, so the
+    # many short lines that follow cost almost nothing
+    raw = b"".join(
+        b"Content-Type: multipart/mixed; boundary=n%d\r\n\r\n--n%d\r\n"
+        % (n, n)
+        for n in range(email_utils.EMAIL_NESTING_MAX + 1)
+    )
+    raw += b"\r\n" + b"x\r\n" * 1000000
+    start = time.process_time()
+    result = runner.invoke(
+        cli.main,
+        ["--email-input", "--exit-codes=sysexits", "json://localhost"],
+        input=raw,
+    )
+    assert time.process_time() - start < 1
+    assert result.exit_code == cli.EX_DATAERR
+
+    # One part too many is refused before the rest are read, so the tiny
+    # parts that follow cost almost nothing
+    raw = (
+        b'Content-Type: multipart/mixed; boundary="b"\r\n\r\n'
+        + b"--b\r\n\r\n\r\n" * (email_utils.EMAIL_PARTS_MAX * 50)
+        + b"--b--\r\n"
+    )
+    start = time.process_time()
+    result = runner.invoke(
+        cli.main,
+        ["--email-input", "--exit-codes=sysexits", "json://localhost"],
+        input=raw,
+    )
+    assert time.process_time() - start < 1
+    assert result.exit_code == cli.EX_DATAERR
+
+    class BrokenStream(io.BytesIO):
+        """Standard input that fails when read."""
+
+        def read(self, size=-1):
+            if size == 0:
+                # Click checks the stream by reading nothing from it
+                return b""
+
+            raise OSError("read failed")
+
+    # Failing to read standard input is temporary, so a mail transfer agent
+    # keeps the message and tries again later
+    result = runner.invoke(
+        cli.main,
+        ["--email-input", "--exit-codes=sysexits", "json://localhost"],
+        input=BrokenStream(),
+    )
+    assert result.exit_code == cli.EX_TEMPFAIL
+    result = runner.invoke(
+        cli.main, ["--email-input", "json://localhost"], input=BrokenStream()
+    )
+    assert result.exit_code == AppriseResultStatus.FAILURE
+
+    # So is running out of memory while reading the message
+    with mock.patch(
+        "apprise.cli.email_to_notification", side_effect=MemoryError
+    ):
+        result = runner.invoke(
+            cli.main,
+            ["--email-input", "--exit-codes=sysexits", "json://localhost"],
+        )
+        assert result.exit_code == cli.EX_TEMPFAIL
+        result = runner.invoke(cli.main, ["--email-input", "json://localhost"])
+        assert result.exit_code == AppriseResultStatus.FAILURE
+
+    assert mock_request.call_count == 0
+
+
+@pytest.mark.parametrize(
+    "status, apprise_code, sysexits_code",
+    [
+        (AppriseResultStatus.SUCCESS, 0, 0),
+        (AppriseResultStatus.FAILURE, 1, 75),
+        (AppriseResultStatus.NOMATCH, 3, 67),
+        (AppriseResultStatus.PARTIAL, 4, 0),
+        (AppriseResultStatus.TIMEOUT, 5, 75),
+    ],
+)
+@mock.patch("apprise.cli._wait_for_abandoned_calls", return_value=True)
+def test_apprise_cli_exit_codes_map(
+    mock_wait, status, apprise_code, sysexits_code
+):
+    """CLI: --exit-codes maps every result status."""
+    runner = CliRunner()
+    result_ = mock.MagicMock()
+    result_.status = status
+
+    with mock.patch.object(Apprise, "notify", return_value=result_):
+        result = runner.invoke(cli.main, ["-b", "body", "json://localhost"])
+        assert result.exit_code == apprise_code
+
+        result = runner.invoke(
+            cli.main,
+            ["--exit-codes=apprise", "-b", "body", "json://localhost"],
+        )
+        assert result.exit_code == apprise_code
+
+        result = runner.invoke(
+            cli.main,
+            ["--exit-codes", "SYSEXITS", "-b", "body", "json://localhost"],
+        )
+        assert result.exit_code == sysexits_code
+
+
+@mock.patch("apprise.cli._force_exit")
+@mock.patch("apprise.cli._wait_for_abandoned_calls", return_value=False)
+def test_apprise_cli_exit_codes_hard_exit(mock_wait, mock_force_exit):
+    """CLI: a forced exit after a timeout uses the chosen exit code."""
+    runner = CliRunner()
+    result_ = mock.MagicMock()
+    result_.status = AppriseResultStatus.TIMEOUT
+
+    with mock.patch.object(Apprise, "notify", return_value=result_):
+        runner.invoke(
+            cli.main,
+            ["--exit-codes=sysexits", "-b", "body", "json://localhost"],
+        )
+
+    mock_force_exit.assert_called_once_with(mock.ANY, cli.EX_TEMPFAIL)
+
+
+@mock.patch("requests.request")
+def test_apprise_cli_exit_codes_sysexits(mock_request, tmpdir):
+    """CLI: --exit-codes=sysexits tells a mail transfer agent what to do."""
+    response = mock.Mock()
+    response.status_code = requests.codes.ok
+    response.content = b""
+    mock_request.return_value = response
+
+    runner = CliRunner()
+    raw = b"Subject: test\r\n\r\nbody\r\n"
+
+    # Delivered
+    result = runner.invoke(
+        cli.main,
+        ["--email-input", "--exit-codes=sysexits", "json://localhost"],
+        input=raw,
+    )
+    assert result.exit_code == cli.EX_OK
+
+    # The service failed, so the message should be retried later
+    response.status_code = requests.codes.internal_server_error
+    result = runner.invoke(
+        cli.main,
+        ["--email-input", "--exit-codes=sysexits", "json://localhost"],
+        input=raw,
+    )
+    assert result.exit_code == cli.EX_TEMPFAIL
+
+    # Nothing matched the tag, so retrying can not help
+    config = tmpdir.join("apprise.cfg")
+    config.write("tagged=json://localhost")
+    result = runner.invoke(
+        cli.main,
+        [
+            "--email-input",
+            "--exit-codes=sysexits",
+            "-c",
+            str(config),
+            "-g",
+            "missing",
+        ],
+        input=raw,
+    )
+    assert result.exit_code == cli.EX_NOUSER
+
+    # No services loaded (perhaps an unreachable remote configuration)
+    result = runner.invoke(
+        cli.main,
+        [
+            "--email-input",
+            "--exit-codes=sysexits",
+            "-c",
+            str(tmpdir.join("missing.cfg")),
+        ],
+        input=raw,
+    )
+    assert result.exit_code == cli.EX_TEMPFAIL
+
+    # Without sysexits the old exit code is kept
+    result = runner.invoke(
+        cli.main,
+        ["--email-input", "-c", str(tmpdir.join("missing.cfg"))],
+        input=raw,
+    )
+    assert result.exit_code == 1
+
+    # An unsupported mode
+    result = runner.invoke(
+        cli.main, ["--exit-codes=invalid", "-b", "body", "json://localhost"]
+    )
+    assert result.exit_code == 2
