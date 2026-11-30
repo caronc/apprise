@@ -83,6 +83,10 @@ RESPONSES = {
     },
     "octopush": {"status": 201},
     "smseagle": {"body": {"result": {"status": "ok"}}},
+    "sparetext": {
+        "status": 202,
+        "body": {"media": {"id": "med_abcdefghjkmn"}},
+    },
     "pushplus": {"body": {"code": 200}},
     "pushsafer": {"body": {"status": 1}},
     "sns": {"raw": SNS_XML},
@@ -238,6 +242,7 @@ TRACKED = {
     "smseagle": "smseagle://token@localhost/12512222222/@contact/%23group",
     "smsmanager": "smsmgr://zzzzzzzzzz@123/33333333333/+44444444444",
     "smstunnel": "smstunnel://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/12125550001",
+    "sparetext": "sparetext://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/+12125550001",
     "smtp2go": (
         "smtp2go://user@example.com/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/"
         "one@example.ca"
