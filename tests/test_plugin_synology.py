@@ -120,6 +120,15 @@ apprise_url_tests = (
         },
     ),
     (
+        # A token with no path at all
+        "synology://localhost?token=mytoken",
+        {
+            "instance": NotifySynology,
+            # Our expected url(privacy=True) startswith() response:
+            "privacy_url": "synology://localhost/m...n/",
+        },
+    ),
+    (
         "synologys://user:pass@localhost/token",
         {
             "instance": NotifySynology,
