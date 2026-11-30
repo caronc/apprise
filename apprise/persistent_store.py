@@ -25,6 +25,7 @@
 # ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 # POSSIBILITY OF SUCH DAMAGE.
 
+import atexit
 import base64
 import binascii
 import builtins
@@ -41,6 +42,7 @@ import re
 import tempfile
 import time
 from typing import Any, Optional, Union
+import weakref
 import zlib
 
 from . import exception
@@ -56,6 +58,22 @@ from .utils.disk import path_decode
 
 # Used for writing/reading time stored in cache file
 EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+
+# AUTO mode stores that save their changes when Python exits.  The set only
+# holds weak references, so it never keeps a store alive.
+_AUTO_STORES = weakref.WeakSet()
+
+
+def _flush_auto_stores() -> None:
+    """Save every AUTO mode store that is still in use."""
+    # This runs before Python starts tearing down its modules.  A store
+    # saved any later can no longer open files, so its changes would be lost.
+    for store in list(_AUTO_STORES):
+        store.flush()
+
+
+# Save AUTO mode stores when Python exits
+atexit.register(_flush_auto_stores)
 
 
 def _ntf_tidy(ntf):
@@ -443,6 +461,11 @@ class PersistentStore:
             err = f"An invalid persistent storage mode ({mode}) was specified."
             logger.warning(err)
             raise AppriseImproperlyConfigured(err) from None
+
+        if self.__mode == PersistentStoreMode.AUTO:
+            # Save our changes when Python exits, in case we are still in
+            # use then
+            _AUTO_STORES.add(self)
 
         # Prepare our environment
         self.__prepare()
