@@ -411,6 +411,23 @@ def test_plugin_matrix_urls():
     AppriseURLTester(tests=apprise_url_tests).run_all()
 
 
+@mock.patch("requests.post")
+def test_plugin_matrix_empty_mode(mock_post):
+    """NotifyMatrix() an empty ?mode= falls back to the default mode."""
+
+    mock_post.return_value = _Response(
+        status_code=requests.codes.forbidden, content=b"{}"
+    )
+
+    obj = Apprise.instantiate("matrix://user:pass@localhost/#room?mode=")
+    assert isinstance(obj, NotifyMatrix)
+    assert obj.mode == NotifyMatrix.template_args["mode"]["default"]
+    assert "mode=off" in obj.url()
+
+    # The login is refused, so the notification fails without raising
+    assert obj.notify(body="body") is False
+
+
 @mock.patch("requests.put")
 @mock.patch("requests.get")
 @mock.patch("requests.post")

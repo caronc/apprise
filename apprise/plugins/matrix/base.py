@@ -510,7 +510,7 @@ class NotifyMatrix(NotifyBase):
         # Setup our mode
         self.mode = (
             self.template_args["mode"]["default"]
-            if not isinstance(mode, str)
+            if not isinstance(mode, str) or not mode
             else mode.lower()
         )
         if self.mode and self.mode not in MATRIX_WEBHOOK_MODES:
