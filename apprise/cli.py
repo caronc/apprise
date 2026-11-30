@@ -33,6 +33,7 @@ import platform
 import re
 import shutil
 import sys
+import tempfile
 import textwrap
 import time
 
@@ -67,6 +68,11 @@ from .common import (
 )
 from .logger import logger
 from .utils.disk import bytes_to_str, dir_size, path_decode
+from .utils.email import (
+    EMAIL_ATTACH_MAX,
+    email_attachments,
+    email_to_notification,
+)
 from .utils.parse import GET_SCHEMA_RE, parse_list
 from .utils.template import TEMPLATE_NAME_RE, normalize_name
 
@@ -195,6 +201,53 @@ NOTIFY_FORMAT_CHOICES: tuple[NotifyFormat, ...] = (
     NotifyFormat.MARKDOWN,
     NotifyFormat.HTML,
 )
+
+
+#
+# Exit Codes
+#
+class ExitCodeMode:
+    """How the CLI reports its outcome as an exit code."""
+
+    # Apprise's own exit codes (see AppriseResultStatus)
+    APPRISE = "apprise"
+
+    # The <sysexits.h> codes a mail transfer agent acts on
+    SYSEXITS = "sysexits"
+
+
+EXIT_CODE_MODES = (
+    ExitCodeMode.APPRISE,
+    ExitCodeMode.SYSEXITS,
+)
+
+# <sysexits.h>: the message was delivered
+EX_OK = 0
+
+# <sysexits.h>: the message itself can not be read, so the mail bounces
+EX_DATAERR = 65
+
+# <sysexits.h>: the addressee is unknown, so the mail bounces at once
+EX_NOUSER = 67
+
+# <sysexits.h>: a temporary failure, so the mail is deferred and retried
+EX_TEMPFAIL = 75
+
+# Added to the body when the email's files could not be sent with it
+EMAIL_ATTACH_FAILED = "(The attachments could not be sent.)"
+
+# Apprise cannot tell a temporary delivery failure from a permanent one, so
+# a run that delivered nothing asks to be retried later.  A run that matched
+# nothing to notify is permanent, since retrying it cannot help.
+SYSEXITS_MAP = {
+    AppriseResultStatus.SUCCESS: EX_OK,
+    AppriseResultStatus.FAILURE: EX_TEMPFAIL,
+    AppriseResultStatus.NOMATCH: EX_NOUSER,
+    # A retry would notify every service that already has the message again,
+    # so a partial delivery counts as sent.
+    AppriseResultStatus.PARTIAL: EX_OK,
+    AppriseResultStatus.TIMEOUT: EX_TEMPFAIL,
+}
 
 #
 # Persistent Storage
@@ -557,7 +610,23 @@ def _wait_for_abandoned_calls(timeout: float) -> bool:
     return not still_running
 
 
-def _force_exit(apobj: Apprise, status: AppriseResultStatus) -> None:
+def _remove_email_folder(folder: str) -> None:
+    """Remove the private folder holding an email's files.
+
+    A failure to remove it is only logged, so it can not turn a sent
+    notification into an error.
+    """
+    shutil.rmtree(folder, ignore_errors=True)
+    if os.path.exists(folder):
+        logger.warning(
+            "The email's attachments could not be removed from %s.", folder
+        )
+
+    else:
+        logger.trace("Removed the email's attachments from %s", folder)
+
+
+def _force_exit(apobj: Apprise, status: int) -> None:
     """Unconditionally end the process, skipping Python's normal
     shutdown sequence entirely.
     """
@@ -608,6 +677,44 @@ def _force_exit(apobj: Apprise, status: AppriseResultStatus) -> None:
     default=None,
     type=str,
     help="Specify the message title. This field is completely optional.",
+)
+@click.option(
+    "--email-input",
+    is_flag=True,
+    help=(
+        "Read an email message from <stdin>, such as one piped in by a mail "
+        "transfer agent. Its subject becomes the title, its sender, date and "
+        "text become the body, and its files are attached."
+    ),
+)
+@click.option(
+    "--email-attach-max",
+    default=EMAIL_ATTACH_MAX,
+    type=int,
+    metavar="COUNT",
+    help=(
+        "The most files sent on from an email read with --email-input. "
+        "The body notes any that are left out. Setting this to zero (0) "
+        f"sends none. By default this value is {EMAIL_ATTACH_MAX}."
+    ),
+)
+@click.option(
+    "--exit-codes",
+    default=ExitCodeMode.APPRISE,
+    type=str,
+    metavar="MODE",
+    help=(
+        "Specify how the outcome is reported as an exit code "
+        f"(default={ExitCodeMode.APPRISE}). "
+        'Possible values are: "{}". With "{}", a run that sent nothing '
+        "exits with {} (retry later) and a run that matched nothing to "
+        "notify exits with {}.".format(
+            '", "'.join(EXIT_CODE_MODES),
+            ExitCodeMode.SYSEXITS,
+            EX_TEMPFAIL,
+            EX_NOUSER,
+        )
+    ),
 )
 @click.option(
     "--plugin-path",
@@ -845,6 +952,9 @@ def main(
     ctx,
     body,
     title,
+    email_input,
+    email_attach_max,
+    exit_codes,
     config,
     attach,
     urls,
@@ -946,6 +1056,33 @@ def main(
         click.echo(
             f"The --input-format (-i) value of {input_format} is not"
             " supported."
+        )
+        click.echo("Try 'apprise --help' for more information.")
+        # 2 is the same exit code returned by Click if there is a parameter
+        # issue.  For consistency, we also return a 2
+        ctx.exit(2)
+
+    exit_codes = exit_codes.strip().lower()
+    if exit_codes not in EXIT_CODE_MODES:
+        click.echo(f"The --exit-codes value of {exit_codes} is not supported.")
+        click.echo("Try 'apprise --help' for more information.")
+        # 2 is the same exit code returned by Click if there is a parameter
+        # issue.  For consistency, we also return a 2
+        ctx.exit(2)
+
+    if email_input and body is not None:
+        click.echo(
+            "The --email-input and --body (-b) options can not be used"
+            " together."
+        )
+        click.echo("Try 'apprise --help' for more information.")
+        # 2 is the same exit code returned by Click if there is a parameter
+        # issue.  For consistency, we also return a 2
+        ctx.exit(2)
+
+    if email_attach_max < 0:
+        click.echo(
+            "The --email-attach-max value can not be lower than zero (0)."
         )
         click.echo("Try 'apprise --help' for more information.")
         # 2 is the same exit code returned by Click if there is a parameter
@@ -1258,7 +1395,9 @@ def main(
             "configuration file."
         )
         click.echo("Try 'apprise --help' for more information.")
-        ctx.exit(1)
+        # A remote configuration may only be unreachable for now, so a mail
+        # transfer agent should retry rather than bounce the message.
+        ctx.exit(EX_TEMPFAIL if exit_codes == ExitCodeMode.SYSEXITS else 1)
 
     # Each --tag value is a comma-separated AND group; values are ORed.
     tags = None if not tag else [parse_list(t) for t in tag]
@@ -1501,8 +1640,57 @@ def main(
         ctx.exit(0)
         # end if storage()
 
+    # The private folder holding the email's files while they are sent
+    email_folder = None
+
     if not dry_run:
-        if body is None:
+        # The files an email holds, sent on with its notification
+        email_files = []
+        if email_input:
+            logger.trace("Reading an email message from stdin")
+            try:
+                email_title, body, email_files = email_to_notification(
+                    sys.stdin.buffer.read(), attach_max=email_attach_max
+                )
+
+            except (MemoryError, OSError) as e:
+                # The message could not be read this time.  A mail transfer
+                # agent keeps it and tries again later.  A MemoryError has no
+                # text of its own, so its name is shown instead.
+                logger.error(
+                    "The email message could not be read: %s",
+                    str(e) or type(e).__name__,
+                )
+                ctx.exit(
+                    EX_TEMPFAIL
+                    if exit_codes == ExitCodeMode.SYSEXITS
+                    else AppriseResultStatus.FAILURE
+                )
+
+            except Exception as e:
+                # Python could not make sense of the message itself, so
+                # trying again can not help.  A mail transfer agent returns
+                # it to the sender.
+                logger.error(
+                    "The email message is not valid: %s",
+                    str(e) or type(e).__name__,
+                )
+                ctx.exit(
+                    EX_DATAERR
+                    if exit_codes == ExitCodeMode.SYSEXITS
+                    else AppriseResultStatus.FAILURE
+                )
+
+            logger.info(
+                "Read the email %r with %d attachment(s) to send.",
+                email_title,
+                len(email_files),
+            )
+
+            # An explicit --title (-t) still wins over the Subject
+            title = email_title if title is None else title
+
+        elif body is None:
             logger.trace("No --body (-b) specified; reading from stdin")
             # if no body was specified, then read from STDIN
             body = sys.stdin.read()
@@ -1514,16 +1702,89 @@ def main(
 
         # Send the notification. AppriseResult.status maps directly to the
         # process exit values handled after the dry-run branch.
-        notify_start = time.monotonic()
-        result = a.notify(
-            body=body,
-            title=title,
-            notify_type=notification_type,
-            tag=tags,
-            attach=attach,
-            template=template_vars,
-            timeout=limit,
-        )
+        attachments = list(attach or ())
+        try:
+            if email_files:
+                try:
+                    # Plugins read files from disk, so the email's files are
+                    # saved to a private folder (only this user can open
+                    # it).  It is removed just before Apprise exits.
+                    email_folder = tempfile.mkdtemp(prefix="apprise-")
+                    logger.trace(
+                        "Saving the email's attachments in %s", email_folder
+                    )
+                    attachments += email_attachments(email_folder, email_files)
+
+                except OSError as e:
+                    # The text is still sent, saying the files are missing
+                    logger.warning(
+                        "The email's attachments could not be saved, so only "
+                        "its text is sent: %s",
+                        str(e),
+                    )
+                    body += "\n\n" + EMAIL_ATTACH_FAILED
+                    email_files = []
+
+            # --limit covers sending, so its clock starts here
+            notify_start = time.monotonic()
+            result = a.notify(
+                body=body,
+                title=title,
+                notify_type=notification_type,
+                tag=tags,
+                attach=attachments,
+                template=template_vars,
+                timeout=limit,
+            )
+
+            # Whether any attempt ran out of time, even one a later retry
+            # replaced; it may still be sending in the background
+            timed_out = any(
+                attempt.status == AppriseResultStatus.TIMEOUT
+                for service in result
+                for attempt in service.attempts
+            )
+
+            # The whole run keeps one --limit, so a second try only gets the
+            # time that is left (0 means there is no limit)
+            left = limit - (time.monotonic() - notify_start) if limit else 0
+            if email_files and result.status == AppriseResultStatus.FAILURE:
+                if (
+                    timed_out
+                    or any_abandoned_calls_still_running()
+                    or (limit and left <= 0)
+                ):
+                    # A service still sending (or one given more time) could
+                    # deliver the text twice
+                    logger.debug(
+                        "Not sending again without the email's attachments,"
+                        " since a service ran out of time."
+                    )
+
+                else:
+                    # A service may refuse a file (for example, one too big
+                    # for it), so the text is sent once more without the
+                    # email's files rather than being held back
+                    logger.warning(
+                        "Sending again without the email's attachments."
+                    )
+                    result = a.notify(
+                        body=body + "\n\n" + EMAIL_ATTACH_FAILED,
+                        title=title,
+                        notify_type=notification_type,
+                        tag=tags,
+                        attach=attach,
+                        template=template_vars,
+                        timeout=left,
+                    )
+
+        except BaseException:
+            # Saving or sending was interrupted (for example, with Ctrl+C),
+            # so the email's files are removed before the error is passed on
+            if email_folder:
+                _remove_email_folder(email_folder)
+
+            raise
 
         status = result.status
 
@@ -1637,11 +1898,30 @@ def main(
         else:
             status = AppriseResultStatus.PARTIAL
 
-    if status == AppriseResultStatus.TIMEOUT and not _wait_for_abandoned_calls(
-        CLI_TIMEOUT_EXIT_GRACE_SECONDS
-    ):
-        _force_exit(a, status)
-
     # AppriseResultStatus values map directly to CLI exit codes.
     # Exit code 2 is left to Click for bad command-line parameters.
-    ctx.exit(status)
+    exit_code = (
+        SYSEXITS_MAP[status] if exit_codes == ExitCodeMode.SYSEXITS else status
+    )
+
+    # A service that ran out of time may still be running in the background,
+    # so it gets a short grace period to finish.  That also covers one still
+    # reading the email's files, which are only removed afterwards.
+    finished = True
+    try:
+        if status == AppriseResultStatus.TIMEOUT or (
+            email_folder and any_abandoned_calls_still_running()
+        ):
+            finished = _wait_for_abandoned_calls(
+                CLI_TIMEOUT_EXIT_GRACE_SECONDS
+            )
+
+    finally:
+        # Also removed when the wait is interrupted
+        if email_folder:
+            _remove_email_folder(email_folder)
+
+    if not finished:
+        _force_exit(a, exit_code)
+
+    ctx.exit(exit_code)

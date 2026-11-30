@@ -26,16 +26,20 @@
 # POSSIBILITY OF SUCH DAMAGE.
 
 # Disable logging for a cleaner testing output
+import base64
+from email import message_from_bytes
 import logging
 import os
 import sys
 from unittest import mock
+from urllib.parse import parse_qs
 
 from helpers import AppriseURLTester
 import pytest
 import requests
 
 from apprise import Apprise, AppriseAttachment
+from apprise.attachment.file import AttachFile
 from apprise.exception import AppriseImproperlyConfigured
 from apprise.plugins.ses import NotifySES
 
@@ -551,6 +555,49 @@ def test_plugin_ses_attachments(mock_post):
 
 
 @mock.patch("requests.post")
+def test_plugin_ses_attachment_filename(mock_post, tmpdir):
+    """NotifySES() sends an attachment name as one intact filename."""
+    response = mock.Mock()
+    response.content = AWS_SES_GOOD_RESPONSE
+    response.status_code = requests.codes.ok
+    mock_post.return_value = response
+
+    obj = Apprise.instantiate(
+        "ses://{}/{}/{}/{}/".format(
+            "user@example.com",
+            TEST_ACCESS_KEY_ID,
+            TEST_ACCESS_KEY_SECRET,
+            TEST_REGION,
+        )
+    )
+
+    # A quote can not add a second parameter, and accents survive
+    names = ['a"; name="evil.exe', "r\u00e9sum\u00e9.pdf"]
+    path = tmpdir.join("file.pdf")
+    path.write_binary(b"%PDF")
+    assert obj.notify(
+        body="test",
+        attach=[
+            AttachFile(str(path), name=n, mimetype="application/pdf")
+            for n in names
+        ],
+    )
+    assert mock_post.call_count == 1
+    raw = base64.b64decode(
+        parse_qs(mock_post.call_args[1]["data"])["RawMessage.Data"][0]
+    )
+    found = []
+    for part in message_from_bytes(raw).walk():
+        disposition = part.get_params(header="content-disposition")
+        if disposition:
+            # Only one name, and it is the one given
+            assert [k for k, _ in disposition[1:]] == ["filename"]
+            found.append(part.get_filename())
+
+    assert found == names
+
+
+@mock.patch("requests.post")
 def test_plugin_ses_session_token(mock_post):
     """NotifySES() session token for temporary/IAM credentials."""
 
@@ -773,3 +820,38 @@ def test_plugin_ses_cc_names_with_spaces():
     assert isinstance(obj3, NotifySES)
     assert obj3.bcc == {"jane@example.com"}
     assert obj3.names["jane@example.com"] == "Jane Doe"
+
+
+def test_plugin_ses_invalid_recipients_kept():
+    """NotifySES() keeps invalid recipients so url() never targets self."""
+
+    def build(targets):
+        return NotifySES(
+            from_addr="user@example.com",
+            access_key_id="T1JJ3T3L2",
+            secret_access_key="A1BRTD4JD/TIiajkdnlazkcevi7FQ",
+            region_name="us-west-2",
+            targets=targets,
+        )
+
+    # No recipients given, so the sender is emailed
+    obj = build(None)
+    assert obj.targets == [(False, "user@example.com")]
+    obj2 = Apprise.instantiate(obj.url(privacy=False))
+    assert obj2.targets == [(False, "user@example.com")]
+
+    # Separators alone count the same as no recipients at all
+    obj = build(";, ,")
+    assert obj.targets == [(False, "user@example.com")]
+    obj2 = Apprise.instantiate(obj.url(privacy=False))
+    assert obj2.targets == [(False, "user@example.com")]
+
+    # Every recipient is invalid, so nobody is emailed
+    obj = build(["invalid", "bad@"])
+    assert obj.targets == []
+    assert obj.invalid_targets == ["invalid", "bad@"]
+
+    # Reading the URL back still emails nobody, never the sender
+    obj2 = Apprise.instantiate(obj.url(privacy=False))
+    assert obj2.targets == []
+    assert obj2.invalid_targets == ["invalid", "bad@"]
