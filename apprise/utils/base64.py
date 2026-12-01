@@ -29,6 +29,9 @@ import binascii
 import copy
 import json
 
+# Maps the URL-safe Base64 characters back to the standard ones
+B64_URLSAFE_TO_STD = str.maketrans("-_", "+/")
+
 
 def base64_urlencode(data: bytes) -> str:
     """URL Safe Base64 Encoding."""
@@ -64,7 +67,9 @@ def decode_b64_dict(di: dict) -> dict:
             continue
 
         try:
-            parsed_v = base64.b64decode(v[4:])
+            # Map URL-safe chars by hand: urlsafe_b64decode() accepts
+            # missing padding on newer Pythons, b64decode() stays strict
+            parsed_v = base64.b64decode(v[4:].translate(B64_URLSAFE_TO_STD))
             parsed_v = json.loads(parsed_v)
 
         except (
