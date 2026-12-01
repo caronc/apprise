@@ -1425,13 +1425,7 @@ def parse_list(*args, cast=None, allow_whitespace=True, sort=True):
         return (
             sorted(filter(bool, list(set(result))))
             if allow_whitespace
-            else sorted(
-                [
-                    x.strip()
-                    for x in filter(bool, list(set(result)))
-                    if x.strip()
-                ]
-            )
+            else sorted({x.strip() for x in result if x.strip()})
         )
     return (
         list(filter(bool, list(result)))
