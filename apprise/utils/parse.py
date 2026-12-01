@@ -315,7 +315,7 @@ def is_hostname(hostname, ipv4=True, ipv6=True, underscore=True):
     #   being able to address services in other stacks, we also allow
     #   underscores in hostnames (if flag is set accordingly)
     # - labels can not exceed 63 characters
-    # - allow single character alpha characters
+    # - allow single character alpha and numeric labels (0.pool.ntp.org)
     allowed = re.compile(
         (
             r"^([a-z0-9][a-z0-9_-]{1,62}|[a-z0-9_-])(?<![_-])$"
@@ -325,7 +325,11 @@ def is_hostname(hostname, ipv4=True, ipv6=True, underscore=True):
         re.IGNORECASE,
     )
 
-    if labels[-1].isdigit() or not all(allowed.match(x) for x in labels):
+    if not all(allowed.match(x) for x in labels) or (
+        # A single digit label is only accepted inside a named host
+        # (0.pool.ntp.org), never in plain numbers such as 1.2.3
+        re.match(r"^[0-9.]+$", hostname) and any(len(x) == 1 for x in labels)
+    ):
         return is_ipaddr(hostname, ipv4=ipv4, ipv6=ipv6)
 
     return hostname
