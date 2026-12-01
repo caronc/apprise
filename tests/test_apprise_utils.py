@@ -4170,6 +4170,36 @@ def test_dict_base64_codec(tmpdir):
     assert encoded == {"dict": "b64:eyJrIjogIj8_Pz4-PiJ9"}
     assert utils.base64.decode_b64_dict(encoded) == original_url_safe
 
+    # Values whose encoding holds "-" only or "_" only, with no padding,
+    # "=" or "==", also round trip
+    samples = {
+        "dash": [">?", 1],
+        "dash_pad2": [">>>"],
+        "underscore": ["??"],
+        "underscore_pad1": {"k": "~?"},
+        "underscore_pad2": ["???"],
+    }
+    encoded, needs_decoding = utils.base64.encode_b64_dict(samples)
+    assert needs_decoding is True
+    assert encoded == {
+        "dash": "b64:WyI-PyIsIDFd",
+        "dash_pad2": "b64:WyI-Pj4iXQ==",
+        "underscore": "b64:WyI_PyJd",
+        "underscore_pad1": "b64:eyJrIjogIn4_In0=",
+        "underscore_pad2": "b64:WyI_Pz8iXQ==",
+    }
+    assert utils.base64.decode_b64_dict(encoded) == samples
+
+    # The standard "+" and "/" alphabet still decodes
+    assert (
+        utils.base64.decode_b64_dict({"dict": "b64:eyJrIjogIj8/Pz4+PiJ9"})
+        == original_url_safe
+    )
+
+    # Missing padding is still refused, so the value is left as it was
+    unpadded = {"dict": "b64:eyJhIjoxLCJiIjoyfQ"}
+    assert utils.base64.decode_b64_dict(unpadded) == unpadded
+
     with mock.patch("json.dumps", side_effect=TypeError()):
         encoded, needs_decoding = utils.base64.encode_b64_dict(original)
         # we failed
