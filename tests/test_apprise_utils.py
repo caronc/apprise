@@ -4164,6 +4164,7 @@ def test_dict_base64_codec(tmpdir):
     decoded = utils.base64.decode_b64_dict(encoded)
     assert decoded == original
 
+    # Values whose encoding holds the URL-safe "-" and "_" decode back too
     original_url_safe = {"dict": {"k": "???>>>"}}
     encoded, needs_decoding = utils.base64.encode_b64_dict(original_url_safe)
     assert encoded == {"dict": "b64:eyJrIjogIj8_Pz4-PiJ9"}
