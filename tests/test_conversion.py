@@ -2875,9 +2875,25 @@ def test_conversion_text_to_markdown():
     assert to_markdown("hello world") == "hello world"
 
     # Every Markdown-significant punctuation character gets escaped.
-    response = to_markdown("_*[]()~`>#+=|{}.!-")
+    response = to_markdown("_*[]()~`<>#+=|{}.!-")
     assert response == (
-        "\\_\\*\\[\\]\\(\\)\\~\\`\\>\\#\\+\\=\\|\\{\\}\\.\\!\\-"
+        "\\_\\*\\[\\]\\(\\)\\~\\`\\<\\>\\#\\+\\=\\|\\{\\}\\.\\!\\-"
+    )
+
+    # A URL in angle brackets stays text instead of becoming an autolink.
+    response = to_markdown('Link: <https://example.com/page?a=1>; rel="next"')
+    assert response == (
+        'Link: \\<https://example\\.com/page?a\\=1\\>; rel\\="next"'
+    )
+    assert markdown_to_html(response) == (
+        '<p>Link: &lt;https://example.com/page?a=1&gt;; rel="next"</p>'
+    )
+
+    # A line opening with "<?" or "<div" stays text instead of raw HTML.
+    response = to_markdown("<?php echo 1; ?>\n<div>x")
+    assert response == "\\<?php echo 1; ?\\>\n\\<div\\>x"
+    assert markdown_to_html(response) == (
+        "<p>&lt;?php echo 1; ?&gt;<br />\n&lt;div&gt;x</p>"
     )
 
     # An ampersand is only escaped when the text looks like an HTML

@@ -41,8 +41,10 @@ from .html import HTMLConverter, HTMLMarkdownConverter
 # CommonMark syntax characters, including backslash itself.
 # Plain text has no escape state, so escape every occurrence.  An "&" is
 # only escaped when it would otherwise read as an entity such as "&amp;".
+# An "<" is escaped too, so text such as "<https://x>" or "<div" cannot
+# start an autolink or a block of raw HTML.
 _COMMONMARK_ESCAPABLE_RE = re.compile(
-    r"([\\_*\[\]()~`>#+=|{}.!-]|&(?=#?[0-9A-Za-z]{1,32};))"
+    r"([\\_*\[\]()~`<>#+=|{}.!-]|&(?=#?[0-9A-Za-z]{1,32};))"
 )
 
 
