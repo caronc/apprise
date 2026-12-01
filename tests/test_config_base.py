@@ -232,6 +232,67 @@ def test_config_base_detect_config_format():
     # Invalid Config
     assert ConfigBase.detect_config_format("3") is None
 
+    # YAML document structure must not disqualify otherwise valid YAML;
+    # the explicit document start marker is part of the YAML spec
+    assert (
+        ConfigBase.detect_config_format("""
+    ---
+    urls:
+      - json://localhost
+    """)
+        is ConfigFormat.YAML
+    )
+
+    # A leading comment followed by the document start marker
+    assert (
+        ConfigBase.detect_config_format("""
+    # A comment line over top of our YAML file
+    ---
+    version: 1
+    """)
+        is ConfigFormat.YAML
+    )
+
+    # A YAML directive header is valid YAML file structure as well
+    assert (
+        ConfigBase.detect_config_format("""
+    %YAML 1.1
+    ---
+    version: 1
+    """)
+        is ConfigFormat.YAML
+    )
+
+    # A UTF-8 BOM is invisible file structure and must not disqualify YAML
+    assert (
+        ConfigBase.detect_config_format("\ufeffurls:\n  - json://localhost\n")
+        is ConfigFormat.YAML
+    )
+
+    # The end-of-document marker does not change an already detectable file
+    assert (
+        ConfigBase.detect_config_format("urls:\n  - json://localhost\n...\n")
+        is ConfigFormat.YAML
+    )
+
+    # A document start marker may carry trailing spaces or a comment
+    assert (
+        ConfigBase.detect_config_format("--- \nurls:\n  - json://localhost\n")
+        is ConfigFormat.YAML
+    )
+    assert (
+        ConfigBase.detect_config_format(
+            "--- # notifications\nurls:\n  - json://localhost\n"
+        )
+        is ConfigFormat.YAML
+    )
+
+    # A UTF-8 BOM ahead of a TEXT configuration is detected as TEXT
+    assert (
+        ConfigBase.detect_config_format("﻿json://localhost\n")
+        is ConfigFormat.TEXT
+    )
+
 
 def test_config_base_config_parse():
     """
@@ -487,6 +548,13 @@ def test_config_base_config_parse_text():
     assert "tag1" in result[0].tags
     assert "tag2" in result[0].tags
     assert "tag3" in result[0].tags
+
+    # A UTF-8 BOM (saved by some editors) does not hide the first URL
+    result, config = ConfigBase.config_parse_text(
+        "﻿json://localhost\nxml://localhost\n"
+    )
+    assert len(result) == 2
+    assert len(config) == 0
 
 
 def test_config_base_config_tag_groups_text():
