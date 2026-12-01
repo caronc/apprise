@@ -1463,9 +1463,7 @@ def test_url_assembly():
     # A port of 0 is a real value and is kept
     assert (
         utils.parse.url_assembly(
-            **utils.parse.parse_url(
-                "schema://hostname:0", verify_host=False
-            )
+            **utils.parse.parse_url("schema://hostname:0", verify_host=False)
         )
         == "schema://hostname:0"
     )
