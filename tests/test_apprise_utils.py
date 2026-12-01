@@ -4164,6 +4164,11 @@ def test_dict_base64_codec(tmpdir):
     decoded = utils.base64.decode_b64_dict(encoded)
     assert decoded == original
 
+    original_url_safe = {"dict": {"k": "???>>>"}}
+    encoded, needs_decoding = utils.base64.encode_b64_dict(original_url_safe)
+    assert encoded == {"dict": "b64:eyJrIjogIj8_Pz4-PiJ9"}
+    assert utils.base64.decode_b64_dict(encoded) == original_url_safe
+
     with mock.patch("json.dumps", side_effect=TypeError()):
         encoded, needs_decoding = utils.base64.encode_b64_dict(original)
         # we failed

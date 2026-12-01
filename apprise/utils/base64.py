@@ -64,7 +64,7 @@ def decode_b64_dict(di: dict) -> dict:
             continue
 
         try:
-            parsed_v = base64.b64decode(v[4:])
+            parsed_v = base64.urlsafe_b64decode(v[4:])
             parsed_v = json.loads(parsed_v)
 
         except (
