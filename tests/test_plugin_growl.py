@@ -66,6 +66,65 @@ def test_plugin_growl_gntp_import_error():
 
 @pytest.mark.skipif("gntp" not in sys.modules, reason="Requires gntp")
 @mock.patch("gntp.notifier.GrowlNotifier")
+def test_plugin_growl_rejected_notifications(mock_gntp):
+    """NotifyGrowl() reports server-refused requests as failures."""
+    mock_notifier = mock.Mock()
+    mock_gntp.return_value = mock_notifier
+
+    # Registration is accepted, but the server refuses the notification.
+    # gntp returns the error code and description instead of True.
+    mock_notifier.register.return_value = True
+    mock_notifier.notify.return_value = ("404", "Notification disabled")
+
+    obj = apprise.Apprise.instantiate(
+        "growl://growl.server.hostname", suppress_exceptions=False
+    )
+    assert obj is not None
+
+    assert (
+        obj.notify(
+            title="test",
+            body="body",
+            notify_type=apprise.NotifyType.INFO,
+        )
+        is False
+    )
+
+    # A refused registration is a failure too.  Notifications sent
+    # without a registration are ignored by the server.
+    obj.growl = None
+    mock_notifier.register.return_value = ("400", "Not authorized")
+    mock_notifier.register.reset_mock()
+
+    assert (
+        obj.notify(
+            title="test",
+            body="body",
+            notify_type=apprise.NotifyType.INFO,
+        )
+        is False
+    )
+    assert mock_notifier.register.call_count == 1
+    assert mock_notifier.notify.call_count == 1
+
+    # The next send registers again instead of skipping it
+    mock_notifier.register.return_value = True
+    mock_notifier.notify.return_value = True
+
+    assert (
+        obj.notify(
+            title="test",
+            body="body",
+            notify_type=apprise.NotifyType.INFO,
+        )
+        is True
+    )
+    assert mock_notifier.register.call_count == 2
+    assert mock_notifier.notify.call_count == 2
+
+
+@pytest.mark.skipif("gntp" not in sys.modules, reason="Requires gntp")
+@mock.patch("gntp.notifier.GrowlNotifier")
 def test_plugin_growl_exception_handling(mock_gntp):
     """NotifyGrowl() Exception Handling."""
     TEST_GROWL_EXCEPTIONS = (
@@ -106,6 +165,9 @@ def test_plugin_growl_exception_handling(mock_gntp):
 
     # Now we test the growl.notify() function
     mock_notifier.register.side_effect = None
+
+    # The server accepts the registration so notify() is reached
+    mock_notifier.register.return_value = True
     for exception in TEST_GROWL_EXCEPTIONS:
         mock_notifier.notify.side_effect = exception
 
@@ -192,6 +254,7 @@ def test_plugin_growl_general(mock_gntp):
             {
                 "instance": NotifyGrowl,
                 "growl_response": None,
+                "response": False,
             },
         ),
         (
@@ -209,6 +272,7 @@ def test_plugin_growl_general(mock_gntp):
                 "include_image": False,
                 "instance": NotifyGrowl,
                 "growl_response": None,
+                "response": False,
             },
         ),
         # Priorities
@@ -310,6 +374,10 @@ def test_plugin_growl_general(mock_gntp):
         mock_notifier = mock.Mock()
         mock_gntp.return_value = mock_notifier
         mock_notifier.notify.side_effect = None
+        mock_notifier.register.side_effect = None
+
+        # gntp returns True when the server acknowledges the registration
+        mock_notifier.register.return_value = True
 
         # Store our response
         mock_notifier.notify.return_value = growl_response

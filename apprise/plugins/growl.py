@@ -25,6 +25,8 @@
 # ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 # POSSIBILITY OF SUCH DAMAGE.
 
+from typing import Any
+
 from ..common import NotifyImageSize, NotifyType
 from ..locale import gettext_lazy as _
 from ..url import PrivacyMode
@@ -229,7 +231,7 @@ class NotifyGrowl(NotifyBase):
 
         return
 
-    def register(self):
+    def register(self) -> bool:
         """Registers with the Growl server."""
         payload = {
             "applicationName": self.app_id,
@@ -247,10 +249,21 @@ class NotifyGrowl(NotifyBase):
             payload["password"] = self.password
 
         self.logger.debug(f"Growl Registration Payload: {payload!s}")
-        self.growl = gntp.notifier.GrowlNotifier(**payload)
+
+        # Kept aside until the server accepts it, so a failed registration
+        # is tried again on the next send instead of being skipped.
+        growl = gntp.notifier.GrowlNotifier(**payload)
 
         try:
-            self.growl.register()
+            # A refused registration does not raise an exception.  gntp
+            # hands back the server's error details instead of True.
+            response = growl.register()
+            if not isinstance(response, bool):
+                self.logger.warning(
+                    "Growl registration failed with response: %s",
+                    str(response),
+                )
+                return False
 
         except gntp.errors.NetworkError:
             msg = (
@@ -286,10 +299,19 @@ class NotifyGrowl(NotifyBase):
 
         self.logger.debug("Growl server registration completed successfully.")
 
+        # Registered; later sends can reuse this connection
+        self.growl = growl
+
         # Return our state
         return True
 
-    def send(self, body, title="", notify_type=NotifyType.INFO, **kwargs):
+    def send(
+        self,
+        body: str,
+        title: str = "",
+        notify_type: NotifyType = NotifyType.INFO,
+        **kwargs: Any,
+    ) -> bool:
         """Perform Growl Notification."""
         # Register ourselves with the server if we haven't done so already
         if not self.growl and not self.register():
@@ -335,6 +357,9 @@ class NotifyGrowl(NotifyBase):
                     "Growl notification failed to send with response:"
                     f" {response!s}",
                 )
+
+                # Return; we're done
+                return False
 
             else:
                 self.logger.info("Sent Growl notification.")
