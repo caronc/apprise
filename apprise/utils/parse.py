@@ -1243,10 +1243,16 @@ def url_assembly(encode=False, **kwargs):
         auth=auth,
         # never encode hostname since we're expecting it to be a valid one
         hostname="" if not kwargs.get("host") else kwargs.get("host", ""),
+        # A port of 0 is a real value, so only a None or empty port is
+        # left out.
         port=(
-            "" if not kwargs.get("port") else ":{}".format(kwargs.get("port"))
+            ""
+            if kwargs.get("port") in (None, "")
+            else ":{}".format(kwargs.get("port"))
         ),
-        fullpath=quote_(kwargs.get("fullpath", ""), safe="/"),
+        # parse_url() sets fullpath to None for a URL without a path, so
+        # treat it the same as a missing one.
+        fullpath=quote_(kwargs.get("fullpath") or "", safe="/"),
         params=(
             ""
             if not kwargs.get("qsd")
