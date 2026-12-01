@@ -1748,6 +1748,21 @@ def test_is_hostname():
         == "cloud.a.example.com"
     )
 
+    # Test hostnames with a single digit label (RFC 1123)
+    assert utils.parse.is_hostname("0.pool.ntp.org") == "0.pool.ntp.org"
+    assert (
+        utils.parse.is_hostname("1.debian.pool.ntp.org", underscore=False)
+        == "1.debian.pool.ntp.org"
+    )
+
+    # A lone number is still a hostname (a GitHub owner can be all digits)
+    assert utils.parse.is_hostname("12345") == "12345"
+    assert utils.parse.is_hostname("foo.123") == "foo.123"
+
+    # A single digit on its own is still not a hostname
+    assert utils.parse.is_hostname("7") is False
+    assert utils.parse.is_hostname("1.2") is False
+
 
 def test_is_ipaddr():
     """
