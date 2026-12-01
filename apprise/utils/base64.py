@@ -64,7 +64,11 @@ def decode_b64_dict(di: dict) -> dict:
             continue
 
         try:
-            parsed_v = base64.urlsafe_b64decode(v[4:])
+            # Map URL-safe chars by hand: urlsafe_b64decode() accepts
+            # missing padding on newer Pythons, b64decode() stays strict
+            parsed_v = base64.b64decode(
+                v[4:].translate(str.maketrans("-_", "+/"))
+            )
             parsed_v = json.loads(parsed_v)
 
         except (
