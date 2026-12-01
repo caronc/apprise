@@ -318,14 +318,14 @@ def is_hostname(hostname, ipv4=True, ipv6=True, underscore=True):
     # - allow single character alpha characters
     allowed = re.compile(
         (
-            r"^([a-z0-9][a-z0-9_-]{1,62}|[a-z_-])(?<![_-])$"
+            r"^([a-z0-9][a-z0-9_-]{1,62}|[a-z0-9_-])(?<![_-])$"
             if underscore
-            else r"^([a-z0-9][a-z0-9-]{1,62}|[a-z-])(?<!-)$"
+            else r"^([a-z0-9][a-z0-9-]{1,62}|[a-z0-9-])(?<!-)$"
         ),
         re.IGNORECASE,
     )
 
-    if not all(allowed.match(x) for x in labels):
+    if labels[-1].isdigit() or not all(allowed.match(x) for x in labels):
         return is_ipaddr(hostname, ipv4=ipv4, ipv6=ipv6)
 
     return hostname

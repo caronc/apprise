@@ -1748,6 +1748,13 @@ def test_is_hostname():
         == "cloud.a.example.com"
     )
 
+    # Test hostnames with a single digit label (RFC 1123)
+    assert utils.parse.is_hostname("0.pool.ntp.org") == "0.pool.ntp.org"
+    assert (
+        utils.parse.is_hostname("1.debian.pool.ntp.org", underscore=False)
+        == "1.debian.pool.ntp.org"
+    )
+
 
 def test_is_ipaddr():
     """
