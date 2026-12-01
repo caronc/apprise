@@ -513,7 +513,7 @@ class NotifyMatrix(NotifyBase):
             if not isinstance(mode, str) or not mode
             else mode.lower()
         )
-        if self.mode and self.mode not in MATRIX_WEBHOOK_MODES:
+        if self.mode not in MATRIX_WEBHOOK_MODES:
             msg = f"The mode specified ({mode}) is invalid."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
@@ -3524,8 +3524,9 @@ class NotifyMatrix(NotifyBase):
         if "autoverify" in results["qsd"]:
             results["autoverify"] = parse_bool(results["qsd"]["autoverify"])
 
-        # Get our mode
-        results["mode"] = results["qsd"].get("mode")
+        # Get our mode; an empty ?mode= counts as not set, so the default
+        # mode and t2bot detection below still apply
+        results["mode"] = results["qsd"].get("mode") or None
 
         # t2bot detection... look for just a hostname, and/or just a
         # user/host if we match this; we can go ahead and set the mode

@@ -427,6 +427,15 @@ def test_plugin_matrix_empty_mode(mock_post):
     # The login is refused, so the notification fails without raising
     assert obj.notify(body="body") is False
 
+    # An empty mode still lets a lone webhook token be detected as t2bot
+    obj = Apprise.instantiate("matrix://{}?mode=".format("a" * 64))
+    assert isinstance(obj, NotifyMatrix)
+    assert obj.mode == "t2bot"
+
+    # An empty mode given directly also uses the default
+    obj = NotifyMatrix(host="localhost", user="user", password="pass", mode="")
+    assert obj.mode == NotifyMatrix.template_args["mode"]["default"]
+
 
 @mock.patch("requests.put")
 @mock.patch("requests.get")
