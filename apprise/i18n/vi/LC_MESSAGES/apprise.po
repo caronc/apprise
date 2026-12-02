@@ -2464,3 +2464,7 @@ msgstr "ID người đăng ký"
 #: apprise/plugins/notifly.py:137
 msgid "Subscribers"
 msgstr "Người đăng ký"
+
+#: apprise/plugins/textbee.py:219
+msgid "SIM Slot"
+msgstr "Khe SIM"

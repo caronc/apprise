@@ -2465,3 +2465,7 @@ msgstr "ID Pelanggan"
 #: apprise/plugins/notifly.py:137
 msgid "Subscribers"
 msgstr "Pelanggan"
+
+#: apprise/plugins/textbee.py:219
+msgid "SIM Slot"
+msgstr "Slot SIM"

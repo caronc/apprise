@@ -2464,3 +2464,7 @@ msgstr "订阅者 ID"
 #: apprise/plugins/notifly.py:137
 msgid "Subscribers"
 msgstr "订阅者"
+
+#: apprise/plugins/textbee.py:219
+msgid "SIM Slot"
+msgstr "SIM 卡槽"

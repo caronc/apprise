@@ -2464,3 +2464,7 @@ msgstr "معرّف المشترك"
 #: apprise/plugins/notifly.py:137
 msgid "Subscribers"
 msgstr "المشتركون"
+
+#: apprise/plugins/textbee.py:219
+msgid "SIM Slot"
+msgstr "فتحة SIM"
