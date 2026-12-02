@@ -790,6 +790,14 @@ msgstr "رمز المنتج"
 msgid "Channels"
 msgstr "القنوات"
 
+#: apprise/plugins/cups.py:90
+msgid "CUPS Printer"
+msgstr "طابعة CUPS"
+
+#: apprise/plugins/cups.py:151
+msgid "Printers"
+msgstr "الطابعات"
+
 #: apprise/plugins/custom_form.py:174 apprise/plugins/custom_json.py:156
 #: apprise/plugins/custom_xml.py:156
 msgid "Fetch Method"
@@ -1218,6 +1226,10 @@ msgstr "معرّف مصدر التنبيه"
 #: apprise/plugins/wxpusher.py:134
 msgid "Target User ID"
 msgstr "معرّف المستخدم المستهدف"
+
+#: apprise/plugins/ipp.py:119
+msgid "IPP Printer"
+msgstr "طابعة IPP"
 
 #: apprise/plugins/jira.py:247 apprise/plugins/opsgenie.py:245
 msgid "Target Escalation"
