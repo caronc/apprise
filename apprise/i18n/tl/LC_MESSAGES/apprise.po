@@ -789,6 +789,14 @@ msgstr "Token ng Produkto"
 msgid "Channels"
 msgstr "Mga channel"
 
+#: apprise/plugins/cups.py:90
+msgid "CUPS Printer"
+msgstr "CUPS Printer"
+
+#: apprise/plugins/cups.py:151
+msgid "Printers"
+msgstr "Mga Printer"
+
 #: apprise/plugins/custom_form.py:174 apprise/plugins/custom_json.py:156
 #: apprise/plugins/custom_xml.py:156
 msgid "Fetch Method"
@@ -1217,6 +1225,10 @@ msgstr "ID ng Pinagmulan ng Alerto"
 #: apprise/plugins/wxpusher.py:134
 msgid "Target User ID"
 msgstr "ID ng user na padadalhan"
+
+#: apprise/plugins/ipp.py:119
+msgid "IPP Printer"
+msgstr "IPP Printer"
 
 #: apprise/plugins/jira.py:247 apprise/plugins/opsgenie.py:245
 msgid "Target Escalation"

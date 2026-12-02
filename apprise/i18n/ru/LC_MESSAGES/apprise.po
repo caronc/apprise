@@ -790,6 +790,14 @@ msgstr "Токен продукта"
 msgid "Channels"
 msgstr "Каналы"
 
+#: apprise/plugins/cups.py:90
+msgid "CUPS Printer"
+msgstr "Принтер CUPS"
+
+#: apprise/plugins/cups.py:151
+msgid "Printers"
+msgstr "Принтеры"
+
 #: apprise/plugins/custom_form.py:174 apprise/plugins/custom_json.py:156
 #: apprise/plugins/custom_xml.py:156
 msgid "Fetch Method"
@@ -1218,6 +1226,10 @@ msgstr "Идентификатор источника оповещений"
 #: apprise/plugins/wxpusher.py:134
 msgid "Target User ID"
 msgstr "Идентификатор пользователя-получателя"
+
+#: apprise/plugins/ipp.py:119
+msgid "IPP Printer"
+msgstr "Принтер IPP"
 
 #: apprise/plugins/jira.py:247 apprise/plugins/opsgenie.py:245
 msgid "Target Escalation"

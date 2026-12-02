@@ -115,6 +115,7 @@ The table below identifies the services this tool supports and some example serv
 | [ilert](https://appriseit.com/services/ilert/) | ilert://  | (TCP) 443 | ilert://IntegrationKey<br />ilert://IntegrationKey?priority=high<br />ilert://IntegrationKey?action=resolve&dedup=key
 | [incident.io](https://appriseit.com/services/incidentio/) | incidentio://  | (TCP) 443 | incidentio://source_id/token<br />incidentio://source_id/token?action=resolve&dedup=key
 | [Instagram](https://appriseit.com/services/instagram/) | instagram://  | (TCP) 443 | instagram://AccessToken/UserID<br />instagram://AccessToken/UserID1/UserID2/UserIDN
+| [IPP Printer](https://appriseit.com/services/ipp/) | ipp:// or ipps://   | (TCP) 631 | ipp://hostname<br />ipps://hostname:port<br />ipps://user:password@hostname/printers/QueueName
 | [IRC](https://appriseit.com/services/irc/) | irc:// or ircs://   | (TCP) 6667 or 6697 | ircs://user:pass@irc.server/@user<br /> ircs://user:pass@irc.server/#channel?join=true&mode=nickserv<br/>ircs://user:pass@znc.server/@user1/@user2/@user3/#channel1
 | [Jellyfin](https://appriseit.com/services/jellyfin/)  | jellyfin:// or jellyfins:// | (TCP) 8096 | jellyfin://user@hostname/<br />jellyfins://user:password@hostname
 | [Jira](https://appriseit.com/services/jira/) | jira:// | (TCP) 443 | jira://APIKey<br/>jira://APIKey/@UserID<br/>jira://APIKey/#Team<br/>jira://APIKey/\*Schedule<br/>jira://APIKey/^Escalation
@@ -271,6 +272,7 @@ SMS Notifications for the most part do not have a both a `title` and `body`.  Th
 
 | Notification Service | Service ID | Default Port | Example Syntax |
 | -------------------- | ---------- | ------------ | -------------- |
+| [CUPS Printer](https://appriseit.com/services/cups/) | cups://    |        n/a          | cups://PrinterName<br />cups://Printer1/Printer2/PrinterN
 | [Linux DBus Notifications](https://appriseit.com/services/dbus/)  | dbus://<br />qt://<br />glib://<br />kde://  | n/a  | dbus://<br />qt://<br />glib://<br />kde://
 | [Linux Gnome Notifications](https://appriseit.com/services/gnome/) | gnome://    |        n/a          | gnome://
 | [MacOS X Notifications](https://appriseit.com/services/macosx/) | macosx://    |        n/a          | macosx://
