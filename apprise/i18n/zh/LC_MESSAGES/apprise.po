@@ -413,6 +413,10 @@ msgstr "区域设置"
 msgid "Session Token"
 msgstr "会话令牌"
 
+#: apprise/plugins/waha.py:206
+msgid "Session"
+msgstr "会话"
+
 #: apprise/plugins/awswhatsapp.py:138 apprise/plugins/ses.py:170
 #: apprise/plugins/sns.py:140
 msgid "Access Key ID"

@@ -413,6 +413,10 @@ msgstr "การตั้งค่าภูมิภาค"
 msgid "Session Token"
 msgstr "โทเค็นของเซสชัน"
 
+#: apprise/plugins/waha.py:206
+msgid "Session"
+msgstr "เซสชัน"
+
 #: apprise/plugins/awswhatsapp.py:138 apprise/plugins/ses.py:170
 #: apprise/plugins/sns.py:140
 msgid "Access Key ID"

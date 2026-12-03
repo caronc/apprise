@@ -413,6 +413,10 @@ msgstr "क्षेत्रीय सेटिंग"
 msgid "Session Token"
 msgstr "सत्र टोकन"
 
+#: apprise/plugins/waha.py:206
+msgid "Session"
+msgstr "सत्र"
+
 #: apprise/plugins/awswhatsapp.py:138 apprise/plugins/ses.py:170
 #: apprise/plugins/sns.py:140
 msgid "Access Key ID"
