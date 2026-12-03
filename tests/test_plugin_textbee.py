@@ -1146,6 +1146,10 @@ def test_plugin_textbee_settings():
     with pytest.raises(AppriseImproperlyConfigured):
         NotifyTextbee(apikey=None, targets="+15555550123")
 
+    # An API Key far longer than any textbee hands out
+    with pytest.raises(AppriseImproperlyConfigured):
+        NotifyTextbee(apikey="a" * 129, targets="+15555550123")
+
     # The URL we build loads back into the same settings
     obj = NotifyTextbee(
         apikey=APIKEY,
@@ -1252,3 +1256,25 @@ def test_plugin_textbee_batch_setting():
     # A value we can not read keeps the default (batching on)
     assert Apprise.instantiate(f"{url}?batch=garbage").batch is True
     assert NotifyTextbee(apikey=APIKEY, batch="garbage").batch is True
+
+
+def test_plugin_textbee_invalid_key_hidden(caplog):
+    """An invalid API Key never shows in the log or the exception."""
+
+    # A real key with a stray space is still a secret
+    secret = f"{APIKEY} x"
+
+    logging.disable(logging.NOTSET)
+    try:
+        with (
+            caplog.at_level(logging.DEBUG),
+            pytest.raises(AppriseImproperlyConfigured) as excinfo,
+        ):
+            NotifyTextbee(apikey=secret, targets="+15555550123")
+
+    finally:
+        logging.disable(logging.CRITICAL)
+
+    assert APIKEY not in str(excinfo.value)
+    assert APIKEY not in caplog.text
+    assert "invalid textbee API Key" in caplog.text

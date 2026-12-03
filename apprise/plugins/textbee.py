@@ -160,6 +160,10 @@ class NotifyTextbee(NotifyBase):
     # textbee uses the http protocol with JSON requests
     notify_url = "https://api.textbee.dev/api/v1/gateway/send-sms"
 
+    # textbee allows 500 requests a minute and queues each one for the
+    # device, so a short pause keeps bursts in check
+    request_rate_per_sec = 0.2
+
     # textbee takes up to 50 phone numbers in one request on every plan
     default_batch_size = 50
 
@@ -183,7 +187,7 @@ class NotifyTextbee(NotifyBase):
                 "type": "string",
                 "private": True,
                 "required": True,
-                "regex": (r"^[a-z0-9_-]+$", "i"),
+                "regex": (r"^[a-z0-9_-]{1,128}$", "i"),
             },
             "target_phone": {
                 "name": _("Target Phone No"),
@@ -254,7 +258,8 @@ class NotifyTextbee(NotifyBase):
             apikey, *self.template_tokens["apikey"]["regex"]
         )
         if not self.apikey:
-            msg = f"An invalid textbee API Key ({apikey}) was specified."
+            # A mistyped key can still be a real one, so it is never shown
+            msg = "An invalid textbee API Key was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 
