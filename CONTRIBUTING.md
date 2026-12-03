@@ -187,6 +187,17 @@ GitHub Actions will run tests and lint checks on your PR automatically.
 
 ---
 
+## 🔒 Workflow Action Lockfile
+
+`.github/workflows/actions.lock` records the commit of every GitHub Action the
+workflows use, and every action a workflow uses must be present in it. After
+adding or changing a `uses:` line, refresh the file with the
+[`gh actions-lock`](https://docs.github.com/en/actions/how-tos/secure-your-work/lock-workflow-dependencies)
+extension (`gh extension install github/gh-actions-lock` once, then
+`gh actions-lock` at the repository root) and commit it with your change.
+
+---
+
 ## 🧪 Need Help with Testing or Plugins?
 
 See [DEVELOPMENT.md](./DEVELOPMENT.md) for:
