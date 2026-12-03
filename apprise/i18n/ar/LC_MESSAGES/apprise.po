@@ -1771,6 +1771,10 @@ msgstr "تأكيد الاستلام"
 msgid "Repeat Interval"
 msgstr "فاصل التكرار"
 
+#: apprise/plugins/callmebot.py:235
+msgid "Repeat"
+msgstr "التكرار"
+
 #: apprise/plugins/pushward.py:262
 msgid "Collapse ID"
 msgstr "معرّف الدمج"

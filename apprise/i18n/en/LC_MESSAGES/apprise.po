@@ -1770,6 +1770,10 @@ msgstr "Acknowledge"
 msgid "Repeat Interval"
 msgstr "Repeat Interval"
 
+#: apprise/plugins/callmebot.py:235
+msgid "Repeat"
+msgstr "Repeat"
+
 #: apprise/plugins/pushward.py:262
 msgid "Collapse ID"
 msgstr "Collapse ID"
