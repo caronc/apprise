@@ -15,6 +15,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Generate LoC badge (Apprise library only)
         uses: alexispurslane/GHA-LoC-Badge@v2.0.0

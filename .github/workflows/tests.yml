@@ -68,6 +68,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       # Run on the Python version this matrix entry names
       - name: Set up Python ${{ matrix.python-version }}
@@ -111,6 +113,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Download all coverage reports
         uses: actions/download-artifact@v8
