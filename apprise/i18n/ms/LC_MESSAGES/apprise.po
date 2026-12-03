@@ -1770,6 +1770,10 @@ msgstr "Akuan Terima"
 msgid "Repeat Interval"
 msgstr "Selang Ulangan"
 
+#: apprise/plugins/callmebot.py:235
+msgid "Repeat"
+msgstr "Ulangan"
+
 #: apprise/plugins/pushward.py:262
 msgid "Collapse ID"
 msgstr "ID gabungan"

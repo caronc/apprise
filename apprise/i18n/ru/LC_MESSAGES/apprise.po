@@ -1771,6 +1771,10 @@ msgstr "Подтверждение"
 msgid "Repeat Interval"
 msgstr "Интервал повтора"
 
+#: apprise/plugins/callmebot.py:235
+msgid "Repeat"
+msgstr "Повтор"
+
 #: apprise/plugins/pushward.py:262
 msgid "Collapse ID"
 msgstr "ID объединения"

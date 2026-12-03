@@ -1770,6 +1770,10 @@ msgstr "Onay"
 msgid "Repeat Interval"
 msgstr "Tekrar Aralığı"
 
+#: apprise/plugins/callmebot.py:235
+msgid "Repeat"
+msgstr "Tekrar"
+
 #: apprise/plugins/pushward.py:262
 msgid "Collapse ID"
 msgstr "Daraltma kimliği"

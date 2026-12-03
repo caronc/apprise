@@ -1770,6 +1770,10 @@ msgstr "Bevestiging"
 msgid "Repeat Interval"
 msgstr "Herhaalinterval"
 
+#: apprise/plugins/callmebot.py:235
+msgid "Repeat"
+msgstr "Herhaling"
+
 #: apprise/plugins/pushward.py:262
 msgid "Collapse ID"
 msgstr "Samenvoeg-ID"

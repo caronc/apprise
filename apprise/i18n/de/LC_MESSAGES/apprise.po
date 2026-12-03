@@ -1770,6 +1770,10 @@ msgstr "Bestätigung"
 msgid "Repeat Interval"
 msgstr "Wiederholungsintervall"
 
+#: apprise/plugins/callmebot.py:235
+msgid "Repeat"
+msgstr "Wiederholung"
+
 #: apprise/plugins/pushward.py:262
 msgid "Collapse ID"
 msgstr "Zusammenfassungs-Kennung"

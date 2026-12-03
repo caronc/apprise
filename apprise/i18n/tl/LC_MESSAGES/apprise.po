@@ -1770,6 +1770,10 @@ msgstr "Pagkilala"
 msgid "Repeat Interval"
 msgstr "Pagitan ng Pag-uulit"
 
+#: apprise/plugins/callmebot.py:235
+msgid "Repeat"
+msgstr "Pag-uulit"
+
 #: apprise/plugins/pushward.py:262
 msgid "Collapse ID"
 msgstr "ID ng pagsasama"

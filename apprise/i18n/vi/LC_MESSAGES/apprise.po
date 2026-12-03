@@ -1770,6 +1770,10 @@ msgstr "Xác nhận"
 msgid "Repeat Interval"
 msgstr "Khoảng lặp lại"
 
+#: apprise/plugins/callmebot.py:235
+msgid "Repeat"
+msgstr "Lặp lại"
+
 #: apprise/plugins/pushward.py:262
 msgid "Collapse ID"
 msgstr "ID thu gọn"

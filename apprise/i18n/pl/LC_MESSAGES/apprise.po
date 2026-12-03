@@ -1771,6 +1771,10 @@ msgstr "Potwierdzenie"
 msgid "Repeat Interval"
 msgstr "Interwał powtarzania"
 
+#: apprise/plugins/callmebot.py:235
+msgid "Repeat"
+msgstr "Powtórzenie"
+
 #: apprise/plugins/pushward.py:262
 msgid "Collapse ID"
 msgstr "ID zwijania"

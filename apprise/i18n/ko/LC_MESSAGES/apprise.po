@@ -1770,6 +1770,10 @@ msgstr "수신 확인"
 msgid "Repeat Interval"
 msgstr "반복 간격"
 
+#: apprise/plugins/callmebot.py:235
+msgid "Repeat"
+msgstr "반복"
+
 #: apprise/plugins/pushward.py:262
 msgid "Collapse ID"
 msgstr "축소 ID"

@@ -1770,6 +1770,10 @@ msgstr "पावती"
 msgid "Repeat Interval"
 msgstr "दोहराव अंतराल"
 
+#: apprise/plugins/callmebot.py:235
+msgid "Repeat"
+msgstr "दोहराव"
+
 #: apprise/plugins/pushward.py:262
 msgid "Collapse ID"
 msgstr "समेटने की आईडी"

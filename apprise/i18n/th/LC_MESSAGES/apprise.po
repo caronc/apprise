@@ -1770,6 +1770,10 @@ msgstr "การตอบรับ"
 msgid "Repeat Interval"
 msgstr "ช่วงเวลาทำซ้ำ"
 
+#: apprise/plugins/callmebot.py:235
+msgid "Repeat"
+msgstr "ทำซ้ำ"
+
 #: apprise/plugins/pushward.py:262
 msgid "Collapse ID"
 msgstr "รหัสการยุบรวม"

@@ -1770,6 +1770,10 @@ msgstr "Conferma di ricezione"
 msgid "Repeat Interval"
 msgstr "Intervallo di ripetizione"
 
+#: apprise/plugins/callmebot.py:235
+msgid "Repeat"
+msgstr "Ripetizione"
+
 #: apprise/plugins/pushward.py:262
 msgid "Collapse ID"
 msgstr "ID di raggruppamento"

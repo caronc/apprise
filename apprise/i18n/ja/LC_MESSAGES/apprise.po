@@ -1771,6 +1771,10 @@ msgstr "確認応答"
 msgid "Repeat Interval"
 msgstr "繰り返し間隔"
 
+#: apprise/plugins/callmebot.py:235
+msgid "Repeat"
+msgstr "繰り返し"
+
 #: apprise/plugins/pushward.py:262
 msgid "Collapse ID"
 msgstr "折りたたみの ID"

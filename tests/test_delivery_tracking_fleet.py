@@ -132,6 +132,14 @@ FLEET = (
         {"sent": True},
     ),
     (
+        "callmebot",
+        "callmebot://123456/12125550001/12125559999/",
+        "12125550001",
+        "12125559999",
+        # WhatsApp confirms every message it accepts
+        {"status": "Message queued"},
+    ),
+    (
         "kaleyra",
         f"kaleyra://sid:{TOKEN}@KLRHXA/12125550001/12125559999/",
         "12125550001",
