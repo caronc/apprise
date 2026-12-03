@@ -3033,3 +3033,59 @@ def test_plugin_slack_mode_case():
     obj2 = Apprise.instantiate(obj.url())
     assert isinstance(obj2, NotifySlack)
     assert obj2.mode == SlackMode.WORKFLOW_TRIGGER
+
+
+@mock.patch("requests.request")
+def test_plugin_slack_blocks_header_length_limit(mock_request):
+    """NotifySlack() keeps Block Kit header text within 150 characters."""
+    mock_request.return_value = mock.Mock(
+        **{"content": b"ok", "status_code": requests.codes.ok}
+    )
+
+    obj = Apprise.instantiate(
+        "slack://T1JJ3T3L2/A1BRTD4JD/TIiajkdnlazkcOXrIdevi7FQ/?blocks=yes"
+    )
+    assert isinstance(obj, NotifySlack)
+    assert obj.title_maxlen == NotifySlack.max_slack_header_len
+
+    # Long plain title is truncated to Slack's 150-char header limit
+    assert obj.notify(body="hello", title="A" * 200)
+    payload = loads(mock_request.call_args.kwargs["data"])
+    header = payload["attachments"][0]["blocks"][0]
+    assert header["type"] == "header"
+    assert len(header["text"]["text"]) == 150
+    assert header["text"]["text"] == "A" * 150
+
+    # Escaping &, <, > must not push the header past 150 chars or split an
+    # entity like &amp; across the boundary
+    assert obj.notify(body="hello", title=("A" * 147) + "&<>")
+    payload = loads(mock_request.call_args.kwargs["data"])
+    header = payload["attachments"][0]["blocks"][0]
+    assert len(header["text"]["text"]) <= 150
+    assert header["text"]["text"] == "A" * 147
+
+    # Upstream overflow also respects the 150-char Block Kit header limit
+    obj_upstream = Apprise.instantiate(
+        "slack://T1JJ3T3L2/A1BRTD4JD/TIiajkdnlazkcOXrIdevi7FQ/"
+        "?blocks=yes&overflow=upstream"
+    )
+    assert obj_upstream.notify(body="hello", title=("A" * 145) + "&<>")
+    payload = loads(mock_request.call_args.kwargs["data"])
+    header = payload["attachments"][0]["blocks"][0]
+    assert len(header["text"]["text"]) == 150
+    assert header["text"]["text"] == ("A" * 145) + "&amp;"
+
+    # Whitespace-only title does not emit an empty header block
+    assert obj.notify(body="hello", title="   ")
+    payload = loads(mock_request.call_args.kwargs["data"])
+    blocks = payload["attachments"][0]["blocks"]
+    assert all(b["type"] != "header" for b in blocks)
+
+    # Legacy mode (blocks=no) keeps the default 250-char title_maxlen
+    legacy = Apprise.instantiate(
+        "slack://T1JJ3T3L2/A1BRTD4JD/TIiajkdnlazkcOXrIdevi7FQ/?blocks=no"
+    )
+    assert legacy.title_maxlen == 250
+    assert legacy.notify(body="hello", title="A" * 200)
+    payload = loads(mock_request.call_args.kwargs["data"])
+    assert len(payload["attachments"][0]["title"]) == 200

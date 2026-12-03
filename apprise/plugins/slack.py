@@ -205,6 +205,9 @@ class NotifySlack(NotifyBase):
     # If it is more than this, then it is not accepted
     max_slack_template_size = 35000
 
+    # Slack Block Kit header blocks allow at most 150 characters
+    max_slack_header_len = 150
+
     # Slack supports mrkdwn and plain text. mrkdwn remains the default.
     notify_format = (NotifyFormat.MARKDOWN, NotifyFormat.TEXT)
 
@@ -834,6 +837,15 @@ class NotifySlack(NotifyBase):
         if self.template:
             self.use_blocks = True
 
+        # Block Kit header blocks enforce a 150-character limit
+        if (
+            self.use_blocks
+            and not self.template
+            and self.mode
+            not in (SlackMode.WORKFLOW, SlackMode.WORKFLOW_TRIGGER)
+        ):
+            self.title_maxlen = self.max_slack_header_len
+
         return
 
     def gen_payload(
@@ -1036,21 +1048,35 @@ class NotifySlack(NotifyBase):
                     ],
                 }
 
-                # Slack only accepts non-empty header sections
+                # Slack only accepts non-empty header sections of <= 150 chars
                 if title:
-                    payload["attachments"][0]["blocks"].insert(
-                        0,
-                        {
-                            "type": "header",
-                            "text": {
-                                "type": "plain_text",
-                                # Escape Slack control characters so the
-                                # plain-text title stays literal.
-                                "text": escape(title, quote=False),
-                                "emoji": True,
+                    # Escape Slack control characters while keeping the final
+                    # string within Slack's 150-char header limit without
+                    # splitting an entity like &amp;.
+                    header_parts = []
+                    header_len = 0
+                    for ch in title:
+                        escaped = escape(ch, quote=False)
+                        if (
+                            header_len + len(escaped)
+                            > self.max_slack_header_len
+                        ):
+                            break
+                        header_parts.append(escaped)
+                        header_len += len(escaped)
+                    header_text = "".join(header_parts).rstrip()
+                    if header_text:
+                        payload["attachments"][0]["blocks"].insert(
+                            0,
+                            {
+                                "type": "header",
+                                "text": {
+                                    "type": "plain_text",
+                                    "text": header_text,
+                                    "emoji": True,
+                                },
                             },
-                        },
-                    )
+                        )
 
                 # Include the footer only if specified to do so
                 if self.include_footer:
