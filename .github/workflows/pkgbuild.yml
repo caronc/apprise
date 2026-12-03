@@ -12,6 +12,10 @@ on:
     branches: [main, master, apprise-v1-release]
   workflow_dispatch:
 
+# Nothing in these jobs writes back to GitHub: a read-only token is enough.
+permissions:
+  contents: read
+
 jobs:
 
   build:

@@ -9,6 +9,10 @@ on:
     paths:
       - '**.py'
 
+# Nothing in these jobs writes back to GitHub: a read-only token is enough.
+permissions:
+  contents: read
+
 jobs:
   lint:
     runs-on: ubuntu-latest

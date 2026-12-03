@@ -11,6 +11,10 @@ on:
   # Allow manual triggering via GitHub UI
   workflow_dispatch:
 
+# Nothing in these jobs writes back to GitHub: a read-only token is enough.
+permissions:
+  contents: read
+
 jobs:
   test:
     name: Python ${{ matrix.python-version }} – ${{ matrix.tox_env }} on ${{ matrix.os }}
