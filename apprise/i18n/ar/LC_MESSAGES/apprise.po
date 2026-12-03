@@ -1065,6 +1065,10 @@ msgstr "مسار الويب هوك"
 msgid "Mode"
 msgstr "الوضع"
 
+#: apprise/plugins/teltonika.py:169
+msgid "Modem"
+msgstr "المودم"
+
 #: apprise/plugins/fluxer.py:263
 msgid "Thread Name"
 msgstr "اسم المحادثة"

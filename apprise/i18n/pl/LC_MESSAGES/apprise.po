@@ -1065,6 +1065,10 @@ msgstr "Ścieżka webhooka"
 msgid "Mode"
 msgstr "Tryb"
 
+#: apprise/plugins/teltonika.py:169
+msgid "Modem"
+msgstr "Modem"
+
 #: apprise/plugins/fluxer.py:263
 msgid "Thread Name"
 msgstr "Nazwa wątku"

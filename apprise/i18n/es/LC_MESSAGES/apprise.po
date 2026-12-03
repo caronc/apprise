@@ -1064,6 +1064,10 @@ msgstr "Ruta del webhook"
 msgid "Mode"
 msgstr "Modo"
 
+#: apprise/plugins/teltonika.py:169
+msgid "Modem"
+msgstr "Módem"
+
 #: apprise/plugins/fluxer.py:263
 msgid "Thread Name"
 msgstr "Nombre del hilo"

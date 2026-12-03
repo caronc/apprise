@@ -1064,6 +1064,10 @@ msgstr "웹후크 경로"
 msgid "Mode"
 msgstr "모드"
 
+#: apprise/plugins/teltonika.py:169
+msgid "Modem"
+msgstr "모뎀"
+
 #: apprise/plugins/fluxer.py:263
 msgid "Thread Name"
 msgstr "스레드 이름"
