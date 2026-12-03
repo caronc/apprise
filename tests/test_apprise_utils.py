@@ -1763,6 +1763,12 @@ def test_is_hostname():
     assert utils.parse.is_hostname("7") is False
     assert utils.parse.is_hostname("1.2") is False
 
+    # A trailing newline is not part of a hostname
+    assert utils.parse.is_hostname("yahoo.ca\n") is False
+    assert utils.parse.is_hostname("localhost\n") is False
+    assert utils.parse.is_hostname("yahoo.ca\n", underscore=False) is False
+    assert utils.parse.is_hostname("127.0.0.1\n") is False
+
 
 def test_is_ipaddr():
     """
@@ -1780,6 +1786,8 @@ def test_is_ipaddr():
     assert utils.parse.is_ipaddr("999.0.0.0") is False
     assert utils.parse.is_ipaddr("1.2.3.4.5") is False
     assert utils.parse.is_ipaddr("    127.0.0.1   ") is False
+    assert utils.parse.is_ipaddr("127.0.0.1\n") is False
+    assert utils.parse.is_ipaddr("2001:db8::1\n") is False
     assert utils.parse.is_ipaddr("       ") is False
     assert utils.parse.is_ipaddr("") is False
 
