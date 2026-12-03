@@ -140,6 +140,13 @@ FLEET = (
         {"status": "Message queued"},
     ),
     (
+        "waha",
+        "waha://localhost/12125550001/12125559999/",
+        "12125550001",
+        "12125559999",
+        {},
+    ),
+    (
         "kaleyra",
         f"kaleyra://sid:{TOKEN}@KLRHXA/12125550001/12125559999/",
         "12125550001",

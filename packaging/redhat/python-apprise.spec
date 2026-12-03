@@ -104,8 +104,8 @@ notification services. It supports sending alerts to platforms such as: \
 `Synology Chat`, `Syslog`, `Techulus Push`, `Telegram`, `Telesign`, \
 `Telnyx`, \
 `Threema Gateway`, `Trigv`, `Twilio`, `Twitter`, `Twist`, `Vapid`, \
-`Viber`, `VictorOps`, \
-`Voipms`, `Vonage`, `WebPush`, `WeChat (WeCom)`, `WeCom Bot`, `Whapi.Cloud`, \
+`Viber`, `VictorOps`, `Voipms`, `Vonage`, `WAHA`, \
+`WebPush`, `WeChat (WeCom)`, `WeCom Bot`, `Whapi.Cloud`, \
 `WhatsApp`, `Webex Teams`, `Workflows`, `WPUSH`, `WxPusher`, `XBMC`, \
 `xMatters`, `XMPP`, `YouLMK`, `Zalo`, `Zoho Cliq`, `Zoom`, and `Zulip`.}
 

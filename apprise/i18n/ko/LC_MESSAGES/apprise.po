@@ -413,6 +413,10 @@ msgstr "지역 설정"
 msgid "Session Token"
 msgstr "세션 토큰"
 
+#: apprise/plugins/waha.py:206
+msgid "Session"
+msgstr "세션"
+
 #: apprise/plugins/awswhatsapp.py:138 apprise/plugins/ses.py:170
 #: apprise/plugins/sns.py:140
 msgid "Access Key ID"

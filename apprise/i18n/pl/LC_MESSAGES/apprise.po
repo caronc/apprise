@@ -414,6 +414,10 @@ msgstr "Ustawienia regionalne"
 msgid "Session Token"
 msgstr "Token sesji"
 
+#: apprise/plugins/waha.py:206
+msgid "Session"
+msgstr "Sesja"
+
 #: apprise/plugins/awswhatsapp.py:138 apprise/plugins/ses.py:170
 #: apprise/plugins/sns.py:140
 msgid "Access Key ID"
