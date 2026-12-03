@@ -40,7 +40,7 @@ jobs:
 
     steps:
       - name: Checkout source
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
 
@@ -57,7 +57,7 @@ jobs:
           find dist/${{ matrix.dist }} -type f -name '*.rpm'
 
       - name: Upload RPM Artifacts
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: built-rpms-${{ matrix.dist }}
           path: ./dist/${{ matrix.dist }}
@@ -65,7 +65,7 @@ jobs:
           retention-days: 5
 
       - name: Upload rpmlint config files
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v7.0.2
         with:
           # Upload the specific files needed for verification
           name: rpmlint-config-${{ matrix.dist }}
@@ -95,13 +95,13 @@ jobs:
 
     steps:
       - name: Download built RPMs
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@v8.0.2
         with:
           name: built-rpms-${{ matrix.dist }}
           path: ./dist
 
       - name: Download rpmlint config files
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@v8.0.2
         with:
           name: rpmlint-config-${{ matrix.dist }}
           # Download files directly into the correct directory
