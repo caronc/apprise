@@ -25,10 +25,17 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        dist: [el9, el10]
+        # Each build image is referenced by digest, so a rebuilt or replaced
+        # image never enters a run unnoticed. After pushing a new image,
+        # update its digest here with the one the registry reports for the tag.
+        include:
+          - dist: el9
+            image: ghcr.io/caronc/apprise-rpmbuild:el9@sha256:5bc5998cf52e923a5b6e1638d987c854d6292a8994ac879d162fa3567338ea15
+          - dist: el10
+            image: ghcr.io/caronc/apprise-rpmbuild:el10@sha256:7f6c8a6e2cf11583434a46ad1daed41a6f4d2e6099af4cf3f09f49d52e94396c
 
     container:
-      image: ghcr.io/caronc/apprise-rpmbuild:${{ matrix.dist }}
+      image: ${{ matrix.image }}
       options: --user root
 
     steps:
@@ -73,10 +80,17 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        dist: [el9, el10]
+        # Each build image is referenced by digest, so a rebuilt or replaced
+        # image never enters a run unnoticed. After pushing a new image,
+        # update its digest here with the one the registry reports for the tag.
+        include:
+          - dist: el9
+            image: ghcr.io/caronc/apprise-rpmbuild:el9@sha256:5bc5998cf52e923a5b6e1638d987c854d6292a8994ac879d162fa3567338ea15
+          - dist: el10
+            image: ghcr.io/caronc/apprise-rpmbuild:el10@sha256:7f6c8a6e2cf11583434a46ad1daed41a6f4d2e6099af4cf3f09f49d52e94396c
 
     container:
-      image: ghcr.io/caronc/apprise-rpmbuild:${{ matrix.dist }}
+      image: ${{ matrix.image }}
       options: --user root
 
     steps:
