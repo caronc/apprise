@@ -219,9 +219,11 @@ class NotifyBase(URLBase):
     # A URL that takes you to the setup/help of the specific protocol
     setup_url = None
 
-    # Most Servers do not like more then 1 request per 5 seconds, so 5.5 gives
-    # us a safe play range. Override the one defined already in the URLBase
-    request_rate_per_sec = 5.5
+    # The least number of seconds to wait between two requests made by the
+    # same plugin.  One second suits most online services; plugins override
+    # it to match their own service's limits (0 for local or self-hosted).
+    # Override the one defined already in the URLBase
+    request_rate_per_sec = 1.0
 
     # Allows the user to specify the NotifyImageSize object
     image_size = None
