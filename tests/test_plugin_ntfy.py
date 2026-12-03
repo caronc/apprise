@@ -1047,3 +1047,79 @@ def test_plugin_ntfy_throttle_by_mode(mocker):
     # A private server does not
     obj = Apprise.instantiate("ntfy://localhost/alerts")
     assert obj.request_rate_per_sec == 0.0
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "ntfys://mytopic?token=tk_secret123",
+        "https://ntfy.sh/mytopic?token=tk_secret123",
+        "ntfys://tk_secret123@ntfy.sh/mytopic?mode=cloud",
+    ],
+)
+def test_plugin_ntfy_cloud_auth_token(mocker, url):
+    """Cloud mode sends Bearer token Authorization header and preserves it."""
+    response = mock.Mock()
+    response.content = b""
+    response.status_code = requests.codes.ok
+    mock_post = mocker.patch("requests.post", return_value=response)
+
+    obj = Apprise.instantiate(url)
+    assert isinstance(obj, NotifyNtfy)
+    assert obj.notify(body="test") is True
+
+    assert mock_post.call_count == 1
+    assert mock_post.call_args.args[0] == "https://ntfy.sh"
+    assert mock_post.call_args.kwargs["auth"] is None
+    assert (
+        mock_post.call_args.kwargs["headers"]["Authorization"]
+        == "Bearer tk_secret123"
+    )
+
+    # Round-trip URL keeps the token and privacy mode redacts it
+    assert "tk_secret123@" in obj.url(privacy=False)
+    assert "tk_secret123" not in obj.url(privacy=True)
+
+
+def test_plugin_ntfy_cloud_auth_token_missing(mocker):
+    """Cloud mode with auth=token and no token fails without posting."""
+    mock_post = mocker.patch("requests.post")
+
+    obj = Apprise.instantiate("ntfys://mytopic?auth=token")
+    assert isinstance(obj, NotifyNtfy)
+    assert obj.notify(body="test") is False
+    assert mock_post.call_count == 0
+
+
+def test_plugin_ntfy_cloud_auth_basic(mocker):
+    """Cloud mode sends Basic auth credentials and preserves them in url()."""
+    response = mock.Mock()
+    response.content = b""
+    response.status_code = requests.codes.ok
+    mock_post = mocker.patch("requests.post", return_value=response)
+
+    obj = Apprise.instantiate(
+        "ntfys://user:secretpass@ntfy.sh/mytopic?mode=cloud"
+    )
+    assert isinstance(obj, NotifyNtfy)
+    assert obj.notify(body="test") is True
+
+    assert mock_post.call_count == 1
+    assert mock_post.call_args.args[0] == "https://ntfy.sh"
+    assert mock_post.call_args.kwargs["auth"] == ("user", "secretpass")
+    assert "Authorization" not in mock_post.call_args.kwargs["headers"]
+
+    # Round-trip URL keeps credentials and privacy mode redacts password
+    assert "user:secretpass@" in obj.url(privacy=False)
+    assert "secretpass" not in obj.url(privacy=True)
+
+
+def test_plugin_ntfy_cloud_url_identifier():
+    """Cloud mode url_identifier distinguishes different credentials."""
+    t1 = Apprise.instantiate("ntfys://mytopic?token=tk_one")
+    t2 = Apprise.instantiate("ntfys://mytopic?token=tk_two")
+    assert t1.url_identifier != t2.url_identifier
+
+    b1 = Apprise.instantiate("ntfys://user1:pass1@mytopic?mode=cloud")
+    b2 = Apprise.instantiate("ntfys://user2:pass2@mytopic?mode=cloud")
+    assert b1.url_identifier != b2.url_identifier

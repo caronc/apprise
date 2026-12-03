@@ -548,24 +548,23 @@ class NotifyNtfy(NotifyBase):
         params = {}
 
         auth = None
+        if self.auth == NtfyAuth.BASIC:
+            # Basic Auth support handling for request
+            auth = self.request_auth
+
+        else:  # NtfyAuth.TOKEN
+            if not self.token:
+                self.logger.warning("No Ntfy Token was specified")
+                return False, None
+
+            # Set Token
+            headers["Authorization"] = f"Bearer {self.token}"
+
         if self.mode == NtfyMode.CLOUD:
             # Cloud Service
             notify_url = self.cloud_notify_url
 
-        else:  # NotifyNtfy.PRVATE
-            # Allow more settings to be applied now
-            if self.auth == NtfyAuth.BASIC:
-                # Basic Auth support handling for request
-                auth = self.request_auth
-
-            else:  # NtfyAuth.TOKEN
-                if not self.token:
-                    self.logger.warning("No Ntfy Token was specified")
-                    return False, None
-
-                # Set Token
-                headers["Authorization"] = f"Bearer {self.token}"
-
+        else:  # NotifyNtfy.PRIVATE
             # Prepare our ntfy Template URL
             schema = "https" if self.secure else "http"
 
@@ -781,17 +780,16 @@ class NotifyNtfy(NotifyBase):
             ),
         ]
 
-        if self.mode == NtfyMode.PRIVATE:
-            if self.auth == NtfyAuth.BASIC:
-                kwargs.extend(
-                    [
-                        self.user if self.user else None,
-                        self.password if self.password else None,
-                    ]
-                )
+        if self.auth == NtfyAuth.BASIC:
+            kwargs.extend(
+                [
+                    self.user if self.user else None,
+                    self.password if self.password else None,
+                ]
+            )
 
-            elif self.token:  # NtfyAuth.TOKEN also
-                kwargs.append(self.token)
+        elif self.token:  # NtfyAuth.TOKEN also
+            kwargs.append(self.token)
 
         return kwargs
 
@@ -861,8 +859,9 @@ class NotifyNtfy(NotifyBase):
             )
 
         else:  # Cloud mode
-            return "{schema}://{targets}?{params}".format(
+            return "{schema}://{auth}{targets}?{params}".format(
                 schema=self.secure_protocol,
+                auth=auth,
                 targets="/".join(
                     [NotifyNtfy.quote(x, safe="") for x in self.topics]
                 ),
