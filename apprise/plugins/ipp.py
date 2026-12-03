@@ -136,6 +136,10 @@ class NotifyIPP(NotifyBase):
     # Attachments are printed as their own jobs
     attachment_support = True
 
+    # The printer (or print server) is on our own network and queues the
+    # jobs itself, so there is no need to wait between them
+    request_rate_per_sec = 0
+
     # IPP uses port 631 with or without encryption
     default_port = 631
 

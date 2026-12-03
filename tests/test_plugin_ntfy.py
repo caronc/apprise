@@ -1032,3 +1032,18 @@ def test_plugin_ntfy_private_mode_needs_a_host():
     for host in ("localhost", "10.0.0.1"):
         results = NotifyNtfy.parse_url(f"ntfy://{host}/t?mode=private")
         assert results["host"] == host
+
+
+def test_plugin_ntfy_throttle_by_mode(mocker):
+    """ntfy.sh is paced while a private server is not."""
+    # The test suite turns throttling off for every plugin; undo that here
+    # so the real setting is read
+    mocker.stopall()
+
+    # The public ntfy.sh service waits between requests
+    obj = Apprise.instantiate("ntfy://alerts")
+    assert obj.request_rate_per_sec == 1.0
+
+    # A private server does not
+    obj = Apprise.instantiate("ntfy://localhost/alerts")
+    assert obj.request_rate_per_sec == 0.0

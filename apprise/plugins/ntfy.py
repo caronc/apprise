@@ -752,6 +752,14 @@ class NotifyNtfy(NotifyBase):
         return False, response
 
     @property
+    def request_rate_per_sec(self) -> float:
+        """Seconds to wait between requests for the active mode."""
+        # ntfy.sh lets each visitor burst 60 requests, then refills one
+        # every 5 seconds, so pace ourselves on the shared public service.
+        # A private server is the user's own and needs no pause.
+        return 1.0 if self.mode == NtfyMode.CLOUD else 0.0
+
+    @property
     def url_identifier(self):
         """Returns all of the identifiers that make this URL unique from
         another simliar one.
