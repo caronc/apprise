@@ -418,6 +418,26 @@ msgstr "رمز الجلسة"
 msgid "Session"
 msgstr "الجلسة"
 
+#: apprise/plugins/vikunja.py:272
+msgid "Project"
+msgstr "المشروع"
+
+#: apprise/plugins/vikunja.py:278
+msgid "Task ID"
+msgstr "معرّف المهمة"
+
+#: apprise/plugins/vikunja.py:308
+msgid "Update Mode"
+msgstr "وضع التحديث"
+
+#: apprise/plugins/vikunja.py:319
+msgid "Due In"
+msgstr "مستحقة خلال"
+
+#: apprise/plugins/vikunja.py:323
+msgid "Remind In"
+msgstr "التذكير خلال"
+
 #: apprise/plugins/awswhatsapp.py:138 apprise/plugins/ses.py:170
 #: apprise/plugins/sns.py:140
 msgid "Access Key ID"

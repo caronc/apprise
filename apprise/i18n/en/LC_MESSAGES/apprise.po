@@ -417,6 +417,26 @@ msgstr "Session Token"
 msgid "Session"
 msgstr "Session"
 
+#: apprise/plugins/vikunja.py:272
+msgid "Project"
+msgstr "Project"
+
+#: apprise/plugins/vikunja.py:278
+msgid "Task ID"
+msgstr "Task ID"
+
+#: apprise/plugins/vikunja.py:308
+msgid "Update Mode"
+msgstr "Update Mode"
+
+#: apprise/plugins/vikunja.py:319
+msgid "Due In"
+msgstr "Due In"
+
+#: apprise/plugins/vikunja.py:323
+msgid "Remind In"
+msgstr "Remind In"
+
 #: apprise/plugins/awswhatsapp.py:138 apprise/plugins/ses.py:170
 #: apprise/plugins/sns.py:140
 msgid "Access Key ID"
