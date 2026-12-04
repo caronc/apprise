@@ -586,7 +586,7 @@ class NotifyBark(NotifyBase):
         if self.group:
             payload["group"] = self.group
 
-        if self.volume:
+        if self.volume is not None:
             payload["volume"] = self.volume
 
         if self.call:
@@ -814,7 +814,7 @@ class NotifyBark(NotifyBase):
         if self.level:
             params["level"] = self.level
 
-        if self.volume:
+        if self.volume is not None:
             params["volume"] = str(self.volume)
 
         if self.category:
