@@ -195,3 +195,25 @@ def test_plugin_viber_http_error_and_exception(mocker):
     a = Apprise()
     assert a.add("viber://token/target2") is True
     assert bool(a.notify("test")) is False
+
+
+def test_plugin_viber_to_targets():
+    """Verify targets given with ?to= are split into whole receiver IDs."""
+    obj = Apprise.instantiate("viber://token/?to=abc,def")
+    assert isinstance(obj, NotifyViber)
+    assert obj.targets == ["abc", "def"]
+    assert len(obj) == 2
+
+    obj = Apprise.instantiate("viber://token/abc/?to=def")
+    assert isinstance(obj, NotifyViber)
+    assert obj.targets == ["abc", "def"]
+
+    obj = Apprise.instantiate("viber://?token=token&to=hij,klm")
+    assert isinstance(obj, NotifyViber)
+    assert obj.targets == ["hij", "klm"]
+    assert obj.token == "token"
+
+    # The generated URL loads back with the same receivers
+    obj = Apprise.instantiate(obj.url(privacy=False))
+    assert isinstance(obj, NotifyViber)
+    assert obj.targets == ["hij", "klm"]
