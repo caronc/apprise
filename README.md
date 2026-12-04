@@ -203,6 +203,7 @@ The table below identifies the services this tool supports and some example serv
 | [Vapid (WebPush)](https://appriseit.com/services/vapid/) | vapid://    | (TCP) 443    | vapid://subscriber/target<br/>vapid://subscriber/target?subfile=path&keyfile=path
 | [Viber](https://appriseit.com/services/viber/) | viber://    | (TCP) 443    | viber://token/target
 | [Vikunja](https://appriseit.com/services/vikunja/) | vikunja:// or vikunjas:// | (TCP) 80 or 443 | vikunjas://token/#Project<br/>vikunjas://token/TaskID<br/>vikunjas://token/#Project/TaskID/#ProjectN<br/>vikunja://token@hostname:port/#Project<br/>vikunjas://token@hostname/#ProjectID?priority=high&due=1d&assign=user
+| [VK (Vkontakte)](https://appriseit.com/services/vk/) | vk://    | (TCP) 443    | vk://AccessToken/PeerID<br/>vk://AccessToken/PeerID1/PeerID2/PeerIDN
 | [WAHA](https://appriseit.com/services/waha/) | waha:// or wahas:// | (TCP) 80 or 443 | waha://hostname:port/ToPhoneNo<br/>waha://apikey@hostname:port/ToPhoneNo<br/>wahas://apikey@hostname/ToPhoneNo1/ToGroupID/ToChatID?session=name
 | [Webex Teams (Cisco)](https://appriseit.com/services/wxteams/) | wxteams://  | (TCP) 443   | wxteams://Token
 | [WeChat (WeCom)](https://appriseit.com/services/wechat/) | wechat://  | (TCP) 443   | wechat://CorpID:AppSecret@AgentID/@all<br/>wechat://CorpID:AppSecret@AgentID/UserID
