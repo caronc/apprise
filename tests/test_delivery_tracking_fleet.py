@@ -154,10 +154,12 @@ FLEET = (
         {"__http__": requests.codes.created},
     ),
     (
+        # Every VK message carries a random_id of up to 10 digits, so
+        # these peer IDs are longer to never turn up inside one
         "vk",
-        f"vk://{TOKEN}/111/999/",
-        "111",
-        "999",
+        f"vk://{TOKEN}/11111111111/99999999999/",
+        "11111111111",
+        "99999999999",
         {"response": 1},
     ),
     (

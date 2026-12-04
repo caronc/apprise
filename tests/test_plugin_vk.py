@@ -51,8 +51,11 @@ TOKEN = "vk1.a.AbCdEf_GhIjKl-MnOpQrStUvWxYz0123456789"
 USER = "123456"
 CHAT = "2000000001"
 
+# The signature VK adds to a picture's upload address
+UPLOAD_QUERY = "act=do_add&gid=218252175&hash=2e60ee02a7dd&rhash=eda561bac9"
+
 # Where VK tells us to upload pictures and documents
-PHOTO_URL = "https://pu.vk.com/upload/photo"
+PHOTO_URL = f"https://pu.vk.com/upload/photo?{UPLOAD_QUERY}"
 DOC_URL = "https://pu.vk.com/upload/doc"
 
 # What VK answers each call with when all goes well
@@ -271,6 +274,23 @@ def test_plugin_vk_send(mock_post):
 
 
 @mock.patch("requests.post")
+def test_plugin_vk_body_maxlen(mock_post):
+    """A message of up to 9000 characters goes out in one piece."""
+    mock_post.side_effect = _router()
+    obj = Apprise.instantiate(f"vk://{TOKEN}/{USER}?overflow=split")
+
+    # Right at the limit
+    assert obj.notify(body="a" * 9000) is True
+    assert mock_post.call_count == 1
+    assert len(mock_post.call_args[1]["data"]["message"]) == 9000
+
+    # One character past it
+    mock_post.reset_mock()
+    assert obj.notify(body="a" * 9001) is True
+    assert mock_post.call_count == 2
+
+
+@mock.patch("requests.post")
 def test_plugin_vk_send_errors(mock_post):
     """Failed sends are reported, whatever VK answers with."""
     obj = Apprise.instantiate(f"vk://{TOKEN}/{USER}")
@@ -341,6 +361,15 @@ def test_plugin_vk_attachments(mock_post):
         assert call[1]["data"]["message"] == "test"
         assert call[1]["data"]["attachment"] == "photo-9_2_KEY,doc-9_3"
 
+    # A GIF is a document, so VK keeps its animation
+    mock_post.reset_mock()
+    obj = Apprise.instantiate(f"vk://{TOKEN}/{USER}")
+    gif = os.path.join(TEST_VAR_DIR, "apprise-test.gif")
+    assert obj.notify(body="test", attach=AppriseAttachment(gif)) is True
+    assert not _calls(mock_post, "/method/photos.getMessagesUploadServer")
+    name, _, mimetype = _calls(mock_post, "/upload/doc")[0][1]["files"]["file"]
+    assert (name, mimetype) == ("apprise-test.gif", "image/gif")
+
 
 @mock.patch("requests.post")
 def test_plugin_vk_attach_batches(mock_post):
@@ -386,6 +415,11 @@ def test_plugin_vk_attach_errors(mock_post):
         # VK gives us nowhere to upload to
         {"/method/photos.getMessagesUploadServer": {"response": {}}},
         {"/method/photos.getMessagesUploadServer": {"response": [1]}},
+        {
+            "/method/photos.getMessagesUploadServer": {
+                "response": {"upload_url": 1}
+            }
+        },
         {"/method/photos.getMessagesUploadServer": _resp({}, 500)},
         # The upload server refuses the file, or cannot be reached
         {"/upload/photo": _resp(b"", 500)},
@@ -397,6 +431,7 @@ def test_plugin_vk_attach_errors(mock_post):
         # The upload was not saved
         {"/method/photos.saveMessagesPhoto": {"response": []}},
         {"/method/photos.saveMessagesPhoto": {"response": [{"id": 2}]}},
+        {"/method/photos.saveMessagesPhoto": {"response": 1}},
         {"/method/photos.saveMessagesPhoto": _resp({}, 500)},
     ):
         mock_post.reset_mock()
@@ -409,6 +444,13 @@ def test_plugin_vk_attach_errors(mock_post):
     mock_post.side_effect = _router({"/upload/doc": _resp(b"<html/>")})
     attach = AppriseAttachment(
         os.path.join(TEST_VAR_DIR, "apprise-archive.zip")
+    )
+    assert obj.notify(body="test", attach=attach) is False
+
+    # A document upload server that cannot be reached
+    mock_post.reset_mock()
+    mock_post.side_effect = _router(
+        {"/upload/doc": requests.RequestException("boom")}
     )
     assert obj.notify(body="test", attach=attach) is False
 
@@ -443,6 +485,52 @@ def test_plugin_vk_attach_errors(mock_post):
     obj = Apprise.instantiate(f"vk://{TOKEN}/{USER}/{CHAT}")
     assert obj.notify(body="", attach=AppriseAttachment(path)) is False
     assert len(_calls(mock_post, "/method/messages.send")) == 1
+
+
+@mock.patch("requests.post")
+def test_plugin_vk_upload_logs(mock_post, caplog):
+    """The upload signature never reaches the logs."""
+    path = os.path.join(TEST_VAR_DIR, "apprise-test.png")
+    obj = Apprise.instantiate(f"vk://{TOKEN}/{USER}")
+
+    logging.disable(logging.NOTSET)
+    try:
+        with caplog.at_level(logging.DEBUG, logger="apprise"):
+            # A good upload
+            mock_post.side_effect = _router()
+            assert obj.notify(body="test", attach=AppriseAttachment(path))
+
+            # An upload that fails with the address in its error, along
+            # with one it was redirected to
+            mock_post.side_effect = _router(
+                {
+                    "/upload/photo": requests.ConnectionError(
+                        f"Max retries exceeded with url: {PHOTO_URL} "
+                        "(redirected to '/c1/upload.php?hash=a%2Fb&rhash=SIG')"
+                    )
+                }
+            )
+            assert not obj.notify(body="test", attach=AppriseAttachment(path))
+
+        # The upload server is still named, without its signature
+        assert "pu.vk.com/upload/photo" in caplog.text
+        assert "/c1/upload.php?..." in caplog.text
+        assert "rhash" not in caplog.text
+        assert "SIG" not in caplog.text
+        assert UPLOAD_QUERY not in caplog.text
+
+        # A failed address request is reported once
+        caplog.clear()
+        with caplog.at_level(logging.WARNING, logger="apprise"):
+            mock_post.side_effect = _router(
+                {"/method/photos.getMessagesUploadServer": _resp({}, 500)}
+            )
+            assert not obj.notify(body="test", attach=AppriseAttachment(path))
+
+        assert len(caplog.records) == 1
+
+    finally:
+        logging.disable(logging.CRITICAL)
 
 
 @mock.patch("requests.post")

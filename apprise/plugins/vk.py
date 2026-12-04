@@ -41,8 +41,9 @@
 #    vk://{token}/{peer_id1}/{peer_id2}
 #
 #  A peer_id is the person's user ID, or 2000000000 plus the chat number
-#  for a group chat (chat 1 is 2000000001).  A person must have written
-#  to the community before it can message them.
+#  for a group chat (chat 1 is 2000000001).  A community is its ID with a
+#  minus sign in front (-123456).  A person must have written to the
+#  community before it can message them.
 #
 # Resources:
 # - https://dev.vk.ru/ru/method/messages.send
@@ -70,10 +71,16 @@ VK_API_URL = "https://api.vk.ru/method/{method}"
 # The VK API version our requests are written for
 VK_API_VERSION = "5.199"
 
-# A user ID, or 2000000000 plus the chat number for a group chat
+# A user ID, 2000000000 plus the chat number for a group chat, or a
+# community ID with a minus sign in front
 IS_PEER_ID = re.compile(r"^-?[0-9]+$")
 
-# Pictures VK can show in a message; any other file is sent as a document
+# The query string of a web address quoted in an error message
+IS_QUERY_STRING = re.compile(r"\?[^\s'\"]*")
+
+# Pictures VK can show in a message; any other file is sent as a document.
+# A GIF stays a document since VK keeps its animation that way, while a
+# GIF uploaded as a picture is shown as a still image.
 VK_PHOTO_TYPES = (
     "image/jpeg",
     "image/png",
@@ -104,8 +111,8 @@ class NotifyVK(NotifyBase):
     # Support attachments
     attachment_support = True
 
-    # A message may hold up to 4096 characters
-    body_maxlen = 4096
+    # A message may hold up to 9000 characters
+    body_maxlen = 9000
 
     # VK messages have no title.  Setting this to zero will cause
     # any title (if defined) to get placed into the message body.
@@ -216,7 +223,7 @@ class NotifyVK(NotifyBase):
             return False
 
         # Verify every attachment is accessible before anything is sent so
-        # that no chat receives only part of the message
+        # that a missing file stops us before any chat is contacted
         files = list(attach or [])
         for attachment in files:
             if not attachment:
@@ -313,7 +320,7 @@ class NotifyVK(NotifyBase):
         if kind == "doc":
             params["type"] = "doc"
 
-        content = self._fetch(
+        ok, content = self._fetch(
             (
                 "photos.getMessagesUploadServer"
                 if kind == "photo"
@@ -321,22 +328,27 @@ class NotifyVK(NotifyBase):
             ),
             params,
             name=f"{kind} upload request",
-        )[1]
+        )
+        if not ok:
+            # The failure was already logged
+            return None
 
         response = content.get("response")
         url = (
             response.get("upload_url") if isinstance(response, dict) else None
         )
-        if not url:
+        if not (url and isinstance(url, str)):
             self.logger.warning(
                 "VK did not provide an address to upload %s to.",
                 attachment.url(privacy=True),
             )
             return None
 
+        # The upload address carries a signature in its query string, so
+        # it is left out of anything we log
         self.logger.debug(
             "VK upload POST URL: %s (cert_verify=%r)",
-            url,
+            url.partition("?")[0],
             self.verify_certificate,
         )
 
@@ -369,7 +381,11 @@ class NotifyVK(NotifyBase):
                 "A Connection error occurred uploading VK attachment %s.",
                 attachment.url(privacy=True),
             )
-            self.logger.debug("Socket Exception: %s", str(e))
+            # The error may quote the upload address, or one it was
+            # redirected to, so every query string in it is hidden
+            self.logger.debug(
+                "Socket Exception: %s", IS_QUERY_STRING.sub("?...", str(e))
+            )
             return None
 
         except OSError as e:
@@ -380,15 +396,8 @@ class NotifyVK(NotifyBase):
             self.logger.debug("I/O Exception: %s", str(e))
             return None
 
-        try:
-            content = loads(r.content)
-
-        except (AttributeError, TypeError, ValueError):
-            # The response was not JSON; it is treated as a failure below
-            content = {}
-
-        if not isinstance(content, dict):
-            content = {}
+        # A response that is not JSON is treated as a failure below
+        content = self._json(r)
 
         # Pictures come back as photo, server and hash; documents as file
         params = (
@@ -422,11 +431,14 @@ class NotifyVK(NotifyBase):
             return None
 
         # Save the upload so it can be attached to a message
-        content = self._fetch(
+        ok, content = self._fetch(
             "photos.saveMessagesPhoto" if kind == "photo" else "docs.save",
             params,
             name=f"{kind} save request",
-        )[1]
+        )
+        if not ok:
+            # The failure was already logged
+            return None
 
         # Pictures are saved as a list; documents inside a "doc" entry
         saved = content.get("response")
@@ -499,15 +511,8 @@ class NotifyVK(NotifyBase):
                 allow_redirects=self.redirects,
             )
 
-            try:
-                content = loads(r.content)
-
-            except (AttributeError, TypeError, ValueError):
-                # The response was not JSON; rely on the status code
-                content = {}
-
-            if not isinstance(content, dict):
-                content = {}
+            # A response that is not JSON leaves us the status code
+            content = self._json(r)
 
             # VK reports most errors with a 200 response holding an error
             error = content.get("error")
@@ -545,6 +550,19 @@ class NotifyVK(NotifyBase):
             self.logger.debug("Socket Exception: %s", str(e))
 
         return (False, {})
+
+    @staticmethod
+    def _json(r: requests.Response) -> dict[str, Any]:
+        """Return a response's JSON object, or ``{}`` if it holds none."""
+        try:
+            content = loads(r.content)
+
+        except (AttributeError, TypeError, ValueError):
+            # The response was not JSON
+            return {}
+
+        # Only a JSON object holds the fields VK answers with
+        return content if isinstance(content, dict) else {}
 
     def __len__(self) -> int:
         """Returns the number of targets associated with this notification."""
