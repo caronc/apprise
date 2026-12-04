@@ -2485,3 +2485,7 @@ msgstr "구독자 ID"
 #: apprise/plugins/notifly.py:137
 msgid "Subscribers"
 msgstr "구독자"
+
+#: apprise/plugins/textbee.py:219
+msgid "SIM Slot"
+msgstr "SIM 슬롯"

@@ -2484,3 +2484,7 @@ msgstr "सब्सक्राइबर आईडी"
 #: apprise/plugins/notifly.py:137
 msgid "Subscribers"
 msgstr "सब्सक्राइबर"
+
+#: apprise/plugins/textbee.py:219
+msgid "SIM Slot"
+msgstr "सिम स्लॉट"

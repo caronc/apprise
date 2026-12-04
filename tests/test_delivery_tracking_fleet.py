@@ -287,6 +287,14 @@ FLEET = (
         {"__http__": 202},
     ),
     (
+        "textbee",
+        # One request per phone number, so each can fail on its own
+        f"textbee://{TOKEN}/15555550001/15555559999?batch=no",
+        "15555550001",
+        "15555559999",
+        {"data": {"success": True}},
+    ),
+    (
         "notifly",
         f"notifly://{TOKEN}/workflow/sub0001/sub9999",
         "sub0001",

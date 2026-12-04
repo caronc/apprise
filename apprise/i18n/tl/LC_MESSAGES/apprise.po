@@ -2485,3 +2485,7 @@ msgstr "ID ng Subscriber"
 #: apprise/plugins/notifly.py:137
 msgid "Subscribers"
 msgstr "Mga Subscriber"
+
+#: apprise/plugins/textbee.py:219
+msgid "SIM Slot"
+msgstr "Puwang ng SIM"
