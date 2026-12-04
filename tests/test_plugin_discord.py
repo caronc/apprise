@@ -2397,22 +2397,23 @@ def test_plugin_discord_429_rate_limit(mock_post):
         assert retry_wait >= 4.5
         assert mock_warn.call_args[0][1] == pytest.approx(5.0, abs=0.5)
 
-    # 2. 429 with invalid Retry-After falls back to 1s delay
-    obj = NotifyDiscord(webhook_id=webhook_id, webhook_token=webhook_token)
-    r429_invalid = mock.MagicMock(
-        status_code=requests.codes.too_many_requests,
-        headers={"Retry-After": "invalid"},
-        content=b"",
-    )
-    mock_post.side_effect = [r429_invalid, r200]
-    with (
-        mock.patch.object(obj, "throttle") as mock_throttle,
-        mock.patch.object(obj.logger, "warning") as mock_warn,
-    ):
-        assert obj.notify(body="hello") is True
-        retry_wait = mock_throttle.call_args_list[1].kwargs["wait"]
-        assert retry_wait >= 0.5
-        assert mock_warn.call_args[0][1] == pytest.approx(1.0, abs=0.5)
+    # 2. 429 with missing or invalid Retry-After falls back to 1s delay
+    for headers in ({}, {"Retry-After": "invalid"}):
+        obj = NotifyDiscord(webhook_id=webhook_id, webhook_token=webhook_token)
+        r429_fallback = mock.MagicMock(
+            status_code=requests.codes.too_many_requests,
+            headers=headers,
+            content=b"",
+        )
+        mock_post.side_effect = [r429_fallback, r200]
+        with (
+            mock.patch.object(obj, "throttle") as mock_throttle,
+            mock.patch.object(obj.logger, "warning") as mock_warn,
+        ):
+            assert obj.notify(body="hello") is True
+            retry_wait = mock_throttle.call_args_list[1].kwargs["wait"]
+            assert retry_wait >= 0.5
+            assert mock_warn.call_args[0][1] == pytest.approx(1.0, abs=0.5)
 
     # 3. 429 with X-RateLimit-Remaining=0 and future X-RateLimit-Reset
     obj = NotifyDiscord(webhook_id=webhook_id, webhook_token=webhook_token)

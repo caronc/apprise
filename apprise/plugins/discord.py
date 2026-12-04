@@ -44,6 +44,7 @@
 #
 from __future__ import annotations
 
+from contextlib import suppress
 from datetime import datetime, timedelta, timezone
 from itertools import chain
 from json import dumps, loads
@@ -955,13 +956,10 @@ class NotifyDiscord(NotifyBase):
                     now = datetime.now(timezone.utc).replace(tzinfo=None)
                     if not ratelimit_updated or self.ratelimit_remaining > 0.0:
                         delay = 1.0
-                        try:
-                            ra = r.headers.get("Retry-After")
-                            if ra is not None:
-                                delay = max(1.0, float(ra))
-
-                        except (TypeError, ValueError):
-                            pass
+                        with suppress(TypeError, ValueError):
+                            delay = max(
+                                1.0, float(r.headers.get("Retry-After"))
+                            )
 
                         self.ratelimit_remaining = 0.0
                         self.ratelimit_reset = now + timedelta(seconds=delay)
