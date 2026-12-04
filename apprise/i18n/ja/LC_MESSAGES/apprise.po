@@ -417,6 +417,26 @@ msgstr "セッショントークン"
 msgid "Session"
 msgstr "セッション"
 
+#: apprise/plugins/vikunja.py:272
+msgid "Project"
+msgstr "プロジェクト"
+
+#: apprise/plugins/vikunja.py:278
+msgid "Task ID"
+msgstr "タスクの ID"
+
+#: apprise/plugins/vikunja.py:308
+msgid "Update Mode"
+msgstr "更新モード"
+
+#: apprise/plugins/vikunja.py:319
+msgid "Due In"
+msgstr "期限までの時間"
+
+#: apprise/plugins/vikunja.py:323
+msgid "Remind In"
+msgstr "リマインダーまでの時間"
+
 #: apprise/plugins/awswhatsapp.py:138 apprise/plugins/ses.py:170
 #: apprise/plugins/sns.py:140
 msgid "Access Key ID"

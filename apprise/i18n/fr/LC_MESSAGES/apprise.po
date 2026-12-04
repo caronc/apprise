@@ -417,6 +417,26 @@ msgstr "Jeton de session"
 msgid "Session"
 msgstr "Session"
 
+#: apprise/plugins/vikunja.py:272
+msgid "Project"
+msgstr "Projet"
+
+#: apprise/plugins/vikunja.py:278
+msgid "Task ID"
+msgstr "Identifiant de la tâche"
+
+#: apprise/plugins/vikunja.py:308
+msgid "Update Mode"
+msgstr "Mode de mise à jour"
+
+#: apprise/plugins/vikunja.py:319
+msgid "Due In"
+msgstr "Échéance dans"
+
+#: apprise/plugins/vikunja.py:323
+msgid "Remind In"
+msgstr "Rappel dans"
+
 #: apprise/plugins/awswhatsapp.py:138 apprise/plugins/ses.py:170
 #: apprise/plugins/sns.py:140
 msgid "Access Key ID"

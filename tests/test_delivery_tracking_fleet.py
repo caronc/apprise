@@ -147,6 +147,13 @@ FLEET = (
         {},
     ),
     (
+        "vikunja",
+        "vikunja://tk_0123456789abcdef@localhost/%231111/9999/",
+        "projects/1111",
+        "tasks/9999",
+        {"__http__": requests.codes.created},
+    ),
+    (
         "kaleyra",
         f"kaleyra://sid:{TOKEN}@KLRHXA/12125550001/12125559999/",
         "12125550001",

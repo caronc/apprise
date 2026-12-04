@@ -202,6 +202,7 @@ The table below identifies the services this tool supports and some example serv
 | [Twist](https://appriseit.com/services/twist/) | twist://  | (TCP) 443   | twist://password:login<br/>twist://password:login/#channel<br/>twist://password:login/#team:channel<br/>twist://password:login/#team:channel1/channel2/#team3:channel
 | [Vapid (WebPush)](https://appriseit.com/services/vapid/) | vapid://    | (TCP) 443    | vapid://subscriber/target<br/>vapid://subscriber/target?subfile=path&keyfile=path
 | [Viber](https://appriseit.com/services/viber/) | viber://    | (TCP) 443    | viber://token/target
+| [Vikunja](https://appriseit.com/services/vikunja/) | vikunja:// or vikunjas:// | (TCP) 80 or 443 | vikunjas://token/#Project<br/>vikunjas://token/TaskID<br/>vikunjas://token/#Project/TaskID/#ProjectN<br/>vikunja://token@hostname:port/#Project<br/>vikunjas://token@hostname/#ProjectID?priority=high&due=1d&assign=user
 | [WAHA](https://appriseit.com/services/waha/) | waha:// or wahas:// | (TCP) 80 or 443 | waha://hostname:port/ToPhoneNo<br/>waha://apikey@hostname:port/ToPhoneNo<br/>wahas://apikey@hostname/ToPhoneNo1/ToGroupID/ToChatID?session=name
 | [Webex Teams (Cisco)](https://appriseit.com/services/wxteams/) | wxteams://  | (TCP) 443   | wxteams://Token
 | [WeChat (WeCom)](https://appriseit.com/services/wechat/) | wechat://  | (TCP) 443   | wechat://CorpID:AppSecret@AgentID/@all<br/>wechat://CorpID:AppSecret@AgentID/UserID
