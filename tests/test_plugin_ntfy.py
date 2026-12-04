@@ -32,6 +32,7 @@ import logging
 import os
 import re
 from unittest import mock
+from urllib.parse import urlparse
 
 from helpers import AppriseURLTester
 import pytest
@@ -370,6 +371,26 @@ apprise_url_tests = (
             "instance": NotifyNtfy,
             # The response text is expected to be the following on a success
             "requests_response_text": GOOD_RESPONSE_TEXT,
+        },
+    ),
+    # An access token on ntfy.sh
+    (
+        "ntfys://topic1?token=tk_abcd123456",
+        {
+            "instance": NotifyNtfy,
+            # The response text is expected to be the following on a success
+            "requests_response_text": GOOD_RESPONSE_TEXT,
+            "privacy_url": "ntfys://t...6@topic1",
+        },
+    ),
+    # An access token on a pasted ntfy.sh URL
+    (
+        "https://ntfy.sh/topic1?token=tk_abcd123456",
+        {
+            "instance": NotifyNtfy,
+            # The response text is expected to be the following on a success
+            "requests_response_text": GOOD_RESPONSE_TEXT,
+            "privacy_url": "ntfys://t...6@topic1",
         },
     ),
     (
@@ -1123,3 +1144,100 @@ def test_plugin_ntfy_cloud_url_identifier():
     b1 = Apprise.instantiate("ntfys://user1:pass1@mytopic?mode=cloud")
     b2 = Apprise.instantiate("ntfys://user2:pass2@mytopic?mode=cloud")
     assert b1.url_identifier != b2.url_identifier
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        # A server address that is not valid
+        "ntfy://user:pass@-bad-/topic",
+        "ntfy://user@-bad-/topic",
+        "ntfy://:pass@-bad-/topic",
+        "ntfys://tk_abc123@-bad-.host/topic",
+        # IPv4 addresses that are out of range
+        "ntfys://user:pass@256.1.1.1/topic",
+        "ntfys://tk_abc123@999.999.999.999/topic",
+        # A login with no server address at all
+        "ntfys://user:pass@?to=topic",
+        "ntfys://tk_abc123@?to=topic",
+    ],
+)
+def test_plugin_ntfy_login_bad_host(mocker, url):
+    """A login with a bad server address is refused, never sent to ntfy.sh."""
+    mock_post = mocker.patch("requests.post")
+
+    # The URL is not loaded, so nothing can be sent anywhere
+    assert NotifyNtfy.parse_url(url) is None
+    assert Apprise.instantiate(url) is None
+    assert Apprise().add(url) is False
+    assert mock_post.call_count == 0
+
+
+@pytest.mark.parametrize(
+    "url, hostname, auth, bearer",
+    [
+        # A login with a valid server (IPv4, IPv6 or hostname) stays there
+        (
+            "ntfys://user:pass@10.0.0.1/topic",
+            "10.0.0.1",
+            ("user", "pass"),
+            None,
+        ),
+        ("ntfys://tk_abc123@[::1]/topic", "::1", None, "Bearer tk_abc123"),
+        (
+            "ntfys://user:pass@[2001:db8::1]:8443/topic",
+            "2001:db8::1",
+            ("user", "pass"),
+            None,
+        ),
+        (
+            "ntfys://user:pass@localhost?to=topic",
+            "localhost",
+            ("user", "pass"),
+            None,
+        ),
+        (
+            "ntfys://tk_abc123@my-server.example.ca?to=topic",
+            "my-server.example.ca",
+            None,
+            "Bearer tk_abc123",
+        ),
+        # Asking for ntfy.sh with mode=cloud still sends the login there,
+        # and the first part (not a valid server) is read as the topic
+        (
+            "ntfys://user:pass@-bad-?mode=cloud",
+            "ntfy.sh",
+            ("user", "pass"),
+            None,
+        ),
+        # The token in ?token= is not a login before a host, so a single
+        # name is still a topic on ntfy.sh
+        ("ntfys://topic?token=tk_abc123", "ntfy.sh", None, "Bearer tk_abc123"),
+        # A bad server address with no login still falls back to ntfy.sh
+        ("ntfy://-bad-.host/topic", "ntfy.sh", None, None),
+    ],
+)
+def test_plugin_ntfy_login_destination(mocker, url, hostname, auth, bearer):
+    """A login is only sent to the server it was written for."""
+    response = mock.Mock()
+    response.content = b""
+    response.status_code = requests.codes.ok
+    mock_post = mocker.patch("requests.post", return_value=response)
+
+    obj = Apprise.instantiate(url)
+    assert isinstance(obj, NotifyNtfy)
+    assert obj.notify(body="test") is True
+
+    # Check where the login went
+    assert mock_post.call_count == 1
+    assert urlparse(mock_post.call_args.args[0]).hostname == hostname
+    assert mock_post.call_args.kwargs["auth"] == auth
+    assert mock_post.call_args.kwargs["headers"].get("Authorization") == bearer
+
+    # The same holds after a url() round trip
+    mock_post.reset_mock()
+    obj = Apprise.instantiate(obj.url())
+    assert isinstance(obj, NotifyNtfy)
+    assert obj.notify(body="test") is True
+    assert urlparse(mock_post.call_args.args[0]).hostname == hostname
+    assert mock_post.call_args.kwargs["auth"] == auth

@@ -1005,10 +1005,14 @@ class NotifyNtfy(NotifyBase):
             #
             # This isn't a surfire way to do things though; it's best to
             # specify the mode= flag
+            #
+            # A login is never moved over to ntfy.sh, so a server address
+            # that is not valid is refused below instead of the login
+            # being sent to the public service.
             results["mode"] = (
                 NtfyMode.PRIVATE
                 # is_hostname() accepts an IP address too
-                if is_hostname(results["host"]) and (path_topics or login)
+                if login or (is_hostname(results["host"]) and path_topics)
                 else NtfyMode.CLOUD
             )
 
