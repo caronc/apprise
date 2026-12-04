@@ -1582,6 +1582,24 @@ def test_hostname_or_ip_kept(host):
     assert Apprise.instantiate(url).host == host
 
 
+@pytest.mark.parametrize(
+    "host, expected",
+    (
+        ("localhost\n", "localhost"),
+        ("test.example\r\n", "test.example"),
+        (" test.example\t", "test.example"),
+        ("10.0.0.1\n", "10.0.0.1"),
+        ("2001:db8::1\n", "[2001:db8::1]"),
+        (" [2001:db8::1]\r\n", "[2001:db8::1]"),
+    ),
+)
+def test_host_whitespace_dropped(host, expected):
+    """Whitespace a form leaves around the host is not written to the URL."""
+    url = fields_to_url({"schema": "json", "host": host, "port": 8080})
+    obj = Apprise.instantiate(url)
+    assert (obj.host, obj.port) == (expected, 8080)
+
+
 @pytest.mark.parametrize("host", ("2001:db8::1", "[2001:db8::1]"))
 def test_ipv6_host_keeps_port(host):
     """An IPv6 host typed with or without brackets keeps its own port."""

@@ -1769,6 +1769,15 @@ def test_is_hostname():
     assert utils.parse.is_hostname("yahoo.ca\n", underscore=False) is False
     assert utils.parse.is_hostname("127.0.0.1\n") is False
 
+    # Nor is any other whitespace, so a host that passes can be used as is
+    assert utils.parse.is_hostname("yahoo.ca\r\n") is False
+    assert utils.parse.is_hostname("yahoo.ca.\n") is False
+    assert utils.parse.is_hostname("\tyahoo.ca") is False
+    assert utils.parse.is_hostname("\xa0yahoo.ca") is False
+    assert utils.parse.is_hostname("yahoo\n.ca") is False
+    assert utils.parse.is_hostname("[2001:db8::1]\n") is False
+    assert utils.parse.is_hostname("\n") is False
+
 
 def test_is_ipaddr():
     """
@@ -1871,6 +1880,15 @@ def test_is_ipaddr():
 
     # An IPv4 address is not an IPv6 one, brackets or not
     assert utils.parse.is_ipaddr("[127.0.0.1]") is False
+
+    # Whitespace is never part of an address, so one that passes can be
+    # used as is
+    assert utils.parse.is_ipaddr("127.0.0.1\r\n") is False
+    assert utils.parse.is_ipaddr("\t127.0.0.1") is False
+    assert utils.parse.is_ipaddr("\xa0127.0.0.1") is False
+    assert utils.parse.is_ipaddr("[2001:db8::1]\n") is False
+    assert utils.parse.is_ipaddr("[2001:db8::1\n]") is False
+    assert utils.parse.is_ipaddr("[::1]\r\n") is False
 
 
 def test_parse_url_ipv6_host():

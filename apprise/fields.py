@@ -673,6 +673,11 @@ def fields_to_url(fields: dict[str, Any]) -> Optional[str]:
                 part = URLBase.quote(part, safe="")
 
             elif key == "host" and isinstance(part, str):
+                # Whitespace a form leaves around the host (such as a line
+                # break) is not part of it.  It is dropped the same way
+                # parse_url() drops it from a URL
+                part = part.strip()
+
                 # An IPv6 address is given in brackets, the way parse_url()
                 # gives it, so a port written after it is never read as
                 # part of the address
