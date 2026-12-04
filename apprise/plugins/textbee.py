@@ -584,7 +584,7 @@ class NotifyTextbee(NotifyBase):
             if (
                 r.status_code in (requests.codes.ok, requests.codes.created)
                 and isinstance(data, dict)
-                and data.get("success") is not False
+                and data.get("success") is True
             ):
                 if str(r.headers.get("Idempotent-Replayed")).lower() == "true":
                     # An earlier attempt was accepted; nothing was sent now

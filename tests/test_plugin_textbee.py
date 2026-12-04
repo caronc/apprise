@@ -1083,6 +1083,19 @@ def test_plugin_textbee_errors(mock_post):
     assert args[2] == "The response was not a textbee confirmation"
     assert args[4] == 201
 
+    # Only a success of true confirms the send
+    for data in (
+        {},
+        {"success": None},
+        {"success": 0},
+        {"success": 1},
+        {"success": "true"},
+        {"success": "false"},
+    ):
+        answer({"data": data}, requests.codes.ok)
+        args = warning()
+        assert args[2] == "The response was not a textbee confirmation"
+
     answer({"error": "Not Found"}, requests.codes.ok)
     args = warning()
     assert args[2] == "The response was not a textbee confirmation"
