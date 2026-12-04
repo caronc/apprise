@@ -587,8 +587,9 @@ def test_plugin_max_targets():
     assert obj.invalid_targets == ["1.5", "@-1", "abc"]
 
     # A bad token or version is refused
-    with pytest.raises(AppriseImproperlyConfigured):
+    with pytest.raises(AppriseImproperlyConfigured) as exc:
         NotifyMax(token="bad token", targets=GROUP)
+    assert "bad token" not in str(exc.value)
 
     with pytest.raises(AppriseImproperlyConfigured):
         NotifyMax(token=TOKEN, targets=GROUP, version="v2")
