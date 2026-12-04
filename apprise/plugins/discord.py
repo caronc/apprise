@@ -923,6 +923,7 @@ class NotifyDiscord(NotifyBase):
             )
 
             # Handle rate limiting (if specified)
+            ratelimit_updated = False
             try:
                 # Store our rate limiting (if provided)
                 self.ratelimit_remaining = float(
@@ -931,6 +932,7 @@ class NotifyDiscord(NotifyBase):
                 self.ratelimit_reset = datetime.fromtimestamp(
                     int(r.headers.get("X-RateLimit-Reset")), timezone.utc
                 ).replace(tzinfo=None)
+                ratelimit_updated = True
 
             except (TypeError, ValueError):
                 # This is returned if we could not retrieve this
@@ -950,11 +952,29 @@ class NotifyDiscord(NotifyBase):
                     r.status_code == requests.codes.too_many_requests
                     and rate_limit > 0
                 ):
+                    now = datetime.now(timezone.utc).replace(tzinfo=None)
+                    if not ratelimit_updated or self.ratelimit_remaining > 0.0:
+                        delay = 1.0
+                        try:
+                            ra = r.headers.get("Retry-After")
+                            if ra is not None:
+                                delay = max(1.0, float(ra))
+
+                        except (TypeError, ValueError):
+                            pass
+
+                        self.ratelimit_remaining = 0.0
+                        self.ratelimit_reset = now + timedelta(seconds=delay)
+
+                    wait_sec = max(
+                        0.0, (self.ratelimit_reset - now).total_seconds()
+                    )
+
                     # handle rate limiting
                     self.logger.warning(
                         "Discord rate limiting in effect; "
                         "blocking for %.2f second(s)",
-                        self.ratelimit_remaining,
+                        wait_sec,
                     )
 
                     # Try one more time before failing
