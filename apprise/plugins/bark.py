@@ -574,7 +574,7 @@ class NotifyBark(NotifyBase):
         if self.click:
             payload["url"] = self.click
 
-        if self.badge:
+        if self.badge is not None:
             payload["badge"] = self.badge
 
         if self.level:
@@ -808,7 +808,7 @@ class NotifyBark(NotifyBase):
         if self.click:
             params["click"] = self.click
 
-        if self.badge:
+        if self.badge is not None:
             params["badge"] = str(self.badge)
 
         if self.level:
