@@ -154,6 +154,13 @@ FLEET = (
         {"__http__": requests.codes.created},
     ),
     (
+        "vk",
+        f"vk://{TOKEN}/111/999/",
+        "111",
+        "999",
+        {"response": 1},
+    ),
+    (
         "kaleyra",
         f"kaleyra://sid:{TOKEN}@KLRHXA/12125550001/12125559999/",
         "12125550001",
