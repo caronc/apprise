@@ -574,7 +574,7 @@ class NotifyBark(NotifyBase):
         if self.click:
             payload["url"] = self.click
 
-        if self.badge:
+        if self.badge is not None:
             payload["badge"] = self.badge
 
         if self.level:
@@ -586,7 +586,7 @@ class NotifyBark(NotifyBase):
         if self.group:
             payload["group"] = self.group
 
-        if self.volume:
+        if self.volume is not None:
             payload["volume"] = self.volume
 
         if self.call:
@@ -808,13 +808,13 @@ class NotifyBark(NotifyBase):
         if self.click:
             params["click"] = self.click
 
-        if self.badge:
+        if self.badge is not None:
             params["badge"] = str(self.badge)
 
         if self.level:
             params["level"] = self.level
 
-        if self.volume:
+        if self.volume is not None:
             params["volume"] = str(self.volume)
 
         if self.category:
