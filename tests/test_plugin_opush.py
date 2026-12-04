@@ -122,6 +122,15 @@ apprise_url_tests = (
         },
     ),
     (
+        # Levels can be shortened
+        "opush://{}?level=time".format(KEY),
+        {
+            "instance": NotifyOpush,
+            "requests_response_text": OK,
+            "privacy_url": "opush://A...1/?image=yes&level=timeSensitive",
+        },
+    ),
+    (
         "opush://{}?level=loud".format(KEY),
         {
             # An unsupported level
@@ -251,29 +260,42 @@ def test_plugin_opush_payload(mock_post):
 
 
 @mock.patch("requests.post")
-def test_plugin_opush_response(mock_post):
-    """NotifyOpush() reads the status Opush returns."""
+def test_plugin_opush_response(mock_post, caplog):
+    """NotifyOpush() trusts the HTTP status and logs Retry-After."""
 
     # Prepare our response
     response = mock.Mock()
     response.status_code = requests.codes.ok
+    response.headers = {}
     mock_post.return_value = response
 
     obj = apprise.Apprise.instantiate(f"opush://{KEY}")
 
-    # A body that is not JSON is still accepted
+    # A 200 is accepted whatever the body holds
     response.content = b"not json"
     assert obj.notify(body="body")
 
-    # JSON that is not an object is still accepted
-    response.content = b"[]"
-    assert obj.notify(body="body")
-
-    # A rejection reported in the JSON response fails
-    response.content = dumps(
-        {"code": 400, "message": "device key not found"}
-    ).encode("utf-8")
+    # A failure without Retry-After still fails
+    response.status_code = requests.codes.service_unavailable
+    response.content = b""
     assert not obj.notify(body="body")
+
+    # A 429 logs how long Opush asked us to wait
+    response.status_code = requests.codes.too_many_requests
+    response.headers = {"Retry-After": "30"}
+    response.content = dumps(
+        {"code": 429, "message": "too many pushes"}
+    ).encode("utf-8")
+
+    logging.disable(logging.NOTSET)
+    try:
+        with caplog.at_level(logging.DEBUG, logger="apprise"):
+            assert not obj.notify(body="body")
+
+    finally:
+        logging.disable(logging.CRITICAL)
+
+    assert "retry after 30 second(s)" in caplog.text
 
 
 @mock.patch("requests.post")
@@ -347,3 +369,88 @@ def test_plugin_opush_retry_skips_delivered(mock_post):
         f"https://opu.sh/{KEY2}",
         f"https://opu.sh/{KEY2}",
     ]
+
+
+@mock.patch("requests.post")
+def test_plugin_opush_formats(mock_post):
+    """NotifyOpush() sends each input format to the matching field."""
+
+    # Prepare our response
+    response = mock.Mock()
+    response.status_code = requests.codes.ok
+    response.content = OK
+    mock_post.return_value = response
+
+    title = "Disk & <CPU>"
+    body = "_a_ . ! *b* # <c>"
+
+    def sent(url, body_format=None):
+        """Notify through url and return the payload sent."""
+        mock_post.reset_mock()
+        aobj = apprise.Apprise()
+        assert aobj.add(url)
+        assert aobj.notify(title=title, body=body, body_format=body_format)
+        return loads(mock_post.call_args[1]["data"])
+
+    # Markdown input is sent as Markdown without a ?format=
+    payload = sent(f"opush://{KEY}?image=no", NotifyFormat.MARKDOWN)
+    assert payload == {"title": title, "markdown": body}
+
+    # Plain text input stays in the body
+    payload = sent(f"opush://{KEY}?image=no", NotifyFormat.TEXT)
+    assert payload == {"title": title, "body": body}
+
+    # HTML is not supported, so it falls back to plain text
+    payload = sent(f"opush://{KEY}?image=no", NotifyFormat.HTML)
+    assert "markdown" not in payload
+    assert "<c>" not in payload["body"]
+    assert payload["title"] == title
+
+    # A ?format= beats the input format
+    payload = sent(
+        f"opush://{KEY}?image=no&format=markdown", NotifyFormat.TEXT
+    )
+    assert "body" not in payload
+    assert payload["title"] == title
+
+    # With no input format the body is passed along untouched
+    obj = NotifyOpush(targets=KEY, include_image=False)
+    mock_post.reset_mock()
+    assert obj.notify(title=title, body=body)
+    assert loads(mock_post.call_args[1]["data"]) == {
+        "title": title,
+        "body": body,
+    }
+
+
+@mock.patch("requests.post")
+def test_plugin_opush_key_not_logged(mock_post, caplog):
+    """NotifyOpush() keeps Push Keys out of its log messages."""
+
+    def refuse(url, *args, **kwargs):
+        """Fail the way requests does, quoting the address it tried."""
+        raise requests.ConnectionError(
+            "Max retries exceeded with url: /{}".format(url.split("/", 3)[3])
+        )
+
+    mock_post.side_effect = refuse
+
+    logging.disable(logging.NOTSET)
+    try:
+        with caplog.at_level(logging.DEBUG, logger="apprise"):
+            obj = apprise.Apprise.instantiate(
+                f"opush://{KEY}/%23{CHANNEL}/{KEY2[:-1]}"
+            )
+            assert not obj.notify(body="body")
+
+    finally:
+        logging.disable(logging.CRITICAL)
+
+    # The connection error was logged, but without any key in it
+    assert "Socket Exception" in caplog.text
+    assert KEY not in caplog.text
+    assert CHANNEL not in caplog.text
+
+    # The mistyped key that was dropped is masked too
+    assert "Dropped invalid Opush target" in caplog.text
+    assert KEY2[:-1] not in caplog.text

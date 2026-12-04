@@ -45,16 +45,16 @@
 
 from __future__ import annotations
 
-from json import dumps, loads
+from json import dumps
 import re
-from typing import Any, Optional
+from typing import Any, Optional, Union
 
 import requests
 
 from ..common import NotifyFormat, NotifyImageSize, NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
-from ..utils.parse import parse_bool, parse_list
+from ..utils.parse import parse_bool, parse_choice, parse_list
 from .base import NotifyBase
 
 # Push Keys and Channel Keys are 22 alphanumeric characters
@@ -116,8 +116,16 @@ class NotifyOpush(NotifyBase):
     # Allows the user to specify the NotifyImageSize object
     image_size = NotifyImageSize.XY_128
 
-    # Opush trims the body to fit the 4KB push payload; leave room for the
-    # rest of it
+    # Plain text goes in the body field and Markdown in its own field,
+    # which the app renders.  Plain text is the default.
+    notify_format = (NotifyFormat.TEXT, NotifyFormat.MARKDOWN)
+
+    # Opush limits pushes per device but publishes no number, so keep a
+    # short pause between requests
+    request_rate_per_sec = 0.2
+
+    # Opush refuses a push larger than 4096 bytes once it builds the
+    # notification, so leave room for the title and other fields
     body_maxlen = 3500
 
     # The maximum allowable characters allowed in the title per message
@@ -188,7 +196,7 @@ class NotifyOpush(NotifyBase):
 
     def __init__(
         self,
-        targets: Optional[list[str] | str] = None,
+        targets: Optional[Union[list[str], str]] = None,
         include_image: bool = True,
         level: Optional[str] = None,
         group: Optional[str] = None,
@@ -217,8 +225,10 @@ class NotifyOpush(NotifyBase):
                 self.channels.append(result.group("key"))
                 continue
 
+            # A mistyped key is still close to a real one, so mask it
             self.logger.warning(
-                "Dropped invalid Opush target (%s) specified.", target
+                "Dropped invalid Opush target (%s) specified.",
+                self.pprint(target, privacy=True, safe=""),
             )
             self.invalid_targets.append(target)
 
@@ -233,14 +243,11 @@ class NotifyOpush(NotifyBase):
         # How strongly the notification may interrupt the person
         self.level = None
         if level:
-            matches = [
-                x for x in OPUSH_LEVELS if x.lower() == level.strip().lower()
-            ]
-            if not matches:
+            self.level = parse_choice(level, OPUSH_LEVELS)
+            if not self.level:
                 msg = f"An invalid Opush level ({level}) was specified."
                 self.logger.warning(msg)
                 raise AppriseImproperlyConfigured(msg)
-            self.level = matches[0]
 
         # Notifications sharing a group are grouped together on the device
         self.group = group.strip() if group and group.strip() else None
@@ -256,6 +263,7 @@ class NotifyOpush(NotifyBase):
         body: str,
         title: str = "",
         notify_type: NotifyType = NotifyType.INFO,
+        body_format: Optional[NotifyFormat] = None,
         **kwargs: Any,
     ) -> bool:
         """Perform Opush Notification."""
@@ -280,7 +288,7 @@ class NotifyOpush(NotifyBase):
 
         # Opush renders Markdown in the app and sends plain text to the
         # lock screen
-        if self.notify_format == NotifyFormat.MARKDOWN:
+        if body_format == NotifyFormat.MARKDOWN:
             payload["markdown"] = body
         else:
             payload["body"] = body
@@ -357,35 +365,20 @@ class NotifyOpush(NotifyBase):
                         "Response Details:\r\n%r", (r.content or b"")[:2000]
                     )
 
-                    # Mark our failure
-                    has_error = True
-                    continue
-
-                try:
-                    content = loads(r.content)
-
-                except (AttributeError, TypeError, ValueError):
-                    # An unreadable response still means it was accepted
-                    content = {}
-
-                if not isinstance(content, dict):
-                    content = {}
-
-                # Opush repeats the status in its JSON response
-                code = content.get("code", requests.codes.ok)
-                if code != requests.codes.ok:
-                    self.logger.warning(
-                        "Failed to send Opush notification to %s: %s "
-                        "(code=%s).",
-                        self.pprint(target, privacy=True, safe=""),
-                        content.get("message", "unknown error"),
-                        code,
-                    )
+                    # A 429 or 503 says how long to wait before trying again
+                    retry_after = r.headers.get("Retry-After")
+                    if retry_after:
+                        self.logger.debug(
+                            "Opush asked to retry after %s second(s).",
+                            retry_after,
+                        )
 
                     # Mark our failure
                     has_error = True
                     continue
 
+                # The HTTP status always matches the code in the response,
+                # so a 200 means the push was accepted
                 self.logger.info(
                     "Sent Opush notification to %s.",
                     self.pprint(target, privacy=True, safe=""),
@@ -396,7 +389,15 @@ class NotifyOpush(NotifyBase):
                 self.logger.warning(
                     "A Connection error occurred sending Opush notification."
                 )
-                self.logger.debug("Socket Exception: %s", str(e))
+
+                # The error quotes the address it could not reach, and
+                # that address holds the key
+                self.logger.debug(
+                    "Socket Exception: %s",
+                    str(e).replace(
+                        path, self.pprint(path, privacy=True, safe="")
+                    ),
+                )
 
                 # Mark our failure
                 has_error = True
@@ -440,7 +441,7 @@ class NotifyOpush(NotifyBase):
         targets = "/".join(
             [self.pprint(x, privacy, safe="") for x in self.devices]
             + ["%23" + self.pprint(x, privacy, safe="") for x in self.channels]
-            + [NotifyOpush.quote(x, safe="") for x in self.invalid_targets]
+            + [self.pprint(x, privacy, safe="") for x in self.invalid_targets]
         )
 
         return "{schema}://{targets}/?{params}".format(
