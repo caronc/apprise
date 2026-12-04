@@ -2369,6 +2369,7 @@ def test_plugin_discord_retry_skips_sent(mock_post, tmpdir):
     ]
 
 
+@mock.patch.object(NotifyDiscord, "clock_skew", timedelta(seconds=10))
 @mock.patch("requests.post")
 def test_plugin_discord_429_rate_limit(mock_post):
     """Verify 429 Retry-After, fallback delay, and warning log seconds."""
@@ -2393,9 +2394,10 @@ def test_plugin_discord_429_rate_limit(mock_post):
     ):
         assert obj.notify(body="hello") is True
         assert mock_throttle.call_args_list[0] == mock.call(wait=None)
+        # Retry-After plus the plugin's clock skew allowance
         retry_wait = mock_throttle.call_args_list[1].kwargs["wait"]
-        assert retry_wait >= 4.5
-        assert mock_warn.call_args[0][1] == pytest.approx(5.0, abs=0.5)
+        assert retry_wait == pytest.approx(15.0, abs=0.5)
+        assert mock_warn.call_args[0][1] == pytest.approx(retry_wait, abs=0.1)
 
     # 2. 429 with missing or invalid Retry-After falls back to 1s delay
     for headers in ({}, {"Retry-After": "invalid"}):
@@ -2412,8 +2414,10 @@ def test_plugin_discord_429_rate_limit(mock_post):
         ):
             assert obj.notify(body="hello") is True
             retry_wait = mock_throttle.call_args_list[1].kwargs["wait"]
-            assert retry_wait >= 0.5
-            assert mock_warn.call_args[0][1] == pytest.approx(1.0, abs=0.5)
+            assert retry_wait == pytest.approx(11.0, abs=0.5)
+            assert mock_warn.call_args[0][1] == pytest.approx(
+                retry_wait, abs=0.1
+            )
 
     # 3. 429 with X-RateLimit-Remaining=0 and future X-RateLimit-Reset
     obj = NotifyDiscord(webhook_id=webhook_id, webhook_token=webhook_token)
@@ -2435,5 +2439,27 @@ def test_plugin_discord_429_rate_limit(mock_post):
     ):
         assert obj.notify(body="hello") is True
         retry_wait = mock_throttle.call_args_list[1].kwargs["wait"]
-        assert retry_wait >= 2.5
-        assert mock_warn.call_args[0][1] > 2.0
+        assert retry_wait >= 12.5
+        assert mock_warn.call_args[0][1] == pytest.approx(retry_wait, abs=0.1)
+
+    # 4. A shared limit 429 still has requests left, so Retry-After wins
+    obj = NotifyDiscord(webhook_id=webhook_id, webhook_token=webhook_token)
+    r429_shared = mock.MagicMock(
+        status_code=requests.codes.too_many_requests,
+        headers={
+            "Retry-After": "3",
+            "X-RateLimit-Remaining": "9",
+            "X-RateLimit-Reset": str(future_reset),
+            "X-RateLimit-Scope": "shared",
+        },
+        content=b"",
+    )
+    mock_post.side_effect = [r429_shared, r200]
+    with (
+        mock.patch.object(obj, "throttle") as mock_throttle,
+        mock.patch.object(obj.logger, "warning") as mock_warn,
+    ):
+        assert obj.notify(body="hello") is True
+        retry_wait = mock_throttle.call_args_list[1].kwargs["wait"]
+        assert retry_wait == pytest.approx(13.0, abs=0.5)
+        assert mock_warn.call_args[0][1] == pytest.approx(retry_wait, abs=0.1)

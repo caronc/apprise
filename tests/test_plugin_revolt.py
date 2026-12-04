@@ -609,3 +609,58 @@ def test_plugin_revolt_html_to_markdown_format(mock_post):
     # stripped plain text in "content"
     payload = loads(mock_post.call_args_list[0][1]["data"])
     assert payload["embeds"][0]["description"] == "**hello** *world*"
+
+
+@mock.patch.object(NotifyRevolt, "clock_skew", timedelta(seconds=2))
+@mock.patch("requests.post")
+def test_plugin_revolt_429_log(mock_post):
+    """The throttle warning only appears on a 429, with the real wait."""
+    bot_token = "A" * 24
+    channel_id = "B" * 32
+
+    r200 = mock.MagicMock(
+        status_code=requests.codes.ok,
+        headers={},
+        content=REVOLT_GOOD_RESPONSE,
+    )
+
+    # A 429 logs the same wait the retry then blocks for
+    r429 = mock.MagicMock(
+        status_code=requests.codes.too_many_requests,
+        headers={
+            "X-RateLimit-Remaining": "0",
+            "X-RateLimit-Reset-After": "3000",
+        },
+        content=dumps({"retry_after": 3000}),
+    )
+    obj = NotifyRevolt(bot_token=bot_token, targets=channel_id)
+    mock_post.side_effect = [r429, r200]
+    with (
+        mock.patch.object(obj, "throttle") as mock_throttle,
+        mock.patch.object(obj.logger, "warning") as mock_warn,
+    ):
+        assert obj.notify(body="hello") is True
+
+        # Reset-After (3s) plus the plugin's clock skew allowance
+        retry_wait = mock_throttle.call_args_list[1].kwargs["wait"]
+        assert retry_wait == pytest.approx(5.0, abs=0.5)
+        assert mock_warn.call_count == 1
+        assert "rate limiting" in mock_warn.call_args[0][0]
+        assert mock_warn.call_args[0][1] == pytest.approx(retry_wait, abs=0.1)
+
+    # Any other error is not reported as a rate limit
+    r401 = mock.MagicMock(
+        status_code=requests.codes.unauthorized,
+        headers={
+            "X-RateLimit-Remaining": "9",
+            "X-RateLimit-Reset-After": "3000",
+        },
+        content=b"",
+    )
+    obj = NotifyRevolt(bot_token=bot_token, targets=channel_id)
+    mock_post.side_effect = [r401]
+    with mock.patch.object(obj.logger, "warning") as mock_warn:
+        assert obj.notify(body="hello") is False
+        assert not any(
+            "rate limiting" in c[0][0] for c in mock_warn.call_args_list
+        )

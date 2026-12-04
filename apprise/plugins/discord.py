@@ -924,6 +924,8 @@ class NotifyDiscord(NotifyBase):
             )
 
             # Handle rate limiting (if specified)
+            # Global limits leave out these headers, so track whether
+            # Discord gave us a reset time on this response.
             ratelimit_updated = False
             try:
                 # Store our rate limiting (if provided)
@@ -954,18 +956,31 @@ class NotifyDiscord(NotifyBase):
                     and rate_limit > 0
                 ):
                     now = datetime.now(timezone.utc).replace(tzinfo=None)
+
+                    # No reset time, or requests still left (a shared
+                    # limit), means the reset headers can't tell us
+                    # when to retry.  Use Retry-After instead.
                     if not ratelimit_updated or self.ratelimit_remaining > 0.0:
+                        # Wait at least a second if Retry-After is
+                        # missing or unreadable
                         delay = 1.0
                         with suppress(TypeError, ValueError):
                             delay = max(
                                 1.0, float(r.headers.get("Retry-After"))
                             )
 
+                        # Make the retry below wait out the delay
                         self.ratelimit_remaining = 0.0
                         self.ratelimit_reset = now + timedelta(seconds=delay)
 
-                    wait_sec = max(
-                        0.0, (self.ratelimit_reset - now).total_seconds()
+                    # Work out the wait the same way the retry below
+                    # does, so the log reports the real block time
+                    wait_sec = (
+                        (
+                            self.ratelimit_reset - now + self.clock_skew
+                        ).total_seconds()
+                        if now < self.ratelimit_reset
+                        else 0.0
                     )
 
                     # handle rate limiting

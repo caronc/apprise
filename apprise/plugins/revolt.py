@@ -328,27 +328,32 @@ class NotifyRevolt(NotifyBase):
                     r.status_code
                 )
 
-                self.logger.warning(
-                    "Revolt request limit reached; "
-                    "instructed to throttle for %.3fs",
-                    abs(
+                if r.status_code == requests.codes.too_many_requests:
+                    # Work out the wait the same way the retry below
+                    # does, so the log reports the real block time
+                    wait_sec = (
                         (
                             self.ratelimit_reset - now + self.clock_skew
                         ).total_seconds()
-                    ),
-                )
-
-                if (
-                    r.status_code == requests.codes.too_many_requests
-                    and retries > 0
-                ):
-                    # Try again
-                    return self._send(
-                        payload=payload,
-                        channel_id=channel_id,
-                        retries=retries - 1,
-                        **kwargs,
+                        if self.ratelimit_remaining <= 0.0
+                        and now < self.ratelimit_reset
+                        else 0.0
                     )
+
+                    self.logger.warning(
+                        "Revolt rate limiting in effect; "
+                        "blocking for %.2f second(s)",
+                        wait_sec,
+                    )
+
+                    if retries > 0:
+                        # Try again
+                        return self._send(
+                            payload=payload,
+                            channel_id=channel_id,
+                            retries=retries - 1,
+                            **kwargs,
+                        )
 
                 self.logger.warning(
                     "Failed to send to Revolt notification: "
