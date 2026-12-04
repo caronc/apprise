@@ -210,6 +210,18 @@ def test_wkd_urls_empty_domain():
     assert direct is None
 
 
+def test_wkd_urls_domain_line_break():
+    """A line break in the domain never reaches the WKD URLs."""
+    for email in (
+        "user@example.com\n",
+        "user@example.com\r\n",
+        "user@example\n.com",
+    ):
+        sub, direct = AppriseWKDController.wkd_urls(email)
+        assert sub is None
+        assert direct is None
+
+
 def test_wkd_urls_none_input():
     """wkd_urls() returns (None, None) for None input."""
     sub, direct = AppriseWKDController.wkd_urls(None)

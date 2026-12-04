@@ -226,7 +226,7 @@ def is_ipaddr(addr, ipv4=True, ipv6=True):
         #       validating-ipv4-addresses-with-regexp
         re_ipv4 = re.compile(
             r"^(?P<ip>((25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}"
-            r"(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?))$"
+            r"(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?))\Z"
         )
         match = re_ipv4.match(addr)
         if match is not None:
@@ -273,7 +273,7 @@ def is_ipaddr(addr, ipv4=True, ipv6=True):
             r"|(2[0-4]|1{0,1}[0-9]){0,1}[0-9])\.){3,3}(25[0-5]|(2[0-4]|"
             r"1{0,1}[0-9]){0,1}[0-9])|([0-9a-f]{1,4}:){1,4}:((25[0-5]|"
             r"(2[0-4]|1{0,1}[0-9]){0,1}[0-9])\.){3,3}(25[0-5]|(2[0-4]|"
-            r"1{0,1}[0-9]){0,1}[0-9])))$",
+            r"1{0,1}[0-9]){0,1}[0-9])))\Z",
             re.I,
         )
 
@@ -302,7 +302,7 @@ def is_hostname(hostname, ipv4=True, ipv6=True, underscore=True):
     labels = hostname.split(".")
 
     # ipv4 check
-    if len(labels) == 4 and re.match(r"^[0-9.]+$", hostname):
+    if len(labels) == 4 and re.match(r"^[0-9.]+\Z", hostname):
         return is_ipaddr(hostname, ipv4=ipv4, ipv6=False)
 
     # - RFC 1123 permits hostname labels to start with digits
@@ -318,9 +318,9 @@ def is_hostname(hostname, ipv4=True, ipv6=True, underscore=True):
     # - allow single character alpha and numeric labels (0.pool.ntp.org)
     allowed = re.compile(
         (
-            r"^([a-z0-9][a-z0-9_-]{1,62}|[a-z0-9_-])(?<![_-])$"
+            r"^([a-z0-9][a-z0-9_-]{1,62}|[a-z0-9_-])(?<![_-])\Z"
             if underscore
-            else r"^([a-z0-9][a-z0-9-]{1,62}|[a-z0-9-])(?<!-)$"
+            else r"^([a-z0-9][a-z0-9-]{1,62}|[a-z0-9-])(?<!-)\Z"
         ),
         re.IGNORECASE,
     )
@@ -328,7 +328,7 @@ def is_hostname(hostname, ipv4=True, ipv6=True, underscore=True):
     if not all(allowed.match(x) for x in labels) or (
         # A single digit label is only accepted inside a named host
         # (0.pool.ntp.org), never in plain numbers such as 1.2.3
-        re.match(r"^[0-9.]+$", hostname) and any(len(x) == 1 for x in labels)
+        re.match(r"^[0-9.]+\Z", hostname) and any(len(x) == 1 for x in labels)
     ):
         return is_ipaddr(hostname, ipv4=ipv4, ipv6=ipv6)
 
