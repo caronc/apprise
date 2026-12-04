@@ -450,6 +450,13 @@ FLEET = (
         {},
     ),
     (
+        "opush",
+        f"opush://{'G' * 21}1/{'B' * 21}9",
+        f"{'G' * 21}1",
+        f"{'B' * 21}9",
+        {"code": 200},
+    ),
+    (
         "reddit",
         f"reddit://user:pass@{TOKEN}/{TOKEN}/sub0001/sub9999",
         "sub0001",
