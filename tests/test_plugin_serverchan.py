@@ -26,13 +26,15 @@
 # POSSIBILITY OF SUCH DAMAGE.
 
 # Disable logging for a cleaner testing output
+from json import dumps
 import logging
+from urllib.parse import urlparse
 
 from helpers import AppriseURLTester
 import pytest
 import requests
 
-from apprise import Apprise
+from apprise import Apprise, NotifyFormat, OverflowMode
 from apprise.exception import AppriseImproperlyConfigured
 from apprise.plugins.serverchan import NotifyServerChan
 
@@ -122,6 +124,8 @@ apprise_url_tests = (
         {
             # access token
             "instance": NotifyServerChan,
+            # ServerChan confirms a delivery with a code of 0
+            "requests_response_text": {"code": 0},
             # Our expected url(privacy=True) startswith() response:
             "privacy_url": "schan://1...8",
         },
@@ -131,6 +135,7 @@ apprise_url_tests = (
         {
             # ServerChan Turbo key
             "instance": NotifyServerChan,
+            "requests_response_text": {"code": 0},
             "privacy_url": "schan://S...f",
         },
     ),
@@ -139,6 +144,7 @@ apprise_url_tests = (
         {
             # ServerChan3 key
             "instance": NotifyServerChan,
+            "requests_response_text": {"code": 0},
             "privacy_url": "schan://s...f",
         },
     ),
@@ -147,6 +153,7 @@ apprise_url_tests = (
         {
             # ServerChan Max key (case-sensitive)
             "instance": NotifyServerChan,
+            "requests_response_text": {"code": 0},
             "privacy_url": "schan://s...x",
         },
     ),
@@ -155,6 +162,7 @@ apprise_url_tests = (
         {
             # ServerChan Max key with trailing slash
             "instance": NotifyServerChan,
+            "requests_response_text": {"code": 0},
             "privacy_url": "schan://s...x",
         },
     ),
@@ -163,6 +171,7 @@ apprise_url_tests = (
         {
             # ServerChan Max key provided via query string
             "instance": NotifyServerChan,
+            "requests_response_text": {"code": 0},
             "privacy_url": "schan://s...x",
         },
     ),
@@ -200,12 +209,14 @@ def test_plugin_serverchan_urls():
         (
             "schan://scx-12345-AbCdEfGhIjKlMnOpQrStUvWx",
             "scx-12345-AbCdEfGhIjKlMnOpQrStUvWx",
-            "https://12345.max.ft07.com/scx-12345-AbCdEfGhIjKlMnOpQrStUvWx.send",
+            "https://12345.max.ft07.com/"
+            "scx-12345-AbCdEfGhIjKlMnOpQrStUvWx.send",
         ),
         (
             "SCHAN://scx-12345-AbCdEfGhIjKlMnOpQrStUvWx/?verify=no",
             "scx-12345-AbCdEfGhIjKlMnOpQrStUvWx",
-            "https://12345.max.ft07.com/scx-12345-AbCdEfGhIjKlMnOpQrStUvWx.send",
+            "https://12345.max.ft07.com/"
+            "scx-12345-AbCdEfGhIjKlMnOpQrStUvWx.send",
         ),
         (
             "schan://scx-12345678901234567890-AbCdEf",
@@ -247,6 +258,23 @@ def test_plugin_serverchan_endpoint_routing(
     }
 
 
+def test_plugin_serverchan_sc3_uid_limit(mocker):
+    """A ServerChan3 uid of up to 63 digits builds a valid hostname."""
+    response = mocker.Mock()
+    response.status_code = requests.codes.ok
+    response.content = b'{"code": 0}'
+    mock_post = mocker.patch("requests.post", return_value=response)
+
+    # The longest uid that still fits in one DNS label
+    uid = "1" * 63
+    obj = NotifyServerChan(token=f"sctp{uid}tAbCdEf")
+    assert obj.notify(title="Title", body="Body") is True
+    assert (
+        urlparse(mock_post.call_args.args[0]).hostname
+        == f"{uid}.push.ft07.com"
+    )
+
+
 def test_plugin_serverchan_whitespace_trimming(mocker):
     """Verify surrounding whitespace around SendKey is trimmed."""
     response = mocker.Mock()
@@ -276,12 +304,12 @@ def test_plugin_serverchan_whitespace_trimming(mocker):
         "sctpabc",
         "sctp12345",
         "sctptAbCdEf",
+        "sctp12345t",
+        "sctp" + "1" * 64 + "tAbCdEf",
         "a_bd_",
     ],
 )
-def test_plugin_serverchan_invalid_keys_no_fallback_no_leak(
-    mocker, caplog, invalid_key
-):
+def test_plugin_serverchan_invalid_keys(mocker, caplog, invalid_key):
     """Invalid keys raise explicit errors without fallback or key leakage."""
     mock_post = mocker.patch("requests.post")
 
@@ -338,3 +366,118 @@ def test_plugin_serverchan_log_redaction(mocker, caplog):
 
     assert token not in caplog.text
     assert endpoint not in caplog.text
+
+
+def test_plugin_serverchan_url_options_kept():
+    """URL options survive a url() round trip."""
+    obj = Apprise.instantiate(
+        "schan://scx-12345-AbCdEf/?verify=no&format=markdown&overflow=split",
+        suppress_exceptions=False,
+    )
+    assert isinstance(obj, NotifyServerChan)
+
+    # Load the URL the plugin writes back
+    obj2 = Apprise.instantiate(obj.url(), suppress_exceptions=False)
+    assert isinstance(obj2, NotifyServerChan)
+
+    # The key and every option come back the same
+    assert obj2.token == "scx-12345-AbCdEf"
+    assert obj2.url_identifier == obj.url_identifier
+    assert obj2.verify_certificate is False
+    assert obj2.notify_format == NotifyFormat.MARKDOWN
+    assert obj2.overflow_mode == OverflowMode.SPLIT
+
+
+@pytest.mark.parametrize(
+    ("token", "content", "expected"),
+    [
+        # Turbo success
+        (
+            "SCT12345TAbCdEf",
+            b'{"code": 0, "message": "", "data": {"pushid": "1"}}',
+            True,
+        ),
+        # ServerChan3 success
+        (
+            "sctp12345tAbCdEf",
+            b'{"code": 0, "errno": 0, "message": "SUCCESS", "data": {}}',
+            True,
+        ),
+        # ServerChan3 reports an unknown key with HTTP 200
+        (
+            "sctp12345tAbCdEf",
+            b'{"error": "sendkey not found", "code": 10003}',
+            False,
+        ),
+        # ServerChan Max reports a key and host mismatch the same way
+        (
+            "scx-12345-AbCdEf",
+            b'{"code": 10009, "error": "sendkey not match host"}',
+            False,
+        ),
+        # An error without any text still fails
+        ("SCT12345TAbCdEf", b'{"code": 40001}', False),
+        # A reply that does not confirm the delivery fails
+        ("SCT12345TAbCdEf", b"OK", False),
+        ("SCT12345TAbCdEf", b"", False),
+        ("SCT12345TAbCdEf", b"[1, 2]", False),
+        ("SCT12345TAbCdEf", b'{"message": "", "data": {}}', False),
+        ("SCT12345TAbCdEf", b'{"code": null}', False),
+        # A reply nested too deeply to parse fails instead of raising
+        ("SCT12345TAbCdEf", b"[" * 100000 + b"]" * 100000, False),
+    ],
+)
+def test_plugin_serverchan_reply_code(mocker, token, content, expected):
+    """Only an HTTP 200 reply holding a code of 0 is a delivery."""
+    response = mocker.Mock()
+    response.status_code = requests.codes.ok
+    response.content = content
+    mocker.patch("requests.post", return_value=response)
+
+    obj = NotifyServerChan(token=token)
+    assert obj.notify(title="Title", body="Body") is expected
+
+
+TOKEN_IN_REPLY = "sctp12345tAbCdEf"
+
+
+@pytest.mark.parametrize(
+    ("reply", "expected_code"),
+    [
+        # The key quoted in the error text
+        (
+            {"code": 10003, "error": f"sendkey {TOKEN_IN_REPLY} not found"},
+            "code=10003",
+        ),
+        # The key quoted in the message text
+        (
+            {"code": 40001, "message": f"bad {TOKEN_IN_REPLY}"},
+            "code=40001",
+        ),
+        # The key sent back in place of the code
+        ({"code": f"x{TOKEN_IN_REPLY}x"}, "code=x"),
+        # The key inside a code that is not a number at all
+        ({"code": [TOKEN_IN_REPLY]}, "code=['"),
+    ],
+)
+def test_plugin_serverchan_reply_error_redacted(
+    mocker, caplog, reply, expected_code
+):
+    """A reply that quotes the SendKey never logs it."""
+    response = mocker.Mock()
+    response.status_code = requests.codes.ok
+    response.content = dumps(reply).encode()
+    mocker.patch("requests.post", return_value=response)
+
+    obj = NotifyServerChan(token=TOKEN_IN_REPLY)
+    logging.disable(logging.NOTSET)
+    try:
+        with caplog.at_level(logging.DEBUG, logger="apprise"):
+            assert obj.notify(title="Title", body="Body") is False
+
+    finally:
+        logging.disable(logging.CRITICAL)
+
+    # The failure is explained without exposing the key
+    assert expected_code in caplog.text
+    assert TOKEN_IN_REPLY not in caplog.text
