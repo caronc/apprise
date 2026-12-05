@@ -479,9 +479,18 @@ class NotifyNtfy(NotifyBase):
                 continue
 
             if attach and self.attachment_support:
+                # Tracks whether every attachment made it out
+                attach_ok = True
+
                 # We need to upload our payload first so that we can source it
                 # in remaining messages
                 for no, attachment in enumerate(attach):
+                    # Skip an attachment that already went out so a retry
+                    # does not deliver it twice.
+                    attachment_key = ("attachment", topic, no)
+                    if self.is_delivered(attachment_key):
+                        continue
+
                     # First message only includes the text (if defined)
                     body_ = body if not no and body else None
                     title_ = title if not no and title else None
@@ -493,7 +502,9 @@ class NotifyNtfy(NotifyBase):
                             "Could not access attachment"
                             f" {attachment.url(privacy=True)}."
                         )
-                        return False
+                        has_error = True
+                        attach_ok = False
+                        break
 
                     self.logger.debug(
                         "Preparing ntfy attachment"
@@ -508,8 +519,19 @@ class NotifyNtfy(NotifyBase):
                         attach=attachment,
                     )
                     if not okay:
-                        # We can't post our attachment; abort immediately
-                        return False
+                        # Leave remaining attachments for a retry and
+                        # continue to any other topics
+                        has_error = True
+                        attach_ok = False
+                        break
+
+                    # Delivered; a retry can safely skip this attachment.
+                    self.mark_delivered(attachment_key)
+
+                if not attach_ok:
+                    # Leave this topic unmarked so a retry tries again
+                    continue
+
             else:
                 # Send our Notification Message
                 okay, _response = self._send(
