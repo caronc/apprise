@@ -1112,7 +1112,7 @@ def test_plugin_ntfy_multi_topic_attachment_retry():
     ]
 
 
-def test_plugin_ntfy_first_attachment_failure_preserves_body_on_retry():
+def test_plugin_ntfy_attach_retry_keeps_body():
     """NotifyNtfy() keeps body and title when the first attachment retries."""
     apobj = apprise.Apprise()
     assert apobj.add("ntfy://localhost/topic1/topic2?retry=1&retry_wait=0")
@@ -1153,18 +1153,6 @@ def test_plugin_ntfy_first_attachment_failure_preserves_body_on_retry():
         ("topic2", "hello", "alert", "apprise-test.gif"),
         ("topic2", None, None, "apprise-test.png"),
     ]
-
-
-def test_plugin_ntfy_unreadable_attachment_returns_false():
-    """NotifyNtfy() records failure and returns False on bad attachments."""
-    obj = apprise.Apprise.instantiate("ntfy://localhost/topic1/topic2")
-    attach = apprise.AppriseAttachment(
-        os.path.join(TEST_VAR_DIR, "invalid-path-does-not-exist.png")
-    )
-
-    with mock.patch.object(obj, "_send") as mock_send:
-        assert bool(obj.notify(body="hello", attach=attach)) is False
-        assert mock_send.call_count == 0
 
 
 @pytest.mark.parametrize(

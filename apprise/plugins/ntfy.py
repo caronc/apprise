@@ -479,10 +479,14 @@ class NotifyNtfy(NotifyBase):
                 continue
 
             if attach and self.attachment_support:
+                # Tracks whether every attachment made it out
                 attach_ok = True
+
                 # We need to upload our payload first so that we can source it
                 # in remaining messages
                 for no, attachment in enumerate(attach):
+                    # Skip an attachment that already went out so a retry
+                    # does not deliver it twice.
                     attachment_key = ("attachment", topic, no)
                     if self.is_delivered(attachment_key):
                         continue
@@ -525,7 +529,9 @@ class NotifyNtfy(NotifyBase):
                     self.mark_delivered(attachment_key)
 
                 if not attach_ok:
+                    # Leave this topic unmarked so a retry tries again
                     continue
+
             else:
                 # Send our Notification Message
                 okay, _response = self._send(
