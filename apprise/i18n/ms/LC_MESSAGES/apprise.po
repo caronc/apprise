@@ -417,6 +417,26 @@ msgstr "Token sesi"
 msgid "Session"
 msgstr "Sesi"
 
+#: apprise/plugins/vikunja.py:272
+msgid "Project"
+msgstr "Projek"
+
+#: apprise/plugins/vikunja.py:278
+msgid "Task ID"
+msgstr "ID tugasan"
+
+#: apprise/plugins/vikunja.py:308
+msgid "Update Mode"
+msgstr "Mod Kemas Kini"
+
+#: apprise/plugins/vikunja.py:319
+msgid "Due In"
+msgstr "Tamat tempoh dalam"
+
+#: apprise/plugins/vikunja.py:323
+msgid "Remind In"
+msgstr "Ingatkan dalam"
+
 #: apprise/plugins/awswhatsapp.py:138 apprise/plugins/ses.py:170
 #: apprise/plugins/sns.py:140
 msgid "Access Key ID"
@@ -1043,6 +1063,10 @@ msgstr "Laluan webhook"
 #: apprise/plugins/zoom.py:159
 msgid "Mode"
 msgstr "Mod"
+
+#: apprise/plugins/teltonika.py:169
+msgid "Modem"
+msgstr "Modem"
 
 #: apprise/plugins/fluxer.py:263
 msgid "Thread Name"
@@ -2485,3 +2509,7 @@ msgstr "ID Pelanggan"
 #: apprise/plugins/notifly.py:137
 msgid "Subscribers"
 msgstr "Pelanggan"
+
+#: apprise/plugins/textbee.py:219
+msgid "SIM Slot"
+msgstr "Slot SIM"

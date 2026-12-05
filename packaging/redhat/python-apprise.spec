@@ -67,6 +67,7 @@ notification services. It supports sending alerts to platforms such as: \
 `Azure Communication Services`, `Bark`, \
 `Better Stack`, `Blink(1)`, `BlueSky`, \
 `Brevo`, `Burst SMS`, `BulkSMS`, `BulkVS`, `CallMeBot`, \
+`CallMeMCP`, \
 `Chanify`, `Clickatell`, `ClickSend`, `CM.com`, `CUPS`, `DAPNET`, \
 `Delta Chat`, `DingTalk`, `Discord`, \
 `Dot. (Quote/0)`, `E-Mail`, `Emby`, `Evolution API`, `Exotel`, \
@@ -80,13 +81,14 @@ notification services. It supports sending alerts to platforms such as: \
 `LFG Alarm`, `Line`, `MacOSX`, `Mailgun`, \
 `MailerSend`, \
 `Mastodon`, \
-`Mattermost`, `Matrix`, `MessageBird`, `Microsoft Windows`, \
+`Mattermost`, `Matrix`, `MAX`, `MessageBird`, \
+`Microsoft Windows`, \
 `Microsoft Teams`, `Misskey`, `Mobile Message`, \
 `MQTT`, `MSG91`, `MyAndroid`, `Nexmo`, `Nextcloud`, \
-`NextcloudTalk`, `Nostr`, `Notica`, `Notifiarr`, `Notifico`, \
+`NextcloudTalk`, `NextMsg`, `Nostr`, `Notica`, `Notifiarr`, `Notifico`, \
 `Notifly`, `Notify!`, `Notifyre`, \
 `ntfy`, `Octopush`, `Office365`, `OneBot`, `OneSignal`, \
-`Opsgenie`, `OpsiMate`, `PagerDuty`, \
+`Opsgenie`, `OpsiMate`, `Opush`, `PagerDuty`, \
 `PagerTree`, `ParsePlatform`, `Pinglet`, `Pingram`, `Plivo`, `Prowl`, \
 `Postmark`, `Pushalot`, `PushBullet`, \
 `Pushjet`, `PushMe`, `Pushover`, `Pushplus`, `PushSafer`, `PushWard`, \
@@ -99,12 +101,12 @@ notification services. It supports sending alerts to platforms such as: \
 `Sinch`, `Slack`, `SMPP`, `SMSC`, `SMSEagle`, `SMS Manager`, `SMSTunnel`, \
 `SMTP2Go`, \
 `Sparetext`, `SparkPost`, `Splunk`, `Spike`, `Spug Push`, `Squadcast`, \
-`Stackfield`, `Super Toasty`, \
+`Stackfield`, `Stoat`, `Super Toasty`, \
 `Streamlabs`, `Stride`, \
 `Synology Chat`, `Syslog`, `Techulus Push`, `Telegram`, `Telesign`, \
-`Telnyx`, \
+`Telnyx`, `Teltonika`, `textbee`, \
 `Threema Gateway`, `Trigv`, `Twilio`, `Twitter`, `Twist`, `Vapid`, \
-`Viber`, `VictorOps`, `Voipms`, `Vonage`, `WAHA`, \
+`Viber`, `VictorOps`, `Vikunja`, `VK`, `Voipms`, `Vonage`, `WAHA`, \
 `WebPush`, `WeChat (WeCom)`, `WeCom Bot`, `Whapi.Cloud`, \
 `WhatsApp`, `Webex Teams`, `Workflows`, `WPUSH`, `WxPusher`, `XBMC`, \
 `xMatters`, `XMPP`, `YouLMK`, `Zalo`, `Zoho Cliq`, `Zoom`, and `Zulip`.}

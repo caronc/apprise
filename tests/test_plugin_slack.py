@@ -2899,18 +2899,18 @@ def test_plugin_slack_dialect_overflow(mock_request):
     # UPSTREAM: sent oversized rather than adjusted.
     texts = notify("upstream")
     assert len(texts) == 1
-    assert len(texts[0]) > NotifySlack.body_maxlen
+    assert len(texts[0]) > NotifySlack.max_slack_body_len
 
     # TRUNCATE: clipped to fit in one message.
     texts = notify("truncate")
     assert len(texts) == 1
-    assert len(texts[0]) <= NotifySlack.body_maxlen
+    assert len(texts[0]) <= NotifySlack.max_slack_body_len
 
     # SPLIT preserves every escaped entity; framework chunking may trim
     # whitespace exactly at a boundary.
     texts = notify("split")
     assert len(texts) > 1
-    assert all(len(text) <= NotifySlack.body_maxlen for text in texts)
+    assert all(len(text) <= NotifySlack.max_slack_body_len for text in texts)
     assert "".join(texts).count("&amp;") == 10000
 
 
@@ -3033,3 +3033,104 @@ def test_plugin_slack_mode_case():
     obj2 = Apprise.instantiate(obj.url())
     assert isinstance(obj2, NotifySlack)
     assert obj2.mode == SlackMode.WORKFLOW_TRIGGER
+
+
+@mock.patch("requests.request")
+def test_plugin_slack_blocks_header_length_limit(mock_request):
+    """NotifySlack() keeps Block Kit header text within 150 characters."""
+    mock_request.return_value = mock.Mock(
+        **{"content": b"ok", "status_code": requests.codes.ok}
+    )
+
+    obj = Apprise.instantiate(
+        "slack://T1JJ3T3L2/A1BRTD4JD/TIiajkdnlazkcOXrIdevi7FQ/?blocks=yes"
+    )
+    assert isinstance(obj, NotifySlack)
+
+    # Long plain title is truncated to Slack's 150-char header limit
+    assert obj.notify(body="hello", title="A" * 200)
+    payload = loads(mock_request.call_args.kwargs["data"])
+    header = payload["attachments"][0]["blocks"][0]
+    assert header["type"] == "header"
+    assert len(header["text"]["text"]) == 150
+    assert header["text"]["text"] == "A" * 150
+
+    # Escaping &, <, > must not push the header past 150 chars or split an
+    # entity like &amp; across the boundary
+    assert obj.notify(body="hello", title=("A" * 147) + "&<>")
+    payload = loads(mock_request.call_args.kwargs["data"])
+    header = payload["attachments"][0]["blocks"][0]
+    assert len(header["text"]["text"]) <= 150
+    assert header["text"]["text"] == "A" * 147
+
+    # Upstream overflow also respects the 150-char Block Kit header limit
+    obj_upstream = Apprise.instantiate(
+        "slack://T1JJ3T3L2/A1BRTD4JD/TIiajkdnlazkcOXrIdevi7FQ/"
+        "?blocks=yes&overflow=upstream"
+    )
+    assert obj_upstream.notify(body="hello", title=("A" * 145) + "&<>")
+    payload = loads(mock_request.call_args.kwargs["data"])
+    header = payload["attachments"][0]["blocks"][0]
+    assert len(header["text"]["text"]) == 150
+    assert header["text"]["text"] == ("A" * 145) + "&amp;"
+
+    # Each piece of a split message keeps its counter inside the header
+    obj_split = Apprise.instantiate(
+        "slack://T1JJ3T3L2/A1BRTD4JD/TIiajkdnlazkcOXrIdevi7FQ/"
+        "?blocks=yes&overflow=split"
+    )
+    assert obj_split.notify(body="B" * 4000, title="A" * 200)
+    payload = loads(mock_request.call_args.kwargs["data"])
+    header = payload["attachments"][0]["blocks"][0]
+    assert header["text"]["text"] == ("A" * 144) + " [2/2]"
+
+    # Legacy mode (blocks=no) keeps the default 250-char title_maxlen
+    legacy = Apprise.instantiate(
+        "slack://T1JJ3T3L2/A1BRTD4JD/TIiajkdnlazkcOXrIdevi7FQ/?blocks=no"
+    )
+    assert legacy.title_maxlen == 250
+    assert legacy.notify(body="hello", title="A" * 200)
+    payload = loads(mock_request.call_args.kwargs["data"])
+    assert len(payload["attachments"][0]["title"]) == 200
+
+
+@mock.patch("requests.request")
+def test_plugin_slack_blocks_section_limit(mock_request, tmpdir):
+    """NotifySlack() keeps Block Kit section text within 3000 characters."""
+    mock_request.return_value = mock.Mock(
+        **{"content": b"ok", "status_code": requests.codes.ok}
+    )
+
+    url = "slack://T1JJ3T3L2/A1BRTD4JD/TIiajkdnlazkcOXrIdevi7FQ/"
+
+    # Block Kit mode splits a long body into section-sized pieces, even
+    # after each "&" grows to "&amp;"
+    aobj = Apprise()
+    assert aobj.add(f"{url}?blocks=yes&overflow=split")
+    assert aobj[0].body_maxlen == 3000
+    assert aobj.notify(body="& " * 2000, body_format=NotifyFormat.TEXT)
+    texts = [
+        loads(c[1]["data"])["attachments"][0]["blocks"][0]["text"]["text"]
+        for c in mock_request.call_args_list
+    ]
+    assert len(texts) > 1
+    assert all(len(text) <= 3000 for text in texts)
+    assert "".join(texts).count("&amp;") == 2000
+
+    # Legacy messages keep the larger limit
+    obj = Apprise.instantiate(f"{url}?blocks=no")
+    assert obj.body_maxlen == NotifySlack.max_slack_body_len
+
+    # Templates and workflows build their own payload, so they do too
+    template = tmpdir.join("blocks.json")
+    template.write('{"blocks": [{"type": "section"}]}')
+    obj = Apprise.instantiate(f"{url}?blocks=yes&template={template}")
+    assert obj.body_maxlen == NotifySlack.max_slack_body_len
+    assert obj.title_maxlen == 250
+
+    obj = Apprise.instantiate(
+        "https://hooks.slack.com/workflows/T1JJ3T3L2/A1BRTD4JD/"
+        "123456789/TIiajkdnlazkcOXrIdevi7FQ?blocks=yes"
+    )
+    assert obj.mode == SlackMode.WORKFLOW
+    assert obj.body_maxlen == NotifySlack.max_slack_body_len

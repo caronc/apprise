@@ -2367,3 +2367,99 @@ def test_plugin_discord_retry_skips_sent(mock_post, tmpdir):
         "apprise-test.png",
         "apprise-test.png",
     ]
+
+
+@mock.patch.object(NotifyDiscord, "clock_skew", timedelta(seconds=10))
+@mock.patch("requests.post")
+def test_plugin_discord_429_rate_limit(mock_post):
+    """Verify 429 Retry-After, fallback delay, and warning log seconds."""
+    webhook_id = "A" * 10
+    webhook_token = "B" * 64
+
+    r200 = mock.MagicMock(
+        status_code=requests.codes.ok, headers={}, content=b""
+    )
+
+    # 1. 429 with Retry-After and no X-RateLimit-Reset
+    obj = NotifyDiscord(webhook_id=webhook_id, webhook_token=webhook_token)
+    r429_retry_after = mock.MagicMock(
+        status_code=requests.codes.too_many_requests,
+        headers={"Retry-After": "5"},
+        content=b"",
+    )
+    mock_post.side_effect = [r429_retry_after, r200]
+    with (
+        mock.patch.object(obj, "throttle") as mock_throttle,
+        mock.patch.object(obj.logger, "warning") as mock_warn,
+    ):
+        assert obj.notify(body="hello") is True
+        assert mock_throttle.call_args_list[0] == mock.call(wait=None)
+        # Retry-After plus the plugin's clock skew allowance
+        retry_wait = mock_throttle.call_args_list[1].kwargs["wait"]
+        assert retry_wait == pytest.approx(15.0, abs=0.5)
+        assert mock_warn.call_args[0][1] == pytest.approx(retry_wait, abs=0.1)
+
+    # 2. 429 with missing or invalid Retry-After falls back to 1s delay
+    for headers in ({}, {"Retry-After": "invalid"}):
+        obj = NotifyDiscord(webhook_id=webhook_id, webhook_token=webhook_token)
+        r429_fallback = mock.MagicMock(
+            status_code=requests.codes.too_many_requests,
+            headers=headers,
+            content=b"",
+        )
+        mock_post.side_effect = [r429_fallback, r200]
+        with (
+            mock.patch.object(obj, "throttle") as mock_throttle,
+            mock.patch.object(obj.logger, "warning") as mock_warn,
+        ):
+            assert obj.notify(body="hello") is True
+            retry_wait = mock_throttle.call_args_list[1].kwargs["wait"]
+            assert retry_wait == pytest.approx(11.0, abs=0.5)
+            assert mock_warn.call_args[0][1] == pytest.approx(
+                retry_wait, abs=0.1
+            )
+
+    # 3. 429 with X-RateLimit-Remaining=0 and future X-RateLimit-Reset
+    obj = NotifyDiscord(webhook_id=webhook_id, webhook_token=webhook_token)
+    future_reset = int(
+        (datetime.now(timezone.utc) + timedelta(seconds=4)).timestamp()
+    )
+    r429_reset = mock.MagicMock(
+        status_code=requests.codes.too_many_requests,
+        headers={
+            "X-RateLimit-Remaining": "0",
+            "X-RateLimit-Reset": str(future_reset),
+        },
+        content=b"",
+    )
+    mock_post.side_effect = [r429_reset, r200]
+    with (
+        mock.patch.object(obj, "throttle") as mock_throttle,
+        mock.patch.object(obj.logger, "warning") as mock_warn,
+    ):
+        assert obj.notify(body="hello") is True
+        retry_wait = mock_throttle.call_args_list[1].kwargs["wait"]
+        assert retry_wait >= 12.5
+        assert mock_warn.call_args[0][1] == pytest.approx(retry_wait, abs=0.1)
+
+    # 4. A shared limit 429 still has requests left, so Retry-After wins
+    obj = NotifyDiscord(webhook_id=webhook_id, webhook_token=webhook_token)
+    r429_shared = mock.MagicMock(
+        status_code=requests.codes.too_many_requests,
+        headers={
+            "Retry-After": "3",
+            "X-RateLimit-Remaining": "9",
+            "X-RateLimit-Reset": str(future_reset),
+            "X-RateLimit-Scope": "shared",
+        },
+        content=b"",
+    )
+    mock_post.side_effect = [r429_shared, r200]
+    with (
+        mock.patch.object(obj, "throttle") as mock_throttle,
+        mock.patch.object(obj.logger, "warning") as mock_warn,
+    ):
+        assert obj.notify(body="hello") is True
+        retry_wait = mock_throttle.call_args_list[1].kwargs["wait"]
+        assert retry_wait == pytest.approx(13.0, abs=0.5)
+        assert mock_warn.call_args[0][1] == pytest.approx(retry_wait, abs=0.1)

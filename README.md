@@ -87,6 +87,7 @@ The table below identifies the services this tool supports and some example serv
 | [BlueSky](https://appriseit.com/services/bluesky/) | bluesky://  | (TCP) 443   | bluesky://Handle:AppPw<br />bluesky://Handle:AppPw/TargetHandle<br />bluesky://Handle:AppPw/TargetHandle1/TargetHandle2/TargetHandleN
 | [Brevo](https://appriseit.com/services/brevo/) | brevo://  | (TCP) 443   | brevo://APIToken:FromEmail/<br />brevo://APIToken:FromEmail/ToEmail<br />brevo://APIToken:FromEmail/ToEmail1/ToEmail2/ToEmailN/
 | [CallMeBot](https://appriseit.com/services/callmebot/) | callmebot:// | (TCP) 443   | callmebot://APIKey/Phone<br />callmebot://APIKey/UUID?mode=signal<br />callmebot://APIKey<br />callmebot://@user1/@user2/@userN<br />callmebot://@user?mode=call
+| [CallMeMCP](https://appriseit.com/services/callmemcp/) | callmemcp:// | (TCP) 443 | callmemcp://Number<br />callmemcp://Number?mode=call
 | [Chanify](https://appriseit.com/services/chanify/) | chantify://    | (TCP) 443    | chantify://token
 | [Delta Chat](https://appriseit.com/services/deltachat/) | deltachat:// or deltachats:// | (TCP) 25 or 587 | deltachat://user:pass@smtp.example.com/friend@example.org<br />deltachats://user:pass@smtp.example.com/friend1@example.org/friend2@example.org
 | [Discord](https://appriseit.com/services/discord/)  | discord://   | (TCP) 443   | discord://webhook_id/webhook_token<br />discord://avatar@webhook_id/webhook_token
@@ -135,11 +136,13 @@ The table below identifies the services this tool supports and some example serv
 | [Mastodon](https://appriseit.com/services/mastodon/) | mastodon:// or mastodons://| (TCP) 80 or 443  | mastodon://access_key@hostname<br />mastodon://access_key@hostname/@user<br />mastodon://access_key@hostname/@user1/@user2/@userN
 | [Matrix](https://appriseit.com/services/matrix/) | matrix:// or matrixs://  | (TCP) 80 or 443 | matrix://hostname<br />matrix://user@hostname<br />matrixs://user:pass@hostname:port/#room_alias<br />matrixs://user:pass@hostname:port/!room_id<br />matrixs://user:pass@hostname:port/#room_alias/!room_id/#room2<br />matrixs://token@hostname:port/?webhook=matrix<br />matrix://user:token@hostname/?webhook=slack&format=markdown
 | [Mattermost](https://appriseit.com/services/mattermost/) | mmost:// or mmosts:// | (TCP) 8065 | mmost://hostname/authkey<br />mmost://hostname:80/authkey<br />mmost://user@hostname:80/authkey<br />mmost://hostname/authkey?channel=channel<br />mmosts://hostname/authkey<br />mmosts://user@hostname/authkey<br />
+| [MAX](https://appriseit.com/services/max/) | max:// | (TCP) 443 | max://BotToken/ChatID<br />max://BotToken/@UserID<br />max://BotToken/ChatID1/ChatID2/@UserID?v=2
 | [Microsoft Power Automate / Workflows (MSTeams)](https://appriseit.com/services/workflows/) | workflows://  | (TCP) 443   | workflows://WorkflowID/Signature/
 | [Misskey](https://appriseit.com/services/misskey/) | misskey:// or misskeys://| (TCP) 80 or 443  | misskey://access_token@hostname
 | [MQTT](https://appriseit.com/services/mqtt/) | mqtt://  or mqtts:// | (TCP) 1883 or 8883   | mqtt://hostname/topic<br />mqtt://user@hostname/topic<br />mqtts://user:pass@hostname:9883/topic
 | [Nextcloud](https://appriseit.com/services/nextcloud/) | ncloud:// or nclouds:// | (TCP) 80 or 443 | ncloud://adminuser:pass@host/User<br/>nclouds://adminuser:pass@host/User1/User2/UserN
 | [NextcloudTalk](https://appriseit.com/services/nextcloudtalk/) | nctalk:// or nctalks:// | (TCP) 80 or 443 | nctalk://user:pass@host/RoomId<br/>nctalks://user:pass@host/RoomId1/RoomId2/RoomIdN<br/>nctalks://host/RoomId?secret=BotSecret
+| [NextMsg](https://appriseit.com/services/nextmsg/) | nextmsg:// | (TCP) 443 | nextmsg://Key<br />nextmsg://Key/Channel<br />nextmsg://Key/Channel1/Channel2/ChannelN
 | [Nostr](https://appriseit.com/services/nostr/) | nostr:// | (TCP) 443 | nostr://nsec<br/>nostr://nsec/npub<br/>nostr://nsec/npub1/npub2/name@example.com
 | [Notica](https://appriseit.com/services/notica/) | notica://  | (TCP) 443   | notica://Token/
 | [Notifiarr](https://appriseit.com/services/notifiarr/) | notifiarr:// | (TCP) 443 | notifiarr://apikey/#channel<br />notifiarr://apikey/#channel1/#channel2/#channeln
@@ -153,6 +156,7 @@ The table below identifies the services this tool supports and some example serv
 | [OneSignal](https://appriseit.com/services/onesignal/) | onesignal:// | (TCP) 443 | onesignal://AppID@APIKey/PlayerID<br/>onesignal://TemplateID:AppID@APIKey/UserID<br/>onesignal://AppID@APIKey/#IncludeSegment<br/>onesignal://AppID@APIKey/Email
 | [Opsgenie](https://appriseit.com/services/opsgenie/) | opsgenie:// | (TCP) 443 | opsgenie://APIKey<br/>opsgenie://APIKey/UserID<br/>opsgenie://APIKey/#Team<br/>opsgenie://APIKey/\*Schedule<br/>opsgenie://APIKey/^Escalation
 | [OpsiMate](https://appriseit.com/services/opsimate/) | opsimate:// or opsimates:// | (TCP) 80 or 443 | opsimate://ApiToken@hostname<br/>opsimate://ApiToken@hostname:port<br/>opsimates://ApiToken@hostname/path<br/>opsimates://ApiToken@hostname:port?action=trigger
+| [Opush](https://appriseit.com/services/opush/) | opush:// | (TCP) 443 | opush://PushKey<br/>opush://PushKey1/PushKey2/PushKeyN<br/>opush://#ChannelKey
 | [PagerDuty](https://appriseit.com/services/pagerduty/) | pagerduty:// | (TCP) 443 | pagerduty://IntegrationKey@ApiKey<br/>pagerduty://IntegrationKey@ApiKey/Source/Component
 | [PagerTree](https://appriseit.com/services/pagertree/) | pagertree:// | (TCP) 443 | pagertree://integration_id
 | [ParsePlatform](https://appriseit.com/services/parseplatform/) | parsep:// or parseps:// | (TCP) 80 or 443 | parsep://AppID:MasterKey@Hostname<br/>parseps://AppID:MasterKey@Hostname
@@ -174,7 +178,6 @@ The table below identifies the services this tool supports and some example serv
 | [QQ Push](https://appriseit.com/services/qq/) | qq://  | (TCP) 443   | qq://Token
 | [Reddit](https://appriseit.com/services/reddit/) | reddit:// | (TCP) 443   | reddit://user:password@app_id/app_secret/subreddit<br />reddit://user:password@app_id/app_secret/sub1/sub2/subN
 | [Resend](https://appriseit.com/services/resend/) | resend://  | (TCP) 443   | resend://APIToken:FromEmail/<br />resend://APIToken:FromEmail/ToEmail<br />resend://APIToken:FromEmail/ToEmail1/ToEmail2/ToEmailN/
-| [Revolt](https://appriseit.com/services/revolt/) | revolt:// | (TCP) 443   |  revolt://bottoken/ChannelID<br />revolt://bottoken/ChannelID1/ChannelID2/ChannelIDN |
 | [Rocket.Chat](https://appriseit.com/services/rocketchat/) | rocket:// or rockets://  | (TCP) 80 or 443   | rocket://user:password@hostname/RoomID/Channel<br />rockets://user:password@hostname:443/#Channel1/#Channel1/RoomID<br />rocket://user:password@hostname/#Channel<br />rocket://webhook@hostname<br />rockets://webhook@hostname/@User/#Channel
 | [RSyslog](https://appriseit.com/services/rsyslog/) | rsyslog://  | (UDP) 514 | rsyslog://hostname<br />rsyslog://hostname/Facility
 | [Ryver](https://appriseit.com/services/ryver/) | ryver://  | (TCP) 443   | ryver://Organization/Token<br />ryver://botname@Organization/Token
@@ -194,6 +197,7 @@ The table below identifies the services this tool supports and some example serv
 | [Spug Push](https://appriseit.com/services/spugpush/) | spugpush://  | (TCP) 443   | spugpush://Token
 | [Squadcast](https://appriseit.com/services/squadcast/) | squadcast://  | (TCP) 443   | squadcast://WebhookKey<br />squadcast://WebhookKey?region=eu<br />squadcast://WebhookKey?action=resolve&dedup=key
 | [Stackfield](https://appriseit.com/services/stackfield/) | stackfield://  | (TCP) 443   | stackfield://WebhookToken
+| [Stoat (Formerly Revolt)](https://appriseit.com/services/revolt/) | stoat:// or stoats:// or revolt:// or revolts:// | (TCP) 80 or 443   |  stoat://bottoken/ChannelID<br />stoat://bottoken/ChannelID1/ChannelID2/ChannelIDN<br />stoats://hostname/bottoken/ChannelID |
 | [Streamlabs](https://appriseit.com/services/streamlabs/) | strmlabs:// | (TCP) 443 | strmlabs://AccessToken/<br/>strmlabs://AccessToken/?name=name&identifier=identifier&amount=0&currency=USD
 | [Synology Chat](https://appriseit.com/services/synology_chat/) | synology:// or synologys:// |  (TCP) 80 or 443 | synology://hostname/token<br />synology://hostname:port/token
 | [Syslog](https://appriseit.com/services/syslog/) | syslog://  | n/a | syslog://<br />syslog://Facility
@@ -202,6 +206,8 @@ The table below identifies the services this tool supports and some example serv
 | [Twist](https://appriseit.com/services/twist/) | twist://  | (TCP) 443   | twist://password:login<br/>twist://password:login/#channel<br/>twist://password:login/#team:channel<br/>twist://password:login/#team:channel1/channel2/#team3:channel
 | [Vapid (WebPush)](https://appriseit.com/services/vapid/) | vapid://    | (TCP) 443    | vapid://subscriber/target<br/>vapid://subscriber/target?subfile=path&keyfile=path
 | [Viber](https://appriseit.com/services/viber/) | viber://    | (TCP) 443    | viber://token/target
+| [Vikunja](https://appriseit.com/services/vikunja/) | vikunja:// or vikunjas:// | (TCP) 80 or 443 | vikunjas://token/#Project<br/>vikunjas://token/TaskID<br/>vikunjas://token/#Project/TaskID/#ProjectN<br/>vikunja://token@hostname:port/#Project<br/>vikunjas://token@hostname/#ProjectID?priority=high&due=1d&assign=user
+| [VK (Vkontakte)](https://appriseit.com/services/vk/) | vk://    | (TCP) 443    | vk://AccessToken/PeerID<br/>vk://AccessToken/PeerID1/PeerID2/PeerIDN
 | [WAHA](https://appriseit.com/services/waha/) | waha:// or wahas:// | (TCP) 80 or 443 | waha://hostname:port/ToPhoneNo<br/>waha://apikey@hostname:port/ToPhoneNo<br/>wahas://apikey@hostname/ToPhoneNo1/ToGroupID/ToChatID?session=name
 | [Webex Teams (Cisco)](https://appriseit.com/services/wxteams/) | wxteams://  | (TCP) 443   | wxteams://Token
 | [WeChat (WeCom)](https://appriseit.com/services/wechat/) | wechat://  | (TCP) 443   | wechat://CorpID:AppSecret@AgentID/@all<br/>wechat://CorpID:AppSecret@AgentID/UserID
@@ -263,6 +269,8 @@ SMS Notifications for the most part do not have a both a `title` and `body`.  Th
 | [Sparetext](https://appriseit.com/services/sparetext/) | sparetext:// or sparetexts://  | (TCP) 80 or 443   | sparetext://ApiKey/ToPhoneNo<br/>sparetext://ApiKey/ToPhoneNo1/ToPhoneNo2/ToPhoneNoN/<br/>sparetext://ApiKey/ToPhoneNo?device=DeviceID<br/>sparetexts://hostname/ApiKey/ToPhoneNo
 | [Telesign](https://appriseit.com/services/telesign/) | telesign://  | (TCP) 443   | telesign://CustomerID:ApiKey@ToPhoneNo<br/>telesign://CustomerID:ApiKey@ToPhoneNo1/ToPhoneNo2/ToPhoneNoN/
 | [Telnyx](https://appriseit.com/services/telnyx/) | telnyx://  | (TCP) 443   | telnyx://ApiKey@FromPhoneNo<br/>telnyx://ApiKey@FromPhoneNo/ToPhoneNo<br/>telnyx://ApiKey@FromPhoneNo/ToPhoneNo1/ToPhoneNo2/ToPhoneNoN/<br/>telnyx://ApiKey@FromPhoneNo/ToPhoneNo?profile=MessagingProfileID
+| [Teltonika](https://appriseit.com/services/teltonika/) | teltonika:// or teltonikas:// | (TCP) 80 or 443 | teltonikas://user:password@hostname/ToPhoneNo<br/>teltonikas://user:password@hostname:port/ToPhoneNo1/ToPhoneNo2/ToPhoneNoN/<br/>teltonikas://user:password@hostname/ToPhoneNo?modem=ModemID
+| [textbee](https://appriseit.com/services/textbee/) | textbee://  | (TCP) 443   | textbee://ApiKey/ToPhoneNo<br/>textbee://ApiKey/ToPhoneNo1/ToPhoneNo2/ToPhoneNoN/<br/>textbee://ApiKey/ToPhoneNo?device=DeviceID&sim=2<br/>textbee://ApiKey/ToPhoneNo?delay=30m
 | [Threema Gateway](https://appriseit.com/services/threema/) | threema://  | (TCP) 443   | threema://GatewayID@secret/ToPhoneNo<br/>threema://GatewayID@secret/ToEmail<br/>threema://GatewayID@secret/ToThreemaID/<br/>threema://GatewayID@secret/ToEmail/ToThreemaID/ToPhoneNo/...
 | [Trigv](https://appriseit.com/services/trigv/) | trigv:// or trigvs:// | (TCP) 80 or 443 | trigvs://APIKey<br/>trigvs://APIKey/channel<br/>trigv://APIKey@hostname/channel
 | [Notifyre](https://appriseit.com/services/notifyre/) | notifyre://  | (TCP) 443   | notifyre://ApiKey/ToPhoneNo<br/>notifyre://ApiKey/ToPhoneNo1/ToPhoneNo2/ToPhoneNoN<br/>notifyre://ApiKey/ToFaxNo?mode=fax<br/>notifyre://ApiKey/ToFaxNo?mode=fax&from=+FromNo

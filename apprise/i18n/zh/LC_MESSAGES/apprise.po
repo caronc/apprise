@@ -417,6 +417,26 @@ msgstr "会话令牌"
 msgid "Session"
 msgstr "会话"
 
+#: apprise/plugins/vikunja.py:272
+msgid "Project"
+msgstr "项目"
+
+#: apprise/plugins/vikunja.py:278
+msgid "Task ID"
+msgstr "任务标识"
+
+#: apprise/plugins/vikunja.py:308
+msgid "Update Mode"
+msgstr "更新模式"
+
+#: apprise/plugins/vikunja.py:319
+msgid "Due In"
+msgstr "到期时间"
+
+#: apprise/plugins/vikunja.py:323
+msgid "Remind In"
+msgstr "提醒时间"
+
 #: apprise/plugins/awswhatsapp.py:138 apprise/plugins/ses.py:170
 #: apprise/plugins/sns.py:140
 msgid "Access Key ID"
@@ -1043,6 +1063,10 @@ msgstr "Webhook 路径"
 #: apprise/plugins/zoom.py:159
 msgid "Mode"
 msgstr "模式"
+
+#: apprise/plugins/teltonika.py:169
+msgid "Modem"
+msgstr "调制解调器"
 
 #: apprise/plugins/fluxer.py:263
 msgid "Thread Name"
@@ -2484,3 +2508,7 @@ msgstr "订阅者 ID"
 #: apprise/plugins/notifly.py:137
 msgid "Subscribers"
 msgstr "订阅者"
+
+#: apprise/plugins/textbee.py:219
+msgid "SIM Slot"
+msgstr "SIM 卡槽"

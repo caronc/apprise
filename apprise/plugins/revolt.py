@@ -28,42 +28,84 @@
 # Youll need your own Revolt Bot and a Channel Id for the notifications to
 # be sent in since Revolt does not support webhooks yet.
 #
+#  Revolt was renamed to Stoat in 2025.  The stoat:// and revolt:// URLs
+#  work the same way.
+#
 #  This plugin will simply work using the url of:
-#     revolt://BOT_TOKEN/CHANNEL_ID
+#     stoat://BOT_TOKEN/CHANNEL_ID
+#
+#  A self-hosted Stoat server serves its API from /api by default:
+#     https://stoat.example.com/api/
+#
+#  Apprise adds /api for you; place the server in front of the token:
+#     stoats://stoat.example.com/BOT_TOKEN/CHANNEL_ID
+#
+#  Use path= when the API lives somewhere else (path=/ for the host root):
+#     stoats://api.example.com/BOT_TOKEN/CHANNEL_ID?path=/
 #
 # API Documentation:
-#    - https://api.revolt.chat/swagger/index.html
+#    - https://developers.stoat.chat/
+#    - https://github.com/stoatchat/self-hosted
 #
 
 from datetime import datetime, timedelta, timezone
 from json import dumps, loads
+import re
+from typing import Any, Optional, Union
 
 import requests
 
 from ..common import NotifyFormat, NotifyImageSize, NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
-from ..utils.parse import parse_list, validate_regex
+from ..utils.parse import is_hostname, parse_list, validate_regex
 from .base import NotifyBase
+
+
+class RevoltMode:
+    """Define Revolt Notification Modes."""
+
+    # Posts to the official hosted Revolt servers
+    CLOUD = "cloud"
+
+    # Posts to your own self-hosted Revolt server
+    PRIVATE = "private"
+
+
+REVOLT_MODES = (
+    RevoltMode.CLOUD,
+    RevoltMode.PRIVATE,
+)
 
 
 class NotifyRevolt(NotifyBase):
     """A wrapper for Revolt Notifications."""
 
     # The default descriptive name associated with the Notification
-    service_name = "Revolt"
+    service_name = "Stoat"
 
     # The services URL
-    service_url = "https://revolt.chat/"
+    service_url = "https://stoat.chat/"
 
-    # The default secure protocol
-    secure_protocol = "revolt"
+    # The default protocol; revolt:// is kept from before the rename
+    protocol = ("stoat", "revolt")
+
+    # The default secure protocol; revolts:// is kept from before the rename
+    secure_protocol = ("stoats", "revolts")
 
     # A URL that takes you to the setup/help of the specific protocol
     setup_url = "https://appriseit.com/services/revolt/"
 
-    # Revolt Channel Message
-    notify_url = "https://api.revolt.chat/"
+    # Stoat Channel Message
+    notify_url = "https://api.stoat.chat/"
+
+    # A self-hosted host on one of these domains is the official service
+    __auto_cloud_host = re.compile(
+        r"(^|\.)(revolt|stoat)\.chat$", re.IGNORECASE
+    )
+
+    # Default API path for self-hosted servers; path= overrides it.
+    default_private_notify_path = "/api/"
 
     # Revolt supports attachments but doesn't support it here (for now)
     attachment_support = False
@@ -89,12 +131,26 @@ class NotifyRevolt(NotifyBase):
     title_maxlen = 100
 
     # Define object templates
-    templates = ("{schema}://{bot_token}/{targets}",)
+    templates = (
+        "{schema}://{bot_token}/{targets}",
+        "{schema}://{host}/{bot_token}/{targets}",
+        "{schema}://{host}:{port}/{bot_token}/{targets}",
+    )
 
     # Defile out template tokens
     template_tokens = dict(
         NotifyBase.template_tokens,
         **{
+            "host": {
+                "name": _("Hostname"),
+                "type": "string",
+            },
+            "port": {
+                "name": _("Port"),
+                "type": "int",
+                "min": 1,
+                "max": 65535,
+            },
             "bot_token": {
                 "name": _("Bot Token"),
                 "type": "string",
@@ -136,11 +192,86 @@ class NotifyRevolt(NotifyBase):
             "to": {
                 "alias_of": "targets",
             },
+            "mode": {
+                "name": _("Mode"),
+                "type": "choice:string",
+                "values": REVOLT_MODES,
+                "default": RevoltMode.CLOUD,
+            },
+            "path": {
+                "name": _("Path"),
+                "type": "string",
+                "map_to": "fullpath",
+                "default": "/api/",
+            },
         },
     )
 
-    def __init__(self, bot_token, targets, icon_url=None, link=None, **kwargs):
+    def __init__(
+        self,
+        bot_token: str,
+        targets: Optional[Union[str, list[str]]],
+        icon_url: Optional[str] = None,
+        link: Optional[str] = None,
+        mode: Optional[str] = None,
+        fullpath: Optional[str] = None,
+        **kwargs: Any,
+    ) -> None:
+        """Initialize Revolt Object."""
         super().__init__(**kwargs)
+
+        # Infer the mode from whether a self-hosted server was supplied
+        self.mode = (
+            mode.strip().lower()
+            if isinstance(mode, str)
+            else (RevoltMode.PRIVATE if self.host else RevoltMode.CLOUD)
+        )
+
+        if self.mode not in REVOLT_MODES:
+            msg = f"An invalid Stoat Mode ({mode}) was specified."
+            self.logger.warning(msg)
+            raise AppriseImproperlyConfigured(msg)
+
+        if self.mode == RevoltMode.PRIVATE and not self.host:
+            # A self-hosted server can't be reached without its address
+            msg = "A self-hosted (private) Stoat server requires a host."
+            self.logger.warning(msg)
+            raise AppriseImproperlyConfigured(msg)
+
+        if self.mode == RevoltMode.PRIVATE and self.__auto_cloud_host.search(
+            self.host
+        ):
+            # The official servers are always reached in cloud mode
+            self.mode = RevoltMode.CLOUD
+            self.logger.warning(
+                "Stoat mode changed to %s mode because %s is an official"
+                " Stoat host",
+                self.mode,
+                self.host,
+            )
+
+        # Self-hosted servers default to /api.  Use "/" for the host root.
+        path = fullpath.strip() if isinstance(fullpath, str) else ""
+
+        if self.mode == RevoltMode.CLOUD:
+            # Cloud mode always uses the fixed Revolt API address
+            if path.strip("/"):
+                self.logger.warning(
+                    "Ignoring the Stoat path (%s) specified; cloud mode"
+                    " always posts to %s",
+                    path,
+                    self.notify_url,
+                )
+
+            path = "/"
+
+        elif not path:
+            path = self.default_private_notify_path
+
+        # Wrap the path in slashes so channel details can follow it
+        self.fullpath = "/" + path.strip("/")
+        if not self.fullpath.endswith("/"):
+            self.fullpath += "/"
 
         # Bot Token
         self.bot_token = validate_regex(bot_token)
@@ -244,7 +375,20 @@ class NotifyRevolt(NotifyBase):
             "Accept": "application/json; charset=utf-8",
         }
 
-        notify_url = f"{self.notify_url}channels/{channel_id}/messages"
+        if self.mode == RevoltMode.CLOUD:
+            # The official Revolt API
+            api_url = self.notify_url
+
+        else:
+            # Our self-hosted Revolt server and its API path
+            api_url = "{schema}://{host}{port}{path}".format(
+                schema="https" if self.secure else "http",
+                host=self.host,
+                port=f":{self.port}" if isinstance(self.port, int) else "",
+                path=self.fullpath,
+            )
+
+        notify_url = f"{api_url}channels/{channel_id}/messages"
 
         self.logger.debug(
             "Revolt POST URL:"
@@ -308,9 +452,10 @@ class NotifyRevolt(NotifyBase):
                     )
                 )
 
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 # This is returned if we could not retrieve this
-                # information gracefully accept this state and move on
+                # information gracefully accept this state and move on.
+                # A reset time too large to hold is ignored the same way.
                 pass
 
             if r.status_code not in (
@@ -328,27 +473,32 @@ class NotifyRevolt(NotifyBase):
                     r.status_code
                 )
 
-                self.logger.warning(
-                    "Revolt request limit reached; "
-                    "instructed to throttle for %.3fs",
-                    abs(
+                if r.status_code == requests.codes.too_many_requests:
+                    # Work out the wait the same way the retry below
+                    # does, so the log reports the real block time
+                    wait_sec = (
                         (
                             self.ratelimit_reset - now + self.clock_skew
                         ).total_seconds()
-                    ),
-                )
-
-                if (
-                    r.status_code == requests.codes.too_many_requests
-                    and retries > 0
-                ):
-                    # Try again
-                    return self._send(
-                        payload=payload,
-                        channel_id=channel_id,
-                        retries=retries - 1,
-                        **kwargs,
+                        if self.ratelimit_remaining <= 0.0
+                        and now < self.ratelimit_reset
+                        else 0.0
                     )
+
+                    self.logger.warning(
+                        "Revolt rate limiting in effect; "
+                        "blocking for %.2f second(s)",
+                        wait_sec,
+                    )
+
+                    if retries > 0:
+                        # Try again
+                        return self._send(
+                            payload=payload,
+                            channel_id=channel_id,
+                            retries=retries - 1,
+                            **kwargs,
+                        )
 
                 self.logger.warning(
                     "Failed to send to Revolt notification: "
@@ -373,19 +523,33 @@ class NotifyRevolt(NotifyBase):
         return (True, content)
 
     @property
-    def url_identifier(self):
+    def url_identifier(self) -> tuple[Any, ...]:
         """Returns all of the identifiers that make this URL unique from
         another simliar one.
 
         Targets or end points should never be identified here.
         """
-        return (self.secure_protocol, self.bot_token)
+        if self.mode == RevoltMode.CLOUD:
+            # Every cloud URL reaches the same official API
+            return (self.secure_protocol[0], self.mode, self.bot_token)
 
-    def url(self, privacy=False, *args, **kwargs):
+        # A self-hosted server is identified by where it lives
+        return (
+            self.secure_protocol[0] if self.secure else self.protocol[0],
+            self.mode,
+            self.host,
+            self.port if self.port else (443 if self.secure else 80),
+            self.fullpath.rstrip("/"),
+            self.bot_token,
+        )
+
+    def url(self, privacy: bool = False, *args: Any, **kwargs: Any) -> str:
         """Returns the URL built dynamically based on specified arguments."""
 
         # Define any URL parameters
-        params = {}
+        params = {
+            "mode": self.mode,
+        }
 
         if self.icon_url:
             params["icon_url"] = self.icon_url
@@ -393,10 +557,36 @@ class NotifyRevolt(NotifyBase):
         if self.link:
             params["url"] = self.link
 
+        if (
+            self.mode == RevoltMode.PRIVATE
+            and self.fullpath != self.default_private_notify_path
+        ):
+            # Only a path other than the /api/ default is written back
+            params["path"] = self.fullpath
+
         params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
 
-        return "{schema}://{bot_token}/{targets}/?{params}".format(
-            schema=self.secure_protocol,
+        # Our self-hosted server (if one is set) goes in front of the token
+        server = ""
+        if self.mode == RevoltMode.PRIVATE:
+            default_port = 443 if self.secure else 80
+            server = "{host}{port}/".format(
+                host=self.host,
+                port=(
+                    ""
+                    if self.port is None or self.port == default_port
+                    else f":{self.port}"
+                ),
+            )
+
+        return "{schema}://{server}{bot_token}/{targets}/?{params}".format(
+            # Always write the Stoat name, whichever one was given
+            schema=(
+                self.secure_protocol[0]
+                if self.mode == RevoltMode.PRIVATE and self.secure
+                else self.protocol[0]
+            ),
+            server=server,
             bot_token=self.pprint(self.bot_token, privacy, safe=""),
             targets="/".join(
                 [self.pprint(x, privacy, safe="") for x in self.targets]
@@ -409,7 +599,7 @@ class NotifyRevolt(NotifyBase):
         return 1 if not self.targets else len(self.targets)
 
     @staticmethod
-    def parse_url(url):
+    def parse_url(url: str) -> Optional[dict[str, Any]]:
         """Parses the URL and returns enough arguments that can allow us to re-
         instantiate this object."""
         results = NotifyBase.parse_url(url, verify_host=False)
@@ -417,14 +607,46 @@ class NotifyRevolt(NotifyBase):
             # We're done early as we couldn't load the results
             return results
 
-        # Store our bot token
-        bot_token = NotifyRevolt.unquote(results["host"])
-
         # Now fetch the Channel IDs
         targets = NotifyRevolt.split_path(results["fullpath"])
 
-        results["bot_token"] = bot_token
+        # Mode override
+        if "mode" in results["qsd"] and results["qsd"]["mode"]:
+            results["mode"] = NotifyRevolt.unquote(
+                results["qsd"]["mode"].strip().lower()
+            )
+
+        else:
+            # A host followed by a bot token and a channel is a self-hosted
+            # server.  Real bot tokens are 64 characters long, which is too
+            # long to ever pass as a hostname.
+            results["mode"] = (
+                RevoltMode.PRIVATE
+                if len(targets) > 1 and is_hostname(results["host"])
+                else RevoltMode.CLOUD
+            )
+
+        if results["mode"] == RevoltMode.PRIVATE:
+            # The first path entry is our bot token
+            results["bot_token"] = targets.pop(0) if targets else None
+
+        else:
+            # Store our bot token
+            results["bot_token"] = NotifyRevolt.unquote(results["host"])
+
+            # Cloud mode always posts to the official Revolt API, so there
+            # is no host of our own; reporting one would read the token twice
+            results["host"] = None
+
         results["targets"] = targets
+
+        # A self-hosted API path is only ever set by path=; the URL's own
+        # path holds the bot token and channels
+        results["fullpath"] = (
+            NotifyRevolt.unquote(results["qsd"]["path"])
+            if results["qsd"].get("path")
+            else None
+        )
 
         # Support the 'to' variable so that we can support rooms this way too
         # The 'to' makes it easier to use yaml configuration

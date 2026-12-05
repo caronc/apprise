@@ -417,6 +417,26 @@ msgstr "セッショントークン"
 msgid "Session"
 msgstr "セッション"
 
+#: apprise/plugins/vikunja.py:272
+msgid "Project"
+msgstr "プロジェクト"
+
+#: apprise/plugins/vikunja.py:278
+msgid "Task ID"
+msgstr "タスクの ID"
+
+#: apprise/plugins/vikunja.py:308
+msgid "Update Mode"
+msgstr "更新モード"
+
+#: apprise/plugins/vikunja.py:319
+msgid "Due In"
+msgstr "期限までの時間"
+
+#: apprise/plugins/vikunja.py:323
+msgid "Remind In"
+msgstr "リマインダーまでの時間"
+
 #: apprise/plugins/awswhatsapp.py:138 apprise/plugins/ses.py:170
 #: apprise/plugins/sns.py:140
 msgid "Access Key ID"
@@ -1043,6 +1063,10 @@ msgstr "Webhook のパス"
 #: apprise/plugins/zoom.py:159
 msgid "Mode"
 msgstr "モード"
+
+#: apprise/plugins/teltonika.py:169
+msgid "Modem"
+msgstr "モデム"
 
 #: apprise/plugins/fluxer.py:263
 msgid "Thread Name"
@@ -2486,3 +2510,7 @@ msgstr "サブスクライバーID"
 #: apprise/plugins/notifly.py:137
 msgid "Subscribers"
 msgstr "サブスクライバー"
+
+#: apprise/plugins/textbee.py:219
+msgid "SIM Slot"
+msgstr "SIMスロット"

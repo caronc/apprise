@@ -107,6 +107,28 @@ def test_file_expiry(tmpdir):
         assert aa.exists()
 
 
+def test_attach_open_missing(tmpdir):
+    """A file that disappears after being checked raises an OSError."""
+    path = tmpdir.join("gone.txt")
+    path.write("content")
+
+    attach = AppriseAttachment.instantiate(str(path))
+    assert attach
+
+    # The file goes away between the check and the open
+    path.remove()
+
+    with pytest.raises(exception.AppriseFileNotFound) as error:
+        attach.open()
+
+    # Plugins catch OSError around open(), so they handle this too
+    assert isinstance(error.value, OSError)
+
+    # base64() reports it the same way
+    with pytest.raises(exception.AppriseFileNotFound):
+        attach.base64()
+
+
 def test_attach_mimetype():
     """
     API: AttachFile MimeType()

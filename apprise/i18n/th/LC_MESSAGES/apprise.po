@@ -417,6 +417,26 @@ msgstr "โทเค็นของเซสชัน"
 msgid "Session"
 msgstr "เซสชัน"
 
+#: apprise/plugins/vikunja.py:272
+msgid "Project"
+msgstr "โครงการ"
+
+#: apprise/plugins/vikunja.py:278
+msgid "Task ID"
+msgstr "รหัสงาน"
+
+#: apprise/plugins/vikunja.py:308
+msgid "Update Mode"
+msgstr "โหมดการอัปเดต"
+
+#: apprise/plugins/vikunja.py:319
+msgid "Due In"
+msgstr "ครบกำหนดใน"
+
+#: apprise/plugins/vikunja.py:323
+msgid "Remind In"
+msgstr "เตือนใน"
+
 #: apprise/plugins/awswhatsapp.py:138 apprise/plugins/ses.py:170
 #: apprise/plugins/sns.py:140
 msgid "Access Key ID"
@@ -1043,6 +1063,10 @@ msgstr "พาธของ webhook"
 #: apprise/plugins/zoom.py:159
 msgid "Mode"
 msgstr "โหมด"
+
+#: apprise/plugins/teltonika.py:169
+msgid "Modem"
+msgstr "โมเด็ม"
 
 #: apprise/plugins/fluxer.py:263
 msgid "Thread Name"
@@ -2484,3 +2508,7 @@ msgstr "รหัสสมาชิก"
 #: apprise/plugins/notifly.py:137
 msgid "Subscribers"
 msgstr "สมาชิก"
+
+#: apprise/plugins/textbee.py:219
+msgid "SIM Slot"
+msgstr "ช่องใส่ซิม"

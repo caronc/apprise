@@ -418,6 +418,26 @@ msgstr "رمز الجلسة"
 msgid "Session"
 msgstr "الجلسة"
 
+#: apprise/plugins/vikunja.py:272
+msgid "Project"
+msgstr "المشروع"
+
+#: apprise/plugins/vikunja.py:278
+msgid "Task ID"
+msgstr "معرّف المهمة"
+
+#: apprise/plugins/vikunja.py:308
+msgid "Update Mode"
+msgstr "وضع التحديث"
+
+#: apprise/plugins/vikunja.py:319
+msgid "Due In"
+msgstr "مستحقة خلال"
+
+#: apprise/plugins/vikunja.py:323
+msgid "Remind In"
+msgstr "التذكير خلال"
+
 #: apprise/plugins/awswhatsapp.py:138 apprise/plugins/ses.py:170
 #: apprise/plugins/sns.py:140
 msgid "Access Key ID"
@@ -1044,6 +1064,10 @@ msgstr "مسار الويب هوك"
 #: apprise/plugins/zoom.py:159
 msgid "Mode"
 msgstr "الوضع"
+
+#: apprise/plugins/teltonika.py:169
+msgid "Modem"
+msgstr "المودم"
 
 #: apprise/plugins/fluxer.py:263
 msgid "Thread Name"
@@ -2484,3 +2508,7 @@ msgstr "معرّف المشترك"
 #: apprise/plugins/notifly.py:137
 msgid "Subscribers"
 msgstr "المشتركون"
+
+#: apprise/plugins/textbee.py:219
+msgid "SIM Slot"
+msgstr "فتحة SIM"

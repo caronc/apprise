@@ -1158,6 +1158,64 @@ def test_plugin_mastodon_attachments(mock_get, mock_post):
     )
 
 
+@mock.patch("requests.get")
+@mock.patch("requests.post")
+def test_plugin_mastodon_cache(mock_post, mock_get):
+    """NotifyMastodon() cache= Checks."""
+
+    whoami = mock.Mock()
+    whoami.content = dumps({"id": "12345", "username": "caronc"})
+    whoami.status_code = requests.codes.ok
+    whoami.headers = {}
+
+    response = mock.Mock()
+    response.content = dumps({})
+    response.status_code = requests.codes.ok
+    response.headers = {}
+
+    mock_get.return_value = whoami
+    mock_post.return_value = response
+
+    # Caching is enabled by default
+    obj = Apprise.instantiate("mastodon://access_token@nuxref.com/")
+    assert isinstance(obj, NotifyMastodon)
+    assert obj.cache is True
+    assert "cache=yes" in obj.url()
+
+    obj = Apprise.instantiate(
+        "mastodon://access_token@nuxref.com/?visibility=direct&cache=no"
+    )
+    assert isinstance(obj, NotifyMastodon)
+    assert obj.cache is False
+    assert "cache=no" in obj.url()
+
+    # cache= survives a url() round trip
+    obj = Apprise.instantiate(obj.url())
+    assert isinstance(obj, NotifyMastodon)
+    assert obj.cache is False
+
+    # With caching disabled, our account is looked up on every send
+    assert obj.send(body="body") is True
+    assert obj.send(body="body") is True
+    assert mock_get.call_count == 2
+    assert mock_post.call_count == 2
+    payload = loads(mock_post.call_args_list[1][1]["data"])
+    assert payload["status"] == "@caronc body"
+
+    mock_get.reset_mock()
+    mock_post.reset_mock()
+
+    # With caching enabled, the first lookup is reused
+    obj = Apprise.instantiate(
+        "mastodon://access_token@nuxref.com/?visibility=direct"
+    )
+    assert isinstance(obj, NotifyMastodon)
+    assert obj.send(body="body") is True
+    assert obj.send(body="body") is True
+    assert mock_get.call_count == 1
+    assert mock_post.call_count == 2
+
+
 @mock.patch("requests.post")
 def test_plugin_mastodon_apprise_tags(mock_post):
     """NotifyMastodon() - Apprise tag filter must not corrupt URLBase.tags.

@@ -417,6 +417,26 @@ msgstr "Token da sessão"
 msgid "Session"
 msgstr "Sessão"
 
+#: apprise/plugins/vikunja.py:272
+msgid "Project"
+msgstr "Projeto"
+
+#: apprise/plugins/vikunja.py:278
+msgid "Task ID"
+msgstr "Identificador da tarefa"
+
+#: apprise/plugins/vikunja.py:308
+msgid "Update Mode"
+msgstr "Modo de atualização"
+
+#: apprise/plugins/vikunja.py:319
+msgid "Due In"
+msgstr "Vence em"
+
+#: apprise/plugins/vikunja.py:323
+msgid "Remind In"
+msgstr "Lembrar em"
+
 #: apprise/plugins/awswhatsapp.py:138 apprise/plugins/ses.py:170
 #: apprise/plugins/sns.py:140
 msgid "Access Key ID"
@@ -1043,6 +1063,10 @@ msgstr "Caminho do webhook"
 #: apprise/plugins/zoom.py:159
 msgid "Mode"
 msgstr "Modo"
+
+#: apprise/plugins/teltonika.py:169
+msgid "Modem"
+msgstr "Modem"
 
 #: apprise/plugins/fluxer.py:263
 msgid "Thread Name"
@@ -2484,3 +2508,7 @@ msgstr "ID do assinante"
 #: apprise/plugins/notifly.py:137
 msgid "Subscribers"
 msgstr "Assinantes"
+
+#: apprise/plugins/textbee.py:219
+msgid "SIM Slot"
+msgstr "Slot do SIM"
