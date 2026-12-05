@@ -391,6 +391,7 @@ class NotifyBark(NotifyBase):
                     raise ValueError()
 
             except (TypeError, ValueError):
+                self.volume = None
                 self.logger.warning(
                     "The specified Bark volume (%s) is not valid. "
                     "Must be between 0 and 10",

@@ -475,6 +475,28 @@ def test_plugin_bark_volume_zero(mock_post):
 
 
 @mock.patch("requests.post")
+def test_plugin_bark_volume_out_of_range(mock_post):
+    """NotifyBark() drops a volume outside of 0-10."""
+
+    mock_post.return_value = requests.Request()
+    mock_post.return_value.status_code = requests.codes.ok
+
+    for volume in ("11", "-1"):
+        mock_post.reset_mock()
+        obj = Apprise.instantiate(
+            "bark://192.168.0.6:8081/device_key/"
+            f"?level=critical&volume={volume}"
+        )
+        assert isinstance(obj, NotifyBark)
+        assert obj.volume is None
+
+        assert obj.notify(body="body", title="title") is True
+        payload = json.loads(mock_post.call_args_list[0][1]["data"])
+        assert "volume" not in payload
+        assert "volume=" not in obj.url()
+
+
+@mock.patch("requests.post")
 def test_plugin_bark_encrypted_routing(mock_post, monkeypatch):
     """NotifyBark() leaves the id and delete flag outside the ciphertext."""
     aesgcm = pytest.importorskip(
