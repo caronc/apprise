@@ -267,11 +267,22 @@ def test_plugin_taskade_send(mock_post, mock_put):
     assert mock_post.call_count == 1
     assert mock_put.call_count == 0
 
-    # A task is kept to the length Taskade allows
+    # A task is kept to the length Taskade allows; the rest of it starts
+    # the note
     mock_post.reset_mock()
-    assert obj.send(body="", title="a" * 2500)
+    mock_put.reset_mock()
+    assert obj.send(body="", title="a" * 2001 + "bc")
     content = loads(mock_post.call_args[1]["data"])["tasks"][0]["content"]
     assert content == "a" * NotifyTaskade.title_maxlen
+    assert loads(mock_put.call_args[1]["data"])["value"] == "abc"
+
+    # The same goes for the first line of a body without a title
+    mock_post.reset_mock()
+    mock_put.reset_mock()
+    assert obj.send(body="b" * 2001 + "cd\nNext line.")
+    content = loads(mock_post.call_args[1]["data"])["tasks"][0]["content"]
+    assert content == "b" * NotifyTaskade.title_maxlen
+    assert loads(mock_put.call_args[1]["data"])["value"] == "bcd Next line."
 
     # Nothing to write
     mock_post.reset_mock()
@@ -360,7 +371,7 @@ def test_plugin_taskade_init():
 
     # Invalid projects are dropped, but kept in the URL
     obj = NotifyTaskade(token=TOKEN, targets=["project1", "bad!id", "p_2-x"])
-    assert obj.targets == ["project1", "p_2-x"]
+    assert obj.targets == ["p_2-x", "project1"]
     assert obj.invalid_targets == ["bad!id"]
     assert len(obj) == 2
     assert obj.url_identifier == ("taskade", TOKEN)
@@ -374,6 +385,11 @@ def test_plugin_taskade_init():
 
     # The token is masked in a private URL
     assert TOKEN not in obj.url(privacy=True)
+
+    # A project given twice gets one task
+    obj = Apprise.instantiate(f"taskade://{TOKEN}/project1?to=project1")
+    assert obj.targets == ["project1"]
+    assert len(obj) == 1
 
     # No projects still counts as one notification
     assert len(NotifyTaskade(token=TOKEN)) == 1

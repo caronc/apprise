@@ -166,7 +166,8 @@ class NotifyTaskade(NotifyBase):
         # Targets that are not valid, kept so url() writes them back
         self.invalid_targets = []
 
-        for target in parse_list(targets, sort=False):
+        # Each project is listed once, so it gets one task
+        for target in parse_list(targets):
             if not IS_PROJECT_ID.match(target):
                 self.logger.warning(
                     "Dropped invalid Taskade project ID (%s) specified.",
@@ -207,6 +208,11 @@ class NotifyTaskade(NotifyBase):
             self.logger.warning("There is no Taskade task to create.")
             return False
 
+        # A task longer than Taskade allows continues in the note
+        if len(task) > self.title_maxlen:
+            note = f"{task[self.title_maxlen :]} {note}".strip()
+            task = task[: self.title_maxlen]
+
         # Initialize our has_error flag
         has_error = False
 
@@ -227,7 +233,7 @@ class NotifyTaskade(NotifyBase):
                         "tasks": [
                             {
                                 "contentType": "text/plain",
-                                "content": task[: self.title_maxlen],
+                                "content": task,
                                 "placement": "beforeend",
                             }
                         ]
