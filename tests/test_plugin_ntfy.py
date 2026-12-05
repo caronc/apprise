@@ -1070,6 +1070,103 @@ def test_plugin_ntfy_throttle_by_mode(mocker):
     assert obj.request_rate_per_sec == 0.0
 
 
+def test_plugin_ntfy_multi_topic_attachment_retry():
+    """NotifyNtfy() isolates topic failures and skips delivered attachments."""
+    apobj = apprise.Apprise()
+    assert apobj.add("ntfy://localhost/topic1/topic2?retry=1&retry_wait=0")
+
+    attach = apprise.AppriseAttachment(
+        [
+            os.path.join(TEST_VAR_DIR, "apprise-test.gif"),
+            os.path.join(TEST_VAR_DIR, "apprise-test.png"),
+        ]
+    )
+
+    calls = []
+
+    def fake_send(topic, body=None, title=None, image_url=None, attach=None):
+        name = attach.name if attach else None
+        calls.append((topic, body, title, name))
+        # Fail only on topic2's second attachment during the first attempt
+        if (
+            topic == "topic2"
+            and name == "apprise-test.png"
+            and len(calls) <= 2
+        ):
+            return False, None
+        return True, None
+
+    with mock.patch.object(apobj[0], "_send", side_effect=fake_send):
+        result = apobj.notify(body="hello", title="alert", attach=attach)
+
+    assert bool(result) is True
+    # Attempt 1: topic2 gif (ok), topic2 png (fail), topic1 gif (ok),
+    #            topic1 png (ok)
+    # Attempt 2: topic2 png (ok); topic1 and topic2 gif are skipped
+    assert calls == [
+        ("topic2", "hello", "alert", "apprise-test.gif"),
+        ("topic2", None, None, "apprise-test.png"),
+        ("topic1", "hello", "alert", "apprise-test.gif"),
+        ("topic1", None, None, "apprise-test.png"),
+        ("topic2", None, None, "apprise-test.png"),
+    ]
+
+
+def test_plugin_ntfy_first_attachment_failure_preserves_body_on_retry():
+    """NotifyNtfy() keeps body and title when the first attachment retries."""
+    apobj = apprise.Apprise()
+    assert apobj.add("ntfy://localhost/topic1/topic2?retry=1&retry_wait=0")
+
+    attach = apprise.AppriseAttachment(
+        [
+            os.path.join(TEST_VAR_DIR, "apprise-test.gif"),
+            os.path.join(TEST_VAR_DIR, "apprise-test.png"),
+        ]
+    )
+
+    calls = []
+    failed_once = False
+
+    def fake_send(topic, body=None, title=None, image_url=None, attach=None):
+        nonlocal failed_once
+        name = attach.name if attach else None
+        calls.append((topic, body, title, name))
+        if (
+            topic == "topic2"
+            and name == "apprise-test.gif"
+            and not failed_once
+        ):
+            failed_once = True
+            return False, None
+        return True, None
+
+    with mock.patch.object(apobj[0], "_send", side_effect=fake_send):
+        result = apobj.notify(body="hello", title="alert", attach=attach)
+
+    assert bool(result) is True
+    # Attempt 1: topic2 gif fails (skips png), topic1 gets both
+    # Attempt 2: topic2 retries gif WITH body & title, then sends png
+    assert calls == [
+        ("topic2", "hello", "alert", "apprise-test.gif"),
+        ("topic1", "hello", "alert", "apprise-test.gif"),
+        ("topic1", None, None, "apprise-test.png"),
+        ("topic2", "hello", "alert", "apprise-test.gif"),
+        ("topic2", None, None, "apprise-test.png"),
+    ]
+
+
+def test_plugin_ntfy_unreadable_attachment_returns_false():
+    """NotifyNtfy() records failure and returns False on bad attachments."""
+    obj = apprise.Apprise.instantiate("ntfy://localhost/topic1/topic2")
+    attach = apprise.AppriseAttachment(
+        os.path.join(TEST_VAR_DIR, "invalid-path-does-not-exist.png")
+    )
+
+    with mock.patch.object(obj, "_send") as mock_send:
+        assert bool(obj.notify(body="hello", attach=attach)) is False
+        assert mock_send.call_count == 0
+
+
 @pytest.mark.parametrize(
     "url",
     [
