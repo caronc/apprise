@@ -67,6 +67,7 @@ notification services. It supports sending alerts to platforms such as: \
 `Azure Communication Services`, `Bark`, \
 `Better Stack`, `Blink(1)`, `BlueSky`, \
 `Brevo`, `Burst SMS`, `BulkSMS`, `BulkVS`, `CallMeBot`, \
+`CallMeMCP`, \
 `Chanify`, `Clickatell`, `ClickSend`, `CM.com`, `CUPS`, `DAPNET`, \
 `Delta Chat`, `DingTalk`, `Discord`, \
 `Dot. (Quote/0)`, `E-Mail`, `Emby`, `Evolution API`, `Exotel`, \
