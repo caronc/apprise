@@ -147,6 +147,13 @@ FLEET = (
         {},
     ),
     (
+        "max",
+        f"max://{TOKEN}/111/999/",
+        "111",
+        "999",
+        {},
+    ),
+    (
         "vikunja",
         "vikunja://tk_0123456789abcdef@localhost/%231111/9999/",
         "projects/1111",
