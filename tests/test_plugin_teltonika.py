@@ -400,6 +400,30 @@ def test_plugin_teltonika_login(mock_request):
     assert mock_request.call_count == 2
 
 
+def test_plugin_teltonika_refused_token(mock_request):
+    """A refused token stops the send instead of failing every target."""
+
+    obj = NotifyTeltonika(
+        user=USER,
+        password=PASSWORD,
+        host="router.local",
+        targets=[PHONE1, PHONE2, "+15551230003"],
+        modem="1-1",
+    )
+
+    # The first target is delivered, then the router refuses our token
+    mock_request.side_effect = [
+        _login(),
+        _sent(),
+        _resp({"success": False}, requests.codes.unauthorized),
+    ]
+    assert obj.send(body="hello") is False
+
+    # The third target is never tried with the refused token
+    assert mock_request.call_count == 3
+    assert obj.store.get("session_token") is None
+
+
 def test_plugin_teltonika_modem_lookup(mock_request):
     """Pick the primary modem, else the first, else give up."""
 

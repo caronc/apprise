@@ -269,6 +269,13 @@ class NotifyTeltonika(NotifyBase):
             if not status:
                 # Mark our failure
                 has_error = True
+
+                # A refused login token is dropped by _fetch(); every
+                # other target would be refused too, so stop here and
+                # let a retry sign in again
+                if not self.store.get("session_token"):
+                    break
+
                 continue
 
             self.logger.info("Sent Teltonika SMS to %s.", target)
