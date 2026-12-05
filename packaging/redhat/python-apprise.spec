@@ -102,8 +102,8 @@ notification services. It supports sending alerts to platforms such as: \
 `Sparetext`, `SparkPost`, `Splunk`, `Spike`, `Spug Push`, `Squadcast`, \
 `Stackfield`, `Super Toasty`, \
 `Streamlabs`, `Stride`, \
-`Synology Chat`, `Syslog`, `Techulus Push`, `Telegram`, `Telesign`, \
-`Telnyx`, `Teltonika`, `textbee`, \
+`Synology Chat`, `Syslog`, `Taskade`, `Techulus Push`, `Telegram`, \
+`Telesign`, `Telnyx`, `Teltonika`, `textbee`, \
 `Threema Gateway`, `Trigv`, `Twilio`, `Twitter`, `Twist`, `Vapid`, \
 `Viber`, `VictorOps`, `Vikunja`, `VK`, `Voipms`, `Vonage`, `WAHA`, \
 `WebPush`, `WeChat (WeCom)`, `WeCom Bot`, `Whapi.Cloud`, \
