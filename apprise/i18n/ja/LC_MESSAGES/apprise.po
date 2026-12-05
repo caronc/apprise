@@ -1064,6 +1064,10 @@ msgstr "Webhook のパス"
 msgid "Mode"
 msgstr "モード"
 
+#: apprise/plugins/teltonika.py:169
+msgid "Modem"
+msgstr "モデム"
+
 #: apprise/plugins/fluxer.py:263
 msgid "Thread Name"
 msgstr "スレッド名"

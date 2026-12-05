@@ -1065,6 +1065,10 @@ msgstr "Путь веб-хука"
 msgid "Mode"
 msgstr "Режим"
 
+#: apprise/plugins/teltonika.py:169
+msgid "Modem"
+msgstr "Модем"
+
 #: apprise/plugins/fluxer.py:263
 msgid "Thread Name"
 msgstr "Название обсуждения"

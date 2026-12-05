@@ -103,7 +103,7 @@ notification services. It supports sending alerts to platforms such as: \
 `Stackfield`, `Super Toasty`, \
 `Streamlabs`, `Stride`, \
 `Synology Chat`, `Syslog`, `Techulus Push`, `Telegram`, `Telesign`, \
-`Telnyx`, `textbee`, \
+`Telnyx`, `Teltonika`, `textbee`, \
 `Threema Gateway`, `Trigv`, `Twilio`, `Twitter`, `Twist`, `Vapid`, \
 `Viber`, `VictorOps`, `Vikunja`, `VK`, `Voipms`, `Vonage`, `WAHA`, \
 `WebPush`, `WeChat (WeCom)`, `WeCom Bot`, `Whapi.Cloud`, \

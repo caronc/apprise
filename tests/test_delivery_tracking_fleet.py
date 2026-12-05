@@ -118,6 +118,14 @@ FLEET = (
         {},
     ),
     (
+        "teltonika",
+        "teltonikas://admin:pass@router.local/12125550001/12125559999/"
+        "?modem=1-1",
+        "12125550001",
+        "12125559999",
+        {"success": True, "data": {"token": TOKEN}},
+    ),
+    (
         "gupshup",
         f"gupshup://app:{TOKEN}@917834811114/12125550001/12125559999/",
         "12125550001",

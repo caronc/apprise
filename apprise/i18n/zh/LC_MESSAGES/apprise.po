@@ -1064,6 +1064,10 @@ msgstr "Webhook 路径"
 msgid "Mode"
 msgstr "模式"
 
+#: apprise/plugins/teltonika.py:169
+msgid "Modem"
+msgstr "调制解调器"
+
 #: apprise/plugins/fluxer.py:263
 msgid "Thread Name"
 msgstr "话题名称"

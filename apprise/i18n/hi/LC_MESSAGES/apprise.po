@@ -1064,6 +1064,10 @@ msgstr "वेबहुक का पथ"
 msgid "Mode"
 msgstr "मोड"
 
+#: apprise/plugins/teltonika.py:169
+msgid "Modem"
+msgstr "मॉडेम"
+
 #: apprise/plugins/fluxer.py:263
 msgid "Thread Name"
 msgstr "सूत्र का नाम"
