@@ -108,8 +108,9 @@ notification services. It supports sending alerts to platforms such as: \
 `Threema Gateway`, `Trigv`, `Twilio`, `Twitter`, `Twist`, `Vapid`, \
 `Viber`, `VictorOps`, `Vikunja`, `VK`, `Voipms`, `Vonage`, `WAHA`, \
 `WebPush`, `WeChat (WeCom)`, `WeCom Bot`, `Whapi.Cloud`, \
-`WhatsApp`, `Webex Teams`, `Workflows`, `WPUSH`, `WxPusher`, `XBMC`, \
-`xMatters`, `XMPP`, `YouLMK`, `Zalo`, `Zoho Cliq`, `Zoom`, and `Zulip`.}
+`WhatsApp`, `Webex Teams`, `WirePusher`, `Workflows`, `WPUSH`, \
+`WxPusher`, `XBMC`, `xMatters`, `XMPP`, `YouLMK`, `Zalo`, `Zoho Cliq`, \
+`Zoom`, and `Zulip`.}
 
 Name:           python-%{pypi_name}
 Version:        2.3.0
