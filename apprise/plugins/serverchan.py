@@ -35,11 +35,18 @@ from ..locale import gettext_lazy as _
 from ..utils.parse import validate_regex
 from .base import NotifyBase
 
-# Register at https://sct.ftqq.com/
+# Register at https://sct.ftqq.com/ or https://doc.max.ft07.com/
 #   - do as the page describe and you will get the token
 
 # Syntax:
 #  schan://{access_token}/
+
+# ServerChan Max SendKey: scx-<uid>-<secret> (strictly case-sensitive)
+# UID must be a positive integer without leading zeros (1 to 20 digits)
+SERVERCHAN_MAX_RE = re.compile(r"^scx-([1-9][0-9]{0,19})-(.+)$")
+
+# ServerChan3 SendKey: sctp<uid>t<secret>
+SERVERCHAN_SC3_RE = re.compile(r"^sctp(\d+)t")
 
 
 class NotifyServerChan(NotifyBase):
@@ -57,8 +64,10 @@ class NotifyServerChan(NotifyBase):
     # A URL that takes you to the setup/help of the specific protocol
     setup_url = "https://appriseit.com/services/serverchan/"
 
-    # ServerChan API
+    # ServerChan API endpoints
     notify_url = "https://sctapi.ftqq.com/{token}.send"
+    notify_sc3_url = "https://{uid}.push.ft07.com/send/{token}.send"
+    notify_max_url = "https://{uid}.max.ft07.com/{token}.send"
 
     # Define object templates
     templates = ("{schema}://{token}",)
@@ -77,18 +86,75 @@ class NotifyServerChan(NotifyBase):
         },
     )
 
+    # Define our template arguments
+    template_args = dict(
+        NotifyBase.template_args,
+        **{
+            "token": {
+                "alias_of": "token",
+            },
+        },
+    )
+
     def __init__(self, token, **kwargs):
         """Initialize ServerChan Object."""
         super().__init__(**kwargs)
 
+        raw_token = token.strip() if isinstance(token, str) else ""
+
         # Token (associated with project)
         self.token = validate_regex(
-            token, *self.template_tokens["token"]["regex"]
+            raw_token, *self.template_tokens["token"]["regex"]
         )
         if not self.token:
-            msg = f"An invalid ServerChan API Token ({token}) was specified."
+            msg = "An invalid ServerChan API Token was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
+
+        # Resolve and validate endpoint strictly by SendKey prefix
+        self._notify_url = self._resolve_notify_url(self.token)
+
+    def _resolve_notify_url(self, token):
+        """Resolve the ServerChan API endpoint URL from the SendKey.
+
+        Routing rules:
+          - ``scx-<uid>-<secret>`` (case-sensitive) -> ServerChan Max
+          - ``sctp<uid>t<secret>`` -> ServerChan3
+          - otherwise -> ServerChan Turbo (SCT)
+        """
+        if token.startswith("scx-"):
+            match = SERVERCHAN_MAX_RE.match(token)
+            if not match:
+                msg = "An invalid ServerChan Max API Token was specified."
+                self.logger.warning(msg)
+                raise AppriseImproperlyConfigured(msg)
+            return self.notify_max_url.format(
+                uid=match.group(1),
+                token=token,
+            )
+
+        if token.startswith("sctp"):
+            match = SERVERCHAN_SC3_RE.match(token)
+            if not match:
+                msg = "An invalid ServerChan3 API Token was specified."
+                self.logger.warning(msg)
+                raise AppriseImproperlyConfigured(msg)
+            return self.notify_sc3_url.format(
+                uid=match.group(1),
+                token=token,
+            )
+
+        return self.notify_url.format(token=token)
+
+    def _redact(self, content):
+        """Return content with the SendKey masked."""
+        masked = self.pprint(self.token, privacy=True, safe="")
+        if isinstance(content, bytes):
+            return content.replace(
+                self.token.encode("utf-8"), masked.encode("utf-8")
+            )
+
+        return content.replace(self.token, masked)
 
     def send(self, body, title="", notify_type=NotifyType.INFO, **kwargs):
         """Perform ServerChan Notification."""
@@ -98,14 +164,15 @@ class NotifyServerChan(NotifyBase):
         }
 
         # Our Notification URL
-        notify_url = self.notify_url.format(token=self.token)
+        notify_url = self._notify_url
 
         # Some Debug Logging
         self.logger.debug(
-            "ServerChan URL:"
-            f" {notify_url} (cert_verify={self.verify_certificate})"
+            "ServerChan URL: %s (cert_verify=%r)",
+            self._redact(notify_url),
+            self.verify_certificate,
         )
-        self.logger.debug(f"ServerChan Payload: {payload}")
+        self.logger.debug("ServerChan Payload: %s", payload)
 
         # Always call throttle before any remote server i/o is made
         self.throttle()
@@ -133,7 +200,8 @@ class NotifyServerChan(NotifyBase):
                 )
 
                 self.logger.debug(
-                    "Response Details:\r\n%r", (r.content or b"")[:2000]
+                    "Response Details:\r\n%r",
+                    self._redact(r.content or b"")[:2000],
                 )
                 return False
 
@@ -144,7 +212,7 @@ class NotifyServerChan(NotifyBase):
             self.logger.warning(
                 "A Connection error occured sending ServerChan notification."
             )
-            self.logger.debug(f"Socket Exception: {e!s}")
+            self.logger.debug("Socket Exception: %s", self._redact(str(e)))
             return False
 
         return True
@@ -175,9 +243,16 @@ class NotifyServerChan(NotifyBase):
             # We're done early as we couldn't parse the URL
             return results
 
-        pattern = "schan://([a-zA-Z0-9]+)/" + (
-            "?" if not url.endswith("/") else ""
-        )
-        result = re.match(pattern, url)
-        results["token"] = result.group(1) if result else ""
+        # Extract token from ?token= query parameter or host (preserving case
+        # for ServerChan Max keys).
+        if "token" in results["qsd"] and len(results["qsd"]["token"]):
+            results["token"] = NotifyServerChan.unquote(
+                results["qsd"]["token"]
+            )
+        else:
+            results["token"] = NotifyServerChan.unquote(results["host"])
+
+        # Clear host so url_fields() does not report token twice
+        results["host"] = None
+
         return results
