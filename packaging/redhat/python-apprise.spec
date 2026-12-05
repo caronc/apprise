@@ -87,7 +87,7 @@ notification services. It supports sending alerts to platforms such as: \
 `NextcloudTalk`, `Nostr`, `Notica`, `Notifiarr`, `Notifico`, \
 `Notifly`, `Notify!`, `Notifyre`, \
 `ntfy`, `Octopush`, `Office365`, `OneBot`, `OneSignal`, \
-`Opsgenie`, `OpsiMate`, `PagerDuty`, \
+`Opsgenie`, `OpsiMate`, `Opush`, `PagerDuty`, \
 `PagerTree`, `ParsePlatform`, `Pinglet`, `Pingram`, `Plivo`, `Prowl`, \
 `Postmark`, `Pushalot`, `PushBullet`, \
 `Pushjet`, `PushMe`, `Pushover`, `Pushplus`, `PushSafer`, `PushWard`, \
@@ -103,9 +103,9 @@ notification services. It supports sending alerts to platforms such as: \
 `Stackfield`, `Super Toasty`, \
 `Streamlabs`, `Stride`, \
 `Synology Chat`, `Syslog`, `Techulus Push`, `Telegram`, `Telesign`, \
-`Telnyx`, \
+`Telnyx`, `textbee`, \
 `Threema Gateway`, `Trigv`, `Twilio`, `Twitter`, `Twist`, `Vapid`, \
-`Viber`, `VictorOps`, `Voipms`, `Vonage`, `WAHA`, \
+`Viber`, `VictorOps`, `Vikunja`, `VK`, `Voipms`, `Vonage`, `WAHA`, \
 `WebPush`, `WeChat (WeCom)`, `WeCom Bot`, `Whapi.Cloud`, \
 `WhatsApp`, `Webex Teams`, `Workflows`, `WPUSH`, `WxPusher`, `XBMC`, \
 `xMatters`, `XMPP`, `YouLMK`, `Zalo`, `Zoho Cliq`, `Zoom`, and `Zulip`.}

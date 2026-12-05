@@ -418,6 +418,26 @@ msgstr "Token sesji"
 msgid "Session"
 msgstr "Sesja"
 
+#: apprise/plugins/vikunja.py:272
+msgid "Project"
+msgstr "Projekt"
+
+#: apprise/plugins/vikunja.py:278
+msgid "Task ID"
+msgstr "Identyfikator zadania"
+
+#: apprise/plugins/vikunja.py:308
+msgid "Update Mode"
+msgstr "Tryb aktualizacji"
+
+#: apprise/plugins/vikunja.py:319
+msgid "Due In"
+msgstr "Termin za"
+
+#: apprise/plugins/vikunja.py:323
+msgid "Remind In"
+msgstr "Przypomnij za"
+
 #: apprise/plugins/awswhatsapp.py:138 apprise/plugins/ses.py:170
 #: apprise/plugins/sns.py:140
 msgid "Access Key ID"
@@ -2485,3 +2505,7 @@ msgstr "Identyfikator subskrybenta"
 #: apprise/plugins/notifly.py:137
 msgid "Subscribers"
 msgstr "Subskrybenci"
+
+#: apprise/plugins/textbee.py:219
+msgid "SIM Slot"
+msgstr "Gniazdo SIM"

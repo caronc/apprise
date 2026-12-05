@@ -154,6 +154,22 @@ FLEET = (
         {},
     ),
     (
+        "vikunja",
+        "vikunja://tk_0123456789abcdef@localhost/%231111/9999/",
+        "projects/1111",
+        "tasks/9999",
+        {"__http__": requests.codes.created},
+    ),
+    (
+        # Every VK message carries a random_id of up to 10 digits, so
+        # these peer IDs are longer to never turn up inside one
+        "vk",
+        f"vk://{TOKEN}/11111111111/99999999999/",
+        "11111111111",
+        "99999999999",
+        {"response": 1},
+    ),
+    (
         "kaleyra",
         f"kaleyra://sid:{TOKEN}@KLRHXA/12125550001/12125559999/",
         "12125550001",
@@ -294,6 +310,14 @@ FLEET = (
         {"__http__": 202},
     ),
     (
+        "textbee",
+        # One request per phone number, so each can fail on its own
+        f"textbee://{TOKEN}/15555550001/15555559999?batch=no",
+        "15555550001",
+        "15555559999",
+        {"data": {"success": True}},
+    ),
+    (
         "notifly",
         f"notifly://{TOKEN}/workflow/sub0001/sub9999",
         "sub0001",
@@ -431,6 +455,13 @@ FLEET = (
         "topic0001",
         "topic9999",
         {},
+    ),
+    (
+        "opush",
+        f"opush://{'G' * 21}1/{'B' * 21}9",
+        f"{'G' * 21}1",
+        f"{'B' * 21}9",
+        {"code": 200},
     ),
     (
         "reddit",

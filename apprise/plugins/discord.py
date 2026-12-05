@@ -44,6 +44,7 @@
 #
 from __future__ import annotations
 
+from contextlib import suppress
 from datetime import datetime, timedelta, timezone
 from itertools import chain
 from json import dumps, loads
@@ -923,6 +924,9 @@ class NotifyDiscord(NotifyBase):
             )
 
             # Handle rate limiting (if specified)
+            # Global limits leave out these headers, so track whether
+            # Discord gave us a reset time on this response.
+            ratelimit_updated = False
             try:
                 # Store our rate limiting (if provided)
                 self.ratelimit_remaining = float(
@@ -931,6 +935,7 @@ class NotifyDiscord(NotifyBase):
                 self.ratelimit_reset = datetime.fromtimestamp(
                     int(r.headers.get("X-RateLimit-Reset")), timezone.utc
                 ).replace(tzinfo=None)
+                ratelimit_updated = True
 
             except (TypeError, ValueError):
                 # This is returned if we could not retrieve this
@@ -950,11 +955,39 @@ class NotifyDiscord(NotifyBase):
                     r.status_code == requests.codes.too_many_requests
                     and rate_limit > 0
                 ):
+                    now = datetime.now(timezone.utc).replace(tzinfo=None)
+
+                    # No reset time, or requests still left (a shared
+                    # limit), means the reset headers can't tell us
+                    # when to retry.  Use Retry-After instead.
+                    if not ratelimit_updated or self.ratelimit_remaining > 0.0:
+                        # Wait at least a second if Retry-After is
+                        # missing or unreadable
+                        delay = 1.0
+                        with suppress(TypeError, ValueError):
+                            delay = max(
+                                1.0, float(r.headers.get("Retry-After"))
+                            )
+
+                        # Make the retry below wait out the delay
+                        self.ratelimit_remaining = 0.0
+                        self.ratelimit_reset = now + timedelta(seconds=delay)
+
+                    # Work out the wait the same way the retry below
+                    # does, so the log reports the real block time
+                    wait_sec = (
+                        (
+                            self.ratelimit_reset - now + self.clock_skew
+                        ).total_seconds()
+                        if now < self.ratelimit_reset
+                        else 0.0
+                    )
+
                     # handle rate limiting
                     self.logger.warning(
                         "Discord rate limiting in effect; "
                         "blocking for %.2f second(s)",
-                        self.ratelimit_remaining,
+                        wait_sec,
                     )
 
                     # Try one more time before failing

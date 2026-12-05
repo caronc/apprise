@@ -333,7 +333,7 @@ class NotifyViber(NotifyBase):
         # Support the 'to' variable so that we can support targets this way too
         # The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += results["qsd"]["to"]
+            results["targets"] += NotifyViber.parse_list(results["qsd"]["to"])
 
         # Map 'from' -> source
         if "from" in results["qsd"] and len(results["qsd"]["from"]):

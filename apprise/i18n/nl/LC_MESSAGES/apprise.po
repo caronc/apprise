@@ -417,6 +417,26 @@ msgstr "Sessietoken"
 msgid "Session"
 msgstr "Sessie"
 
+#: apprise/plugins/vikunja.py:272
+msgid "Project"
+msgstr "Project"
+
+#: apprise/plugins/vikunja.py:278
+msgid "Task ID"
+msgstr "Taak-id"
+
+#: apprise/plugins/vikunja.py:308
+msgid "Update Mode"
+msgstr "Bijwerkmodus"
+
+#: apprise/plugins/vikunja.py:319
+msgid "Due In"
+msgstr "Vervalt over"
+
+#: apprise/plugins/vikunja.py:323
+msgid "Remind In"
+msgstr "Herinneren over"
+
 #: apprise/plugins/awswhatsapp.py:138 apprise/plugins/ses.py:170
 #: apprise/plugins/sns.py:140
 msgid "Access Key ID"
@@ -2484,3 +2504,7 @@ msgstr "Abonnee-ID"
 #: apprise/plugins/notifly.py:137
 msgid "Subscribers"
 msgstr "Abonnees"
+
+#: apprise/plugins/textbee.py:219
+msgid "SIM Slot"
+msgstr "Simkaartsleuf"

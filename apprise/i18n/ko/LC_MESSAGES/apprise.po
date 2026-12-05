@@ -417,6 +417,26 @@ msgstr "세션 토큰"
 msgid "Session"
 msgstr "세션"
 
+#: apprise/plugins/vikunja.py:272
+msgid "Project"
+msgstr "프로젝트"
+
+#: apprise/plugins/vikunja.py:278
+msgid "Task ID"
+msgstr "작업 ID"
+
+#: apprise/plugins/vikunja.py:308
+msgid "Update Mode"
+msgstr "업데이트 모드"
+
+#: apprise/plugins/vikunja.py:319
+msgid "Due In"
+msgstr "마감까지 남은 시간"
+
+#: apprise/plugins/vikunja.py:323
+msgid "Remind In"
+msgstr "알림까지 남은 시간"
+
 #: apprise/plugins/awswhatsapp.py:138 apprise/plugins/ses.py:170
 #: apprise/plugins/sns.py:140
 msgid "Access Key ID"
@@ -2485,3 +2505,7 @@ msgstr "구독자 ID"
 #: apprise/plugins/notifly.py:137
 msgid "Subscribers"
 msgstr "구독자"
+
+#: apprise/plugins/textbee.py:219
+msgid "SIM Slot"
+msgstr "SIM 슬롯"

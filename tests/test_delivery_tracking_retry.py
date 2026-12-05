@@ -90,6 +90,7 @@ RESPONSES = {
     "pushplus": {"body": {"code": 200}},
     "pushsafer": {"body": {"status": 1}},
     "sns": {"raw": SNS_XML},
+    "textbee": {"body": {"data": {"success": True}}},
     "viber": {"body": {"status": 0}},
 }
 
@@ -269,6 +270,7 @@ TRACKED = {
     "telnyx": (
         "telnyx://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@12125550000/12125550001"
     ),
+    "textbee": "textbee://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/+15555550001",
     "threema": (
         "threema://*GATEWAY@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/user0001"
     ),

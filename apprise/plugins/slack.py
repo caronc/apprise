@@ -199,11 +199,17 @@ class NotifySlack(NotifyBase):
     image_size = NotifyImageSize.XY_72
 
     # The maximum allowable characters allowed in the body per message
-    body_maxlen = 35000
+    max_slack_body_len = 35000
 
     # There is no reason we should exceed 35KB when reading in a JSON file.
     # If it is more than this, then it is not accepted
     max_slack_template_size = 35000
+
+    # Slack Block Kit header blocks allow at most 150 characters
+    max_slack_header_len = 150
+
+    # Slack Block Kit section blocks allow at most 3000 characters
+    max_slack_section_len = 3000
 
     # Slack supports mrkdwn and plain text. mrkdwn remains the default.
     notify_format = (NotifyFormat.MARKDOWN, NotifyFormat.TEXT)
@@ -1036,17 +1042,33 @@ class NotifySlack(NotifyBase):
                     ],
                 }
 
-                # Slack only accepts non-empty header sections
+                # Slack only accepts non-empty header sections of <= 150 chars
                 if title:
+                    # Escape Slack control characters so the plain-text title
+                    # stays literal.  Escaping one character at a time keeps
+                    # the result within the limit without cutting an entity
+                    # such as &amp; in half.
+                    header_parts = []
+                    header_len = 0
+                    for ch in title:
+                        escaped = escape(ch, quote=False)
+                        if (
+                            header_len + len(escaped)
+                            > self.max_slack_header_len
+                        ):
+                            # The next character no longer fits
+                            break
+
+                        header_parts.append(escaped)
+                        header_len += len(escaped)
+
                     payload["attachments"][0]["blocks"].insert(
                         0,
                         {
                             "type": "header",
                             "text": {
                                 "type": "plain_text",
-                                # Escape Slack control characters so the
-                                # plain-text title stays literal.
-                                "text": escape(title, quote=False),
+                                "text": "".join(header_parts).rstrip(),
                                 "emoji": True,
                             },
                         },
@@ -1736,6 +1758,35 @@ class NotifySlack(NotifyBase):
 
         # Return the response for processing
         return response
+
+    @property
+    def title_maxlen(self) -> int:
+        """The most characters a title may hold."""
+        # Block Kit headers hold at most 150 characters.  Sizing the title
+        # to it leaves room for the [1/2] counter on a split message.
+        return (
+            self.max_slack_header_len
+            if self.use_blocks
+            and not self.template
+            and self.mode
+            not in (SlackMode.WORKFLOW, SlackMode.WORKFLOW_TRIGGER)
+            else NotifyBase.title_maxlen
+        )
+
+    @property
+    def body_maxlen(self) -> int:
+        """The most characters one message body may hold."""
+        # The body becomes a Block Kit section, which Slack caps lower than
+        # a legacy message.  Templates and workflows lay out their own
+        # payload, so they keep the larger limit.
+        return (
+            self.max_slack_section_len
+            if self.use_blocks
+            and not self.template
+            and self.mode
+            not in (SlackMode.WORKFLOW, SlackMode.WORKFLOW_TRIGGER)
+            else self.max_slack_body_len
+        )
 
     @property
     def url_identifier(self):

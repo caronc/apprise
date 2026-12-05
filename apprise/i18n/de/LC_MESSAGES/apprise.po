@@ -417,6 +417,26 @@ msgstr "Sitzungstoken"
 msgid "Session"
 msgstr "Sitzung"
 
+#: apprise/plugins/vikunja.py:272
+msgid "Project"
+msgstr "Projekt"
+
+#: apprise/plugins/vikunja.py:278
+msgid "Task ID"
+msgstr "Aufgabenkennung"
+
+#: apprise/plugins/vikunja.py:308
+msgid "Update Mode"
+msgstr "Aktualisierungsmodus"
+
+#: apprise/plugins/vikunja.py:319
+msgid "Due In"
+msgstr "Fällig in"
+
+#: apprise/plugins/vikunja.py:323
+msgid "Remind In"
+msgstr "Erinnern in"
+
 #: apprise/plugins/awswhatsapp.py:138 apprise/plugins/ses.py:170
 #: apprise/plugins/sns.py:140
 msgid "Access Key ID"
@@ -2485,3 +2505,7 @@ msgstr "Abonnenten-ID"
 #: apprise/plugins/notifly.py:137
 msgid "Subscribers"
 msgstr "Abonnenten"
+
+#: apprise/plugins/textbee.py:219
+msgid "SIM Slot"
+msgstr "SIM-Steckplatz"

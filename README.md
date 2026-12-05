@@ -154,6 +154,7 @@ The table below identifies the services this tool supports and some example serv
 | [OneSignal](https://appriseit.com/services/onesignal/) | onesignal:// | (TCP) 443 | onesignal://AppID@APIKey/PlayerID<br/>onesignal://TemplateID:AppID@APIKey/UserID<br/>onesignal://AppID@APIKey/#IncludeSegment<br/>onesignal://AppID@APIKey/Email
 | [Opsgenie](https://appriseit.com/services/opsgenie/) | opsgenie:// | (TCP) 443 | opsgenie://APIKey<br/>opsgenie://APIKey/UserID<br/>opsgenie://APIKey/#Team<br/>opsgenie://APIKey/\*Schedule<br/>opsgenie://APIKey/^Escalation
 | [OpsiMate](https://appriseit.com/services/opsimate/) | opsimate:// or opsimates:// | (TCP) 80 or 443 | opsimate://ApiToken@hostname<br/>opsimate://ApiToken@hostname:port<br/>opsimates://ApiToken@hostname/path<br/>opsimates://ApiToken@hostname:port?action=trigger
+| [Opush](https://appriseit.com/services/opush/) | opush:// | (TCP) 443 | opush://PushKey<br/>opush://PushKey1/PushKey2/PushKeyN<br/>opush://#ChannelKey
 | [PagerDuty](https://appriseit.com/services/pagerduty/) | pagerduty:// | (TCP) 443 | pagerduty://IntegrationKey@ApiKey<br/>pagerduty://IntegrationKey@ApiKey/Source/Component
 | [PagerTree](https://appriseit.com/services/pagertree/) | pagertree:// | (TCP) 443 | pagertree://integration_id
 | [ParsePlatform](https://appriseit.com/services/parseplatform/) | parsep:// or parseps:// | (TCP) 80 or 443 | parsep://AppID:MasterKey@Hostname<br/>parseps://AppID:MasterKey@Hostname
@@ -203,6 +204,8 @@ The table below identifies the services this tool supports and some example serv
 | [Twist](https://appriseit.com/services/twist/) | twist://  | (TCP) 443   | twist://password:login<br/>twist://password:login/#channel<br/>twist://password:login/#team:channel<br/>twist://password:login/#team:channel1/channel2/#team3:channel
 | [Vapid (WebPush)](https://appriseit.com/services/vapid/) | vapid://    | (TCP) 443    | vapid://subscriber/target<br/>vapid://subscriber/target?subfile=path&keyfile=path
 | [Viber](https://appriseit.com/services/viber/) | viber://    | (TCP) 443    | viber://token/target
+| [Vikunja](https://appriseit.com/services/vikunja/) | vikunja:// or vikunjas:// | (TCP) 80 or 443 | vikunjas://token/#Project<br/>vikunjas://token/TaskID<br/>vikunjas://token/#Project/TaskID/#ProjectN<br/>vikunja://token@hostname:port/#Project<br/>vikunjas://token@hostname/#ProjectID?priority=high&due=1d&assign=user
+| [VK (Vkontakte)](https://appriseit.com/services/vk/) | vk://    | (TCP) 443    | vk://AccessToken/PeerID<br/>vk://AccessToken/PeerID1/PeerID2/PeerIDN
 | [WAHA](https://appriseit.com/services/waha/) | waha:// or wahas:// | (TCP) 80 or 443 | waha://hostname:port/ToPhoneNo<br/>waha://apikey@hostname:port/ToPhoneNo<br/>wahas://apikey@hostname/ToPhoneNo1/ToGroupID/ToChatID?session=name
 | [Webex Teams (Cisco)](https://appriseit.com/services/wxteams/) | wxteams://  | (TCP) 443   | wxteams://Token
 | [WeChat (WeCom)](https://appriseit.com/services/wechat/) | wechat://  | (TCP) 443   | wechat://CorpID:AppSecret@AgentID/@all<br/>wechat://CorpID:AppSecret@AgentID/UserID
@@ -264,6 +267,7 @@ SMS Notifications for the most part do not have a both a `title` and `body`.  Th
 | [Sparetext](https://appriseit.com/services/sparetext/) | sparetext:// or sparetexts://  | (TCP) 80 or 443   | sparetext://ApiKey/ToPhoneNo<br/>sparetext://ApiKey/ToPhoneNo1/ToPhoneNo2/ToPhoneNoN/<br/>sparetext://ApiKey/ToPhoneNo?device=DeviceID<br/>sparetexts://hostname/ApiKey/ToPhoneNo
 | [Telesign](https://appriseit.com/services/telesign/) | telesign://  | (TCP) 443   | telesign://CustomerID:ApiKey@ToPhoneNo<br/>telesign://CustomerID:ApiKey@ToPhoneNo1/ToPhoneNo2/ToPhoneNoN/
 | [Telnyx](https://appriseit.com/services/telnyx/) | telnyx://  | (TCP) 443   | telnyx://ApiKey@FromPhoneNo<br/>telnyx://ApiKey@FromPhoneNo/ToPhoneNo<br/>telnyx://ApiKey@FromPhoneNo/ToPhoneNo1/ToPhoneNo2/ToPhoneNoN/<br/>telnyx://ApiKey@FromPhoneNo/ToPhoneNo?profile=MessagingProfileID
+| [textbee](https://appriseit.com/services/textbee/) | textbee://  | (TCP) 443   | textbee://ApiKey/ToPhoneNo<br/>textbee://ApiKey/ToPhoneNo1/ToPhoneNo2/ToPhoneNoN/<br/>textbee://ApiKey/ToPhoneNo?device=DeviceID&sim=2<br/>textbee://ApiKey/ToPhoneNo?delay=30m
 | [Threema Gateway](https://appriseit.com/services/threema/) | threema://  | (TCP) 443   | threema://GatewayID@secret/ToPhoneNo<br/>threema://GatewayID@secret/ToEmail<br/>threema://GatewayID@secret/ToThreemaID/<br/>threema://GatewayID@secret/ToEmail/ToThreemaID/ToPhoneNo/...
 | [Trigv](https://appriseit.com/services/trigv/) | trigv:// or trigvs:// | (TCP) 80 or 443 | trigvs://APIKey<br/>trigvs://APIKey/channel<br/>trigv://APIKey@hostname/channel
 | [Notifyre](https://appriseit.com/services/notifyre/) | notifyre://  | (TCP) 443   | notifyre://ApiKey/ToPhoneNo<br/>notifyre://ApiKey/ToPhoneNo1/ToPhoneNo2/ToPhoneNoN<br/>notifyre://ApiKey/ToFaxNo?mode=fax<br/>notifyre://ApiKey/ToFaxNo?mode=fax&from=+FromNo
