@@ -213,6 +213,7 @@ The table below identifies the services this tool supports and some example serv
 | [WeCom Bot](https://appriseit.com/services/wecombot/) | wecombot://  | (TCP) 443   | wecombot://BotKey
 | [Whapi.Cloud](https://appriseit.com/services/whapi/) | whapi://  | (TCP) 443   | whapi://Token/ToPhoneNo<br/>whapi://Token/ToPhoneNo1/ToGroupID/ToPhoneNoN
 | [WhatsApp](https://appriseit.com/services/whatsapp/) | whatsapp://  | (TCP) 443   | whatsapp://AccessToken@FromPhoneID/ToPhoneNo<br/>whatsapp://Template:AccessToken@FromPhoneID/ToPhoneNo
+| [WirePusher](https://appriseit.com/services/wirepusher/) | wirepusher://  | (TCP) 443   | wirepusher://ID<br />wirepusher://ID1/ID2/IDN<br />wirepusher://ID?type=Alerts&priority=emergency
 | [WPUSH](https://appriseit.com/services/wpush/) | wpush://  | (TCP) 443   | wpush://APIKey<br/>wpush://APIKey/Topic1/Topic2/TopicN
 | [WxPusher](https://appriseit.com/services/wxpusher/) | wxpusher://  | (TCP) 443   | wxpusher://AppToken@UserID1/UserID2/UserIDN<br/>wxpusher://AppToken@Topic1/Topic2/Topic3<br/>wxpusher://AppToken@UserID1/Topic1/
 | [XBMC](https://appriseit.com/services/xbmc/) | xbmc:// or xbmcs://    | (TCP) 8080 or 443   | xbmc://hostname<br />xbmc://user@hostname<br />xbmc://user:password@hostname:port
