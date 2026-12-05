@@ -451,7 +451,8 @@ FLEET = (
     ),
     (
         "revolt",
-        f"revolt://{TOKEN}/chan0001/chan9999",
+        # Real Revolt bot tokens are 64 characters, never a hostname
+        f"revolt://{TOKEN * 2}/chan0001/chan9999",
         "chan0001",
         "chan9999",
         {},
