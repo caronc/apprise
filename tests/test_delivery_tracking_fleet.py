@@ -183,6 +183,13 @@ FLEET = (
         {},
     ),
     (
+        "nextmsg",
+        "nextmsg://nextmsg_live_{}/chan0001/chan9999".format("0" * 48),
+        "chan0001",
+        "chan9999",
+        {},
+    ),
+    (
         "brevo",
         f"brevo://{TOKEN}:user@example.com/one@example.ca/nine@example.ca",
         "one@example.ca",

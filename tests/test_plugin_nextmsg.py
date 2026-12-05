@@ -31,12 +31,13 @@ import logging
 from unittest import mock
 
 from helpers import AppriseURLTester
+import pytest
 import requests
 
 import apprise
 from apprise import NotifyFormat, NotifyType
 from apprise.exception import AppriseImproperlyConfigured
-from apprise.plugins.nextmsg import NotifyNextMsg, nextmsg_unescape
+from apprise.plugins.nextmsg import NotifyNextMsg
 
 logging.disable(logging.CRITICAL)
 
@@ -98,10 +99,20 @@ apprise_url_tests = (
         },
     ),
     (
-        # An invalid channel
-        "nextmsg://{}/not a channel!".format(SEND_KEY),
+        # An invalid channel loads, but there is nothing valid to send to
+        "nextmsg://{}/bad!chan".format(SEND_KEY),
         {
-            "instance": AppriseImproperlyConfigured,
+            "instance": NotifyNextMsg,
+            "notify_response": False,
+            "privacy_url": "nextmsg://n...f/bad%21chan",
+        },
+    ),
+    (
+        # Several channels, mixed with ?to=
+        "nextmsg://{}/ci/deploys?to=backups".format(SEND_KEY),
+        {
+            "instance": NotifyNextMsg,
+            "privacy_url": "nextmsg://n...f/backups/ci/deploys",
         },
     ),
     (
@@ -171,15 +182,70 @@ def test_plugin_nextmsg_init():
     result["apikey"] = None
     assert apprise.Apprise.instantiate(result) is None
 
-    # A channel that is too long
-    result = NotifyNextMsg.parse_url(f"nextmsg://{SEND_KEY}/{'a' * 33}")
-    assert apprise.Apprise.instantiate(result) is None
+    # A channel that is too long is refused
+    obj = apprise.Apprise.instantiate(f"nextmsg://{SEND_KEY}/{'a' * 33}")
+    assert obj.targets == []
+    assert obj.invalid_targets == ["a" * 33]
 
     # A key typed in uppercase still works and is sent in lowercase
     obj = apprise.Apprise.instantiate(f"nextmsg://{SEND_KEY.upper()}/CI")
     assert isinstance(obj, NotifyNextMsg)
     assert obj.apikey == SEND_KEY
-    assert obj.channel == "ci"
+    assert obj.targets == ["ci"]
+    assert len(obj) == 1
+
+    # Without a channel, one message still counts
+    obj = apprise.Apprise.instantiate(f"nextmsg://{SEND_KEY}")
+    assert obj.targets == []
+    assert len(obj) == 1
+
+
+def test_plugin_nextmsg_key_not_logged(caplog):
+    """NotifyNextMsg() never logs a key that failed validation."""
+
+    # A real key with a stray character is still a real key
+    bad_key = SEND_KEY + "!"
+
+    logging.disable(logging.NOTSET)
+    try:
+        with (
+            caplog.at_level(logging.DEBUG),
+            pytest.raises(AppriseImproperlyConfigured) as exc,
+        ):
+            NotifyNextMsg(apikey=bad_key)
+
+    finally:
+        logging.disable(logging.CRITICAL)
+
+    assert SEND_KEY not in str(exc.value)
+    assert SEND_KEY not in caplog.text
+
+
+def test_plugin_nextmsg_invalid_channels_kept():
+    """NotifyNextMsg() never turns refused channels into general."""
+
+    # All channels refused: nothing to send, before and after a round trip
+    obj = apprise.Apprise.instantiate(f"nextmsg://{SEND_KEY}/bad!/no.dot")
+    assert obj.targets == []
+    assert sorted(obj.invalid_targets) == ["bad!", "no.dot"]
+    assert obj.notify(body="body") is False
+
+    obj2 = apprise.Apprise.instantiate(obj.url())
+    assert obj2.targets == []
+    assert sorted(obj2.invalid_targets) == ["bad!", "no.dot"]
+    assert obj2.notify(body="body") is False
+
+    # Only separators name no channel at all
+    obj = NotifyNextMsg(apikey=SEND_KEY, targets=", ,")
+    assert obj.targets == []
+    assert obj.invalid_targets == []
+
+    # A mix keeps the valid channels, before and after a round trip
+    obj = apprise.Apprise.instantiate(f"nextmsg://{SEND_KEY}/ci/bad!")
+    assert obj.targets == ["ci"]
+    obj2 = apprise.Apprise.instantiate(obj.url())
+    assert obj2.targets == ["ci"]
+    assert obj2.invalid_targets == ["bad!"]
 
 
 @mock.patch("requests.post")
@@ -219,7 +285,7 @@ def test_plugin_nextmsg_payload(mock_post):
     # Our settings survive a round trip
     obj2 = apprise.Apprise.instantiate(obj.url())
     assert obj2.url_identifier == obj.url_identifier
-    assert obj2.channel == "deploys"
+    assert obj2.targets == ["deploys"]
 
     mock_post.reset_mock()
 
@@ -232,8 +298,38 @@ def test_plugin_nextmsg_payload(mock_post):
 
     # Our settings survive a round trip
     obj2 = apprise.Apprise.instantiate(obj.url())
-    assert obj2.channel is None
+    assert obj2.targets == []
     assert obj2.apikey == SEND_KEY
+
+
+@mock.patch("requests.post")
+def test_plugin_nextmsg_channels(mock_post):
+    """NotifyNextMsg() sends one message to each channel."""
+
+    response = mock.Mock()
+    response.status_code = requests.codes.ok
+    response.content = b"{}"
+    mock_post.return_value = response
+
+    obj = apprise.Apprise.instantiate(
+        f"nextmsg://{SEND_KEY}/ci?channel=deploys"
+    )
+    assert len(obj) == 2
+    assert obj.notify(body="body")
+    assert mock_post.call_count == 2
+    sent = sorted(
+        loads(call[1]["data"])["channel"] for call in mock_post.call_args_list
+    )
+    assert sent == ["ci", "deploys"]
+
+    # One failing channel fails the notification, the other still sends
+    mock_post.reset_mock()
+    bad = mock.Mock()
+    bad.status_code = requests.codes.internal_server_error
+    bad.content = b"{}"
+    mock_post.side_effect = (bad, response)
+    assert not obj.notify(body="body")
+    assert mock_post.call_count == 2
 
 
 @mock.patch("requests.post")
@@ -285,6 +381,11 @@ def test_plugin_nextmsg_formats(mock_post):
     assert "<b>" not in payload["message"]
     assert "bold" in payload["message"]
 
+    # With no format given, the body is sent exactly as written
+    assert obj.notify(body="v1\\.2 \\# raw")
+    payload = loads(mock_post.call_args[1]["data"])
+    assert payload["message"] == "v1\\.2 \\# raw"
+
 
 @mock.patch("requests.post")
 def test_plugin_nextmsg_errors(mock_post):
@@ -307,7 +408,7 @@ def test_plugin_nextmsg_native_url():
         f"https://api.nextmsg.app/p/{SEND_KEY}?channel=ci#fragment"
     )
     assert result["apikey"] == SEND_KEY
-    assert result["channel"] == "ci"
+    assert result["targets"] == ["ci"]
 
     # The retired nextmsg_agent_ format is not a NextMsg key
     assert (
@@ -325,7 +426,16 @@ def test_plugin_nextmsg_native_url():
 
 
 def test_plugin_nextmsg_unescape():
-    """nextmsg_unescape() keeps only the escapes NextMsg understands."""
+    """NotifyNextMsg() keeps only the escapes NextMsg understands."""
+
+    obj = NotifyNextMsg(apikey=SEND_KEY)
+
+    def nextmsg_unescape(body):
+        # Run the body through the Markdown dialect step
+        return obj.dialect_convert(body, NotifyFormat.MARKDOWN)
+
+    # Other formats are left alone
+    assert obj.dialect_convert(r"a\.b", NotifyFormat.TEXT) == r"a\.b"
 
     # Escapes NextMsg doesn't know are removed
     assert nextmsg_unescape(r"v1\.2\-beta \_x\_ \[a\](b) \#1 \!") == (
