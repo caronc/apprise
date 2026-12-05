@@ -38,18 +38,20 @@
 #   priority=  normal (default) or emergency: an emergency alarm keeps
 #              sounding until it is acknowledged (needs a subscription)
 #   callback=  URL WirePusher calls when an emergency is acknowledged
-#   action=    URL opened when the notification is tapped
+#   action=    URL opened when the notification is tapped (or click=)
 #   image_url= image to show in the notification
 #   password=  end-to-end encrypt the title and message; set the same
 #              password on that type in the app (needs 'cryptography')
 #
 # API reference: https://wirepusher.com/
 
+from __future__ import annotations
+
 import binascii
 import hashlib
 from json import loads
 import os
-import re
+from typing import Any, Optional, Union
 
 import requests
 
@@ -70,14 +72,11 @@ from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
 from ..url import PrivacyMode
-from ..utils.parse import parse_list, validate_regex
+from ..utils.parse import parse_choice, parse_list, validate_regex
 from .base import NotifyBase
 
 # WirePusher IDs: letters and digits (a seed prefix may be included)
 WIREPUSHER_ID_REGEX = (r"^[a-z0-9]{4,32}$", "i")
-
-# Used to break the path apart into a list of IDs
-TARGET_LIST_DELIM = re.compile(r"[ \t\r\n,#\\/]+")
 
 
 class WirePusherPriority:
@@ -113,6 +112,10 @@ class NotifyWirePusher(NotifyBase):
 
     # WirePusher accepts at most this many IDs in one request
     default_batch_size = 5
+
+    # No rate limit is published; pause briefly between batches so a
+    # long ID list does not hit the service in one burst
+    request_rate_per_sec = 0.2
 
     requirements = {
         "packages_recommended": "cryptography",
@@ -165,6 +168,10 @@ class NotifyWirePusher(NotifyBase):
                 "name": _("Click URL"),
                 "type": "string",
             },
+            # click= is the project-wide name for a tap link
+            "click": {
+                "alias_of": "action",
+            },
             "image_url": {
                 "name": _("Image URL"),
                 "type": "string",
@@ -179,15 +186,15 @@ class NotifyWirePusher(NotifyBase):
 
     def __init__(
         self,
-        targets=None,
-        wp_type=None,
-        priority=None,
-        callback=None,
-        action=None,
-        image_url=None,
-        password=None,
-        **kwargs,
-    ):
+        targets: Optional[Union[str, list[str]]] = None,
+        wp_type: Optional[str] = None,
+        priority: Optional[str] = None,
+        callback: Optional[str] = None,
+        action: Optional[str] = None,
+        image_url: Optional[str] = None,
+        password: Optional[str] = None,
+        **kwargs: Any,
+    ) -> None:
         """Initialize WirePusher Object."""
         super().__init__(**kwargs)
 
@@ -200,8 +207,11 @@ class NotifyWirePusher(NotifyBase):
                 self.targets.append(result)
                 continue
 
+            # An ID is all it takes to send to a phone, so keep even a
+            # rejected one out of the logs
             self.logger.warning(
-                f"Dropped invalid WirePusher ID ({target}) specified.",
+                "Dropped invalid WirePusher ID (%s) specified.",
+                self.pprint(target, privacy=True, safe=""),
             )
             self.invalid_targets.append(target)
 
@@ -210,24 +220,18 @@ class NotifyWirePusher(NotifyBase):
         if not self.wp_type:
             self.wp_type = None
 
-        # Priority
+        # Priority; abbreviations such as "e" are accepted
         self.priority = (
-            self.template_args["priority"]["default"]
-            if not priority
-            else next(
-                (
-                    p
-                    for p in WIREPUSHER_PRIORITIES
-                    if p.startswith(str(priority).strip().lower())
-                ),
-                False,
-            )
+            parse_choice(priority, WIREPUSHER_PRIORITIES)
+            if priority
+            else self.template_args["priority"]["default"]
         )
         if not self.priority:
             msg = f"An invalid WirePusher priority ({priority}) was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 
+        # Optional links shown with (or reported back from) the alert
         self.callback = callback or None
         self.action = action or None
         self.image_url = image_url or None
@@ -254,27 +258,38 @@ class NotifyWirePusher(NotifyBase):
         return
 
     @staticmethod
-    def encrypt(text, password, iv):
+    def encrypt(text: str, password: str, iv: bytes) -> str:
         """Encrypt text the way the WirePusher app expects.
 
         AES-128-CBC with PKCS#7 padding; the key is the first 32 hex
         characters of SHA-1(password) and the base64 result uses '-', '.'
         and '_' for '+', '/' and '='.
         """
+        # The app derives its key from SHA-1, as its own libraries do
         key = binascii.unhexlify(
             hashlib.sha1(password.encode("utf-8")).hexdigest()[:32]
         )
+
+        # Pad to the AES block size, then encrypt
         padder = padding.PKCS7(algorithms.AES.block_size).padder()
         data = padder.update(text.encode("utf-8")) + padder.finalize()
         encryptor = Cipher(algorithms.AES(key), modes.CBC(iv)).encryptor()
         encrypted = encryptor.update(data) + encryptor.finalize()
+
+        # Base64 with the characters the app expects in a form field
         return (
             binascii.b2a_base64(encrypted, newline=False)
             .decode("ascii")
             .translate(str.maketrans("+/=", "-._"))
         )
 
-    def send(self, body, title="", notify_type=NotifyType.INFO, **kwargs):
+    def send(
+        self,
+        body: str,
+        title: str = "",
+        notify_type: NotifyType = NotifyType.INFO,
+        **kwargs: Any,
+    ) -> bool:
         """Perform WirePusher Notification."""
 
         if not self.targets:
@@ -282,12 +297,15 @@ class NotifyWirePusher(NotifyBase):
             self.logger.warning("There are no WirePusher IDs to notify.")
             return False
 
+        # WirePusher requires a title, so fall back to our own name
         payload = {
             "title": title if title else self.app_desc,
             "message": body,
         }
 
         if self.password:
+            # One random IV per request, sent alongside so the app can
+            # decrypt both fields
             iv = os.urandom(16)
             payload["iv"] = binascii.hexlify(iv).decode("ascii")
             payload["title"] = self.encrypt(
@@ -299,6 +317,7 @@ class NotifyWirePusher(NotifyBase):
             payload["type"] = self.wp_type
 
         if self.priority == WirePusherPriority.EMERGENCY:
+            # The callback only applies to emergencies
             payload["priority"] = WirePusherPriority.EMERGENCY
             if self.callback:
                 payload["callback"] = self.callback
@@ -309,6 +328,7 @@ class NotifyWirePusher(NotifyBase):
         if self.image_url:
             payload["image_url"] = self.image_url
 
+        # Prepare our headers
         headers = {
             "User-Agent": self.app_id,
         }
@@ -321,16 +341,19 @@ class NotifyWirePusher(NotifyBase):
         targets = [t for t in self.targets if not self.is_delivered(t)]
 
         for index in range(0, len(targets), self.default_batch_size):
+            # Up to five IDs share one request, comma separated
             batch = targets[index : index + self.default_batch_size]
             data = dict(payload, id=",".join(batch))
 
+            # Debug output never shows the IDs
             self.logger.debug(
-                "WirePusher POST URL:"
-                f" {self.notify_url} (cert_verify={self.verify_certificate!r})"
+                "WirePusher POST URL: %s (cert_verify=%r)",
+                self.notify_url,
+                self.verify_certificate,
             )
             self.logger.debug(
-                "WirePusher Payload: "
-                + str({k: v for k, v in data.items() if k != "id"})
+                "WirePusher Payload: %s",
+                {k: v for k, v in data.items() if k != "id"},
             )
 
             # Always call throttle before any remote server i/o is made
@@ -352,17 +375,16 @@ class NotifyWirePusher(NotifyBase):
                     )
 
                     self.logger.warning(
-                        "Failed to send {} WirePusher notification(s): "
-                        "{}{}error={}.".format(
-                            len(batch),
-                            status_str,
-                            ", " if status_str else "",
-                            r.status_code,
-                        )
+                        "Failed to send %d WirePusher notification(s): "
+                        "%s%serror=%s.",
+                        len(batch),
+                        status_str,
+                        ", " if status_str else "",
+                        r.status_code,
                     )
 
                     self.logger.debug(
-                        "Response Details:\r\n%r", (r.content or b"")[:2000]
+                        "Response Details:\r\n%r", r.content[:2000]
                     )
 
                     # Mark our failure
@@ -371,8 +393,8 @@ class NotifyWirePusher(NotifyBase):
 
                 try:
                     content = loads(r.content)
-                    results = content.get("results") or {}
-                    emergency = content.get("emergency") or {}
+                    results = content.get("results")
+                    emergency = content.get("emergency")
 
                 except (AttributeError, TypeError, ValueError):
                     # ValueError = r.content is not JSON
@@ -381,18 +403,29 @@ class NotifyWirePusher(NotifyBase):
                         "WirePusher returned an unexpected response."
                     )
                     self.logger.debug(
-                        "Response Details:\r\n%r", (r.content or b"")[:2000]
+                        "Response Details:\r\n%r", r.content[:2000]
                     )
+
+                    # Mark our failure
                     has_error = True
                     continue
+
+                # Each ID gets its own result; anything else in these
+                # fields leaves every ID in this batch unconfirmed
+                results = results if isinstance(results, dict) else {}
+                emergency = emergency if isinstance(emergency, dict) else {}
 
                 for target in batch:
                     status = results.get(target)
                     if status != "success":
                         self.logger.warning(
                             "Failed to send WirePusher notification to "
-                            f"{self.pprint(target, True)}: {status}."
+                            "%s: %s.",
+                            self.pprint(target, True),
+                            status,
                         )
+
+                        # Mark our failure
                         has_error = True
                         continue
 
@@ -401,21 +434,24 @@ class NotifyWirePusher(NotifyBase):
                         # Delivered, but as a normal notification
                         self.logger.warning(
                             "WirePusher sent a normal notification to "
-                            f"{self.pprint(target, True)} instead of an "
-                            f"emergency: {info['status']}."
+                            "%s instead of an emergency: %s.",
+                            self.pprint(target, True),
+                            info["status"],
                         )
 
                     elif isinstance(info, dict) and info.get("receipt"):
+                        # Delivered as an emergency
                         self.logger.info(
-                            "Sent WirePusher emergency to "
-                            f"{self.pprint(target, True)} "
-                            f"(receipt {info['receipt']})."
+                            "Sent WirePusher emergency to %s (receipt %s).",
+                            self.pprint(target, True),
+                            info["receipt"],
                         )
 
                     else:
+                        # Delivered as a normal notification
                         self.logger.info(
-                            "Sent WirePusher notification to "
-                            f"{self.pprint(target, True)}."
+                            "Sent WirePusher notification to %s.",
+                            self.pprint(target, True),
                         )
 
                     # Delivered; a retry can safely skip this ID
@@ -426,7 +462,7 @@ class NotifyWirePusher(NotifyBase):
                     "A Connection error occurred sending WirePusher "
                     "notification."
                 )
-                self.logger.debug(f"Socket Exception: {e!s}")
+                self.logger.debug("Socket Exception: %s", str(e))
 
                 # Mark our failure
                 has_error = True
@@ -435,15 +471,16 @@ class NotifyWirePusher(NotifyBase):
         return not has_error
 
     @property
-    def url_identifier(self):
+    def url_identifier(self) -> tuple[Any, ...]:
         """Returns all of the identifiers that make this URL unique from
         another simliar one.
 
         Targets or end points should never be identified here.
         """
+        # The IDs are targets; there is no account to identify
         return (self.secure_protocol,)
 
-    def url(self, privacy=False, *args, **kwargs):
+    def url(self, privacy: bool = False, *args: Any, **kwargs: Any) -> str:
         """Returns the URL built dynamically based on specified arguments."""
 
         # Define any URL parameters
@@ -482,8 +519,9 @@ class NotifyWirePusher(NotifyBase):
             params=NotifyWirePusher.urlencode(params),
         )
 
-    def __len__(self):
+    def __len__(self) -> int:
         """Returns the number of requests a notification will make."""
+        # Five IDs fit in one request; always count at least one
         targets = len(self.targets)
         if targets <= 1:
             return 1
@@ -492,7 +530,7 @@ class NotifyWirePusher(NotifyBase):
         ) // self.default_batch_size
 
     @staticmethod
-    def parse_url(url):
+    def parse_url(url: str) -> Optional[dict[str, Any]]:
         """Parses the URL and returns enough arguments that can allow us to re-
         instantiate this object."""
 
@@ -511,20 +549,24 @@ class NotifyWirePusher(NotifyBase):
 
         # Support the 'to' variable for YAML configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += list(
-                filter(
-                    bool,
-                    TARGET_LIST_DELIM.split(
-                        NotifyWirePusher.unquote(results["qsd"]["to"])
-                    ),
-                )
+            results["targets"] += NotifyWirePusher.parse_list(
+                results["qsd"]["to"]
             )
 
+        # The notification type configured in the app
         if "type" in results["qsd"] and results["qsd"]["type"]:
             results["wp_type"] = NotifyWirePusher.unquote(
                 results["qsd"]["type"]
             )
 
+        # click= is the name other plugins use for a tap link; read it
+        # first so action= (WirePusher's own name) wins when both are set
+        if "click" in results["qsd"] and results["qsd"]["click"]:
+            results["action"] = NotifyWirePusher.unquote(
+                results["qsd"]["click"]
+            )
+
+        # The remaining options are passed through as given
         for key in ("priority", "callback", "action", "image_url", "password"):
             if key in results["qsd"] and results["qsd"][key]:
                 results[key] = NotifyWirePusher.unquote(results["qsd"][key])
@@ -532,6 +574,7 @@ class NotifyWirePusher(NotifyBase):
         return results
 
     @staticmethod
-    def runtime_deps():
+    def runtime_deps() -> tuple[str, ...]:
         """Return optional runtime dependency package names."""
+        # Only needed when a password is set
         return ("cryptography",)

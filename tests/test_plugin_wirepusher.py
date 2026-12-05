@@ -39,9 +39,17 @@ import requests
 
 from apprise import Apprise
 from apprise.exception import AppriseImproperlyConfigured
-from apprise.plugins.wirepusher import NotifyWirePusher
+from apprise.plugins.wirepusher import (
+    WIREPUSHER_CRYPTO_SUPPORT,
+    NotifyWirePusher,
+)
 
 logging.disable(logging.CRITICAL)
+
+# Encryption tests need the optional 'cryptography' package
+needs_crypto = pytest.mark.skipif(
+    not WIREPUSHER_CRYPTO_SUPPORT, reason="cryptography not installed"
+)
 
 OK = dumps({"results": {"abcde": "success"}, "errors": 0})
 
@@ -95,14 +103,6 @@ apprise_url_tests = (
         },
     ),
     (
-        "wirepusher://abcde/?type=x&password=secret",
-        {
-            "instance": NotifyWirePusher,
-            "requests_response_text": OK,
-            "privacy_url": "wirepusher://a...e/?type=x&password=%2A%2A%2A%2A",
-        },
-    ),
-    (
         "wirepusher://?to=abcde",
         {
             "instance": NotifyWirePusher,
@@ -132,6 +132,17 @@ apprise_url_tests = (
     (
         "wirepusher://abcde",
         {
+            # JSON, but the results are not a mapping of IDs
+            "instance": NotifyWirePusher,
+            "requests_response_text": dumps(
+                {"results": "error", "emergency": "error"}
+            ),
+            "notify_response": False,
+        },
+    ),
+    (
+        "wirepusher://abcde",
+        {
             "instance": NotifyWirePusher,
             # throw a bizarre code forcing us to fail to look it up
             "response": False,
@@ -155,6 +166,26 @@ def test_plugin_wirepusher_urls():
 
     # Run our general tests
     AppriseURLTester(tests=apprise_url_tests).run_all()
+
+
+@needs_crypto
+def test_plugin_wirepusher_encrypted_urls():
+    """NotifyWirePusher() Apprise URLs with a password."""
+
+    AppriseURLTester(
+        tests=(
+            (
+                "wirepusher://abcde/?type=x&password=secret",
+                {
+                    "instance": NotifyWirePusher,
+                    "requests_response_text": OK,
+                    "privacy_url": (
+                        "wirepusher://a...e/?type=x&password=%2A%2A%2A%2A"
+                    ),
+                },
+            ),
+        )
+    ).run_all()
 
 
 def _response(results, emergency=None):
@@ -227,7 +258,7 @@ def test_plugin_wirepusher_emergency_downgraded(mock_post):
 
 @mock.patch("requests.post")
 def test_plugin_wirepusher_batches(mock_post):
-    """IDs are sent five per request, and only failed ones are retried."""
+    """IDs are sent five per request, and one failed ID fails the send."""
 
     ids = [f"id{n:03d}" for n in range(7)]
 
@@ -253,6 +284,52 @@ def test_plugin_wirepusher_batches(mock_post):
     assert len(Apprise.instantiate("wirepusher://abcde")) == 1
 
 
+@mock.patch("requests.post")
+def test_plugin_wirepusher_retry(mock_post):
+    """A retry only resends the IDs that were not delivered."""
+
+    ids = [f"id{n:03d}" for n in range(7)]
+
+    # id006 fails the first time and is accepted on the retry
+    attempts = []
+
+    def reply(url, data, **kwargs):
+        sent = data["id"].split(",")
+        attempts.append(sent)
+        first_try = len(attempts) < 3
+        return _response(
+            {
+                i: (
+                    "quota_exceeded"
+                    if i == "id006" and first_try
+                    else "success"
+                )
+                for i in sent
+            }
+        )
+
+    mock_post.side_effect = reply
+
+    aobj = Apprise()
+    assert aobj.add("wirepusher://{}?retry=1".format("/".join(ids)))
+    with mock.patch("apprise.apprise.time.sleep"):
+        assert aobj.notify(body="body")
+
+    # Two batches first, then the one ID that failed
+    assert attempts == [ids[:5], ids[5:], ["id006"]]
+
+
+def test_plugin_wirepusher_invalid_id_not_logged():
+    """A rejected ID is kept out of the logs."""
+
+    with mock.patch.object(NotifyWirePusher, "logger") as mock_logger:
+        obj = NotifyWirePusher(targets=["abcde", "secretid!"])
+
+    assert obj.invalid_targets == ["secretid!"]
+    assert "secretid" not in str(mock_logger.mock_calls)
+
+
+@needs_crypto
 def test_plugin_wirepusher_encrypt():
     """Encryption matches the WirePusher bash library (openssl)."""
 
@@ -266,6 +343,7 @@ def test_plugin_wirepusher_encrypt():
     )
 
 
+@needs_crypto
 @mock.patch("requests.post")
 @mock.patch("os.urandom")
 def test_plugin_wirepusher_encrypted_payload(mock_urandom, mock_post):
@@ -289,27 +367,52 @@ def test_plugin_wirepusher_encrypted_payload(mock_urandom, mock_post):
 def test_plugin_wirepusher_no_crypto():
     """Fail closed when encryption is asked for without 'cryptography'."""
 
+    with (
+        mock.patch(
+            "apprise.plugins.wirepusher.WIREPUSHER_CRYPTO_SUPPORT", False
+        ),
+        pytest.raises(AppriseImproperlyConfigured),
+    ):
+        NotifyWirePusher(targets="abcde", password="secret")
+
+    # Without a password, nothing is needed
     with mock.patch(
         "apprise.plugins.wirepusher.WIREPUSHER_CRYPTO_SUPPORT", False
     ):
-        with pytest.raises(AppriseImproperlyConfigured):
-            NotifyWirePusher(targets="abcde", password="secret")
-
-        # Without a password, nothing is needed
         assert NotifyWirePusher(targets="abcde")
 
 
-def test_plugin_wirepusher_options():
-    """Blank options are ignored; a password without a type still works."""
-
-    obj = NotifyWirePusher(targets="abcde", wp_type="  ")
-    assert obj.wp_type is None
+@needs_crypto
+def test_plugin_wirepusher_password_no_type():
+    """A password without a type still loads and round trips."""
 
     obj = NotifyWirePusher(targets="abcde", password="secret")
     assert obj.password == "secret"
     assert "password=secret" in obj.url()
 
+
+def test_plugin_wirepusher_options():
+    """Blank options are ignored and invalid IDs are kept in the URL."""
+
+    obj = NotifyWirePusher(targets="abcde", wp_type="  ")
+    assert obj.wp_type is None
+
     # Invalid IDs are dropped but kept in the URL
     obj = NotifyWirePusher(targets=["abcde", "no!"])
     assert obj.targets == ["abcde"]
     assert "/no%21/" in obj.url()
+
+
+def test_plugin_wirepusher_click_alias():
+    """click= sets the tap link, and action= wins when both are given."""
+
+    obj = Apprise.instantiate("wirepusher://abcde/?click=https://a.example")
+    assert obj.action == "https://a.example"
+
+    # The URL is written back with WirePusher's own name
+    assert "action=https%3A%2F%2Fa.example" in obj.url()
+
+    obj = Apprise.instantiate(
+        "wirepusher://abcde/?click=https://a.example&action=https://b.example"
+    )
+    assert obj.action == "https://b.example"
