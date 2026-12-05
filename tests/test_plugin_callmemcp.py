@@ -37,26 +37,16 @@ from helpers import AppriseURLTester
 import pytest
 import requests
 
-from apprise import Apprise, NotifyType
+from apprise import Apprise, AppriseConfig, NotifyType
 from apprise.exception import AppriseImproperlyConfigured
-from apprise.plugins.callmemcp import CallMeMCPMode, NotifyCallMeMCP
+from apprise.plugins.callmemcp import NotifyCallMeMCP
 
 logging.disable(logging.CRITICAL)
 
 # The /call-me demo line, which answers by itself; nobody's phone
 NUMBER = "5550001234"
 
-# A made up session token; never a real one
-TOKEN = "curl_not-a-real-token"
-
 TEXT_OK = {"ok": True, "message_id": 7, "delivered": True}
-CALL_OK = {
-    "call_id": 42,
-    "status": "completed",
-    "transcript": "On it",
-    "open": True,
-    "session_token": TOKEN,
-}
 
 # Our Testing URLs
 apprise_url_tests = (
@@ -72,16 +62,11 @@ apprise_url_tests = (
     # A telephone number, not a /call-me number
     ("callmemcp://+4791234567", {"instance": AppriseImproperlyConfigured}),
     ("callmemcp://?to=+4791234567", {"instance": AppriseImproperlyConfigured}),
-    # An unknown mode
-    (
-        "callmemcp://{}?mode=fax".format(NUMBER),
-        {"instance": AppriseImproperlyConfigured},
-    ),
     (
         "callmemcp://{}".format(NUMBER),
         {
             "instance": NotifyCallMeMCP,
-            "privacy_url": "callmemcp://5...4/?mode=text",
+            "privacy_url": "callmemcp://5...4/",
             "requests_response_text": TEXT_OK,
         },
     ),
@@ -97,14 +82,6 @@ apprise_url_tests = (
     (
         "callmemcp://?to={}".format(NUMBER),
         {"instance": NotifyCallMeMCP, "requests_response_text": TEXT_OK},
-    ),
-    (
-        "callmemcp://{}?mode=call".format(NUMBER),
-        {
-            "instance": NotifyCallMeMCP,
-            "privacy_url": "callmemcp://5...4/?mode=call",
-            "requests_response_text": CALL_OK,
-        },
     ),
     # The phone was not notified
     (
@@ -126,35 +103,20 @@ apprise_url_tests = (
             "requests_response_text": "<html></html>",
         },
     ),
-    # Nobody picked up
-    (
-        "callmemcp://{}?mode=call".format(NUMBER),
-        {
-            "instance": NotifyCallMeMCP,
-            "response": False,
-            "requests_response_code": requests.codes.ok,
-            "requests_response_text": {"status": "missed", "open": False},
-        },
-    ),
-    # Lapsed subscription, unknown number, busy, rate limited, unknown
+    # Lapsed subscription, unknown number, rate limited, unknown
     *(
         (
-            "callmemcp://{}{}".format(NUMBER, mode),
+            "callmemcp://{}".format(NUMBER),
             {
                 "instance": NotifyCallMeMCP,
                 "response": False,
                 "requests_response_code": code,
             },
         )
-        for mode in ("", "?mode=call")
-        for code in (402, 404, 409, 429, 999)
+        for code in (402, 404, 429, 999)
     ),
     (
         "callmemcp://{}".format(NUMBER),
-        {"instance": NotifyCallMeMCP, "test_requests_exceptions": True},
-    ),
-    (
-        "callmemcp://{}?mode=call".format(NUMBER),
         {"instance": NotifyCallMeMCP, "test_requests_exceptions": True},
     ),
 )
@@ -184,17 +146,14 @@ def test_plugin_callmemcp_init():
 
     obj = NotifyCallMeMCP(number="(555) 000-1234")
     assert obj.number == NUMBER
-    assert obj.mode == CallMeMCPMode.TEXT
     assert len(obj) == 1
     assert obj.url_identifier == ("callmemcp", NUMBER)
 
-    # A few letters of a mode are enough, and it survives a round trip
-    obj = Apprise.instantiate("callmemcp://{}?mode=c".format(NUMBER))
-    assert obj.mode == CallMeMCPMode.CALL
-    assert Apprise.instantiate(obj.url()).mode == CallMeMCPMode.CALL
+    # The number survives a round trip, and is hidden when asked
+    assert Apprise.instantiate(obj.url()).number == NUMBER
     assert NUMBER not in obj.url(privacy=True)
 
-    for number in (None, "", 5550001234):
+    for number in (None, "", 555000123, True, ["5550001234"]):
         with pytest.raises(AppriseImproperlyConfigured):
             NotifyCallMeMCP(number=number)
 
@@ -205,22 +164,20 @@ def test_plugin_callmemcp_init():
     )
 
 
-def test_plugin_callmemcp_timeouts():
-    """NotifyCallMeMCP() waits long enough for a call to be answered."""
+def test_plugin_callmemcp_yaml_number():
+    """NotifyCallMeMCP() loads an unquoted number from a YAML file."""
 
-    # A text keeps the Apprise defaults
-    obj = Apprise.instantiate("callmemcp://{}".format(NUMBER))
-    assert obj.request_timeout == (4.0, 4.0)
-
-    # A call outlasts the wait the server was asked for
-    obj = Apprise.instantiate("callmemcp://{}?mode=call".format(NUMBER))
-    assert obj.request_timeout == (4.0, obj.call_wait + 10.0)
-
-    # A longer rto is respected
-    obj = Apprise.instantiate(
-        "callmemcp://{}?mode=call&rto=600".format(NUMBER)
+    # YAML reads an unquoted 5550001234 as an int, not a string
+    config = AppriseConfig()
+    assert config.add_config(
+        "urls:\n  - callmemcp://:\n      number: {}\n".format(NUMBER),
+        format="yaml",
     )
-    assert obj.request_timeout == (4.0, 600.0)
+
+    apobj = Apprise()
+    apobj.add(config)
+    assert len(apobj) == 1
+    assert apobj[0].number == NUMBER
 
 
 @mock.patch("requests.post")
@@ -245,150 +202,44 @@ def test_plugin_callmemcp_text(mock_post):
     headers = mock_post.call_args[1]["headers"]
     assert headers["Content-Type"] == "application/json"
 
-
-@mock.patch("requests.post")
-def test_plugin_callmemcp_call(mock_post):
-    """NotifyCallMeMCP() rings, then hangs up the open line."""
-
-    mock_post.side_effect = [response(CALL_OK), response({"open": False})]
-
-    obj = Apprise.instantiate("callmemcp://{}?mode=call".format(NUMBER))
-    assert obj.notify(body="The server is down")
-
-    assert mock_post.call_count == 2
-    ring, hangup = mock_post.call_args_list
-    assert ring[0][0] == "https://callmemcp.com/ring"
-    assert loads(ring[1]["data"]) == {
-        "to": NUMBER,
-        "text": "The server is down",
-        "from": "Apprise",
-        "timeout_s": 300,
-    }
-    assert ring[1]["timeout"] == (4.0, 310.0)
-
-    assert hangup[0][0] == "https://callmemcp.com/aiphone/calls/42/hangup"
-    assert loads(hangup[1]["data"]) == {"session_token": TOKEN}
-    assert hangup[1]["timeout"] == (4.0, 4.0)
-
-
-@pytest.mark.parametrize(
-    "answer, expected",
-    (
-        # They picked up and hung up before we were answered
-        ({"status": "ended", "open": False}, True),
-        ({"status": "completed", "open": False}, True),
-        # The server texted instead of ringing
-        (
-            {
-                "status": "missed",
-                "open": False,
-                "texted": True,
-                "delivered": True,
-            },
-            True,
-        ),
-        (
-            {
-                "status": "missed",
-                "open": False,
-                "texted": True,
-                "delivered": False,
-            },
-            False,
-        ),
-        ({"status": "missed", "open": False}, False),
-        ({"status": "declined", "open": False}, False),
-        ({"status": "timeout", "open": False}, False),
-        ({"status": "failed", "open": False}, False),
-        ({}, False),
-    ),
-)
-@mock.patch("requests.post")
-def test_plugin_callmemcp_call_status(mock_post, answer, expected):
-    """NotifyCallMeMCP() succeeds only when the message got through."""
-
-    mock_post.return_value = response(answer)
-
-    obj = Apprise.instantiate("callmemcp://{}?mode=call".format(NUMBER))
-    assert obj.notify(body="body") is expected
-
-    # A closed line is not hung up
-    assert mock_post.call_count == 1
-
-
-@pytest.mark.parametrize(
-    "hangup",
-    (
-        response({"detail": "no"}, requests.codes.internal_server_error),
-        requests.ConnectionError("down"),
-    ),
-)
-@mock.patch("requests.post")
-def test_plugin_callmemcp_hangup_failure(mock_post, hangup):
-    """NotifyCallMeMCP() keeps its success when the hang up fails."""
-
-    mock_post.side_effect = [response(CALL_OK), hangup]
-
-    obj = Apprise.instantiate("callmemcp://{}?mode=call".format(NUMBER))
-    assert obj.notify(body="body")
-    assert mock_post.call_count == 2
-
-
-@mock.patch("requests.post")
-def test_plugin_callmemcp_open_without_ids(mock_post):
-    """NotifyCallMeMCP() skips the hang up when it can not name the call."""
-
-    mock_post.return_value = response({"status": "completed", "open": True})
-
-    obj = Apprise.instantiate("callmemcp://{}?mode=call".format(NUMBER))
-    assert obj.notify(body="body")
-    assert mock_post.call_count == 1
+    # A text keeps the Apprise default timeouts
+    assert mock_post.call_args[1]["timeout"] == (4.0, 4.0)
 
 
 @mock.patch("requests.post")
 def test_plugin_callmemcp_secrets_never_logged(mock_post):
-    """NotifyCallMeMCP() keeps the number and the token out of its logs."""
+    """NotifyCallMeMCP() keeps the number out of its logs."""
 
     with mock.patch.object(NotifyCallMeMCP, "logger") as mock_logger:
         # A mistyped number is still most of a secret one
         with pytest.raises(AppriseImproperlyConfigured):
             NotifyCallMeMCP(number=NUMBER + "9")
 
-        text = NotifyCallMeMCP(number=NUMBER)
-        call = NotifyCallMeMCP(number=NUMBER, mode="call")
+        obj = NotifyCallMeMCP(number=NUMBER)
 
         mock_post.return_value = response(TEXT_OK)
-        assert text.notify(body="body")
+        assert obj.notify(body="body")
 
         mock_post.return_value = response(
             {"delivered": False, "notice": "{} is muted".format(NUMBER)}
         )
-        assert not text.notify(body="body")
+        assert not obj.notify(body="body")
 
         mock_post.return_value = response({"delivered": False})
-        assert not text.notify(body="body")
+        assert not obj.notify(body="body")
 
         # The server names the number in some of its errors
         mock_post.return_value = response(
             {"detail": "{} is not a /call-me number".format(NUMBER)}, 404
         )
-        assert not text.notify(body="body")
+        assert not obj.notify(body="body")
 
         mock_post.side_effect = requests.ConnectionError(NUMBER)
-        assert not text.notify(body="body")
-
-        mock_post.side_effect = [
-            response(CALL_OK),
-            requests.ConnectionError(NUMBER),
-        ]
-        assert call.notify(body="body")
+        assert not obj.notify(body="body")
 
     assert mock_logger.mock_calls
     for entry in mock_logger.mock_calls:
         assert NUMBER not in str(entry)
-        assert TOKEN not in str(entry)
-        # What was said back is private too
-        assert CALL_OK["transcript"] not in str(entry)
 
     # Text is masked as well as bytes
-    assert text._redact("to={}".format(NUMBER)) == "to=5...4"
+    assert obj._redact("to={}".format(NUMBER)) == "to=5...4"

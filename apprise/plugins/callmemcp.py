@@ -26,8 +26,8 @@
 # POSSIBILITY OF SUCH DAMAGE.
 
 
-# CallMeMCP (/call-me) rings or texts your own phone through the /call-me app
-# for iPhone and Android (https://callmemcp.com).  It needs a paid app
+# CallMeMCP (/call-me) sends a text to your own phone through the /call-me
+# app for iPhone and Android (https://callmemcp.com).  It needs a paid app
 # subscription.  It is not related to CallMeBot.
 #
 # To get your number:
@@ -35,8 +35,7 @@
 #  2. Open "My Number" and copy the 10 digit number shown there.
 #
 # Your Apprise URL is:
-#     callmemcp://{number}              sends a text
-#     callmemcp://{number}?mode=call    rings the phone and reads the message
+#     callmemcp://{number}
 #
 # The number is a /call-me number, not a telephone number.  It only reaches
 # the phone it was issued to.  Anyone who has it can reach that phone, so it
@@ -53,14 +52,12 @@ import requests
 from ..common import NotifyFormat, NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
-from ..utils.parse import parse_choice
 from .base import NotifyBase
 
 # Extend HTTP Error Messages
 CALLMEMCP_HTTP_ERROR_MAP = {
     402: "The /call-me subscription for this number is not active.",
     404: "This is not a /call-me number.",
-    409: "The phone cannot be rung right now (busy or not registered).",
     422: "A field of the message was rejected.",
     429: "Too many requests were made.",
     503: "CallMeMCP is briefly unavailable.",
@@ -71,26 +68,6 @@ CALLMEMCP_HTTP_ERROR_MAP = {
 # is rejected: it means a telephone number was entered by mistake.
 IS_CALLME_NUMBER = re.compile(r"^[1-9][0-9]{9}$")
 CALLME_SEPARATORS = re.compile(r"[\s().-]+")
-
-
-class CallMeMCPMode:
-    """How a notification reaches the phone."""
-
-    # A text message in the /call-me app
-    TEXT = "text"
-
-    # The phone rings and the message is read out loud
-    CALL = "call"
-
-
-CALLMEMCP_MODES = (
-    CallMeMCPMode.TEXT,
-    CallMeMCPMode.CALL,
-)
-
-# The call statuses meaning somebody picked up; "ended" means they hung up
-# before the server answered us
-CALLMEMCP_ANSWERED = ("completed", "ended")
 
 
 class NotifyCallMeMCP(NotifyBase):
@@ -108,12 +85,10 @@ class NotifyCallMeMCP(NotifyBase):
     # A URL that takes you to the setup/help of the specific protocol
     setup_url = "https://appriseit.com/services/callmemcp/"
 
-    # Where each request is sent
+    # Where each text is sent
     notify_url = "https://callmemcp.com/text"
-    call_url = "https://callmemcp.com/ring"
-    hangup_url = "https://callmemcp.com/aiphone/calls/{call_id}/hangup"
 
-    # Messages are shown, or read out loud, as plain text
+    # Messages are shown as plain text
     notify_format = NotifyFormat.TEXT
 
     # The maximum allowable characters allowed in the body per message
@@ -122,8 +97,9 @@ class NotifyCallMeMCP(NotifyBase):
     # There is no title field; any title is placed into the body
     title_maxlen = 0
 
-    # How many seconds the server may hold a call open waiting for an answer
-    call_wait = 300
+    # No limit is published for texts, so a short pause between requests
+    # is all that is needed here
+    request_rate_per_sec = 0.2
 
     # Define object templates
     templates = ("{schema}://{number}",)
@@ -148,27 +124,18 @@ class NotifyCallMeMCP(NotifyBase):
             "to": {
                 "alias_of": "number",
             },
-            "mode": {
-                "name": _("Mode"),
-                "type": "choice:string",
-                "values": CALLMEMCP_MODES,
-                "default": CallMeMCPMode.TEXT,
-            },
         },
     )
 
-    def __init__(
-        self,
-        number: str,
-        mode: Optional[str] = None,
-        **kwargs: Any,
-    ) -> None:
+    def __init__(self, number: str, **kwargs: Any) -> None:
         """Initialize CallMeMCP Object."""
         super().__init__(**kwargs)
 
+        # Drop the separators the app shows.  A YAML file hands an unquoted
+        # number over as an int, so that is accepted too.
         digits = (
-            CALLME_SEPARATORS.sub("", number)
-            if isinstance(number, str)
+            CALLME_SEPARATORS.sub("", str(number))
+            if isinstance(number, (str, int))
             else ""
         )
         if not IS_CALLME_NUMBER.match(digits):
@@ -180,25 +147,6 @@ class NotifyCallMeMCP(NotifyBase):
 
         self.number = digits
 
-        # Text or call
-        self.mode = self.template_args["mode"]["default"]
-        if mode:
-            self.mode = parse_choice(str(mode), CALLMEMCP_MODES)
-            if not self.mode:
-                msg = f"The CallMeMCP mode specified ({mode}) is invalid."
-                self.logger.warning(msg)
-                raise AppriseImproperlyConfigured(msg)
-
-    @property
-    def request_timeout(self) -> tuple[float, float]:
-        """A call is only answered once somebody has picked up and spoken, so
-        its read timeout has to outlast the wait we ask the server for."""
-        connect, read = super().request_timeout
-        if self.mode == CallMeMCPMode.CALL:
-            read = max(read, self.call_wait + 10.0)
-
-        return (connect, read)
-
     def send(
         self,
         body: str,
@@ -208,99 +156,22 @@ class NotifyCallMeMCP(NotifyBase):
     ) -> bool:
         """Perform CallMeMCP Notification."""
 
-        payload: dict[str, Any] = {"to": self.number}
-        if self.app_id:
-            # Names the conversation on the phone
-            payload["from"] = self.app_id[:80]
-
-        if self.mode == CallMeMCPMode.TEXT:
-            payload["body"] = body
-            result = self._post(self.notify_url, payload)
-            if result is None:
-                return False
-
-            if not result.get("delivered"):
-                self.logger.warning(
-                    "CallMeMCP saved the text but the phone was not notified."
-                )
-                self._log_response(result)
-                return False
-
-            self.logger.info("Sent CallMeMCP text.")
-            return True
-
-        payload["text"] = body
-        payload["timeout_s"] = self.call_wait
-        result = self._post(self.call_url, payload)
-        if result is None:
-            return False
-
-        if result.get("open"):
-            # We have nothing more to say; do not leave the line waiting
-            self._hang_up(result)
-
-        if result.get("texted") and result.get("delivered"):
-            # The server may send a text instead of ringing a phone that has
-            # not been picking up; the message still arrived
-            self.logger.warning("CallMeMCP texted the phone instead.")
-            return True
-
-        status = result.get("status")
-        if status not in CALLMEMCP_ANSWERED:
-            self.logger.warning(
-                "CallMeMCP call was not answered (status=%s).", status
-            )
-            return False
-
-        # What was said back is private and is not logged
-        self.logger.info("Sent CallMeMCP call.")
-        return True
-
-    def _hang_up(self, result: dict[str, Any]) -> None:
-        """End an answered call.  A failure here does not fail the
-        notification: it was already heard, and the server drops an idle line
-        by itself."""
-        call_id = result.get("call_id")
-        token = result.get("session_token")
-        if not isinstance(call_id, int) or not token:
-            return
-
-        try:
-            r = requests.post(
-                self.hangup_url.format(call_id=call_id),
-                data=dumps({"session_token": token}),
-                headers=self._headers(),
-                verify=self.verify_certificate,
-                # Hanging up answers at once
-                timeout=super().request_timeout,
-                allow_redirects=self.redirects,
-            )
-            if r.status_code != requests.codes.ok:
-                self.logger.debug(
-                    "CallMeMCP hang up failed: error=%s.", r.status_code
-                )
-
-        except requests.RequestException as e:
-            self.logger.debug(
-                "CallMeMCP hang up failed: %s", self._redact(str(e))
-            )
-
-    def _headers(self) -> dict[str, str]:
-        """The headers sent with every request."""
-        return {
+        # Prepare our headers
+        headers = {
             "User-Agent": self.app_id,
             "Content-Type": "application/json",
             "Accept": "application/json",
         }
 
-    def _post(
-        self, url: str, payload: dict[str, Any]
-    ) -> Optional[dict[str, Any]]:
-        """Send one request; returns the decoded answer, or None on failure."""
+        # Prepare our payload
+        payload: dict[str, Any] = {"to": self.number, "body": body}
+        if self.app_id:
+            # Names the conversation on the phone
+            payload["from"] = self.app_id[:80]
 
         self.logger.debug(
             "CallMeMCP POST URL: %s (cert_verify=%r)",
-            url,
+            self.notify_url,
             self.verify_certificate,
         )
         self.logger.debug(
@@ -313,9 +184,9 @@ class NotifyCallMeMCP(NotifyBase):
 
         try:
             r = requests.post(
-                url,
+                self.notify_url,
                 data=dumps(payload),
-                headers=self._headers(),
+                headers=headers,
                 verify=self.verify_certificate,
                 timeout=self.request_timeout,
                 allow_redirects=self.redirects,
@@ -327,8 +198,7 @@ class NotifyCallMeMCP(NotifyBase):
                 )
 
                 self.logger.warning(
-                    "Failed to send CallMeMCP %s: %s%serror=%s.",
-                    self.mode,
+                    "Failed to send CallMeMCP notification: %s%serror=%s.",
                     status_str,
                     ", " if status_str else "",
                     r.status_code,
@@ -337,35 +207,44 @@ class NotifyCallMeMCP(NotifyBase):
                     "Response Details:\r\n%r",
                     self._redact(r.content or b"")[:2000],
                 )
-                return None
+                return False
 
         except requests.RequestException as e:
             self.logger.warning(
-                "A Connection error occurred sending CallMeMCP %s.",
-                self.mode,
+                "A Connection error occurred sending CallMeMCP notification."
             )
             self.logger.debug("Socket Exception: %s", self._redact(str(e)))
-            return None
+            return False
 
         try:
             result = loads(r.content)
 
-        except (TypeError, ValueError):
+        except (AttributeError, TypeError, ValueError):
+            # The answer was not JSON; treat it as unreadable below
             result = None
 
         if not isinstance(result, dict):
             self.logger.warning("CallMeMCP returned an unreadable response.")
-            return None
+            return False
 
-        return result
-
-    def _log_response(self, result: dict[str, Any]) -> None:
-        """Log why the server could not notify the phone."""
-        notice = result.get("notice")
-        if notice:
-            self.logger.debug(
-                "CallMeMCP notice: %s", self._redact(str(notice))
+        # The server keeps a text even when the phone has notifications
+        # turned off, so only count it once the phone has shown it
+        if not result.get("delivered"):
+            self.logger.warning(
+                "CallMeMCP saved the text but the phone was not notified."
             )
+
+            # The server explains why in its notice
+            notice = result.get("notice")
+            if notice:
+                self.logger.debug(
+                    "CallMeMCP notice: %s", self._redact(str(notice))
+                )
+
+            return False
+
+        self.logger.info("Sent CallMeMCP notification.")
+        return True
 
     def _redact(self, content: Union[str, bytes]) -> Union[str, bytes]:
         """Returns the content with the number masked."""
@@ -389,8 +268,8 @@ class NotifyCallMeMCP(NotifyBase):
     def url(self, privacy: bool = False, *args: Any, **kwargs: Any) -> str:
         """Returns the URL built dynamically based on specified arguments."""
 
-        params: dict[str, Any] = {"mode": self.mode}
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
+        # Our URL parameters
+        params = self.url_parameters(privacy=privacy, *args, **kwargs)
 
         return "{schema}://{number}/?{params}".format(
             schema=self.secure_protocol,
@@ -400,8 +279,8 @@ class NotifyCallMeMCP(NotifyBase):
 
     @staticmethod
     def parse_url(url: str) -> Optional[dict[str, Any]]:
-        """Parses the URL and returns enough arguments that can allow us to re-
-        instantiate this object."""
+        """Parses the URL and returns enough arguments that can allow us to
+        re-instantiate this object."""
         results = NotifyBase.parse_url(url, verify_host=False)
         if not results:
             # We're done early
@@ -413,8 +292,5 @@ class NotifyCallMeMCP(NotifyBase):
 
         else:
             results["number"] = NotifyCallMeMCP.unquote(results["host"])
-
-        if "mode" in results["qsd"] and results["qsd"]["mode"]:
-            results["mode"] = NotifyCallMeMCP.unquote(results["qsd"]["mode"])
 
         return results
