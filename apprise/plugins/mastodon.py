@@ -437,6 +437,7 @@ class NotifyMastodon(NotifyBase):
             "visibility": self.visibility,
             "batch": "yes" if self.batch else "no",
             "sensitive": "yes" if self.sensitive else "no",
+            "cache": "yes" if self.cache else "no",
         }
 
         # Extend our parameters
@@ -546,7 +547,7 @@ class NotifyMastodon(NotifyBase):
             users = set(MENTION_DETECTION_RE.findall(body))
             targets = set(self.targets) - users
             if not self.targets:
-                result = self._whoami()
+                result = self._whoami(lazy=self.cache)
                 if not result:
                     # Could not access our status
                     return False
@@ -1264,6 +1265,13 @@ class NotifyMastodon(NotifyBase):
             results["qsd"].get(
                 "sensitive",
                 NotifyMastodon.template_args["sensitive"]["default"],
+            )
+        )
+
+        # Get Cache Flag
+        results["cache"] = parse_bool(
+            results["qsd"].get(
+                "cache", NotifyMastodon.template_args["cache"]["default"]
             )
         )
 
