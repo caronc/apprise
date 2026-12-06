@@ -26,7 +26,6 @@
 # POSSIBILITY OF SUCH DAMAGE.
 
 
-# Taskade is a workspace for projects, tasks, AI agents and automations.
 # Each notification becomes a new task in a Taskade project.
 #
 #  1. Sign in to Taskade and open https://www.taskade.com/settings/api
@@ -40,6 +39,9 @@
 #
 # The title becomes the task, and the body becomes the task's note.  A
 # message without a title uses the first line of its body as the task.
+#
+# Attachments are not supported.  The API uploads a file to a workspace,
+# not to a task, and gives it a public download link.
 #
 # Your Apprise URL should be assembled as:
 #     taskade://{token}/{project_id}
@@ -58,6 +60,7 @@ from typing import Any, Optional
 import requests
 
 from ..common import NotifyFormat, NotifyType
+from ..conversion.commonmark import commonmark_headings_to_bold
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
 from ..utils.parse import parse_list, validate_regex
@@ -93,8 +96,9 @@ class NotifyTaskade(NotifyBase):
     # The Taskade REST API
     notify_url = "https://www.taskade.com/api/v1"
 
-    # Tasks and notes are written as plain text
-    notify_format = NotifyFormat.TEXT
+    # Tasks and notes take plain text or Markdown.  Each one is a single
+    # line, so Markdown shows its inline styles (bold, links, code).
+    notify_format = (NotifyFormat.TEXT, NotifyFormat.MARKDOWN)
 
     # The longest task Taskade accepts
     title_maxlen = 2000
@@ -178,11 +182,28 @@ class NotifyTaskade(NotifyBase):
 
             self.targets.append(target)
 
+    def dialect_convert(
+        self,
+        body: str,
+        body_format: Optional[NotifyFormat] = None,
+        *args: Any,
+        **kwargs: Any,
+    ) -> str:
+        """Turn Markdown headings into bold, which still reads on one line."""
+        if body_format != NotifyFormat.MARKDOWN:
+            # Plain text needs no change
+            return body
+
+        # The lines of a note are joined into one, so a heading would make
+        # the whole note a heading
+        return commonmark_headings_to_bold(body)
+
     def send(
         self,
         body: str,
         title: str = "",
         notify_type: NotifyType = NotifyType.INFO,
+        body_format: Optional[NotifyFormat] = None,
         **kwargs: Any,
     ) -> bool:
         """Perform Taskade Notification."""
@@ -191,6 +212,16 @@ class NotifyTaskade(NotifyBase):
             # There is nowhere to send our notification
             self.logger.warning("There are no Taskade projects to notify.")
             return False
+
+        # Markdown is sent as Markdown, and everything else as plain text
+        body_type = (
+            "text/markdown"
+            if body_format == NotifyFormat.MARKDOWN
+            else "text/plain"
+        )
+
+        # A title is always plain text, even when the body is Markdown
+        task_type = "text/plain" if title else body_type
 
         # A task and its note are each one line of text, so line breaks
         # are turned into spaces
@@ -232,7 +263,7 @@ class NotifyTaskade(NotifyBase):
                     {
                         "tasks": [
                             {
-                                "contentType": "text/plain",
+                                "contentType": task_type,
                                 "content": task,
                                 "placement": "beforeend",
                             }
@@ -270,7 +301,7 @@ class NotifyTaskade(NotifyBase):
                 and not self._send(
                     "put",
                     f"projects/{project_id}/tasks/{task_id}/note",
-                    {"type": "text/plain", "value": note},
+                    {"type": body_type, "value": note},
                     project_id,
                 )[0]
             ):

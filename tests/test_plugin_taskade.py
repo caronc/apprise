@@ -35,7 +35,7 @@ from helpers import AppriseURLTester
 import pytest
 import requests
 
-from apprise import Apprise
+from apprise import Apprise, NotifyFormat
 from apprise.exception import AppriseImproperlyConfigured
 from apprise.plugins.taskade import NotifyTaskade
 
@@ -288,6 +288,91 @@ def test_plugin_taskade_send(mock_post, mock_put):
     mock_post.reset_mock()
     assert obj.send(body=" \n ", title="") is False
     assert mock_post.call_count == 0
+
+
+@mock.patch("requests.put")
+@mock.patch("requests.post")
+def test_plugin_taskade_formats(mock_post, mock_put):
+    """NotifyTaskade() sends Markdown as Markdown and the rest as text."""
+
+    mock_post.return_value = _response(requests.codes.ok, TASK_CREATED)
+    mock_put.return_value = _response(requests.codes.ok, NOTE_SET)
+
+    def sent(url, **kwargs):
+        """Notify through url; return the task and the note sent."""
+        mock_post.reset_mock()
+        mock_put.reset_mock()
+        aobj = Apprise()
+        assert aobj.add(url)
+        assert aobj.notify(**kwargs)
+        task = loads(mock_post.call_args[1]["data"])["tasks"][0]
+        note = loads(mock_put.call_args[1]["data"])
+        return task, note
+
+    url = f"taskade://{TOKEN}/project1"
+
+    # Markdown keeps its inline styles, and a heading becomes bold so it
+    # can not turn the whole joined note into a heading
+    task, note = sent(
+        url,
+        title="A & <b>",
+        body="# Disk full\nRun *cleanup* on `nas`.",
+        body_format=NotifyFormat.MARKDOWN,
+    )
+    # The title is plain text, so it is sent as it was written
+    assert task == {
+        "contentType": "text/plain",
+        "content": "A & <b>",
+        "placement": "beforeend",
+    }
+    assert note == {
+        "type": "text/markdown",
+        "value": "**Disk full** Run *cleanup* on `nas`.",
+    }
+
+    # Without a title, the first line of Markdown is a Markdown task
+    task, note = sent(
+        url,
+        body="## Disk full\nRun *cleanup*.",
+        body_format=NotifyFormat.MARKDOWN,
+    )
+    assert task["contentType"] == "text/markdown"
+    assert task["content"] == "**Disk full**"
+    assert note == {"type": "text/markdown", "value": "Run *cleanup*."}
+
+    # Text stays text, with its characters untouched
+    task, note = sent(
+        url,
+        title="Title",
+        body="_a_ . ! * # <b>",
+        body_format=NotifyFormat.TEXT,
+    )
+    assert task["contentType"] == "text/plain"
+    assert note == {"type": "text/plain", "value": "_a_ . ! * # <b>"}
+
+    # HTML is not a Taskade format, so it becomes plain text
+    task, note = sent(
+        url,
+        title="Title",
+        body="<b>Disk</b> full",
+        body_format=NotifyFormat.HTML,
+    )
+    assert note["type"] == "text/plain"
+    assert "<b>" not in note["value"]
+
+    # ?format=markdown wins over text input, which is escaped so it shows
+    # as it was typed
+    task, note = sent(
+        f"{url}?format=markdown",
+        title="Title",
+        body="a*b",
+        body_format=NotifyFormat.TEXT,
+    )
+    assert note == {"type": "text/markdown", "value": "a\\*b"}
+
+    # A body with no declared format is relayed untouched as text
+    task, note = sent(url, title="Title", body="# Disk full")
+    assert note == {"type": "text/plain", "value": "# Disk full"}
 
 
 @mock.patch("requests.put")
