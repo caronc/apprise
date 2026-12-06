@@ -169,6 +169,13 @@ FLEET = (
         {"__http__": requests.codes.created},
     ),
     (
+        "taskade",
+        f"taskade://{TOKEN}/project0001/project9999",
+        "projects/project0001",
+        "projects/project9999",
+        {"item": [{"id": "task0001"}]},
+    ),
+    (
         # Every VK message carries a random_id of up to 10 digits, so
         # these peer IDs are longer to never turn up inside one
         "vk",
