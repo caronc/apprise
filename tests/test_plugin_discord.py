@@ -1998,6 +1998,30 @@ def test_plugin_discord_botname_round_trip():
         assert obj.url_identifier == obj2.url_identifier
 
 
+def test_plugin_discord_emojis_round_trip():
+    """NotifyDiscord() emojis= survives a URL round trip."""
+
+    webhook_id = "A" * 24
+    webhook_token = "B" * 64
+
+    for value, expected in (("no", False), ("yes", True)):
+        obj = Apprise.instantiate(
+            f"discord://{webhook_id}/{webhook_token}/?emojis={value}"
+        )
+        assert isinstance(obj, NotifyDiscord)
+        assert obj.interpret_emojis is expected
+
+        # Our generated URL keeps the emojis= setting
+        obj2 = Apprise.instantiate(obj.url())
+        assert isinstance(obj2, NotifyDiscord)
+        assert obj2.interpret_emojis is expected
+
+    # Left unset, nothing is added to the URL
+    obj = Apprise.instantiate(f"discord://{webhook_id}/{webhook_token}/")
+    assert obj.interpret_emojis is None
+    assert "emojis=" not in obj.url()
+
+
 @mock.patch("requests.post")
 def test_plugin_discord_markdown_content(mock_post):
     """Markdown input uses embeds only when markdown was requested."""

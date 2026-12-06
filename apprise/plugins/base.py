@@ -1621,6 +1621,10 @@ class NotifyBase(URLBase):
         if self.persistent_storage != NotifyBase.persistent_storage:
             params["store"] = "yes" if self.persistent_storage else "no"
 
+        # Emoji Setting (only when it differs from the asset default)
+        if self.interpret_emojis != self.asset.interpret_emojis:
+            params["emojis"] = "yes" if self.interpret_emojis else "no"
+
         # Always emit retry=, wait=, and optional= in the URL regardless
         # of whether they hold their zero/False defaults.  Emitting them
         # unconditionally keeps the URL fully self-describing: a service
