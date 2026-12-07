@@ -46,6 +46,7 @@ from .plugins.base import (
     NotifyBase,
     _delivery_memo,
     _delivery_tracker,
+    _message_receipt,
 )
 from .result import (
     AppriseResult,
@@ -704,6 +705,9 @@ class RetryRunner:
         # Somewhere for a plugin to park work its own retries can reuse.
         self._memo_token = _delivery_memo.set({}) if self.retry else None
 
+        # Captures provider-returned message/thread IDs for this attempt.
+        self._receipt_token = _message_receipt.set({})
+
     @property
     def total(self) -> int:
         """Total attempts allowed, counting the first one."""
@@ -730,6 +734,9 @@ class RetryRunner:
             return None
 
         # Save a start time so the result can report the attempt's duration.
+        receipt = _message_receipt.get()
+        if receipt is not None:
+            receipt.clear()
         logger.trace(
             "Starting attempt %d/%d for '%s'.",
             attempt + 1,
@@ -779,6 +786,7 @@ class RetryRunner:
             "success" if result else "failure",
         )
         # Keep the outcome and any logs captured while this attempt ran.
+        receipt = _message_receipt.get() or {}
         self.attempts.append(
             NotifyAttempt(
                 # Convert the plugin's True/False answer to a result status.
@@ -789,6 +797,8 @@ class RetryRunner:
                 ),
                 elapsed=elapsed,
                 logs=capture.entries,
+                message_id=receipt.get("message_id"),
+                thread_id=receipt.get("thread_id"),
             )
         )
 
@@ -831,6 +841,8 @@ class RetryRunner:
         if self._memo_token is not None:
             # The notification is over; its working state goes with it.
             _delivery_memo.reset(self._memo_token)
+
+        _message_receipt.reset(self._receipt_token)
 
     def result(self) -> tuple[bool, NotifyResult]:
         """Return the finished (success, NotifyResult) pair."""

@@ -968,6 +968,14 @@ class NotifySlack(NotifyBase):
         # error tracking (used for function return)
         has_error = False
 
+        message_id = kwargs.get("message_id")
+        thread_id = kwargs.get("thread_id")
+        if message_id and self.mode is not SlackMode.BOT:
+            self.logger.warning(
+                "Slack message editing is only supported in bot mode."
+            )
+            return False
+
         # The framework has already converted and resized the final body.
 
         #
@@ -1223,7 +1231,9 @@ class NotifySlack(NotifyBase):
             )
 
         else:  # SlackMode.BOT
-            url = self.api_url.format("chat.postMessage")
+            url = self.api_url.format(
+                "chat.update" if message_id else "chat.postMessage"
+            )
 
         # Create a copy of the channel list
         channels = list(self.channels)
@@ -1282,14 +1292,18 @@ class NotifySlack(NotifyBase):
                         result.group("channel"),
                         result.group("thread_ts"),
                     )
-                    if thread_ts:
-                        payload["thread_ts"] = thread_ts
+                    effective_thread = thread_ts or thread_id
+                    if effective_thread:
+                        payload["thread_ts"] = effective_thread
 
                     elif "thread_ts" in payload:
                         # Handle situations where one channel has a thread_id
                         # specified, and the next does not.  We do not want to
                         # cary forward the last value specified
                         del payload["thread_ts"]
+
+                    if message_id:
+                        payload["ts"] = message_id
 
                     if channel[0] == "+":
                         # Treat as encoded id if prefixed with a +
@@ -1316,6 +1330,12 @@ class NotifySlack(NotifyBase):
                     f" to {channel}" if channel is not None else ""
                 )
             )
+
+            if self.mode is SlackMode.BOT:
+                self.record_message_id(
+                    response.get("ts"),
+                    thread_id=payload.get("thread_ts"),
+                )
 
             # Keep the channel or DM ID for a later attachment upload
             channel_id = response.get("channel")

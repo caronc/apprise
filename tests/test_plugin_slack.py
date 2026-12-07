@@ -3134,3 +3134,60 @@ def test_plugin_slack_blocks_section_limit(mock_request, tmpdir):
     )
     assert obj.mode == SlackMode.WORKFLOW
     assert obj.body_maxlen == NotifySlack.max_slack_body_len
+
+
+@mock.patch("requests.request")
+def test_plugin_slack_message_id_edit_and_thread(mock_request):
+    """Slack bot mode captures ts, edits via chat.update, and threads."""
+
+    post_resp = mock.MagicMock()
+    post_resp.status_code = requests.codes.ok
+    post_resp.content = dumps(
+        {"ok": True, "channel": "C123", "ts": "1700000000.123456"}
+    ).encode()
+
+    edit_resp = mock.MagicMock()
+    edit_resp.status_code = requests.codes.ok
+    edit_resp.content = dumps(
+        {"ok": True, "channel": "C123", "ts": "1700000000.123456"}
+    ).encode()
+
+    thread_resp = mock.MagicMock()
+    thread_resp.status_code = requests.codes.ok
+    thread_resp.content = dumps(
+        {"ok": True, "channel": "C123", "ts": "1700000001.654321"}
+    ).encode()
+
+    mock_request.side_effect = [post_resp, edit_resp, thread_resp]
+
+    apobj = Apprise()
+    assert apobj.add("slack://xoxb-123-456-abc/C123")
+
+    # 1. Initial send captures Slack's ts as message_id
+    res = apobj.notify(body="Build started")
+    assert bool(res) is True
+    first = next(iter(res))
+    assert first.message_id == "1700000000.123456"
+
+    # 2. Editing sends to chat.update with ts=message_id
+    edit_res = apobj.notify(body="Build passed", message_id=first.message_id)
+    assert bool(edit_res) is True
+    edit_call = mock_request.call_args_list[1]
+    assert edit_call[0][1].endswith("chat.update")
+    assert loads(edit_call[1]["data"])["ts"] == "1700000000.123456"
+
+    # 3. Thread reply sets thread_ts in payload
+    thr_res = apobj.notify(body="Thread log", thread_id=first.message_id)
+    assert bool(thr_res) is True
+    thr_call = mock_request.call_args_list[2]
+    assert thr_call[0][1].endswith("chat.postMessage")
+    thr_payload = loads(thr_call[1]["data"])
+    assert thr_payload["thread_ts"] == "1700000000.123456"
+    assert next(iter(thr_res)).thread_id == "1700000000.123456"
+
+    # 4. Webhook mode cannot edit messages
+    wh = Apprise()
+    assert wh.add("slack://T1JJ3T3L2/A1BRTD4JD/123456789")
+    assert bool(wh.notify(body="edit", message_id="1700000000.123456")) is (
+        False
+    )

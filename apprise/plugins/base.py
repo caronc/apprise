@@ -101,6 +101,12 @@ _delivery_index: contextvars.ContextVar[int] = contextvars.ContextVar(
     "apprise_delivery_index", default=0
 )
 
+# Captures provider-returned message and thread identifiers for the active
+# notification attempt without altering send()'s bool return contract.
+_message_receipt: contextvars.ContextVar[
+    Optional[dict[str, Optional[str]]]
+] = contextvars.ContextVar("apprise_message_receipt", default=None)
+
 # Marks a whole message piece as accepted. A private object is used so it
 # can never match a key a plugin tracks its own targets under.
 _PIECE_DELIVERED = object()
@@ -890,6 +896,26 @@ class NotifyBase(URLBase):
 
         return memo.get(self._slot(key, per_message), default)
 
+    def record_message_id(
+        self,
+        message_id: Optional[str],
+        thread_id: Optional[str] = None,
+    ) -> None:
+        """Record the provider's message (and optional thread) identifier.
+
+        Plugins call this after a successful send so ``NotifyResult`` can
+        expose the remote ID for later edits or threaded replies.
+        """
+        receipt = _message_receipt.get()
+        if receipt is None:
+            return
+
+        if message_id is not None:
+            receipt["message_id"] = str(message_id)
+
+        if thread_id is not None:
+            receipt["thread_id"] = str(thread_id)
+
     @staticmethod
     def _slot(key: Any, per_message: bool) -> tuple[Optional[int], Any]:
         """Return the entry ``key`` is recorded under.
@@ -1029,6 +1055,8 @@ class NotifyBase(URLBase):
         body_format: Optional[Union[str, NotifyFormat]] = None,
         body_passthrough: Optional[bool] = None,
         _payload_precapped: object = None,
+        message_id: Optional[str] = None,
+        thread_id: Optional[str] = None,
         **kwargs: Any,
     ) -> Generator[dict[str, Any], None, None]:
         """Prepare the arguments for each ``send()`` call.
@@ -1153,7 +1181,7 @@ class NotifyBase(URLBase):
         for pieces in all_pieces:
             for piece in pieces:
                 # Send notification
-                yield {
+                call_kwargs: dict[str, Any] = {
                     "body": piece["body"],
                     "title": piece["title"],
                     "notify_type": notify_type,
@@ -1165,6 +1193,13 @@ class NotifyBase(URLBase):
                     "index": index,
                     "total": total,
                 }
+                if message_id is not None:
+                    call_kwargs["message_id"] = message_id
+
+                if thread_id is not None:
+                    call_kwargs["thread_id"] = thread_id
+
+                yield call_kwargs
                 index += 1
 
     def _enforce_payload_cap(self, title: str, body: str) -> tuple[str, str]:

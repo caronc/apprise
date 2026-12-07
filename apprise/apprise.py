@@ -1063,6 +1063,8 @@ class Apprise:
             Callable[[NotifyLogEntry, Optional[NotifyBase]], None]
         ] = None,
         log_level: Optional[int] = None,
+        message_id: Optional[str] = None,
+        thread_id: Optional[str] = None,
     ) -> AppriseResult:
         """Send a notification to all the plugins previously loaded.
 
@@ -1147,6 +1149,8 @@ class Apprise:
                         interpret_escapes=interpret_escapes,
                         template=template,
                         report=call.skipped,
+                        message_id=message_id,
+                        thread_id=thread_id,
                     )
                 )
 
@@ -1330,6 +1334,8 @@ class Apprise:
         interpret_escapes=None,
         template=None,
         report=None,
+        message_id=None,
+        thread_id=None,
     ):
         """Internal generator function for _create_notify_calls().
 
@@ -1537,6 +1543,12 @@ class Apprise:
                 # token prevents direct callers from skipping their own cap.
                 "_payload_precapped": _PAYLOAD_PRECAPPED,
             }
+            if message_id is not None:
+                kwargs["message_id"] = message_id
+
+            if thread_id is not None:
+                kwargs["thread_id"] = thread_id
+
             yield (service, kwargs)
 
     @staticmethod

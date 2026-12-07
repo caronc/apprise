@@ -596,7 +596,11 @@ class NotifyDiscord(NotifyBase):
             payload["username"] = self.user
 
         # Associate our thread_id with our message
-        params = {"thread_id": self.thread_id} if self.thread_id else None
+        message_id = kwargs.get("message_id")
+        effective_thread_id = kwargs.get("thread_id") or self.thread_id
+        params = (
+            {"thread_id": effective_thread_id} if effective_thread_id else None
+        )
 
         # Template mode bypasses ping detection and embed construction;
         # the template defines the complete payload content.
@@ -632,7 +636,9 @@ class NotifyDiscord(NotifyBase):
 
             # Skip the message if an earlier attempt already posted it
             if not self.is_delivered("message"):
-                if not self._send(payload, params=params):
+                if not self._send(
+                    payload, params=params, message_id=message_id
+                ):
                     # We failed to post our message
                     return False
 
@@ -706,7 +712,9 @@ class NotifyDiscord(NotifyBase):
 
             # Skip the message if an earlier attempt already posted it
             if not self.is_delivered("message"):
-                if not self._send(payload, params=params):
+                if not self._send(
+                    payload, params=params, message_id=message_id
+                ):
                     # We failed to post our message
                     return False
 
@@ -821,9 +829,12 @@ class NotifyDiscord(NotifyBase):
         }
 
         # Construct Notify URL
+        message_id: str | None = kwargs.pop("message_id", None)
         notify_url = (
             f"{self.notify_url}/{self.webhook_id}/{self.webhook_token}"
         )
+        if message_id:
+            notify_url = f"{notify_url}/messages/{message_id}"
 
         self.logger.debug(
             "Discord POST URL:"
@@ -908,7 +919,8 @@ class NotifyDiscord(NotifyBase):
             else:
                 headers["Content-Type"] = "application/json; charset=utf-8"
 
-            r = requests.post(
+            request_fn = requests.patch if message_id else requests.post
+            r = request_fn(
                 notify_url,
                 params=params,
                 data=(
@@ -996,6 +1008,7 @@ class NotifyDiscord(NotifyBase):
                         attach=attach,
                         params=params,
                         rate_limit=rate_limit - 1,
+                        message_id=message_id,
                         **kwargs,
                     )
 
@@ -1025,6 +1038,16 @@ class NotifyDiscord(NotifyBase):
                     )
                 else:
                     self.logger.info("Sent Discord notification.")
+
+                with suppress(AttributeError, TypeError, ValueError):
+                    data = loads(r.content)
+                    if isinstance(data, dict) and data.get("id"):
+                        self.record_message_id(
+                            data["id"],
+                            thread_id=(
+                                params.get("thread_id") if params else None
+                            ),
+                        )
 
         except requests.RequestException as e:
             self.logger.warning(

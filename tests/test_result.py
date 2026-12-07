@@ -921,3 +921,34 @@ def test_apprise_result_closes_disk_backed_logs():
             )
         ]
     ).close()
+
+
+def test_notify_result_message_and_thread_id():
+    """Message and thread IDs are exposed on attempts, results, and JSON."""
+
+    attempt = NotifyAttempt(
+        status=AppriseResultStatus.SUCCESS,
+        message_id="msg-123",
+        thread_id="thr-456",
+    )
+    result = NotifyResult(
+        name="Slack",
+        url="slack://t/ch",
+        attempts=[attempt],
+    )
+    assert attempt.message_id == "msg-123"
+    assert attempt.thread_id == "thr-456"
+    assert result.message_id == "msg-123"
+    assert result.thread_id == "thr-456"
+
+    data = _json_data(attempt)
+    assert data["message_id"] == "msg-123"
+    assert data["thread_id"] == "thr-456"
+
+    thread_only = NotifyAttempt(
+        status=AppriseResultStatus.SUCCESS,
+        thread_id="thr-only",
+    )
+    thread_data = _json_data(thread_only)
+    assert "message_id" not in thread_data
+    assert thread_data["thread_id"] == "thr-only"

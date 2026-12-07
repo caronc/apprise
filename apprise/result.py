@@ -99,6 +99,8 @@ class NotifyAttempt:
         status: AppriseResultStatus,
         elapsed: float = 0.0,
         logs: Optional[Iterable[NotifyLogEntry]] = None,
+        message_id: Optional[str] = None,
+        thread_id: Optional[str] = None,
     ) -> None:
         """Initialize the outcome, duration, and logs for one attempt."""
         # The raw outcome of this one call: SUCCESS, FAILURE, or TIMEOUT.
@@ -107,6 +109,10 @@ class NotifyAttempt:
 
         # A zero-second TIMEOUT means the deadline prevented another attempt.
         self.elapsed = elapsed
+
+        # Optional provider-returned identifiers for editing or threading.
+        self.message_id = message_id
+        self.thread_id = thread_id
 
         # Derive start_time from end_time and elapsed so they always agree.
         self.end_time = datetime.now(timezone.utc)
@@ -160,7 +166,24 @@ class NotifyAttempt:
             separator = ","
 
         # Close both the log array and this attempt object.
-        yield "]}"
+        if self.message_id is not None:
+            yield '],"message_id":{}'.format(
+                json.dumps(self.message_id, separators=JSON_COMPACT_SEPARATORS)
+            )
+            if self.thread_id is not None:
+                yield ',"thread_id":{}'.format(
+                    json.dumps(
+                        self.thread_id, separators=JSON_COMPACT_SEPARATORS
+                    )
+                )
+            yield "}"
+        elif self.thread_id is not None:
+            yield '],"thread_id":{}'.format(
+                json.dumps(self.thread_id, separators=JSON_COMPACT_SEPARATORS)
+            )
+            yield "}"
+        else:
+            yield "]}"
 
     def write_json(self, stream: TextIO) -> None:
         """Write this attempt to a text stream without joining its logs."""
@@ -261,6 +284,24 @@ class NotifyResult:
             self.start_time = self.end_time
 
         self.elapsed = (self.end_time - self.start_time).total_seconds()
+
+        # Expose the latest provider-returned IDs, if any attempt set them.
+        self.message_id: Optional[str] = next(
+            (
+                a.message_id
+                for a in reversed(self._attempts)
+                if a.message_id is not None
+            ),
+            None,
+        )
+        self.thread_id: Optional[str] = next(
+            (
+                a.thread_id
+                for a in reversed(self._attempts)
+                if a.thread_id is not None
+            ),
+            None,
+        )
 
     @property
     def attempts(self) -> tuple[NotifyAttempt, ...]:

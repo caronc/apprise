@@ -2463,3 +2463,50 @@ def test_plugin_discord_429_rate_limit(mock_post):
         retry_wait = mock_throttle.call_args_list[1].kwargs["wait"]
         assert retry_wait == pytest.approx(13.0, abs=0.5)
         assert mock_warn.call_args[0][1] == pytest.approx(retry_wait, abs=0.1)
+
+
+@mock.patch("requests.patch")
+@mock.patch("requests.post")
+def test_plugin_discord_message_id_edit_and_thread(mock_post, mock_patch):
+    """Discord captures message id, edits via PATCH, and threads."""
+
+    post_resp = mock.MagicMock(
+        status_code=requests.codes.ok,
+        headers={},
+        content=b'{"id": "9988776655", "channel_id": "112233"}',
+    )
+    thread_resp = mock.MagicMock(
+        status_code=requests.codes.ok,
+        headers={},
+        content=b'{"id": "9988776699", "channel_id": "112233"}',
+    )
+    patch_resp = mock.MagicMock(
+        status_code=requests.codes.ok,
+        headers={},
+        content=b'{"id": "9988776655", "channel_id": "112233"}',
+    )
+    mock_post.side_effect = [post_resp, thread_resp]
+    mock_patch.return_value = patch_resp
+
+    apobj = Apprise()
+    assert apobj.add("discord://123456789/abcdef")
+
+    # 1. Initial send captures Discord message id
+    res = apobj.notify(body="Deploy started")
+    assert bool(res) is True
+    first = next(iter(res))
+    assert first.message_id == "9988776655"
+
+    # 2. Editing sends PATCH to .../messages/{message_id}
+    edit_res = apobj.notify(body="Deploy done", message_id=first.message_id)
+    assert bool(edit_res) is True
+    assert mock_patch.call_count == 1
+    assert mock_patch.call_args[0][0].endswith("/messages/9988776655")
+
+    # 3. Thread reply passes thread_id in query params
+    thr_res = apobj.notify(body="Thread update", thread_id="55443322")
+    assert bool(thr_res) is True
+    assert mock_post.call_args_list[1][1]["params"] == {
+        "thread_id": "55443322"
+    }
+    assert next(iter(thr_res)).thread_id == "55443322"
