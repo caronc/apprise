@@ -365,6 +365,20 @@ class NotifySendPulse(NotifyBase):
 
         return
 
+    def _url_address(self, email):
+        """Return ``email`` with its display name (if any) for url()."""
+        name = self.names.get(email)
+        if not name:
+            return email
+
+        # Quote a name holding a list delimiter (or @) so it is not split
+        # apart when the URL is parsed again
+        return (
+            f'"{name}" <{email}>'
+            if any(c in name for c in ",;@")
+            else f"{name} <{email}>"
+        )
+
     @property
     def url_identifier(self):
         """
@@ -437,7 +451,10 @@ class NotifySendPulse(NotifyBase):
             targets=""
             if not has_targets
             else "/".join(
-                [NotifySendPulse.quote(x, safe="") for x in self.targets]
+                [
+                    NotifySendPulse.quote(self._url_address(x), safe="")
+                    for x in self.targets
+                ]
                 # Recipients that were dropped are written back too, so
                 # the URL still reads as having recipients rather than
                 # falling back to the sender's own address

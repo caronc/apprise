@@ -524,3 +524,48 @@ def test_plugin_acs_invalid_recipients_kept():
     assert isinstance(obj, NotifyACS)
     assert obj.targets == []
     assert sorted(obj.invalid_targets) == ["bad@", "invalid"]
+
+
+@mock.patch("requests.post")
+def test_plugin_acs_to_display_names(mock_post):
+    """NotifyACS() keeps To display names, including through url()."""
+
+    response = mock.Mock()
+    response.status_code = requests.codes.accepted
+    response.content = b""
+    mock_post.return_value = response
+
+    obj = Apprise.instantiate(
+        f"acs://user@example.com/{KEY}/{EP}/"
+        "Alice%20Jones%20%3Calice%40example.com%3E"
+        "?to=Chris Smith <chris@example.com>,"
+        "%22Doe%2C Jane%22 <jane@example.com>"
+    )
+    assert isinstance(obj, NotifyACS)
+
+    # A name holding a space is not split into a bad recipient
+    assert obj.targets == [
+        "alice@example.com",
+        "chris@example.com",
+        "jane@example.com",
+    ]
+    assert obj.invalid_targets == []
+
+    expected = [
+        [{"address": "alice@example.com", "displayName": "Alice Jones"}],
+        [{"address": "chris@example.com", "displayName": "Chris Smith"}],
+        [{"address": "jane@example.com", "displayName": "Doe, Jane"}],
+    ]
+
+    # The names are sent, and are still sent after a url() round trip
+    for o in (obj, Apprise.instantiate(obj.url(privacy=False))):
+        assert isinstance(o, NotifyACS)
+        assert o.targets == obj.targets
+        assert o.invalid_targets == []
+
+        mock_post.reset_mock()
+        assert o.notify(body="body", title="title") is True
+        assert [
+            loads(call[1]["data"])["recipients"]["to"]
+            for call in mock_post.call_args_list
+        ] == expected

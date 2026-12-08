@@ -900,3 +900,37 @@ def test_plugin_sendpulse_invalid_recipients_kept(mock_post):
     # Sending fails without contacting the server at all
     assert obj2.notify(body="body") is False
     assert mock_post.call_count == 0
+
+
+@mock.patch("requests.post")
+def test_plugin_sendpulse_to_display_names(mock_post):
+    """NotifySendPulse() keeps To display names through url()."""
+    request = mock.Mock()
+    request.status_code = requests.codes.ok
+    request.content = SENDPULSE_GOOD_RESPONSE
+    mock_post.return_value = request
+
+    obj = Apprise.instantiate(
+        "sendpulse://user@example.com/ci/cs/"
+        "?to=Chris Smith <chris@example.com>,"
+        "%22Doe%2C Jane%22 <jane@example.com>"
+    )
+    assert isinstance(obj, NotifySendPulse)
+
+    expected = [
+        [{"email": "chris@example.com", "name": "Chris Smith"}],
+        [{"email": "jane@example.com", "name": "Doe, Jane"}],
+    ]
+
+    # The names are sent, and are still sent after a url() round trip
+    for o in (obj, Apprise.instantiate(obj.url(privacy=False))):
+        assert isinstance(o, NotifySendPulse)
+        assert o.targets == ["chris@example.com", "jane@example.com"]
+
+        mock_post.reset_mock()
+        assert o.notify(body="body", title="title") is True
+        assert [
+            loads(call[1]["data"])["email"]["to"]
+            for call in mock_post.call_args_list
+            if call[0][0] != NotifySendPulse.notify_oauth_url
+        ] == expected

@@ -288,6 +288,20 @@ class NotifyACS(NotifyBase):
             else {"address": email}
         )
 
+    def _url_address(self, email: str) -> str:
+        """Return ``email`` with its display name (if any) for url()."""
+        name = self.names.get(email)
+        if not name:
+            return email
+
+        # Quote a name holding a list delimiter (or @) so it is not split
+        # apart when the URL is parsed again
+        return (
+            f'"{name}" <{email}>'
+            if any(c in name for c in ",;@")
+            else f"{name} <{email}>"
+        )
+
     def _sign(self, body: bytes) -> dict[str, str]:
         """Return the HMAC-SHA256 headers ACS needs for this request body."""
         date = formatdate(usegmt=True)
@@ -361,7 +375,10 @@ class NotifyACS(NotifyBase):
             endpoint=self.endpoint,
             targets=(
                 "/".join(
-                    [NotifyACS.quote(x, safe="@") for x in self.targets]
+                    [
+                        NotifyACS.quote(self._url_address(x), safe="@")
+                        for x in self.targets
+                    ]
                     # Recipients that were dropped are written back too, so
                     # the URL still reads as having recipients rather than
                     # falling back to the sender's own address
@@ -602,12 +619,14 @@ class NotifyACS(NotifyBase):
         results["access_key"] = access_key
         results["endpoint"] = endpoint
 
-        # Everything left over is a target
-        results["targets"] = NotifyACS.split_path("/".join(entries))
+        # Everything left over is a target; these are already unquoted, so
+        # leave any further splitting to parse_emails() which keeps a display
+        # name such as "Chris Smith <chris@example.com>" in one piece
+        results["targets"] = [x for x in entries if x]
 
         # The 'to' makes it easier to use yaml configuration
         if "to" in qsd and len(qsd["to"]):
-            results["targets"] += NotifyACS.parse_list(qsd["to"])
+            results["targets"].append(qsd["to"])
 
         if "cc" in qsd and len(qsd["cc"]):
             results["cc"] = qsd["cc"]
