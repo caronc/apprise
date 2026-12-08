@@ -405,7 +405,7 @@ class NotifySendGrid(NotifyBase):
                                 if attachment.name
                                 else f"file{no:03}.dat"
                             ),
-                            "type": "application/octet-stream",
+                            "type": attachment.mimetype,
                             "disposition": "attachment",
                         }
                     )
