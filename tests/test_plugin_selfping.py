@@ -191,6 +191,15 @@ apprise_url_tests = (
         "selfping://{}".format(APIKEY),
         {
             "instance": NotifySelfPing,
+            "response": False,
+            "requests_response_code": requests.codes.bad_request,
+            "requests_response_text": json.dumps(["not", "an", "object"]),
+        },
+    ),
+    (
+        "selfping://{}".format(APIKEY),
+        {
+            "instance": NotifySelfPing,
             "test_requests_exceptions": True,
         },
     ),
@@ -298,7 +307,8 @@ def test_plugin_selfping_errors(mock_post, status_code, code):
     with mock.patch.object(obj, "logger") as mock_logger:
         assert obj.notify(body="test") is False
 
-    warning = mock_logger.warning.call_args.args[0]
+    call = mock_logger.warning.call_args
+    warning = call.args[0] % call.args[1:]
     assert "error={}".format(status_code) in warning
     assert "code={}".format(code) in warning
     assert "Failure for {}.".format(code) in warning
@@ -327,6 +337,35 @@ def test_plugin_selfping_invalid_key():
     for apikey in (None, "", "short", "a" * 25, "a" * 21 + "!"):
         with pytest.raises(AppriseImproperlyConfigured):
             NotifySelfPing(apikey=apikey)
+
+
+def test_plugin_selfping_invalid_key_not_logged(caplog):
+    """A refused API key never appears in the log or the exception."""
+    apikey = "secretkey" * 2 + "abc!"
+
+    logging.disable(logging.NOTSET)
+    try:
+        with (
+            caplog.at_level(logging.DEBUG),
+            pytest.raises(AppriseImproperlyConfigured) as exc,
+        ):
+            NotifySelfPing(apikey=apikey)
+
+    finally:
+        logging.disable(logging.CRITICAL)
+
+    assert apikey not in caplog.text
+    assert apikey not in str(exc.value)
+
+
+def test_plugin_selfping_throttle(mocker):
+    """SelfPing waits between requests."""
+    # The test suite turns throttling off for every plugin; undo that here
+    # so the real setting is read
+    mocker.stopall()
+
+    obj = NotifySelfPing(apikey=APIKEY)
+    assert obj.request_rate_per_sec == 0.5
 
 
 def test_plugin_selfping_url_roundtrip():

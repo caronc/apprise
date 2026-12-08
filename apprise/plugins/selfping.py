@@ -43,7 +43,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from json import dumps, loads
 from typing import Any, Optional
 
@@ -79,6 +78,10 @@ class NotifySelfPing(NotifyBase):
 
     # Anything longer than this is trimmed by SelfPing
     body_maxlen = 1600
+
+    # SelfPing publishes no request rate, but sending too fast earns a
+    # 60 second lockout, so pace ourselves a little
+    request_rate_per_sec = 0.5
 
     # There is no title field; any title is placed into the body
     title_maxlen = 0
@@ -165,7 +168,18 @@ class NotifySelfPing(NotifyBase):
                 allow_redirects=self.redirects,
             )
 
-            content = self._json(r.content)
+            try:
+                content = loads(r.content)
+
+            except (AttributeError, TypeError, ValueError):
+                # ValueError = r.content is not valid JSON
+                # TypeError = r.content is None
+                # AttributeError = r is None
+                content = {}
+
+            if not isinstance(content, dict):
+                # A JSON value that is not an object carries no details
+                content = {}
 
             if r.status_code != requests.codes.ok:
                 # Every SelfPing error is JSON shaped like
@@ -180,13 +194,12 @@ class NotifySelfPing(NotifyBase):
 
                 self.logger.warning(
                     "Failed to send SelfPing notification: "
-                    "{}{}error={}, code={}: {}".format(
-                        status_str,
-                        ", " if status_str else "",
-                        r.status_code,
-                        error.get("code", "unknown"),
-                        error.get("message", "No details given."),
-                    )
+                    "%s%serror=%s, code=%s: %s",
+                    status_str,
+                    ", " if status_str else "",
+                    r.status_code,
+                    error.get("code", "unknown"),
+                    error.get("message", "No details given."),
                 )
 
                 # The hint says what to do next
@@ -195,20 +208,14 @@ class NotifySelfPing(NotifyBase):
 
                 # Sent when the monthly allowance is used up or requests
                 # arrive too quickly
-                retry_after = (
-                    r.headers.get("Retry-After")
-                    if isinstance(r.headers, Mapping)
-                    else None
-                )
+                retry_after = r.headers.get("Retry-After")
                 if retry_after:
                     self.logger.info(
                         "SelfPing asked to retry after %s seconds.",
                         retry_after,
                     )
 
-                self.logger.debug(
-                    "Response Details:\r\n%r", (r.content or b"")[:2000]
-                )
+                self.logger.debug("Response Details:\r\n%r", r.content[:2000])
                 return False
 
             self.logger.info("Sent SelfPing notification.")
@@ -228,18 +235,6 @@ class NotifySelfPing(NotifyBase):
             return False
 
         return True
-
-    @staticmethod
-    def _json(content: Any) -> dict[str, Any]:
-        """Returns the response as a dictionary, or an empty one when it
-        is not a JSON object."""
-        try:
-            parsed = loads(content)
-
-        except (AttributeError, TypeError, ValueError):
-            return {}
-
-        return parsed if isinstance(parsed, dict) else {}
 
     @property
     def url_identifier(self) -> tuple[Any, ...]:
