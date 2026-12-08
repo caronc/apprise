@@ -2021,6 +2021,21 @@ def test_plugin_discord_emojis_round_trip():
     assert obj.interpret_emojis is None
     assert "emojis=" not in obj.url()
 
+    # With emojis on by default, only emojis=no needs writing back
+    asset = AppriseAsset(interpret_emojis=True)
+    obj = Apprise.instantiate(
+        f"discord://{webhook_id}/{webhook_token}/?emojis=yes", asset=asset
+    )
+    assert obj.interpret_emojis is True
+    assert "emojis=" not in obj.url()
+
+    obj = Apprise.instantiate(
+        f"discord://{webhook_id}/{webhook_token}/?emojis=no", asset=asset
+    )
+    assert obj.interpret_emojis is False
+    obj2 = Apprise.instantiate(obj.url(), asset=asset)
+    assert obj2.interpret_emojis is False
+
 
 @mock.patch("requests.post")
 def test_plugin_discord_markdown_content(mock_post):
