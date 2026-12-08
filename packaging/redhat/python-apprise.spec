@@ -94,7 +94,7 @@ notification services. It supports sending alerts to platforms such as: \
 `Pushjet`, `PushMe`, `Pushover`, `Pushplus`, `PushSafer`, `PushWard`, \
 `Pushy`, `PushDeer`, \
 `QQ Push`, `Revolt`, `Reddit`, `Resend`, `RingCentral`, `Rocket.Chat`, \
-`RSyslog`, `SendGrid`, \
+`RSyslog`, `SelfPing`, `SendGrid`, \
 `SendPulse`, `ServerChan`, `SerwerSMS`, `Session Open Group Server`, \
 `Seven`, `SFR`, \
 `Signal`, `Signalgrid`, `SIGNL4`, `Simplepush`, \
