@@ -4482,6 +4482,63 @@ def test_plugin_email_gmx_template_lookup(mock_smtp):
 
 
 @mock.patch("smtplib.SMTP")
+def test_plugin_email_teneo_template_lookup(mock_smtp):
+    """NotifyEmail() Teneo template lookup tests."""
+
+    response = mock.Mock()
+    # An empty refusal map means SMTP accepted every recipient.
+    response.sendmail.return_value = {}
+    mock_smtp.return_value = response
+
+    # The login is the full address; it can be given as a bare user id
+    # (the host completes it) or already complete.
+    for url in (
+        "mailto://mailclass-demo:pass123@tlsrelay.teneo.be",
+        "mailtos://mailclass-demo:pass123@tlsrelay.teneo.be",
+        "mailto://mailclass-demo%40tlsrelay.teneo.be:pass123"
+        "@tlsrelay.teneo.be",
+    ):
+        results = email.NotifyEmail.parse_url(
+            url + "/to@example.com?from=alerts@example.com"
+        )
+        obj = Apprise.instantiate(results, suppress_exceptions=False)
+        assert isinstance(obj, email.NotifyEmail)
+
+        # Template-driven defaults
+        assert obj.smtp_host == "tlsrelay.teneo.be"
+        assert obj.secure_mode == "starttls"
+        assert obj.port == 587
+        assert obj.secure is True
+
+        # Send once to trigger SMTP/login behaviour
+        assert bool(obj.notify("body", "title")) is True
+
+        # STARTTLS used
+        assert mock_smtp.call_args[0][:2] == ("tlsrelay.teneo.be", 587)
+        assert response.starttls.call_count == 1
+        assert response.login.call_count == 1
+
+        login_user, login_pass = response.login.call_args[0]
+        assert login_pass == "pass123"
+
+        # Teneo authenticates with the full address, not the local part
+        assert login_user == "mailclass-demo@tlsrelay.teneo.be"
+
+        # The envelope sender is the authenticated from= address
+        assert response.sendmail.call_args[0][0] == "alerts@example.com"
+        assert response.sendmail.call_args[0][1] == ["to@example.com"]
+
+        mock_smtp.reset_mock()
+        response.reset_mock()
+
+    # Other domains are not affected by the template
+    results = email.NotifyEmail.parse_url("mailtos://user:pass@teneo.be")
+    obj = Apprise.instantiate(results, suppress_exceptions=False)
+    assert isinstance(obj, email.NotifyEmail)
+    assert obj.smtp_host != "tlsrelay.teneo.be"
+
+
+@mock.patch("smtplib.SMTP")
 @mock.patch("smtplib.SMTP_SSL")
 def test_plugin_email_tls_certificate_verification(mock_smtpssl, mock_smtp):
     """Verify that SMTPS and STARTTLS honour the verify_certificate setting by

@@ -142,6 +142,24 @@ EMAIL_TEMPLATES = (
             "login_type": (WebBaseLogin.EMAIL,),
         },
     ),
+    # Teneo (Email Server)
+    # You must specify an authenticated sender address in the from= settings
+    # and a valid email in the to= to deliver your emails to
+    (
+        "Teneo",
+        re.compile(
+            r"^((?P<label>[^+]+)\+)?(?P<id>[^@]+)@"
+            r"(?P<domain>tlsrelay\.teneo\.be)$",
+            re.I,
+        ),
+        {
+            "port": 587,
+            "smtp_host": "tlsrelay.teneo.be",
+            "secure": True,
+            "secure_mode": SecureMailMode.STARTTLS,
+            "login_type": (WebBaseLogin.EMAIL,),
+        },
+    ),
     # Fast Mail (Series 1)
     (
         "Fast Mail",
