@@ -133,11 +133,12 @@ OPSGENIE_REGIONS = (
 
 # Priorities
 class OpsgeniePriority:
-    LOW = 1
-    MODERATE = 2
+    # Values follow the API's P1 (critical) to P5 (informational) levels
+    LOW = 5
+    MODERATE = 4
     NORMAL = 3
-    HIGH = 4
-    EMERGENCY = 5
+    HIGH = 2
+    EMERGENCY = 1
 
 
 OPSGENIE_PRIORITIES = {
@@ -161,17 +162,17 @@ OPSGENIE_PRIORITY_MAP = {
     # Maps against string 'emergency'
     "e": OpsgeniePriority.EMERGENCY,
     # Entries to additionally support (so more like Opsgenie's API)
-    "1": OpsgeniePriority.LOW,
-    "2": OpsgeniePriority.MODERATE,
+    "1": OpsgeniePriority.EMERGENCY,
+    "2": OpsgeniePriority.HIGH,
     "3": OpsgeniePriority.NORMAL,
-    "4": OpsgeniePriority.HIGH,
-    "5": OpsgeniePriority.EMERGENCY,
+    "4": OpsgeniePriority.MODERATE,
+    "5": OpsgeniePriority.LOW,
     # Support p-prefix
-    "p1": OpsgeniePriority.LOW,
-    "p2": OpsgeniePriority.MODERATE,
+    "p1": OpsgeniePriority.EMERGENCY,
+    "p2": OpsgeniePriority.HIGH,
     "p3": OpsgeniePriority.NORMAL,
-    "p4": OpsgeniePriority.HIGH,
-    "p5": OpsgeniePriority.EMERGENCY,
+    "p4": OpsgeniePriority.MODERATE,
+    "p5": OpsgeniePriority.LOW,
 }
 
 
