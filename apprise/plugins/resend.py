@@ -427,8 +427,7 @@ class NotifyResend(NotifyBase):
                                 if attachment.name
                                 else f"file{no:03}.dat"
                             ),
-                            "type": "application/octet-stream",
-                            "disposition": "attachment",
+                            "content_type": attachment.mimetype,
                         }
                     )
 

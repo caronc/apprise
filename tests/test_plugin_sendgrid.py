@@ -26,6 +26,7 @@
 # POSSIBILITY OF SUCH DAMAGE.
 
 # Disable logging for a cleaner testing output
+from json import loads
 import logging
 import os
 from unittest import mock
@@ -286,6 +287,46 @@ def test_plugin_sendgrid_attachments(mock_post, mock_get):
             )
             is False
         )
+
+
+@mock.patch("requests.post")
+def test_plugin_sendgrid_attachment_mimetype(mock_post):
+    """NotifySendGrid() attachments carry their real MIME type."""
+
+    request = mock.Mock()
+    request.status_code = requests.codes.ok
+    mock_post.return_value = request
+
+    obj = Apprise.instantiate("sendgrid://abcd:user@example.com")
+    assert isinstance(obj, NotifySendGrid)
+
+    path = os.path.join(TEST_VAR_DIR, "apprise-test.gif")
+    attach = AppriseAttachment(path)
+    assert (
+        bool(
+            obj.notify(
+                body="body",
+                title="title",
+                notify_type=NotifyType.INFO,
+                attach=attach,
+            )
+        )
+        is True
+    )
+
+    assert mock_post.call_count == 1
+    assert (
+        mock_post.call_args_list[0][0][0]
+        == "https://api.sendgrid.com/v3/mail/send"
+    )
+
+    posted = loads(mock_post.call_args_list[0][1]["data"])
+    attachments = posted["attachments"]
+    assert len(attachments) == 1
+
+    # The attachment carries the file's real MIME type
+    assert attachments[0]["type"] == attach[0].mimetype
+    assert attachments[0]["type"] == "image/gif"
 
 
 def test_plugin_sendgrid_invalid_recipients_kept():
