@@ -50,7 +50,7 @@ from __future__ import annotations
 
 import base64
 import binascii
-from email.utils import formataddr, formatdate
+from email.utils import formatdate
 import hashlib
 import hmac
 from json import dumps
@@ -353,11 +353,7 @@ class NotifyACS(NotifyBase):
         ):
             if emails:
                 params[key] = ",".join(
-                    (
-                        formataddr((self.names[e], e), charset="utf-8")
-                        if self.names.get(e) and key != "bcc"
-                        else e
-                    )
+                    self._url_address(e) if key != "bcc" else e
                     for e in sorted(emails)
                 )
 

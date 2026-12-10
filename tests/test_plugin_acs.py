@@ -569,3 +569,35 @@ def test_plugin_acs_to_display_names(mock_post):
             loads(call[1]["data"])["recipients"]["to"]
             for call in mock_post.call_args_list
         ] == expected
+
+
+@mock.patch("requests.post")
+def test_plugin_acs_unicode_copy_names(mock_post):
+    """NotifyACS() keeps non-ASCII cc and reply names through url()."""
+
+    response = mock.Mock()
+    response.status_code = requests.codes.accepted
+    response.content = b""
+    mock_post.return_value = response
+
+    obj = Apprise.instantiate(
+        f"acs://user@example.com/{KEY}/{EP}/a@example.com"
+        "?cc=Zo%C3%AB M%C3%BCller <zoe@example.com>"
+        "&reply=%C3%9Cnal <unal@example.com>"
+    )
+    assert isinstance(obj, NotifyACS)
+
+    # The names are sent as given, and are still sent after a url()
+    # round trip rather than as RFC 2047 encoded text
+    for o in (obj, Apprise.instantiate(obj.url(privacy=False))):
+        assert isinstance(o, NotifyACS)
+
+        mock_post.reset_mock()
+        assert o.notify(body="body", title="title") is True
+        payload = loads(mock_post.call_args[1]["data"])
+        assert payload["recipients"]["cc"] == [
+            {"address": "zoe@example.com", "displayName": "Zoë Müller"}
+        ]
+        assert payload["replyTo"] == [
+            {"address": "unal@example.com", "displayName": "Ünal"}
+        ]

@@ -29,7 +29,6 @@
 #  - https://sendpulse.com/integrations/api/smtp
 
 import base64
-from email.utils import formataddr
 from json import dumps, loads
 import logging
 import re
@@ -365,7 +364,7 @@ class NotifySendPulse(NotifyBase):
 
         return
 
-    def _url_address(self, email):
+    def _url_address(self, email: str) -> str:
         """Return ``email`` with its display name (if any) for url()."""
         name = self.names.get(email)
         if not name:
@@ -398,31 +397,11 @@ class NotifySendPulse(NotifyBase):
 
         if len(self.cc) > 0:
             # Handle our Carbon Copy Addresses
-            params["cc"] = ",".join(
-                [
-                    formataddr(
-                        (self.names.get(e, False), e),
-                        # Swap comma for its escaped url code (if
-                        # detected) since we use it as a delimiter
-                        charset="utf-8",
-                    ).replace(",", "%2C")
-                    for e in self.cc
-                ]
-            )
+            params["cc"] = ",".join([self._url_address(e) for e in self.cc])
 
         if len(self.bcc) > 0:
             # Handle our Blind Carbon Copy Addresses
-            params["bcc"] = ",".join(
-                [
-                    formataddr(
-                        (self.names.get(e, False), e),
-                        # Swap comma for its escaped url code (if
-                        # detected) since we use it as a delimiter
-                        charset="utf-8",
-                    ).replace(",", "%2C")
-                    for e in self.bcc
-                ]
-            )
+            params["bcc"] = ",".join([self._url_address(e) for e in self.bcc])
 
         if self.template:
             # Handle our Template ID if if was specified

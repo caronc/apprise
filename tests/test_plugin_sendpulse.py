@@ -934,3 +934,38 @@ def test_plugin_sendpulse_to_display_names(mock_post):
             for call in mock_post.call_args_list
             if call[0][0] != NotifySendPulse.notify_oauth_url
         ] == expected
+
+
+@mock.patch("requests.post")
+def test_plugin_sendpulse_unicode_copy_names(mock_post):
+    """NotifySendPulse() keeps non-ASCII cc and bcc names through url()."""
+    request = mock.Mock()
+    request.status_code = requests.codes.ok
+    request.content = SENDPULSE_GOOD_RESPONSE
+    mock_post.return_value = request
+
+    obj = Apprise.instantiate(
+        "sendpulse://user@example.com/ci/cs/a@example.com"
+        "?cc=Zo%C3%AB M%C3%BCller <zoe@example.com>"
+        "&bcc=%C3%9Cnal <unal@example.com>"
+    )
+    assert isinstance(obj, NotifySendPulse)
+
+    # The names are sent as given, and are still sent after a url()
+    # round trip rather than as RFC 2047 encoded text
+    for o in (obj, Apprise.instantiate(obj.url(privacy=False))):
+        assert isinstance(o, NotifySendPulse)
+
+        mock_post.reset_mock()
+        assert o.notify(body="body", title="title") is True
+        payload = next(
+            loads(call[1]["data"])["email"]
+            for call in mock_post.call_args_list
+            if call[0][0] != NotifySendPulse.notify_oauth_url
+        )
+        assert payload["cc"] == [
+            {"email": "zoe@example.com", "name": "Zoë Müller"}
+        ]
+        assert payload["bcc"] == [
+            {"email": "unal@example.com", "name": "Ünal"}
+        ]
