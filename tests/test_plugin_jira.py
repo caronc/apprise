@@ -25,7 +25,7 @@
 # ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 # POSSIBILITY OF SUCH DAMAGE.
 
-from json import dumps
+from json import dumps, loads
 
 # Disable logging for a cleaner testing output
 import logging
@@ -391,11 +391,11 @@ def test_plugin_jira_config_files(mock_post):
     content = """
     urls:
       - jira://apikey/user:
-          - priority: 1
+          - priority: 5
             tag: jira_int low
-          - priority: "1"
+          - priority: "5"
             tag: jira_str_int low
-          - priority: "p1"
+          - priority: "p5"
             tag: jira_pstr_int low
           - priority: low
             tag: jira_str low
@@ -405,11 +405,11 @@ def test_plugin_jira_config_files(mock_post):
             tag: jira_invalid
 
       - jira://apikey2/user2:
-          - priority: 5
+          - priority: 1
             tag: jira_int emerg
-          - priority: "5"
+          - priority: "1"
             tag: jira_str_int emerg
-          - priority: "p5"
+          - priority: "p1"
             tag: jira_pstr_int emerg
           - priority: emergency
             tag: jira_str emerg
@@ -599,3 +599,43 @@ def test_plugin_jira_action_case():
     assert isinstance(obj2, NotifyJira)
     assert obj2.action == "map"
     assert obj2.mapping == obj.mapping
+
+
+@mock.patch("requests.post")
+def test_plugin_jira_priority_levels(mock_post):
+    """NotifyJira() sends the P1 (critical) to P5 alert levels."""
+    mock_post.return_value = requests.Request()
+    mock_post.return_value.status_code = requests.codes.ok
+    mock_post.return_value.content = JIRA_GOOD_RESPONSE
+
+    # P1 is the most critical level and P5 the least
+    for priority, expected in (
+        ("emergency", "P1"),
+        ("high", "P2"),
+        ("normal", "P3"),
+        ("moderate", "P4"),
+        ("low", "P5"),
+        ("1", "P1"),
+        ("p1", "P1"),
+        ("2", "P2"),
+        ("p2", "P2"),
+        ("3", "P3"),
+        ("p3", "P3"),
+        ("4", "P4"),
+        ("p4", "P4"),
+        ("5", "P5"),
+        ("p5", "P5"),
+    ):
+        mock_post.reset_mock()
+        obj = apprise.Apprise.instantiate(
+            f"jira://apikey/@user?priority={priority}"
+        )
+        assert isinstance(obj, NotifyJira)
+        assert obj.notify("body", "title", NotifyType.FAILURE) is True
+        assert mock_post.call_count == 1
+        payload = loads(mock_post.call_args[1]["data"])
+        assert payload["priority"] == expected
+
+        # The level survives a url() round trip
+        obj2 = apprise.Apprise.instantiate(obj.url())
+        assert obj2.priority == obj.priority

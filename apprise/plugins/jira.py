@@ -133,11 +133,12 @@ JIRA_REGIONS = (
 
 # Priorities
 class JiraPriority:
-    LOW = 1
-    MODERATE = 2
+    # Values follow the API's P1 (critical) to P5 (informational) levels
+    LOW = 5
+    MODERATE = 4
     NORMAL = 3
-    HIGH = 4
-    EMERGENCY = 5
+    HIGH = 2
+    EMERGENCY = 1
 
 
 JIRA_PRIORITIES = {
@@ -161,17 +162,17 @@ JIRA_PRIORITY_MAP = {
     # Maps against string 'emergency'
     "e": JiraPriority.EMERGENCY,
     # Entries to additionally support (so more like Jira's API)
-    "1": JiraPriority.LOW,
-    "2": JiraPriority.MODERATE,
+    "1": JiraPriority.EMERGENCY,
+    "2": JiraPriority.HIGH,
     "3": JiraPriority.NORMAL,
-    "4": JiraPriority.HIGH,
-    "5": JiraPriority.EMERGENCY,
+    "4": JiraPriority.MODERATE,
+    "5": JiraPriority.LOW,
     # Support p-prefix
-    "p1": JiraPriority.LOW,
-    "p2": JiraPriority.MODERATE,
+    "p1": JiraPriority.EMERGENCY,
+    "p2": JiraPriority.HIGH,
     "p3": JiraPriority.NORMAL,
-    "p4": JiraPriority.HIGH,
-    "p5": JiraPriority.EMERGENCY,
+    "p4": JiraPriority.MODERATE,
+    "p5": JiraPriority.LOW,
 }
 
 
