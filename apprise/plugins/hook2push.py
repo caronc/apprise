@@ -86,6 +86,9 @@ class NotifyHook2Push(NotifyBase):
     title_maxlen = 120
     body_maxlen = 1000
 
+    # hook2push accepts 60 requests a minute per endpoint, then answers 429
+    request_rate_per_sec = 1.0
+
     # Define object templates
     templates = (
         "{schema}://{token}",
@@ -107,6 +110,7 @@ class NotifyHook2Push(NotifyBase):
                 "name": _("Secret"),
                 "type": "string",
                 "private": True,
+                "regex": (r"^[^\s]{1,128}$", "i"),
             },
         },
     )
@@ -156,16 +160,26 @@ class NotifyHook2Push(NotifyBase):
         self.token = self.token.lower()
 
         # Only Secured endpoints have a secret
-        self.secret = secret.strip() if secret else None
+        self.secret = None
+        if secret:
+            self.secret = validate_regex(
+                secret, *self.template_tokens["secret"]["regex"]
+            )
+            if not self.secret:
+                # The value is left out so a mistyped secret is not logged
+                msg = "An invalid hook2push endpoint secret was specified."
+                self.logger.warning(msg)
+                raise AppriseImproperlyConfigured(msg)
 
         # hook2push opens this https:// link when the notification is tapped
         self.click = click.strip() if click else None
 
-        # Time sensitive notifications come through Focus modes
+        # Time sensitive notifications come through Focus modes.  A text
+        # value such as "no" (from a YAML file) is read as a yes/no answer.
         self.urgent = (
             self.template_args["urgent"]["default"]
             if urgent is None
-            else bool(urgent)
+            else parse_bool(urgent, self.template_args["urgent"]["default"])
         )
 
     def send(
@@ -282,7 +296,13 @@ class NotifyHook2Push(NotifyBase):
             self.logger.warning(
                 "A Connection error occurred sending hook2push notification."
             )
-            self.logger.debug("Socket Exception: %s", str(e))
+            # The token is part of the address, which the exception repeats
+            self.logger.debug(
+                "Socket Exception: %s",
+                str(e).replace(
+                    self.token, self.pprint(self.token, privacy=True)
+                ),
+            )
             return False
 
         return True
@@ -294,7 +314,7 @@ class NotifyHook2Push(NotifyBase):
 
         Targets or end points should never be identified here.
         """
-        return (self.secure_protocol, self.token)
+        return (self.secure_protocol, self.token, self.secret)
 
     def url(self, privacy: bool = False, *args: Any, **kwargs: Any) -> str:
         """Returns the URL built dynamically based on specified arguments."""

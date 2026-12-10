@@ -324,6 +324,48 @@ def test_plugin_hook2push_invalid_token():
             NotifyHook2Push(token=token)
 
 
+def test_plugin_hook2push_invalid_secret():
+    """NotifyHook2Push() rejects a secret that is not one unbroken value."""
+    for secret in ("whsec_a b", "   ", "s" * 129):
+        with pytest.raises(AppriseImproperlyConfigured):
+            NotifyHook2Push(token=TOKEN, secret=secret)
+
+    # An empty secret means an open endpoint
+    assert NotifyHook2Push(token=TOKEN, secret="").secret is None
+
+
+def test_plugin_hook2push_urgent_text():
+    """NotifyHook2Push() reads a text urgent value as yes or no."""
+    assert NotifyHook2Push(token=TOKEN, urgent="no").urgent is False
+    assert NotifyHook2Push(token=TOKEN, urgent="yes").urgent is True
+    assert NotifyHook2Push(token=TOKEN, urgent=True).urgent is True
+    assert NotifyHook2Push(token=TOKEN).urgent is False
+
+
+def test_plugin_hook2push_token_not_in_exception(caplog):
+    """The token is masked when a connection error repeats the address."""
+    obj = NotifyHook2Push(token=TOKEN)
+
+    logging.disable(logging.NOTSET)
+    try:
+        with (
+            caplog.at_level(logging.DEBUG),
+            mock.patch(
+                "requests.post",
+                side_effect=requests.ConnectionError(
+                    "Max retries exceeded with url: /h/{}".format(TOKEN)
+                ),
+            ),
+        ):
+            assert obj.notify(body="test") is False
+
+    finally:
+        logging.disable(logging.CRITICAL)
+
+    assert "Max retries exceeded" in caplog.text
+    assert TOKEN not in caplog.text
+
+
 def test_plugin_hook2push_secret_not_logged(caplog):
     """The secret never appears in the log or a private URL."""
     obj = NotifyHook2Push(token=TOKEN, secret=SECRET)
@@ -364,7 +406,8 @@ def test_plugin_hook2push_url_roundtrip():
     assert parsed["urgent"] is True
 
     obj2 = NotifyHook2Push(**parsed)
-    assert obj2.url_identifier == obj.url_identifier == ("hook2push", TOKEN)
+    assert obj2.url_identifier == obj.url_identifier
+    assert obj.url_identifier == ("hook2push", TOKEN, SECRET)
 
     # Without a secret there is no user part
     assert (
