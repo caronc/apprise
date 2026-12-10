@@ -176,6 +176,13 @@ FLEET = (
         {"item": [{"id": "task0001"}]},
     ),
     (
+        "tdcomms",
+        f"tdcomms://{TOKEN}/ChanAAAAAAAAAAAAAAAA/ChanZZZZZZZZZZZZZZZZ",
+        "ChanAAAAAAAAAAAAAAAA",
+        "ChanZZZZZZZZZZZZZZZZ",
+        {},
+    ),
+    (
         # Every VK message carries a random_id of up to 10 digits, so
         # these peer IDs are longer to never turn up inside one
         "vk",
