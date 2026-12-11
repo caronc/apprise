@@ -840,6 +840,10 @@ msgstr "Número"
 msgid "Chanify"
 msgstr "Chanify"
 
+#: apprise/plugins/clawdcall.py:147
+msgid "Intro Message"
+msgstr "Mensaje de introducción"
+
 #: apprise/plugins/clickatell.py:46
 msgid "Clickatell"
 msgstr "Clickatell"
