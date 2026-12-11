@@ -183,7 +183,7 @@ class NotifyJoin(NotifyBase):
             "image": {
                 "name": _("Include Image"),
                 "type": "bool",
-                "default": False,
+                "default": True,
                 "map_to": "include_image",
             },
             "priority": {
