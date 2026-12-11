@@ -25,6 +25,7 @@
 # ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 # POSSIBILITY OF SUCH DAMAGE.
 
+import base64
 import logging
 import os
 from unittest import mock
@@ -32,6 +33,7 @@ from unittest import mock
 import pytest
 
 from apprise import AppriseAsset, PersistentStoreMode, utils
+from apprise.utils.base64 import base64_urlencode
 from apprise.utils.pem import PEM_SUPPORT
 
 # Disable logging for a cleaner testing output
@@ -526,6 +528,11 @@ def test_utils_pem_without_cryptography(tmpdir):
     with pytest.raises(utils.pem.ApprisePEMException):
         pem_c.keygen()
 
+    with pytest.raises(utils.pem.ApprisePEMException):
+        pem_c.load_private_key_raw(
+            "HJNObkqMh-n5bGg8XM5Qz05Rvgp9MDYhyzCr-V4uOvQ"
+        )
+
     asset = AppriseAsset(
         storage_mode=PersistentStoreMode.FLUSH,
         storage_path=str(tmpdir0),
@@ -571,3 +578,112 @@ def test_utils_pem_without_cryptography(tmpdir):
 
     with pytest.raises(utils.pem.ApprisePEMException):
         pem_c.decrypt("abcd==")
+
+
+@pytest.mark.skipif(not PEM_SUPPORT, reason="Requires cryptography")
+def test_utils_pem_raw_private_key(tmpdir):
+    """A private key given as base64url text loads, with its public key."""
+    pem_c = utils.pem.ApprisePEMController(path=str(tmpdir))
+
+    assert pem_c.load_private_key_raw(
+        "HJNObkqMh-n5bGg8XM5Qz05Rvgp9MDYhyzCr-V4uOvQ"
+    )
+    assert pem_c.private_key(autodetect=False) is not None
+    assert pem_c.x962_str == (
+        "BN0sW1ymanrp8rY_Rg0jGPhXRpj7b7Yz9Mv5IL5BGdHPn33tK_2QI7O0fN-s00J3"
+        "-y6LS08gbufYBE7ERKBhzDA"
+    )
+
+    # Padding and surrounding spaces are fine
+    assert pem_c.load_private_key_raw(
+        " HJNObkqMh-n5bGg8XM5Qz05Rvgp9MDYhyzCr-V4uOvQ= "
+    )
+
+    # Not text, not base64, not 32 bytes, or a number the curve refuses
+    for value in (None, 42, "", "!!!!", "abcde", "abcd", "A" * 43, "_" * 43):
+        assert pem_c.load_private_key_raw(value) is False
+        assert pem_c.private_key(autodetect=False) is None
+
+    # The last valid scalar loads, and the curve order and above do not.
+    order = int(
+        "ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551", 16
+    )
+    assert pem_c.load_private_key_raw(
+        base64_urlencode((order - 1).to_bytes(32, "big"))
+    )
+    for scalar in (order, order + 1):
+        assert not pem_c.load_private_key_raw(
+            base64_urlencode(scalar.to_bytes(32, "big"))
+        )
+        assert pem_c.private_key(autodetect=False) is None
+
+    # A valid key with characters the decoder would quietly skip, or in
+    # standard base64 (+ and /) in place of base64url
+    key = "HJNObkqMh-n5bGg8XM5Qz05Rvgp9MDYhyzCr-V4uOvQ"
+    for value in (
+        f"{key}!!!!",
+        f"{key[:20]} {key[20:]}",
+        f"{key[:20]}\n{key[20:]}",
+        key.replace("-", "+"),
+        key.replace("-", "/"),
+        # Non-ASCII letters that match a-z when case is ignored
+        f"{key[:-1]}\u212a",
+        f"{key[:-1]}\u017f",
+    ):
+        assert pem_c.load_private_key_raw(value) is False
+        assert pem_c.private_key(autodetect=False) is None
+
+
+@pytest.mark.skipif(not PEM_SUPPORT, reason="Requires cryptography")
+def test_utils_pem_webpush_matches_rfc8291_example(tmpdir):
+    """Web Push encryption gives the exact bytes of the RFC 8291 example.
+
+    - The random sender key and salt are pinned to the RFC's values.
+    - See https://www.rfc-editor.org/rfc/rfc8291#appendix-A
+    """
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    def decode(value):
+        # The RFC writes every value as base64url without padding
+        return base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
+
+    # The sender's (application server's) key pair for this one message
+    sender_key = ec.derive_private_key(
+        int.from_bytes(
+            decode("yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw"), "big"
+        ),
+        ec.SECP256R1(),
+    )
+
+    # The browser's public key (p256dh) and auth secret
+    receiver = ec.EllipticCurvePublicKey.from_encoded_point(
+        ec.SECP256R1(),
+        decode(
+            "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bj"
+            "yPjs7Vd8pZGH6SRpkNtoIAiw4"
+        ),
+    )
+    auth_secret = decode("BTBZMqHH6r4Tts7J_aSIgg")
+    salt = decode("DGv6ra1nlYgDCS1FRnbzlw")
+
+    expected = decode(
+        "DGv6ra1nlYgDCS1FRnbzlwAAEABBBP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27ml"
+        "mlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A_yl95bQpu6cVPT"
+        "pK4Mqgkf1CXztLVBSt2Ks3oZwbuwXPXLWyouBWLVWGNWQexSgSxsj_Qulcy4a-fN"
+    )
+
+    pem_c = utils.pem.ApprisePEMController(path=str(tmpdir))
+    with (
+        mock.patch.object(
+            utils.pem.ec, "generate_private_key", return_value=sender_key
+        ),
+        mock.patch.object(utils.pem.os, "urandom", return_value=salt),
+    ):
+        assert (
+            pem_c.encrypt_webpush(
+                "When I grow up, I want to be a watermelon",
+                public_key=receiver,
+                auth_secret=auth_secret,
+            )
+            == expected
+        )

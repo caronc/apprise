@@ -2564,3 +2564,19 @@ msgstr "الاسم المستعار في MUC"
 #: apprise/plugins/xmpp/base.py:177
 msgid "SCRAM-PLUS Channel Binding"
 msgstr "ربط قناة SCRAM-PLUS"
+
+#: apprise/plugins/vapid/__init__.py:190
+msgid "Browser Public Key"
+msgstr "المفتاح العام للمتصفح"
+
+#: apprise/plugins/vapid/__init__.py:196
+msgid "Browser Auth Secret"
+msgstr "سر مصادقة المتصفح"
+
+#: apprise/plugins/vapid/__init__.py:202
+msgid "Endpoint"
+msgstr "نقطة النهاية"
+
+#: apprise/plugins/vapid/__init__.py:207
+msgid "VAPID Private Key"
+msgstr "مفتاح VAPID الخاص"

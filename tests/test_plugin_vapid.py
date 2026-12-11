@@ -69,6 +69,34 @@ IS_WINDOWS = sys.platform == "win32"
 # as writable. RPM builds run their test suite as root.
 IS_ROOT = hasattr(os, "geteuid") and os.geteuid() == 0
 
+# A VAPID private key written as text (its 32-byte secret in base64url)
+INLINE_KEY = "HJNObkqMh-n5bGg8XM5Qz05Rvgp9MDYhyzCr-V4uOvQ"
+
+# The public key that goes with INLINE_KEY, as a browser is given it
+INLINE_PUBLIC_KEY = (
+    "BN0sW1ymanrp8rY_Rg0jGPhXRpj7b7Yz9Mv5IL5BGdHPn33tK_2QI7O0fN-s00J3"
+    "-y6LS08gbufYBE7ERKBhzDA"
+)
+
+# A browser subscription's p256dh and auth values
+INLINE_P256DH = (
+    "BI2RNIK2PkeCVoEfgVQNjievBi4gWvZxMiuCpOx6K6qCO"
+    "5caru5QCPuc-nEaLplbbFkHxTrR9YzE8ZkTjie5Fq0"
+)
+INLINE_AUTH = "MDEyMzQ1Njc4OWFiY2RlZg"
+
+# Endpoints shaped like the ones each push service hands out
+FCM_ENDPOINT = "https://fcm.googleapis.com/fcm/send/dXY:APA91bF-x_y"
+MOZILLA_ENDPOINT = (
+    "https://updates.push.services.mozilla.com/wpush/v2/gAAAAABnQ-x_y"
+)
+APPLE_ENDPOINT = "https://web.push.apple.com/QGuQyavXutnMH6O"
+
+# Edge's endpoint holds a ?query of its own, with %XX escapes in it
+EDGE_ENDPOINT = (
+    "https://wns2-par02p.notify.windows.com/w/?token=BQYAAAB%2bab%2fcd"
+)
+
 # Our Testing URLs
 apprise_url_tests = (
     (
@@ -144,6 +172,58 @@ apprise_url_tests = (
             # Throws a series of i/o exceptions with this flag
             # is set and tests that we gracefully handle them
             "test_requests_exceptions": True,
+        },
+    ),
+    (
+        # One browser subscription written into the URL, key included
+        "vapid://user@example.com/{}/{}/{}/{}".format(
+            INLINE_P256DH, INLINE_AUTH, FCM_ENDPOINT[8:], INLINE_KEY
+        ),
+        {
+            "instance": NotifyVapid,
+            "privacy_url": "vapid://user@example.com/****/****/h...y/****/",
+        },
+    ),
+    (
+        # The same with a label naming it
+        "vapid://user@example.com/phone/{}/{}/{}/{}".format(
+            INLINE_P256DH, INLINE_AUTH, FCM_ENDPOINT[8:], INLINE_KEY
+        ),
+        {
+            "instance": NotifyVapid,
+            "privacy_url": (
+                "vapid://user@example.com/phone/****/****/h...y/****/"
+            ),
+            # force a failure
+            "response": False,
+            "requests_response_code": requests.codes.internal_server_error,
+        },
+    ),
+    (
+        "vapid://user@example.com/{}/{}/{}/{}".format(
+            INLINE_P256DH, INLINE_AUTH, FCM_ENDPOINT[8:], INLINE_KEY
+        ),
+        {
+            "instance": NotifyVapid,
+            "test_requests_exceptions": True,
+        },
+    ),
+    (
+        # A subscription missing its endpoint is refused
+        "vapid://user@example.com?p256dh={}&auth={}".format(
+            INLINE_P256DH, INLINE_AUTH
+        ),
+        {
+            "instance": AppriseImproperlyConfigured,
+        },
+    ),
+    (
+        # A private key that is not 32 bytes is refused
+        "vapid://user@example.com/{}/{}/{}?key=abcd".format(
+            INLINE_P256DH, INLINE_AUTH, FCM_ENDPOINT[8:]
+        ),
+        {
+            "instance": AppriseImproperlyConfigured,
         },
     ),
 )
@@ -2193,3 +2273,524 @@ def test_plugin_vapid_rejects_malformed_subscription(tmpdir):
 
     # Reject the same nesting when supplied as a string
     assert WebPushSubscription().load("[" * 200000 + "]" * 200000) is False
+
+
+def _inline_url(endpoint, label="", key=INLINE_KEY, query=""):
+    """Builds an inline vapid:// URL from the parts given."""
+    parts = [label] if label else []
+    parts += [INLINE_P256DH, INLINE_AUTH, endpoint]
+    if key:
+        parts.append(key)
+
+    return "vapid://user@example.com/{}{}".format(
+        "/".join(parts), f"?{query}" if query else ""
+    )
+
+
+@pytest.mark.skipif(
+    "cryptography" not in sys.modules, reason="Requires cryptography"
+)
+@pytest.mark.parametrize(
+    "endpoint",
+    (FCM_ENDPOINT, MOZILLA_ENDPOINT, APPLE_ENDPOINT, EDGE_ENDPOINT),
+)
+@pytest.mark.parametrize("form", ("as-is", "with-https", "encoded"))
+def test_plugin_vapid_inline_endpoint_forms(endpoint, form):
+    """Each way of writing the endpoint reads back as the same endpoint.
+
+    - as-is: the endpoint without its https://
+    - with-https: the endpoint pasted whole
+    - encoded: the endpoint as one URL-encoded path entry
+    """
+    if form == "encoded":
+        written = NotifyVapid.quote(endpoint, safe="")
+
+    elif form == "with-https":
+        written = endpoint
+
+    else:
+        written = endpoint[8:]
+
+    obj = Apprise.instantiate(_inline_url(written))
+    if endpoint == EDGE_ENDPOINT and form != "encoded":
+        # Edge's own ?token= starts the URL's query string, so it can only
+        # be written encoded
+        assert obj.inline.endpoint != endpoint
+        return
+
+    assert isinstance(obj, NotifyVapid)
+    assert obj.inline.endpoint == endpoint
+    assert obj.inline.p256dh == INLINE_P256DH
+    assert obj.inline.auth == INLINE_AUTH
+    assert obj.key == INLINE_KEY
+    assert obj.targets == ["user@example.com"]
+    assert len(obj) == 1
+
+    # The URL it writes holds the endpoint encoded, and reads back whole
+    url = obj.url(privacy=False)
+    assert NotifyVapid.quote(endpoint, safe="") in url
+
+    again = Apprise.instantiate(url)
+    assert again.inline.endpoint == endpoint
+    assert again.key == INLINE_KEY
+
+
+@pytest.mark.skipif(
+    "cryptography" not in sys.modules, reason="Requires cryptography"
+)
+def test_plugin_vapid_inline_label():
+    """A label in front of the subscription names it in place of a target."""
+    obj = Apprise.instantiate(_inline_url(FCM_ENDPOINT[8:], label="phone"))
+    assert obj.label == "phone"
+    assert obj.targets == ["phone"]
+    assert "phone" in obj.subscriptions
+
+    again = Apprise.instantiate(obj.url(privacy=False))
+    assert again.label == "phone"
+
+    # ?label= works too, and wins over the path
+    obj = Apprise.instantiate(
+        _inline_url(FCM_ENDPOINT[8:], label="phone", query="label=laptop")
+    )
+    assert obj.label == "laptop"
+
+
+@pytest.mark.skipif(
+    "cryptography" not in sys.modules, reason="Requires cryptography"
+)
+def test_plugin_vapid_inline_from_query():
+    """With ?from=, the subscription may start right after the ://."""
+    obj = Apprise.instantiate(
+        "vapid://{}/{}/{}/{}?from=user@example.com".format(
+            INLINE_P256DH,
+            INLINE_AUTH,
+            NotifyVapid.quote(EDGE_ENDPOINT, safe=""),
+            INLINE_KEY,
+        )
+    )
+    assert obj.subscriber == "user@example.com"
+    assert obj.inline.endpoint == EDGE_ENDPOINT
+    assert obj.key == INLINE_KEY
+
+
+@pytest.mark.skipif(
+    "cryptography" not in sys.modules, reason="Requires cryptography"
+)
+def test_plugin_vapid_inline_query_options():
+    """Every part of the subscription can be given as a query option."""
+    obj = Apprise.instantiate(
+        "vapid://user@example.com?p256dh={}&auth={}&endpoint={}&key={}".format(
+            INLINE_P256DH,
+            INLINE_AUTH,
+            NotifyVapid.quote(EDGE_ENDPOINT, safe=""),
+            INLINE_KEY,
+        )
+    )
+    assert obj.inline.endpoint == EDGE_ENDPOINT
+    assert obj.key == INLINE_KEY
+
+    # ?key= replaces a key in the path, which never joins the endpoint
+    other_key = "XY1QbsuXcQLDvJgXKpKdeSs8dW_-TPsFyvz48f8tKZY"
+    obj = Apprise.instantiate(
+        _inline_url(FCM_ENDPOINT[8:], query=f"key={other_key}")
+    )
+    assert obj.inline.endpoint == FCM_ENDPOINT
+    assert obj.key == other_key
+
+    # Without a key anywhere, the key comes from keyfile= or storage
+    obj = Apprise.instantiate(_inline_url(FCM_ENDPOINT[8:], key=None))
+    assert obj.inline.endpoint == FCM_ENDPOINT
+    assert obj.key is None
+
+
+@pytest.mark.skipif(
+    "cryptography" not in sys.modules, reason="Requires cryptography"
+)
+@pytest.mark.parametrize(
+    "form",
+    (
+        # Written as-is, with and without its https://
+        lambda endpoint: endpoint[8:],
+        lambda endpoint: endpoint,
+        # Encoded as one part
+        lambda endpoint: NotifyVapid.quote(endpoint, safe=""),
+    ),
+)
+def test_plugin_vapid_inline_key_shaped_token(form):
+    """An endpoint token that looks like a key is not taken as the key.
+
+    - With no key given, the token stays in the endpoint.
+    - With a key after it, the key is still found.
+    """
+    # The token right after the host is the same shape as a private key
+    endpoint = f"https://web.push.apple.com/{INLINE_KEY}"
+
+    obj = Apprise.instantiate(_inline_url(form(endpoint), key=None))
+    assert obj.inline.endpoint == endpoint
+    assert obj.key is None
+
+    obj = Apprise.instantiate(_inline_url(form(endpoint)))
+    assert obj.inline.endpoint == endpoint
+    assert obj.key == INLINE_KEY
+
+
+@pytest.mark.skipif(
+    "cryptography" not in sys.modules, reason="Requires cryptography"
+)
+@pytest.mark.parametrize(
+    "key",
+    (
+        # Cut short, as a bad copy and paste would leave it
+        INLINE_KEY[:-1],
+        # A character that is never part of a key
+        f"{INLINE_KEY[:-1]}!",
+    ),
+)
+def test_plugin_vapid_inline_mistyped_key_refused(key):
+    """A mistyped key is refused wherever the URL marks it as the key.
+
+    - After an encoded endpoint.
+    - As ?key= after an endpoint written as-is.
+    - It is never sent to the push service as part of the endpoint.
+    """
+    encoded = NotifyVapid.quote(FCM_ENDPOINT, safe="")
+    assert Apprise.instantiate(_inline_url(encoded, key=key)) is None
+
+    url = _inline_url(FCM_ENDPOINT[8:], key=None, query=f"key={key}")
+    assert Apprise.instantiate(url) is None
+
+
+@pytest.mark.skipif(
+    "cryptography" not in sys.modules, reason="Requires cryptography"
+)
+@pytest.mark.parametrize(
+    "url",
+    (
+        "vapid://user@example.com",
+        "vapid://user@example.com/user1",
+        "vapid://user@example.com/newuser@example.com",
+        "vapid://user@example.com/abc123?image=no",
+        "vapid://user@example.com/user1?to=user2&mode=edge&ttl=15",
+        "vapid://user1?to=user2&from=user@example.com",
+        "vapid://user@example.com?keyfile=invalid&subfile=invalid",
+        # A target named like a key or an auth secret is still a target
+        f"vapid://user@example.com/{INLINE_KEY}/{INLINE_AUTH}",
+        # A p256dh and auth with no endpoint after them are not enough
+        f"vapid://user@example.com/{INLINE_P256DH}/{INLINE_AUTH}",
+        # A target named like a p256dh, followed by ordinary targets
+        f"vapid://user@example.com/{INLINE_P256DH}/user1/user2",
+        f"vapid://user@example.com/user1/{INLINE_P256DH}/user2/user3",
+    ),
+)
+def test_plugin_vapid_existing_urls_unchanged(url):
+    """URLs without a subscription in them keep reading subscription files."""
+    obj = Apprise.instantiate(url)
+    assert isinstance(obj, NotifyVapid)
+    assert obj.inline is None
+    assert obj.key is None
+    assert obj.targets
+
+
+@pytest.mark.skipif(
+    "cryptography" not in sys.modules, reason="Requires cryptography"
+)
+def test_plugin_vapid_inline_refuses_bad_values():
+    """A partial or invalid subscription or key is refused."""
+    good = {
+        "p256dh": INLINE_P256DH,
+        "auth": INLINE_AUTH,
+        "endpoint": FCM_ENDPOINT,
+    }
+
+    # Each part of the subscription is needed
+    for name in good:
+        with pytest.raises(AppriseImproperlyConfigured):
+            NotifyVapid(
+                "user@example.com",
+                **{k: v for k, v in good.items() if k != name},
+            )
+
+    # Web Push only runs over https://
+    with pytest.raises(AppriseImproperlyConfigured):
+        NotifyVapid(
+            "user@example.com", **{**good, "endpoint": "http://example.com/x"}
+        )
+
+    # A p256dh that is not a P-256 public key
+    with pytest.raises(AppriseImproperlyConfigured):
+        NotifyVapid("user@example.com", **{**good, "p256dh": "B" + "A" * 86})
+
+    # Keys with characters the decoder would quietly skip, the wrong
+    # length, or not text at all. Kept as given, none would read back
+    for name, value in (
+        ("p256dh", f"{INLINE_P256DH}!!"),
+        ("p256dh", 42),
+        ("auth", f"{INLINE_AUTH}!!"),
+        ("auth", 42),
+        # Web Push auth secrets are always 16 bytes
+        ("auth", "AQ"),
+        # A non-ASCII letter that matches a-z when case is ignored
+        ("auth", f"{INLINE_AUTH[:-1]}\u212a"),
+        # Every push endpoint has a path; without one, a key written
+        # after it would be read back as part of it
+        ("endpoint", "https://push.example.com"),
+        ("endpoint", "push.example.com"),
+        ("endpoint", "https://push.example.com?id=1"),
+        # A slash inside a ?query value is not a path
+        ("endpoint", "https://push.example.com?next=a/b"),
+    ):
+        with pytest.raises(AppriseImproperlyConfigured):
+            NotifyVapid("user@example.com", **{**good, name: value})
+
+    # An endpoint that cannot be read at all is refused, not raised. The
+    # same is true when it is loaded from a URL
+    bad = "https://[::1/x"
+    with pytest.raises(AppriseImproperlyConfigured):
+        NotifyVapid("user@example.com", **{**good, "endpoint": bad})
+
+    url = _inline_url(NotifyVapid.quote(bad, safe=""))
+    assert Apprise.instantiate(url) is None
+
+    # A URL inside a ?query value does not hide the endpoint's own path
+    endpoint = "https://push.example.com/send?u=https://example.com"
+    obj = NotifyVapid("user@example.com", **{**good, "endpoint": endpoint})
+    assert obj.inline.endpoint == endpoint
+
+    # Nor does it stop the https:// from being added when left off
+    obj = NotifyVapid("user@example.com", **{**good, "endpoint": endpoint[8:]})
+    assert obj.inline.endpoint == endpoint
+
+    url = _inline_url(NotifyVapid.quote(endpoint[8:], safe=""))
+    assert Apprise.instantiate(url).inline.endpoint == endpoint
+
+    # A key that is not 32 bytes, or not one the curve allows. One with
+    # extra characters would be written into the endpoint when read back
+    for key in (
+        "abcd",
+        "A" * 43,
+        "_" * 43,
+        f"{INLINE_KEY}!!!!",
+        # Non-ASCII letters that match a-z when case is ignored
+        f"{INLINE_KEY[:-1]}\u212a",
+        f"{INLINE_KEY[:-1]}\u017f",
+    ):
+        with pytest.raises(AppriseImproperlyConfigured):
+            NotifyVapid("user@example.com", key=key, **good)
+
+    # The https:// may be left off the endpoint
+    obj = NotifyVapid(
+        "user@example.com", **{**good, "endpoint": FCM_ENDPOINT[8:]}
+    )
+    assert obj.inline.endpoint == FCM_ENDPOINT
+
+
+@pytest.mark.skipif(
+    "cryptography" not in sys.modules, reason="Requires cryptography"
+)
+def test_plugin_vapid_inline_wins_over_files(tmpdir):
+    """A subscription and key given directly replace targets and files."""
+    keyfile = os.path.join(str(tmpdir), "private_key.pem")
+    obj = NotifyVapid(
+        "user@example.com",
+        targets=["user1", "user2"],
+        subfile=os.path.join(str(tmpdir), "subscriptions.json"),
+        keyfile=keyfile,
+        key=INLINE_KEY,
+        p256dh=INLINE_P256DH,
+        auth=INLINE_AUTH,
+        endpoint=FCM_ENDPOINT,
+    )
+    assert obj.targets == ["user@example.com"]
+    assert obj.subfile is None
+    assert obj.keyfile is None
+
+    # Only what is used is written back
+    url = obj.url(privacy=False)
+    assert "subfile=" not in url
+    assert "keyfile=" not in url
+    assert "user1" not in url
+
+    # A keyfile is kept when no key text is given
+    obj = NotifyVapid(
+        "user@example.com",
+        keyfile=keyfile,
+        p256dh=INLINE_P256DH,
+        auth=INLINE_AUTH,
+        endpoint=FCM_ENDPOINT,
+    )
+    assert obj.keyfile == keyfile
+    assert "keyfile=" in obj.url(privacy=False)
+
+
+@pytest.mark.skipif(
+    "cryptography" not in sys.modules, reason="Requires cryptography"
+)
+def test_plugin_vapid_key_kept_with_files():
+    """A key given as text survives a rebuilt URL that uses files.
+
+    - The key is written as ?key= and reads back the same.
+    - A privacy URL hides it.
+    """
+    obj = Apprise.instantiate(
+        f"vapid://user@example.com/phone?key={INLINE_KEY}"
+    )
+    assert isinstance(obj, NotifyVapid)
+    assert obj.inline is None
+    assert obj.key == INLINE_KEY
+
+    again = Apprise.instantiate(obj.url(privacy=False))
+    assert again.key == INLINE_KEY
+    assert again.targets == ["phone"]
+
+    assert INLINE_KEY not in obj.url(privacy=True)
+
+
+@pytest.mark.skipif(
+    "cryptography" not in sys.modules, reason="Requires cryptography"
+)
+@mock.patch("requests.post")
+def test_plugin_vapid_inline_sends_without_files(
+    mock_post, patch_persistent_store_namespace
+):
+    """An inline subscription is sent to without any file being made."""
+    mock_post.return_value = _mk_resp(requests.codes.created)
+
+    obj = Apprise.instantiate(_inline_url(FCM_ENDPOINT[8:]))
+    assert obj.send("test") is True
+
+    # Delivered to the endpoint, signed with the key from the URL
+    assert mock_post.call_args[0][0] == FCM_ENDPOINT
+    authorization = mock_post.call_args[1]["headers"]["Authorization"]
+    assert authorization.endswith(f"k={INLINE_PUBLIC_KEY}")
+    assert _jwt_audience(authorization) == "https://fcm.googleapis.com"
+
+    # The push service checks the token's ES256 signature (RFC 8292)
+    # against that public key. It is 64 bytes: r then s, 32 bytes each
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import ec, utils
+
+    token = authorization.split("t=", 1)[1].split(",", 1)[0]
+    signed, signature = token.rsplit(".", 1)
+    signature = base64.urlsafe_b64decode(
+        signature + "=" * (-len(signature) % 4)
+    )
+    assert len(signature) == 64
+
+    public_key = ec.EllipticCurvePublicKey.from_encoded_point(
+        ec.SECP256R1(),
+        base64.urlsafe_b64decode(
+            INLINE_PUBLIC_KEY + "=" * (-len(INLINE_PUBLIC_KEY) % 4)
+        ),
+    )
+    # Raises if the signature does not match
+    public_key.verify(
+        utils.encode_dss_signature(
+            int.from_bytes(signature[:32], "big"),
+            int.from_bytes(signature[32:], "big"),
+        ),
+        signed.encode(),
+        ec.ECDSA(hashes.SHA256()),
+    )
+
+    # No subscription file or key was written to the storage directory
+    written = [
+        name
+        for _, _, names in os.walk(patch_persistent_store_namespace)
+        for name in names
+    ]
+    assert "subscriptions.json" not in written
+    assert not [name for name in written if name.endswith(".pem")]
+
+
+@pytest.mark.skipif(
+    "cryptography" not in sys.modules, reason="Requires cryptography"
+)
+@pytest.mark.parametrize("kind", ("rsa", "p384"))
+@mock.patch("requests.post")
+def test_plugin_vapid_refuses_non_p256_keyfile(mock_post, kind, tmpdir):
+    """A keyfile holding any key but P-256 is refused before sending.
+
+    - rsa: an RSA key, which cannot make an ES256 signature
+    - p384: an elliptic curve key on the wrong curve
+    """
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import ec, rsa
+
+    key = (
+        rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        if kind == "rsa"
+        else ec.generate_private_key(ec.SECP384R1())
+    )
+    keyfile = os.path.join(str(tmpdir), "private_key.pem")
+    with open(keyfile, "wb") as f:
+        f.write(
+            key.private_bytes(
+                encoding=serialization.Encoding.PEM,
+                format=serialization.PrivateFormat.PKCS8,
+                encryption_algorithm=serialization.NoEncryption(),
+            )
+        )
+
+    obj = NotifyVapid(
+        "user@example.com",
+        p256dh=INLINE_P256DH,
+        auth=INLINE_AUTH,
+        endpoint=FCM_ENDPOINT,
+        keyfile=keyfile,
+    )
+    assert obj.send("test") is False
+    assert mock_post.call_count == 0
+
+
+@pytest.mark.skipif(
+    "cryptography" not in sys.modules, reason="Requires cryptography"
+)
+@mock.patch("requests.post")
+def test_plugin_vapid_inline_expired_is_remembered(
+    mock_post, patch_persistent_store_namespace
+):
+    """An expired inline subscription is skipped on later sends."""
+    mock_post.return_value = _mk_resp(requests.codes.gone)
+
+    obj = Apprise.instantiate(_inline_url(FCM_ENDPOINT[8:], label="phone"))
+    assert obj.send("test") is False
+    assert mock_post.call_count == 1
+    assert obj.store.get(obj.vapid_retired_key) == [FCM_ENDPOINT]
+
+    # A fresh copy of the same URL skips it without trying again
+    obj = Apprise.instantiate(_inline_url(FCM_ENDPOINT[8:], label="phone"))
+    assert obj.send("test") is False
+    assert mock_post.call_count == 1
+
+
+@pytest.mark.skipif(
+    "cryptography" not in sys.modules, reason="Requires cryptography"
+)
+def test_plugin_vapid_inline_fields():
+    """The URL Builder helpers handle an inline subscription."""
+    from apprise.fields import fields_to_url, missing_fields, parse_fields
+
+    fields = {
+        "schema": "vapid",
+        "subscriber": "user@example.com",
+        "label": "phone",
+        "p256dh": INLINE_P256DH,
+        "auth": INLINE_AUTH,
+        "endpoint": EDGE_ENDPOINT,
+        "key": INLINE_KEY,
+    }
+    url = fields_to_url(fields)
+    assert url is not None
+    assert missing_fields(fields) == []
+
+    found = parse_fields(url)
+    for name in ("subscriber", "label", "p256dh", "auth", "endpoint", "key"):
+        assert found[name] == fields[name]
+
+    # A partly filled subscription names what it still needs
+    partial = {
+        "schema": "vapid",
+        "subscriber": "user@example.com",
+        "p256dh": INLINE_P256DH,
+    }
+    assert missing_fields(partial) == ["auth", "endpoint"]

@@ -3294,9 +3294,12 @@ class TestPartialStatus:
         N_MGR["slow"] = _SlowNotify
 
         try:
-            asset = AppriseAsset(async_mode=True, service_timeout=0.05)
+            # The fast service must start and finish inside the timeout.
+            # 50ms was too short on busy Windows runners, where even it
+            # timed out, so allow 0.5s and keep the slow one well past it
+            asset = AppriseAsset(async_mode=True, service_timeout=0.5)
             s_ok = _FailThenSucceedNotify(host="ok", asset=asset, fail_times=0)
-            s_slow = _SlowNotify(host="slow", asset=asset, delay=0.3)
+            s_slow = _SlowNotify(host="slow", asset=asset, delay=2.0)
 
             a = Apprise(asset=asset)
             a.add(s_ok)
@@ -4581,7 +4584,7 @@ class TestServiceTimeout:
                 """Simulate slow work so queued futures can be cancelled."""
                 with lock:
                     started.append(idx)
-                time.sleep(0.3)
+                time.sleep(1.0)
                 with lock:
                     finished.append(idx)
                 return True
@@ -4589,7 +4592,9 @@ class TestServiceTimeout:
             return _send
 
         try:
-            asset = AppriseAsset(async_mode=True, service_timeout=0.05)
+            # At least one worker must start before the timeout. 50ms was
+            # too short on busy Windows runners, where none had started yet
+            asset = AppriseAsset(async_mode=True, service_timeout=0.5)
             a = Apprise(asset=asset)
             services = []
             for i in range(n_services):
@@ -4604,8 +4609,9 @@ class TestServiceTimeout:
             with lock:
                 started_at_return = len(started)
 
-            # Give uncancelled queued work enough time to reveal itself.
-            time.sleep(1.0)
+            # Give uncancelled queued work enough time to reveal itself. It
+            # could only start once a worker frees up, after its 1s send
+            time.sleep(2.0)
             with lock:
                 started_later = len(started)
                 finished_later = len(finished)

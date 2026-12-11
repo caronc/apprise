@@ -2564,3 +2564,19 @@ msgstr "ชื่อเล่นใน MUC"
 #: apprise/plugins/xmpp/base.py:177
 msgid "SCRAM-PLUS Channel Binding"
 msgstr "การผูกช่องทางแบบ SCRAM-PLUS"
+
+#: apprise/plugins/vapid/__init__.py:190
+msgid "Browser Public Key"
+msgstr "คีย์สาธารณะของเบราว์เซอร์"
+
+#: apprise/plugins/vapid/__init__.py:196
+msgid "Browser Auth Secret"
+msgstr "รหัสลับการยืนยันตัวตนของเบราว์เซอร์"
+
+#: apprise/plugins/vapid/__init__.py:202
+msgid "Endpoint"
+msgstr "เอนด์พอยต์"
+
+#: apprise/plugins/vapid/__init__.py:207
+msgid "VAPID Private Key"
+msgstr "คีย์ส่วนตัว VAPID"

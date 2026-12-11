@@ -856,6 +856,9 @@ def missing_fields(fields: dict[str, Any]) -> list[str]:
     - Fields that fill a template are checked with fields_to_url(). If no
       URL comes of them, the fields of the next closest template of
       another kind are named instead (such as FCM in OAuth2 mode).
+    - If that still names nothing, a value the closest template ignored is
+      looked for in the other templates. The closest one that has a place
+      for it names what is still missing.
     - Return an empty list for unknown or disabled schemas, or complete
       fields.
     """
@@ -999,11 +1002,39 @@ def missing_fields(fields: dict[str, Any]) -> list[str]:
     # top of the same host) can't fix a value that was refused, so in that
     # case nothing is reported missing
     core = ranked[0][3]
-    return next(
+    other = next(
         (
             missing
             for _, missing, values, _ in ranked
             if missing and not core <= values
+        ),
+        [],
+    )
+    if other:
+        return other
+
+    # The closest template may have ignored some of the values given,
+    # because it has no place for them. Collect those, counting only the
+    # values some template could hold. A field with a default (such as a
+    # path) is optional, so it is skipped here just as it is when counting
+    # placed values above
+    dropped = {
+        tokens.get(name, {}).get("map_to", name)
+        for names in slots
+        for name in names
+        if tokens.get(name, {}).get("default") is None
+    } & (given - ranked[0][2])
+    if not dropped:
+        # Every value given was used, so there is nothing more to name
+        return []
+
+    # Find the closest template with a place for all of the ignored values,
+    # and name what it still needs
+    return next(
+        (
+            missing
+            for _, missing, values, _ in ranked
+            if missing and dropped <= values
         ),
         [],
     )

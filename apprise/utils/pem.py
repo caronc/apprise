@@ -29,6 +29,7 @@ import base64
 import binascii
 import json
 import os
+import re
 import struct
 from typing import Optional, Union
 
@@ -67,6 +68,16 @@ try:
 except ImportError:
     # PEM Support disabled
     PEM_SUPPORT = False
+
+# A P-256 private key written as base64url text. Its 32-byte secret is
+# always 43 characters, with one optional padding character on the end.
+# The letters are spelled out in both cases rather than matched without
+# regard to case, since that would also let in a few non-ASCII letters
+# (such as the Kelvin sign) that the decoder then refuses
+RAW_PRIVATE_KEY_RE = re.compile(r"^[A-Za-z0-9_-]{43}=?$")
+
+# Order of the P-256 base point (NIST SP 800-186, section 3.2.1.3).
+P256_ORDER = 0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551
 
 
 class ApprisePEMException(ApprisePluginException):
@@ -211,6 +222,47 @@ class ApprisePEMController:
 
         # Load our private key
         return bool(self.__private_key)
+
+    def load_private_key_raw(self, value: str) -> bool:
+        """Load a P-256 private key given as base64url text.
+
+        - The text holds the key's 32-byte secret number, the form the
+          web-push library's generateVAPIDKeys() hands out.
+        - The public key is worked out from it.
+        """
+
+        if not PEM_SUPPORT:
+            msg = "PEM Support unavailable; install cryptography library"
+            logger.warning(msg)
+            raise ApprisePEMException(msg)
+
+        # Reset our internal keys
+        self.__private_key = None
+        self.__public_key = None
+
+        # Check the exact form before decoding. The decoder quietly skips
+        # characters it does not know, so "{key}!!!!" would otherwise load
+        # as the key while the text kept would no longer look like one
+        if not isinstance(value, str) or not RAW_PRIVATE_KEY_RE.fullmatch(
+            value.strip()
+        ):
+            logger.debug("Raw P-256 private key is not 43 base64url chars")
+            return False
+
+        # Always 32 bytes, since the text was checked above
+        raw = base64_urldecode(value.strip())
+        scalar = int.from_bytes(raw, byteorder="big")
+
+        # Older cryptography backends can accept numbers outside this range.
+        if not 1 <= scalar < P256_ORDER:
+            logger.debug("Raw P-256 private key is out of range")
+            return False
+
+        self.__private_key = ec.derive_private_key(
+            scalar, ec.SECP256R1(), default_backend()
+        )
+        self.__public_key = self.__private_key.public_key()
+        return True
 
     def load_public_key(self, path: Optional[str] = None, *names: str) -> bool:
         """Load Public key only.
