@@ -2664,6 +2664,34 @@ def test_plugin_vapid_inline_sends_without_files(
     assert authorization.endswith(f"k={INLINE_PUBLIC_KEY}")
     assert _jwt_audience(authorization) == "https://fcm.googleapis.com"
 
+    # The push service checks the token's ES256 signature (RFC 8292)
+    # against that public key. It is 64 bytes: r then s, 32 bytes each
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import ec, utils
+
+    token = authorization.split("t=", 1)[1].split(",", 1)[0]
+    signed, signature = token.rsplit(".", 1)
+    signature = base64.urlsafe_b64decode(
+        signature + "=" * (-len(signature) % 4)
+    )
+    assert len(signature) == 64
+
+    public_key = ec.EllipticCurvePublicKey.from_encoded_point(
+        ec.SECP256R1(),
+        base64.urlsafe_b64decode(
+            INLINE_PUBLIC_KEY + "=" * (-len(INLINE_PUBLIC_KEY) % 4)
+        ),
+    )
+    # Raises if the signature does not match
+    public_key.verify(
+        utils.encode_dss_signature(
+            int.from_bytes(signature[:32], "big"),
+            int.from_bytes(signature[32:], "big"),
+        ),
+        signed.encode(),
+        ec.ECDSA(hashes.SHA256()),
+    )
+
     # No subscription file or key was written to the storage directory
     written = [
         name
@@ -2672,6 +2700,46 @@ def test_plugin_vapid_inline_sends_without_files(
     ]
     assert "subscriptions.json" not in written
     assert not [name for name in written if name.endswith(".pem")]
+
+
+@pytest.mark.skipif(
+    "cryptography" not in sys.modules, reason="Requires cryptography"
+)
+@pytest.mark.parametrize("kind", ("rsa", "p384"))
+@mock.patch("requests.post")
+def test_plugin_vapid_refuses_non_p256_keyfile(mock_post, kind, tmpdir):
+    """A keyfile holding any key but P-256 is refused before sending.
+
+    - rsa: an RSA key, which cannot make an ES256 signature
+    - p384: an elliptic curve key on the wrong curve
+    """
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import ec, rsa
+
+    key = (
+        rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        if kind == "rsa"
+        else ec.generate_private_key(ec.SECP384R1())
+    )
+    keyfile = os.path.join(str(tmpdir), "private_key.pem")
+    with open(keyfile, "wb") as f:
+        f.write(
+            key.private_bytes(
+                encoding=serialization.Encoding.PEM,
+                format=serialization.PrivateFormat.PKCS8,
+                encryption_algorithm=serialization.NoEncryption(),
+            )
+        )
+
+    obj = NotifyVapid(
+        "user@example.com",
+        p256dh=INLINE_P256DH,
+        auth=INLINE_AUTH,
+        endpoint=FCM_ENDPOINT,
+        keyfile=keyfile,
+    )
+    assert obj.send("test") is False
+    assert mock_post.call_count == 0
 
 
 @pytest.mark.skipif(

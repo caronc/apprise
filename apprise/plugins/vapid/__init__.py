@@ -562,9 +562,26 @@ class NotifyVapid(NotifyBase):
             self.logger.warning("Vapid could not load subscriptions")
             return False
 
-        if not self.pem.private_key(autogen=False, autodetect=False):
+        private_key = self.pem.private_key(autogen=False, autodetect=False)
+        if not private_key:
             self.logger.warning(
                 "No Vapid/WebPush (PEM) Private Key file could be loaded."
+            )
+            return False
+
+        # Always installed here; without it this plugin is disabled
+        from cryptography.hazmat.primitives.asymmetric import ec
+
+        if not (
+            isinstance(private_key, ec.EllipticCurvePrivateKey)
+            and isinstance(private_key.curve, ec.SECP256R1)
+        ):
+            # Web Push only accepts P-256 keys (RFC 8292). Any other kind
+            # (such as RSA or P-384) can load from a keyfile, but could
+            # never sign a message the push service would accept
+            self.logger.warning(
+                "The Vapid/WebPush private key is not a P-256 (prime256v1) "
+                "key."
             )
             return False
 
