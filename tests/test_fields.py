@@ -1289,6 +1289,17 @@ def test_missing_without_templates():
         assert missing_fields({"schema": "json"}) == []
 
 
+def test_dropped_value_names_its_template():
+    """A value the closest template can't hold names what its template needs.
+
+    - A password alone leaves no URL, so the login it belongs to asks for
+      its user.
+    """
+    assert missing_fields(
+        {"schema": "mailto", "host": "example.com", "password": "abc"}
+    ) == ["user"]
+
+
 def test_path_alone_needs_only_host():
     """A path on its own doesn't make a login and port needed too."""
     assert missing_fields({"schema": "json", "path": "/hook"}) == ["host"]

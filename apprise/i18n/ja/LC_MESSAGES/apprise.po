@@ -2566,3 +2566,19 @@ msgstr "MUC のニックネーム"
 #: apprise/plugins/xmpp/base.py:177
 msgid "SCRAM-PLUS Channel Binding"
 msgstr "SCRAM-PLUS のチャネルバインディング"
+
+#: apprise/plugins/vapid/__init__.py:190
+msgid "Browser Public Key"
+msgstr "ブラウザーの公開鍵"
+
+#: apprise/plugins/vapid/__init__.py:196
+msgid "Browser Auth Secret"
+msgstr "ブラウザーの認証シークレット"
+
+#: apprise/plugins/vapid/__init__.py:202
+msgid "Endpoint"
+msgstr "エンドポイント"
+
+#: apprise/plugins/vapid/__init__.py:207
+msgid "VAPID Private Key"
+msgstr "VAPID 秘密鍵"

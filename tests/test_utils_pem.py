@@ -32,6 +32,7 @@ from unittest import mock
 import pytest
 
 from apprise import AppriseAsset, PersistentStoreMode, utils
+from apprise.utils.base64 import base64_urlencode
 from apprise.utils.pem import PEM_SUPPORT
 
 # Disable logging for a cleaner testing output
@@ -526,6 +527,11 @@ def test_utils_pem_without_cryptography(tmpdir):
     with pytest.raises(utils.pem.ApprisePEMException):
         pem_c.keygen()
 
+    with pytest.raises(utils.pem.ApprisePEMException):
+        pem_c.load_private_key_raw(
+            "HJNObkqMh-n5bGg8XM5Qz05Rvgp9MDYhyzCr-V4uOvQ"
+        )
+
     asset = AppriseAsset(
         storage_mode=PersistentStoreMode.FLUSH,
         storage_path=str(tmpdir0),
@@ -571,3 +577,57 @@ def test_utils_pem_without_cryptography(tmpdir):
 
     with pytest.raises(utils.pem.ApprisePEMException):
         pem_c.decrypt("abcd==")
+
+
+@pytest.mark.skipif(not PEM_SUPPORT, reason="Requires cryptography")
+def test_utils_pem_raw_private_key(tmpdir):
+    """A private key given as base64url text loads, with its public key."""
+    pem_c = utils.pem.ApprisePEMController(path=str(tmpdir))
+
+    assert pem_c.load_private_key_raw(
+        "HJNObkqMh-n5bGg8XM5Qz05Rvgp9MDYhyzCr-V4uOvQ"
+    )
+    assert pem_c.private_key(autodetect=False) is not None
+    assert pem_c.x962_str == (
+        "BN0sW1ymanrp8rY_Rg0jGPhXRpj7b7Yz9Mv5IL5BGdHPn33tK_2QI7O0fN-s00J3"
+        "-y6LS08gbufYBE7ERKBhzDA"
+    )
+
+    # Padding and surrounding spaces are fine
+    assert pem_c.load_private_key_raw(
+        " HJNObkqMh-n5bGg8XM5Qz05Rvgp9MDYhyzCr-V4uOvQ= "
+    )
+
+    # Not text, not base64, not 32 bytes, or a number the curve refuses
+    for value in (None, 42, "", "!!!!", "abcde", "abcd", "A" * 43, "_" * 43):
+        assert pem_c.load_private_key_raw(value) is False
+        assert pem_c.private_key(autodetect=False) is None
+
+    # The last valid scalar loads, and the curve order and above do not.
+    order = int(
+        "ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551", 16
+    )
+    assert pem_c.load_private_key_raw(
+        base64_urlencode((order - 1).to_bytes(32, "big"))
+    )
+    for scalar in (order, order + 1):
+        assert not pem_c.load_private_key_raw(
+            base64_urlencode(scalar.to_bytes(32, "big"))
+        )
+        assert pem_c.private_key(autodetect=False) is None
+
+    # A valid key with characters the decoder would quietly skip, or in
+    # standard base64 (+ and /) in place of base64url
+    key = "HJNObkqMh-n5bGg8XM5Qz05Rvgp9MDYhyzCr-V4uOvQ"
+    for value in (
+        f"{key}!!!!",
+        f"{key[:20]} {key[20:]}",
+        f"{key[:20]}\n{key[20:]}",
+        key.replace("-", "+"),
+        key.replace("-", "/"),
+        # Non-ASCII letters that match a-z when case is ignored
+        f"{key[:-1]}\u212a",
+        f"{key[:-1]}\u017f",
+    ):
+        assert pem_c.load_private_key_raw(value) is False
+        assert pem_c.private_key(autodetect=False) is None
