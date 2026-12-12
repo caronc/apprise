@@ -27,6 +27,7 @@
 
 import os
 import re
+from typing import Any
 
 from ..common import ContentLocation
 from ..locale import gettext_lazy as _
@@ -83,7 +84,7 @@ class AttachFile(AttachBase):
             ),
         )
 
-    def download(self, **kwargs):
+    def download(self, **kwargs: Any) -> bool:
         """Perform retrieval of our data.
 
         For file base attachments, our data already exists, so we only need to
@@ -94,20 +95,19 @@ class AttachFile(AttachBase):
             # our content is inaccessible
             return False
 
-        # Ensure any existing content set has been invalidated
-        self.invalidate()
-
+        # Verify the file is still present.  Handles already opened stay
+        # open, since services sending in parallel may still be reading them.
         try:
             if not os.path.isfile(self.dirty_path):
                 return False
 
+            # The file can still be removed right after the check above
+            size = os.path.getsize(self.dirty_path)
+
         except OSError:
             return False
 
-        if (
-            self.max_file_size > 0
-            and os.path.getsize(self.dirty_path) > self.max_file_size
-        ):
+        if self.max_file_size > 0 and size > self.max_file_size:
             # The content to attach is to large
             self.logger.error(
                 "Content exceeds allowable maximum file length"

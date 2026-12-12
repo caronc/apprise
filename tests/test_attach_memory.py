@@ -274,3 +274,53 @@ def test_attach_memory_invalidate_closed_buffer():
 
     # invalidate() must not attempt to truncate a closed buffer
     mem.invalidate()
+
+
+def test_attach_memory_shared_reads():
+    """Readers of one memory attachment never disturb each other."""
+    mem = AttachMemory(content=b"0123456789")
+
+    # One service is part way through reading the content
+    with mem as fp1:
+        assert fp1.read(4) == b"0123"
+
+        # Another service reads it all at the same time
+        with mem as fp2:
+            assert fp2.read() == b"0123456789"
+
+        assert mem.base64(encoding=None) == b"MDEyMzQ1Njc4OQ=="
+        assert mem.base64() == "MDEyMzQ1Njc4OQ=="
+
+        # The first service carries on where it left off
+        assert fp1.read() == b"456789"
+
+
+def test_attach_memory_fill_with():
+    """An empty memory attachment can be filled through a with block."""
+    mem = AttachMemory()
+    assert not mem
+
+    with mem as fp:
+        fp.write(b"content")
+
+    # What was written is now the attachment's content
+    assert mem
+    assert mem.base64(encoding=None) == b"Y29udGVudA=="
+    with mem.open() as fp:
+        assert fp.read() == b"content"
+
+
+def test_attach_memory_read_while_filling():
+    """Reading a memory attachment never moves the writer's position."""
+    mem = AttachMemory()
+
+    with mem as fp:
+        fp.write(b"abc")
+
+        # Something reads the content part way through filling it
+        with mem.open() as reader:
+            assert reader.read() == b"abc"
+
+        fp.write(b"def")
+
+    assert mem.base64(encoding=None) == b"YWJjZGVm"

@@ -25,12 +25,14 @@
 # ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 # POSSIBILITY OF SUCH DAMAGE.
 
+import base64
 from inspect import cleandoc
 import json
 
 # Disable logging for a cleaner testing output
 import logging
 from os.path import dirname, getsize, join
+import sys
 from unittest import mock
 
 import pytest
@@ -39,6 +41,7 @@ import requests
 from apprise import Apprise, AppriseAsset, AttachmentManager
 from apprise.apprise_attachment import AppriseAttachment
 from apprise.attachment import AttachBase
+from apprise.attachment.memory import AttachMemory
 from apprise.common import ContentLocation
 from apprise.exception import AppriseImproperlyConfigured
 from apprise.logger import LogCapture
@@ -491,3 +494,49 @@ def test_attachment_manager_no_import_failures():
 
     # Leave the manager in a clean state for subsequent tests
     A_MGR.unload_modules()
+
+
+def test_attachment_parallel_services():
+    """Services sending one attachment in parallel each get all of it."""
+    path = join(TEST_VAR_DIR, "apprise-test.gif")
+    with open(path, "rb") as fp:
+        expected = base64.b64encode(fp.read()).decode()
+
+    # Every payload the services send, in any order
+    received = []
+
+    def fake_request(method, url, data=None, **kwargs):
+        # Record the attachment each service sent
+        for entry in json.loads(data)["attachments"]:
+            received.append(entry["base64"])
+
+        response = mock.Mock()
+        response.status_code = requests.codes.ok
+        response.content = b""
+        return response
+
+    # Switch threads as often as possible so the services overlap
+    interval = sys.getswitchinterval()
+    sys.setswitchinterval(1e-6)
+    try:
+        with mock.patch("requests.request", side_effect=fake_request):
+            for _ in range(40):
+                # One local file and one memory attachment, each shared by
+                # every service and read by all of them for the first time
+                with open(path, "rb") as fp:
+                    attach = AppriseAttachment(
+                        (path, AttachMemory(content=fp.read(), name="a.gif"))
+                    )
+
+                apobj = Apprise()
+                for port in range(8000, 8008):
+                    apobj.add(f"json://localhost:{port}/")
+
+                assert apobj.notify(body="body", attach=attach)
+
+    finally:
+        sys.setswitchinterval(interval)
+
+    # 40 notifications, 8 services, 2 attachments, all of them intact
+    assert len(received) == 640
+    assert all(entry == expected for entry in received)

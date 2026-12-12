@@ -353,3 +353,85 @@ def test_attach_file_base64():
         mock_file.side_effect = OSError
         with pytest.raises(exception.AppriseDiskIOError):
             response.base64()
+
+
+def test_attach_file_open_handles(tmpdir):
+    """Checking a file again never closes handles opened earlier."""
+    path = tmpdir.join("old.txt")
+    path.write("content")
+
+    # Built directly, so it keeps the default cache of 600 seconds.  The
+    # file is older than that, so each lookup checks it again.
+    old = time.time() - 3600
+    os.utime(str(path), (old, old))
+    attach = AttachFile(str(path))
+
+    # One service opens the file, then reads its details
+    fp = attach.open()
+    assert attach.name == "old.txt"
+    assert attach.mimetype == "text/plain"
+
+    # Another service checks the same file for the first time
+    assert attach.download() is True
+
+    # The handle opened first can still be read
+    assert not fp.closed
+    assert fp.read() == b"content"
+    fp.close()
+
+
+def test_attach_file_removed_during_check(tmpdir):
+    """A file removed while it is being checked is reported missing."""
+    path = tmpdir.join("gone.txt")
+    attach = AttachFile(str(path))
+
+    # The file passes the first check, then is gone when sized up
+    with mock.patch("os.path.isfile", return_value=True):
+        assert attach.download() is False
+
+    assert not attach
+
+
+def test_attach_file_closed_handles_released(tmpdir):
+    """Closed handles are not kept; open ones are still closed for you."""
+    path = tmpdir.join("file.txt")
+    path.write("content")
+    attach = AttachFile(str(path), cache=True)
+
+    # Many notifications each open and close the file
+    for _ in range(5):
+        with attach.open() as fp:
+            assert fp.read() == b"content"
+
+    # A handle the caller left open is still tracked
+    fp = attach.open()
+    assert attach._AttachBase__pointers == {fp}
+
+    # ... and is closed when the attachment is released
+    attach.invalidate()
+    assert fp.closed
+
+
+def test_attach_file_invalidate_race(tmpdir):
+    """Another thread emptying the handle list never breaks invalidate()."""
+    path = tmpdir.join("file.txt")
+    path.write("content")
+    attach = AttachFile(str(path))
+
+    class RacingSet(set):
+        """Another thread takes the last handle just before pop()."""
+
+        def pop(self):
+            self.clear()
+            return super().pop()
+
+    fp = attach.open()
+    attach._AttachBase__pointers = RacingSet({fp})
+
+    # No KeyError escapes, and the attachment is reset
+    attach.invalidate()
+    assert not attach._AttachBase__pointers
+    assert attach.download_path is None
+
+    # The thread that took the handle closes it
+    fp.close()

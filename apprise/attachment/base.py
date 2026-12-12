@@ -347,9 +347,10 @@ class AttachBase(URLBase):
         """
 
         # Close every tracked pointer without letting cleanup errors escape
-        # from invalidate() or __del__().
+        # from invalidate() or __del__().  Another thread may take the last
+        # pointer between the check and pop(), which raises KeyError.
         while self.__pointers:
-            with contextlib.suppress(OSError):
+            with contextlib.suppress(KeyError, OSError):
                 self.__pointers.pop().close()
 
         self.detected_name = None
@@ -381,6 +382,13 @@ class AttachBase(URLBase):
             raise exception.AppriseFileNotFound("Attachment Missing")
 
         pointer = open(path, mode=mode)  # noqa: SIM115
+
+        # Stop tracking handles their callers already closed, so an
+        # attachment used for many notifications does not keep them all
+        for tracked in self.__pointers.copy():
+            if tracked.closed:
+                self.__pointers.discard(tracked)
+
         self.__pointers.add(pointer)
         return pointer
 
