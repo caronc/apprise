@@ -279,3 +279,24 @@ def test_plugin_join_config_files(mock_post):
 
     # Notifications work
     assert bool(aobj.notify(title="title", body="body")) is True
+
+
+def test_plugin_join_image_default():
+    """NotifyJoin() details() reports the image default it uses."""
+
+    # A URL without image= includes the image
+    obj = apprise.Apprise.instantiate("join://{}/device".format("a" * 32))
+    assert isinstance(obj, NotifyJoin)
+    assert obj.include_image is True
+
+    # details() reports the same default
+    entry = next(
+        (
+            s
+            for s in apprise.Apprise().details()["schemas"]
+            if "join" in (s["secure_protocols"] or ())
+        ),
+        None,
+    )
+    assert entry is not None
+    assert entry["details"]["args"]["image"]["default"] is True
