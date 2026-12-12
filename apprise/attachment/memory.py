@@ -29,7 +29,7 @@ import base64
 import io
 import os
 import re
-from typing import Any
+from typing import Any, Optional, Union
 import uuid
 
 from .. import exception
@@ -114,13 +114,16 @@ class AttachMemory(AttachBase):
 
     def open(self, *args: Any, **kwargs: Any) -> io.BytesIO:
         """Return an independent handle to our memory object."""
-        self._data.seek(0, 0)
-
         # Return a new handle that callers can safely close.
         return io.BytesIO(self._data.getvalue())
 
-    def __enter__(self):
+    def __enter__(self) -> io.BytesIO:
         """Support with clause."""
+        if len(self):
+            # Return our own copy so services sending in parallel never
+            # share one read position
+            return self.open()
+
         # Return our object
         self._data.seek(0, 0)
         return self._data
@@ -145,7 +148,7 @@ class AttachMemory(AttachBase):
 
         return True
 
-    def base64(self, encoding="ascii"):
+    def base64(self, encoding: Optional[str] = "ascii") -> Union[str, bytes]:
         """We need to over-ride this since the base64 sub-library seems to
         close our file descriptor making it no longer referencable."""
 
@@ -155,12 +158,13 @@ class AttachMemory(AttachBase):
                 f"Could not access attachment {self.url(privacy=True)}."
             )
             raise exception.AppriseFileNotFound("Attachment Missing")
-        self._data.seek(0, 0)
 
+        # getvalue() reads the whole buffer without moving its read
+        # position, since other services may be reading it at the same time
         return (
-            base64.b64encode(self._data.read()).decode(encoding)
+            base64.b64encode(self._data.getvalue()).decode(encoding)
             if encoding
-            else base64.b64encode(self._data.read())
+            else base64.b64encode(self._data.getvalue())
         )
 
     def invalidate(self):
