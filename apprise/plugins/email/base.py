@@ -549,6 +549,7 @@ class NotifyEmail(NotifyBase):
             email=self.from_addr[1],
             asset=self.asset,
             wkd=wkd_ctrl,
+            location=self._content_location,
         )
 
         # We store so we can generate a URL later on

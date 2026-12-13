@@ -33,6 +33,7 @@ from inspect import cleandoc
 # Disable logging for a cleaner testing output
 import logging
 from os.path import dirname, join
+import pickle
 import re
 import sys
 import threading
@@ -50,6 +51,7 @@ from apprise import (
     AppriseAsset,
     AppriseAttachment,
     AppriseResultStatus,
+    ContentLocation,
     NotificationManager,
     NotifyBase,
     NotifyFormat,
@@ -3319,3 +3321,39 @@ def test_apprise_ipv6_host_invalid():
         "json://[not:an:address]/path",
     ):
         assert Apprise.instantiate(url, suppress_exceptions=True) is None
+
+
+@pytest.mark.parametrize(
+    "url",
+    (
+        "workflows://host:443/wf/sig/?template={file}",
+        "discord://123456/abcdefg/?template={file}",
+        "slack://T1JJ3T3L2/A1BRTD4JD/TIiajkdnlazkcOXrIdevi7FQ/#general"
+        "?template={file}",
+        "tgram://123456789:abcdefg_hijklmnop/12315544/?template={file}",
+        "fcm://project/device/?mode=oauth2&keyfile={file}",
+        "mailto://user:pass@example.com/?pgppub={file}",
+        "mailto://user:pass@example.com/?pgpprv={file}",
+    ),
+)
+def test_apprise_location_limits_url_files(url, tmpdir):
+    """Files named in a URL follow the same location rules as attachments."""
+    path = tmpdir.join("file.json")
+    path.write("{}")
+    local = url.format(file=f"file://{path}")
+    remote = url.format(file="https://example.com/file.json")
+
+    # Without a restriction, a local file can be used
+    assert Apprise().add(local) is True
+
+    # When only hosted content is allowed, a local file is refused
+    hosted = Apprise(location=ContentLocation.HOSTED)
+    assert hosted.add(local) is False
+    assert len(Apprise(local, location=ContentLocation.HOSTED)) == 0
+    assert Apprise.instantiate(local, location=ContentLocation.HOSTED) is None
+
+    # ... while hosted content is still allowed
+    assert hosted.add(remote) is True
+
+    # The restriction is kept when the object is copied through pickle
+    assert pickle.loads(pickle.dumps(hosted)).add(local) is False

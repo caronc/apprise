@@ -42,6 +42,7 @@ from .common import (
 from .exception import AppriseImproperlyConfigured, AppriseInvalidData
 from .locale import AppriseLocale
 from .manager_plugins import NotificationManager
+from .utils.http import HTTPPolicy
 from .utils.time import zoneinfo
 
 # Grant access to our Notification Manager Singleton
@@ -108,6 +109,11 @@ class AppriseAsset:
         "https://github.com/caronc/apprise/raw/master/apprise/assets/"
         "themes/{THEME}/apprise-logo.png"
     )
+
+    # Rules (an HTTPPolicy) that every remote attachment download must
+    # pass, including a template, key or subscription file a URL names.
+    # None adds no rules of its own.
+    _attach_http_policy = None
 
     # Image Path Mask
     _image_path_mask = abspath(
@@ -292,6 +298,7 @@ class AppriseAsset:
         allow_templates: Optional[bool] = None,
         secure_logging: Optional[bool] = None,
         image_path_mask: Optional[Union[str, bool]] = None,
+        attach_http_policy: Optional[HTTPPolicy] = None,
         payload_buffer_threshold: Optional[int] = None,
         payload_min_buffer: Optional[int] = None,
         result_log_memory_size: Optional[int] = None,
@@ -306,8 +313,10 @@ class AppriseAsset:
         ``payload_buffer_threshold`` and ``payload_min_buffer`` control how a
         capped payload is shared between title and body; see
         ``enforce_payload_max_size()``. Result logs use disk after their memory
-        allowance; a zero disk size keeps them in memory. ``None`` keeps each
-        class default.
+        allowance; a zero disk size keeps them in memory.
+        ``attach_http_policy`` sets the rules that remote attachments,
+        and files a URL names (such as a ``template=``), are downloaded
+        under. ``None`` keeps each class default.
         """
         # Assign default arguments if specified
         for key, value in kwargs.items():
@@ -429,6 +438,14 @@ class AppriseAsset:
                 )
 
             self._image_path_mask = image_path_mask
+
+        if attach_http_policy is not None:
+            if not isinstance(attach_http_policy, HTTPPolicy):
+                raise AppriseImproperlyConfigured(
+                    "AppriseAsset attach_http_policy must be an HTTPPolicy."
+                )
+
+            self._attach_http_policy = attach_http_policy
 
         if service_timeout is not None:
             # Store all durations as floats and reject bool values.
@@ -869,6 +886,13 @@ class AppriseAsset:
         """Return whether secrets are hidden in log output."""
         # Only the program using Apprise may turn this off.
         return self._secure_logging
+
+    @property
+    def attach_http_policy(self) -> Optional[HTTPPolicy]:
+        """Return the rules remote attachment downloads must pass."""
+        # This decides which servers may be reached, so only the program
+        # may change it.
+        return self._attach_http_policy
 
     @property
     def image_path_mask(self) -> Union[str, bool]:

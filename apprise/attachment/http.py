@@ -41,6 +41,7 @@ from ..common import ContentLocation
 from ..locale import gettext_lazy as _
 from ..utils.http import (
     ConnectionTracker,
+    HTTPPolicySession,
     WatchdogUnavailableError,
     track_connections,
     tracked_session,
@@ -187,12 +188,15 @@ class AttachHTTP(AttachBase):
                     min(value, left) for value in request_timeout
                 )
 
-            # Use the caller's transport when it needs destination policy.
-            # Otherwise use Requests' own, with connections the time limit
-            # can reach.
+            # Use the caller's transport when it needs destination policy,
+            # then the asset's download rules.  Otherwise use Requests' own,
+            # with connections the time limit can reach.
+            policy = self.asset.attach_http_policy
             session = (
                 self.http_session
                 if self.http_session is not None
+                else HTTPPolicySession(policy)
+                if policy is not None
                 else tracked_session()
             )
 

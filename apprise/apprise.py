@@ -250,8 +250,9 @@ class Apprise:
         :class:`AppriseAsset` is created and shared with them.
 
         ``location`` applies an optional :class:`ContentLocation` restriction
-        when attachments are prepared. For example, callers can prevent a
-        remotely sourced request from attaching local content. A value of
+        when attachments are prepared, and to files that service URLs added
+        here name (such as a ``template=``). For example, callers can prevent
+        a remotely sourced request from attaching local content. A value of
         ``None`` leaves attachment locations unrestricted.
 
         ``log_callback`` receives captured entries synchronously as
@@ -275,6 +276,12 @@ class Apprise:
             asset if isinstance(asset, AppriseAsset) else AppriseAsset()
         )
 
+        # Store our hosting location for optional strict rule handling
+        # of Attachments.  Setting this to None removes any attachment
+        # restrictions.  It is set before any services are added so it
+        # also applies to files they name in their URLs.
+        self.location = location
+
         if services:
             self.add(services)
 
@@ -283,11 +290,6 @@ class Apprise:
 
         # Set our debug flag
         self.debug = debug
-
-        # Store our hosting location for optional strict rule handling
-        # of Attachments.  Setting this to None removes any attachment
-        # restrictions.
-        self.location = location
 
         # Default log_callback for every notify()/async_notify() call made
         # with this instance, unless overridden per-call.
@@ -304,6 +306,7 @@ class Apprise:
         asset: Optional[AppriseAsset] = None,
         tag: Optional[Union[str, Sequence[str], AbstractSet[str]]] = None,
         suppress_exceptions: bool = True,
+        location: Optional[ContentLocation] = None,
     ) -> Optional[NotifyBase]:
         """Create a notification service from a URL or URL dictionary.
 
@@ -311,6 +314,9 @@ class Apprise:
         constructor components directly and must contain at least ``schema``
         so the matching plugin can be selected. ``tag`` replaces the tags in
         the parsed data, and ``asset`` is passed to the plugin instance.
+
+        ``location`` limits where files named in the URL (such as a
+        ``template=``) may come from, using the same rules as attachments.
 
         Invalid, unsupported, or disabled services return ``None``. Plugin
         constructor errors are also converted to ``None`` when
@@ -401,6 +407,10 @@ class Apprise:
 
         # Set our Asset Object
         results["asset"] = asset
+
+        if location is not None:
+            # Limit where files named in the URL may come from
+            results["_content_location"] = location
 
         if suppress_exceptions:
             try:
@@ -530,7 +540,9 @@ class Apprise:
 
             # Instantiate ourselves an object, this function throws or
             # returns None if it fails
-            instance = Apprise.instantiate(service, asset=asset, tag=tag)
+            instance = Apprise.instantiate(
+                service, asset=asset, tag=tag, location=self.location
+            )
             if not isinstance(instance, NotifyBase):
                 # No logging is required as instantiate() handles failure
                 # and/or success reasons for us

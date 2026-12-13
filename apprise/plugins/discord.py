@@ -379,7 +379,9 @@ class NotifyDiscord(NotifyBase):
         self.ratelimit_remaining = 1.0
 
         # Our template object is just an AppriseAttachment object
-        self.template = AppriseAttachment(asset=self.asset)
+        self.template = AppriseAttachment(
+            asset=self.asset, location=self._content_location
+        )
         if template:
             # Add our definition to our template
             self.template.add(template)

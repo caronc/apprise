@@ -320,11 +320,13 @@ class WebPushSubscriptionManager:
         path: Optional[str] = None,
         subfile: Optional[str] = None,
         asset: Optional["AppriseAsset"] = None,
+        location: Optional[ContentLocation] = None,
     ) -> None:
         """Manage Web Push subscriptions.
 
         ``path`` is the default storage directory. ``subfile`` overrides it
-        with a specific local or remote subscription file.
+        with a specific local or remote subscription file. ``location``
+        limits where that ``subfile`` may be read from.
         """
 
         # Our subscriptions
@@ -341,6 +343,9 @@ class WebPushSubscriptionManager:
 
         # A specific file we were pointed at
         self.subfile = subfile
+
+        # Where that file may come from
+        self.location = location
 
         # Prepare our Asset Object
         self.asset = (
@@ -602,6 +607,10 @@ class WebPushSubscriptionManager:
         # A remote or failed load must not retain an earlier local path.
         self.__local = None
 
+        # A subfile= from the URL follows the caller's location rules; our
+        # own stored file and a path handed to us directly always load
+        location = self.location if path is None and self.subfile else None
+
         if path is None:
             path = self.subscription_file
             if not path:
@@ -610,7 +619,7 @@ class WebPushSubscriptionManager:
                 return False
 
         # Create our attachment object
-        attach = AppriseAttachment(asset=self.asset)
+        attach = AppriseAttachment(asset=self.asset, location=location)
 
         # Add our path
         if not attach.add(path):

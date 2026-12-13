@@ -35,6 +35,7 @@ from typing import Optional, Union
 
 from ..apprise_attachment import AppriseAttachment
 from ..asset import AppriseAsset
+from ..common import ContentLocation
 from ..exception import ApprisePluginException
 from ..logger import logger
 from ..utils.base64 import base64_urldecode, base64_urlencode
@@ -108,16 +109,23 @@ class ApprisePEMController:
         prv_keyfile: Optional[str] = None,
         name: Optional[str] = None,
         asset: Optional[AppriseAsset] = None,
+        location: Optional[ContentLocation] = None,
         **kwargs,
     ) -> None:
         """Path should be the directory keys can be written and read from such
         as <notifyobject>.store.path.
 
         Optionally additionally specify a keyfile to explicitly open
+
+        ``location`` limits where a key file given to this object may come
+        from. Keys Apprise stores in ``path`` itself are always readable.
         """
 
         # Directory we can work with
         self.path = path
+
+        # Where a key file given to us may come from
+        self.location = location
 
         # Prepare our Key Placeholders
         self.__private_key = None
@@ -134,8 +142,12 @@ class ApprisePEMController:
         )
 
         # Our temporary reference points
-        self._prv_keyfile = AppriseAttachment(asset=self.asset)
-        self._pub_keyfile = AppriseAttachment(asset=self.asset)
+        self._prv_keyfile = AppriseAttachment(
+            asset=self.asset, location=self.location
+        )
+        self._pub_keyfile = AppriseAttachment(
+            asset=self.asset, location=self.location
+        )
 
         if prv_keyfile:
             self.load_private_key(prv_keyfile)
@@ -147,9 +159,13 @@ class ApprisePEMController:
             self._pub_keyfile = None
 
     def load_private_key(
-        self, path: Optional[str] = None, *names: str
+        self, path: Optional[str] = None, *names: str, trusted: bool = False
     ) -> bool:
-        """Load Private key and from that we can prepare our public key."""
+        """Load Private key and from that we can prepare our public key.
+
+        ``trusted=True`` skips the ``location`` rule; it is only used for
+        keys Apprise stored itself.
+        """
 
         if path is None:
             # Auto-load our content
@@ -158,10 +174,19 @@ class ApprisePEMController:
         # Create ourselves an Attachment to work with; this grants us the
         # ability to pull this key from a remote site or anything else
         # supported by the Attachment object
-        self._prv_keyfile = AppriseAttachment(asset=self.asset)
+        self._prv_keyfile = AppriseAttachment(
+            asset=self.asset, location=None if trusted else self.location
+        )
 
         # Add our definition to our pem_key reference
-        self._prv_keyfile.add(path)
+        if not self._prv_keyfile.add(path):
+            # The key could not be used (such as a local file where only
+            # web addresses are allowed)
+            logger.error(
+                "Could not access PEM Private Key %s.",
+                cwe312_loggable(path, self.asset.secure_logging),
+            )
+            return False
 
         # Enforce maximum file size
         self._prv_keyfile[0].max_file_size = self.max_pem_private_key_size
@@ -169,7 +194,9 @@ class ApprisePEMController:
         #
         # Reset Public key
         #
-        self._pub_keyfile = AppriseAttachment(asset=self.asset)
+        self._pub_keyfile = AppriseAttachment(
+            asset=self.asset, location=self.location
+        )
 
         #
         # Reset our internal keys
@@ -264,11 +291,16 @@ class ApprisePEMController:
         self.__public_key = self.__private_key.public_key()
         return True
 
-    def load_public_key(self, path: Optional[str] = None, *names: str) -> bool:
+    def load_public_key(
+        self, path: Optional[str] = None, *names: str, trusted: bool = False
+    ) -> bool:
         """Load Public key only.
 
         Note: with just a public key you can only decrypt, encryption is not
               possible.
+
+        ``trusted=True`` skips the ``location`` rule; it is only used for
+        keys Apprise stored itself.
         """
 
         if path is None:
@@ -278,10 +310,19 @@ class ApprisePEMController:
         # Create ourselves an Attachment to work with; this grants us the
         # ability to pull this key from a remote site or anything else
         # supported by the Attachment object
-        self._pub_keyfile = AppriseAttachment(asset=self.asset)
+        self._pub_keyfile = AppriseAttachment(
+            asset=self.asset, location=None if trusted else self.location
+        )
 
         # Add our definition to our pem_key reference
-        self._pub_keyfile.add(path)
+        if not self._pub_keyfile.add(path):
+            # The key could not be used (such as a local file where only
+            # web addresses are allowed)
+            logger.error(
+                "Could not access PEM Public Key %s.",
+                cwe312_loggable(path, self.asset.secure_logging),
+            )
+            return False
 
         # Enforce maximum file size
         self._pub_keyfile[0].max_file_size = self.max_pem_public_key_size
@@ -289,7 +330,9 @@ class ApprisePEMController:
         #
         # Reset Private key
         #
-        self._prv_keyfile = AppriseAttachment(asset=self.asset)
+        self._prv_keyfile = AppriseAttachment(
+            asset=self.asset, location=self.location
+        )
 
         #
         # Reset our internal keys
@@ -306,7 +349,7 @@ class ApprisePEMController:
             return False
 
         try:
-            with open(path, "rb") as key_file:
+            with open(self._pub_keyfile[0].path, "rb") as key_file:
                 self.__public_key = serialization.load_pem_public_key(
                     key_file.read(), backend=default_backend()
                 )
@@ -444,11 +487,12 @@ class ApprisePEMController:
 
             return False
 
-        # Update our local file references
-        self._prv_keyfile = AppriseAttachment(asset=self.asset)
+        # Update our local file references; these are keys we wrote
+        # ourselves, so the location rule does not apply
+        self._prv_keyfile = AppriseAttachment(asset=self.asset, location=None)
         self._prv_keyfile.add(prv_path)
 
-        self._pub_keyfile = AppriseAttachment(asset=self.asset)
+        self._pub_keyfile = AppriseAttachment(asset=self.asset, location=None)
         self._pub_keyfile.add(pub_path)
 
         logger.info(
@@ -587,7 +631,7 @@ class ApprisePEMController:
         return (
             self.__public_key
             if (
-                self.load_public_key(path)
+                self.load_public_key(path, trusted=True)
                 or
                 # Try to see if we can load a private key (which we ca
                 # generate a public from)
@@ -620,7 +664,11 @@ class ApprisePEMController:
             logger.warning("No PEM Private Key could be loaded")
             return None
 
-        return self.__private_key if self.load_private_key(path) else None
+        return (
+            self.__private_key
+            if self.load_private_key(path, trusted=True)
+            else None
+        )
 
     def encrypt_webpush(
         self,

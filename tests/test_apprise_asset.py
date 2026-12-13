@@ -40,6 +40,7 @@ from apprise.exception import (
     AppriseImproperlyConfigured,
     AppriseInvalidData,
 )
+from apprise.utils.http import HTTPPolicy
 
 logging.disable(logging.CRITICAL)
 
@@ -325,6 +326,29 @@ def test_image_path_mask():
     # It can not be changed afterwards
     with pytest.raises(AttributeError):
         asset.image_path_mask = "/tmp"
+
+
+def test_attach_http_policy():
+    """attach_http_policy is set once, when the asset is created."""
+    # No rules of its own by default
+    assert AppriseAsset().attach_http_policy is None
+
+    policy = HTTPPolicy(url_filter=lambda url: True)
+    asset = AppriseAsset(attach_http_policy=policy)
+    assert asset.attach_http_policy is policy
+
+    # Anything else is refused
+    for value in ("deny", lambda url: False, 42):
+        with pytest.raises(AppriseImproperlyConfigured):
+            AppriseAsset(attach_http_policy=value)
+
+    # The internal name can not be used to get around the check
+    with pytest.raises(AppriseImproperlyConfigured):
+        AppriseAsset(_attach_http_policy=policy)
+
+    # It can not be changed afterwards
+    with pytest.raises(AttributeError):
+        asset.attach_http_policy = None
 
 
 def test_clean_theme():

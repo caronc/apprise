@@ -29,12 +29,17 @@ from base64 import b64encode
 from datetime import datetime, timedelta, timezone
 import hashlib
 import os
+from typing import TYPE_CHECKING, Any, Optional
 
 from ..apprise_attachment import AppriseAttachment
 from ..asset import AppriseAsset
+from ..common import ContentLocation
 from ..exception import AppriseImproperlyConfigured, ApprisePluginException
 from ..logger import logger
 from ..utils.cwe312 import cwe312_loggable
+
+if TYPE_CHECKING:
+    from .wkd import AppriseWKDController
 
 
 def _ensure_imghdr_shim():
@@ -89,18 +94,20 @@ class ApprisePGPController:
 
     def __init__(
         self,
-        path,
-        pub_keyfile=None,
-        prv_keyfile=None,
-        email=None,
-        asset=None,
-        wkd=None,
-        **kwargs,
-    ):
+        path: Optional[str],
+        pub_keyfile: Optional[str] = None,
+        prv_keyfile: Optional[str] = None,
+        email: Optional[str] = None,
+        asset: Optional[AppriseAsset] = None,
+        wkd: Optional["AppriseWKDController"] = None,
+        location: Optional[ContentLocation] = None,
+        **kwargs: Any,
+    ) -> None:
         """Configure PGP key storage and discovery.
 
         ``path`` stores generated keys. Explicit key files and a WKD
-        controller may provide keys from other sources.
+        controller may provide keys from other sources. ``location`` limits
+        where those explicit key files may come from.
         """
 
         # PGP hash
@@ -124,11 +131,14 @@ class ApprisePGPController:
             # Create ourselves an Attachment to work with; this grants us the
             # ability to pull this key from a remote site or anything else
             # supported by the Attachment object
-            self._pub_keyfile = AppriseAttachment(asset=self.asset)
+            self._pub_keyfile = AppriseAttachment(
+                asset=self.asset, location=location
+            )
 
             # Add our definition to our pgp_key reference
             if not self._pub_keyfile.add(pub_keyfile):
-                # A key that can't be loaded (such as an unsupported scheme)
+                # A key that can't be loaded (such as an unsupported scheme,
+                # or a local file where only web addresses are allowed)
                 # leaves nothing to read. Where it points is left out, since
                 # a remote one may hold a login
                 msg = "An invalid PGP public key was specified."
@@ -144,7 +154,9 @@ class ApprisePGPController:
         if prv_keyfile:
             # Create an Attachment for the private key as well so that remote
             # paths and other Apprise-supported sources are supported
-            self._prv_keyfile = AppriseAttachment(asset=self.asset)
+            self._prv_keyfile = AppriseAttachment(
+                asset=self.asset, location=location
+            )
 
             # Add our definition to our pgp_key reference
             if not self._prv_keyfile.add(prv_keyfile):

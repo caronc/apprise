@@ -511,6 +511,11 @@ class NotifyBase(URLBase):
 
         super().__init__(**kwargs)
 
+        # Where files named in this URL (such as a template) may come from.
+        # Apprise and configuration sources set this; a URL or configuration
+        # can not, since its name starts with an underscore.
+        self._content_location = kwargs.get("_content_location")
+
         # Initialize retry count from (in priority order):
         #   1. kwargs["retry"]  (from ?retry= URL param or YAML retry: key)
         #   2. asset.default_service_retry

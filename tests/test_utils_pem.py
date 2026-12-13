@@ -32,7 +32,13 @@ from unittest import mock
 
 import pytest
 
-from apprise import AppriseAsset, PersistentStoreMode, utils
+from apprise import (
+    Apprise,
+    AppriseAsset,
+    ContentLocation,
+    PersistentStoreMode,
+    utils,
+)
 from apprise.utils.base64 import base64_urlencode
 from apprise.utils.pem import PEM_SUPPORT
 
@@ -321,6 +327,11 @@ def test_utils_pem_general(tmpdir):
         assert pem_c.load_public_key(path=pub_keyfile) is False
     with mock.patch("builtins.open", side_effect=FileNotFoundError()):
         assert pem_c.load_public_key(path=pub_keyfile) is False
+
+    # Keys named by URL are read from the copy the attachment fetched
+    pem_c = utils.pem.ApprisePEMController(path=str(tmpdir0), asset=asset)
+    assert pem_c.load_private_key(path=f"file://{prv_keyfile}") is True
+    assert pem_c.load_public_key(path=f"file://{pub_keyfile}") is True
 
     pem_c = utils.pem.ApprisePEMController(path=str(tmpdir0), asset=asset)
     assert pem_c.public_keyfile("test1", "test2") == pub_keyfile
@@ -687,3 +698,42 @@ def test_utils_pem_webpush_matches_rfc8291_example(tmpdir):
             )
             == expected
         )
+
+
+@pytest.mark.skipif(not PEM_SUPPORT, reason="Requires cryptography")
+def test_utils_pem_keyfile_location(tmpdir):
+    """A key file given to us follows the location rules; our own do not."""
+    store = tmpdir.mkdir("store")
+    assert utils.pem.ApprisePEMController(path=str(store)).keygen()
+    prv = str(store.join("private_key.pem"))
+    pub = str(store.join("public_key.pem"))
+
+    # A local key file is refused when only hosted content is allowed
+    pem_c = utils.pem.ApprisePEMController(
+        path=str(tmpdir.mkdir("other")), location=ContentLocation.HOSTED
+    )
+    assert pem_c.load_private_key(prv) is False
+    assert pem_c.load_public_key(pub) is False
+
+    # ... unless it is one of our own keys
+    assert pem_c.load_private_key(prv, trusted=True) is True
+    assert pem_c.load_public_key(pub, trusted=True) is True
+
+    # Keys stored in our own path always load
+    pem_c = utils.pem.ApprisePEMController(
+        path=str(store), location=ContentLocation.HOSTED
+    )
+    assert pem_c.private_key(autogen=False) is not None
+    assert pem_c.public_key(autogen=False) is not None
+
+    # Vapid passes its restriction along to its key file; the key is only
+    # read when the first notification is sent
+    url = f"vapid://user@example.com/?keyfile={prv}"
+    obj = Apprise.instantiate(url)
+    obj.notify("test")
+    assert obj.pem.private_key(autodetect=False) is not None
+
+    obj = Apprise.instantiate(url, location=ContentLocation.HOSTED)
+    assert obj.pem.location == ContentLocation.HOSTED
+    assert obj.notify("test") is False
+    assert obj.pem.private_key(autodetect=False) is None

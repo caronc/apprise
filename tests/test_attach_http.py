@@ -1133,3 +1133,56 @@ def test_attach_http_separate_locks(mock_get):
     # Hold one attachment's lock, as a slow download would
     with busy._lock:
         assert other.download() is True
+
+
+def test_attach_http_asset_policy():
+    """Downloads follow the asset's rules, including files a URL names."""
+    hits = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            hits.append(self.path)
+            body = b"{}"
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    url = f"http://127.0.0.1:{server.server_port}/template.json"
+
+    def attachment(asset):
+        results = AttachHTTP.parse_url(url)
+        results["asset"] = asset
+        return AttachHTTP(**results)
+
+    try:
+        # This test permits loopback only to exercise the transport locally
+        allowed = AppriseAsset(
+            attach_http_policy=HTTPPolicy(address_filter=lambda _addr: True)
+        )
+        assert attachment(allowed).download() is True
+        assert len(hits) == 1
+
+        # Rules that refuse the URL stop the download before it starts
+        denied = AppriseAsset(
+            attach_http_policy=HTTPPolicy(url_filter=lambda _url: False)
+        )
+        assert attachment(denied).download() is False
+
+        # A template named in a service URL follows the same rules
+        obj = Apprise.instantiate(
+            f"workflows://host:443/wf/sig/?template={url}", asset=denied
+        )
+        assert obj.template[0].download() is False
+        assert len(hits) == 1
+
+    finally:
+        server.shutdown()
+        server.server_close()

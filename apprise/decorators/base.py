@@ -177,6 +177,7 @@ class CustomNotifyPlugin(NotifyBase):
 
                 # Some variables do not need to be set
                 kwargs.pop("secure", None)
+                kwargs.pop("_content_location", None)
 
                 # Apply our updates based on what was parsed
                 dict_full_update(self._default_args, self._base_args)

@@ -40,11 +40,13 @@ from apprise import (
     ConfigFormat,
     ConfigurationManager,
     ContentIncludeMode,
+    ContentLocation,
     NotificationManager,
     NotifyFormat,
 )
 from apprise.config import ConfigBase
 from apprise.config.file import ConfigFile
+from apprise.config.http import ConfigHTTP
 from apprise.logger import LogCapture
 from apprise.plugins import NotifyBase
 
@@ -1589,3 +1591,59 @@ def test_configuration_manager_no_import_failures():
 
     # Leave the manager in a clean state for subsequent tests
     C_MGR.unload_modules()
+
+
+def test_config_location_limits_url_files(tmpdir):
+    """Every configuration source follows the location the program chose.
+
+    - Unset or LOCAL: services may name local files
+    - HOSTED: services naming local files are refused
+    """
+    path = tmpdir.join("template.json")
+    path.write("{}")
+    url = f"workflows://host:443/wf/sig/?template=file://{path}"
+
+    for fmt, content in (("text", url), ("yaml", f"urls:\n  - {url}\n")):
+        cfg_file = tmpdir.join(f"apprise.{fmt}")
+        cfg_file.write(content)
+
+        for location, expected in (
+            (None, 1),
+            (ContentLocation.LOCAL, 1),
+            (ContentLocation.HOSTED, 0),
+        ):
+            # In-memory content
+            config = AppriseConfig(location=location)
+            assert config.add_config(content, format=fmt) is True
+            assert len(config.services()) == expected
+
+            # A local configuration file
+            config = AppriseConfig(location=location)
+            assert config.add(str(cfg_file)) is True
+            assert len(config.services()) == expected
+
+            # A remote configuration
+            config = AppriseConfig(location=location)
+            assert config.add(f"http://localhost/apprise?format={fmt}")
+            with mock.patch.object(ConfigHTTP, "read", return_value=content):
+                assert len(config.services()) == expected
+
+    # Included configurations follow the location chosen by the program
+    include = "include http://localhost/apprise?format=text"
+    for location, expected in (
+        (None, 1),
+        (ContentLocation.LOCAL, 1),
+        (ContentLocation.HOSTED, 0),
+    ):
+        config = AppriseConfig(recursion=1, location=location)
+        assert config.add_config(include, format="text") is True
+        with mock.patch.object(ConfigHTTP, "read", return_value=url):
+            assert len(config.services()) == expected
+
+    # The restriction can not be lifted from inside the configuration
+    config = AppriseConfig(location=ContentLocation.HOSTED)
+    assert config.add_config(
+        f"urls:\n  - {url}:\n      _content_location: local\n",
+        format="yaml",
+    )
+    assert len(config.services()) == 0

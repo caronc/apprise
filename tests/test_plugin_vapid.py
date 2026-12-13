@@ -40,7 +40,7 @@ import pytest
 import requests
 
 from apprise import Apprise, asset, exception, url
-from apprise.common import PersistentStoreMode
+from apprise.common import ContentLocation, PersistentStoreMode
 from apprise.exception import AppriseImproperlyConfigured
 from apprise.plugins.vapid import VAPID_API_LOOKUP, NotifyVapid
 from apprise.plugins.vapid.subscription import (
@@ -2794,3 +2794,44 @@ def test_plugin_vapid_inline_fields():
         "p256dh": INLINE_P256DH,
     }
     assert missing_fields(partial) == ["auth", "endpoint"]
+
+
+def test_plugin_vapid_subfile_location(tmpdir):
+    """A local subfile= is refused when only hosted content is allowed."""
+    subfile = str(tmpdir.join("subscriptions.json"))
+    smgr = WebPushSubscriptionManager()
+    assert smgr.add(
+        {
+            "endpoint": "https://fcm.googleapis.com/fcm/send/abc123",
+            "keys": {
+                "p256dh": (
+                    "BI2RNIK2PkeCVoEfgVQNjievBi4gWvZxMiuCpOx6K6qCO"
+                    "5caru5QCPuc-nEaLplbbFkHxTrR9YzE8ZkTjie5Fq0"
+                ),
+                "auth": "k9Xzm43nBGo=",
+            },
+        }
+    )
+    assert smgr.write(subfile) is True
+
+    # A subfile= from the URL is refused
+    smgr = WebPushSubscriptionManager(
+        subfile=subfile, location=ContentLocation.HOSTED
+    )
+    assert smgr.load() is False
+
+    # A path handed over directly is the caller's own choice
+    assert smgr.load(subfile) is True
+
+    # Our own stored subscription file always loads
+    smgr = WebPushSubscriptionManager(
+        str(tmpdir), location=ContentLocation.HOSTED
+    )
+    assert smgr.load() is True
+
+    # The plugin passes the restriction along
+    obj = Apprise.instantiate(
+        f"vapid://{SUBSCRIBER}/?subfile={subfile}",
+        location=ContentLocation.HOSTED,
+    )
+    assert obj.subscriptions.location == ContentLocation.HOSTED
