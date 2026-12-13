@@ -1647,3 +1647,21 @@ def test_config_location_limits_url_files(tmpdir):
         format="yaml",
     )
     assert len(config.services()) == 0
+
+
+def test_config_content_is_not_logged():
+    """Raw configuration content stays out of the debug log."""
+    # Remove the global test-suite log suppression for this check
+    logging.disable(logging.NOTSET)
+    try:
+        with LogCapture(level=logging.DEBUG) as stream:
+            config = AppriseConfig()
+            assert config.add_config("json://user:hunter22@localhost")
+            logs = stream.getvalue()
+
+    finally:
+        # Restore log suppression for the remainder of the test suite
+        logging.disable(logging.CRITICAL)
+
+    assert "Loading raw configuration (30 characters)." in logs
+    assert "hunter22" not in logs

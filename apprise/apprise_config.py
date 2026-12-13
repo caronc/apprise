@@ -302,7 +302,10 @@ class AppriseConfig:
             )
             return False
 
-        logger.debug(f"Loading raw configuration: {content}")
+        # Only the size is logged; the content can hold passwords and keys
+        logger.debug(
+            "Loading raw configuration (%d characters).", len(content)
+        )
 
         # Create ourselves a ConfigMemory Object to store our configuration
         instance = C_MGR["memory"](
