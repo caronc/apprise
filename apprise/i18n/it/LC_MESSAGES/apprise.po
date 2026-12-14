@@ -1063,6 +1063,14 @@ msgstr "Kernel di dither"
 msgid "Task Key"
 msgstr "Chiave dell'attività"
 
+#: apprise/plugins/echonotify.py:39
+msgid "Push ID"
+msgstr "ID di notifica push"
+
+#: apprise/plugins/echonotify.py:49
+msgid "Signing Key"
+msgstr "Chiave di firma"
+
 #: apprise/plugins/emby.py:113
 msgid "Modal"
 msgstr "Finestra modale"

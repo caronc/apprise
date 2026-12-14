@@ -1063,6 +1063,14 @@ msgstr "ディザリングのカーネル"
 msgid "Task Key"
 msgstr "タスクキー"
 
+#: apprise/plugins/echonotify.py:39
+msgid "Push ID"
+msgstr "プッシュ ID"
+
+#: apprise/plugins/echonotify.py:49
+msgid "Signing Key"
+msgstr "署名キー"
+
 #: apprise/plugins/emby.py:113
 msgid "Modal"
 msgstr "モーダル"

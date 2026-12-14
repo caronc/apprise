@@ -1063,6 +1063,14 @@ msgstr "디더링 커널"
 msgid "Task Key"
 msgstr "작업 키"
 
+#: apprise/plugins/echonotify.py:39
+msgid "Push ID"
+msgstr "푸시 ID"
+
+#: apprise/plugins/echonotify.py:49
+msgid "Signing Key"
+msgstr "서명 키"
+
 #: apprise/plugins/emby.py:113
 msgid "Modal"
 msgstr "모달"

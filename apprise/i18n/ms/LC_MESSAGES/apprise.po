@@ -1063,6 +1063,14 @@ msgstr "Kernel dithering"
 msgid "Task Key"
 msgstr "Kunci tugas"
 
+#: apprise/plugins/echonotify.py:39
+msgid "Push ID"
+msgstr "ID Pemberitahuan Tolak"
+
+#: apprise/plugins/echonotify.py:49
+msgid "Signing Key"
+msgstr "Kunci Tandatangan"
+
 #: apprise/plugins/emby.py:113
 msgid "Modal"
 msgstr "Modal"
