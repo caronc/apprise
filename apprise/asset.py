@@ -34,6 +34,7 @@ from typing import Any, Optional, Union
 from uuid import uuid4
 
 from .common import (
+    ContentLocation,
     NotifyFormat,
     NotifyImageSize,
     NotifyType,
@@ -110,10 +111,11 @@ class AppriseAsset:
         "themes/{THEME}/apprise-logo.png"
     )
 
-    # Rules (an HTTPPolicy) that every remote attachment download must
-    # pass, including a template, key or subscription file a URL names.
-    # None adds no rules of its own.
+    # Download rules (an HTTPPolicy) for remote attachments
     _attach_http_policy = None
+
+    # Where attachments and files named in URLs may come from
+    _location = None
 
     # Image Path Mask
     _image_path_mask = abspath(
@@ -299,6 +301,7 @@ class AppriseAsset:
         secure_logging: Optional[bool] = None,
         image_path_mask: Optional[Union[str, bool]] = None,
         attach_http_policy: Optional[HTTPPolicy] = None,
+        location: Optional[Union[str, ContentLocation]] = None,
         payload_buffer_threshold: Optional[int] = None,
         payload_min_buffer: Optional[int] = None,
         result_log_memory_size: Optional[int] = None,
@@ -313,10 +316,8 @@ class AppriseAsset:
         ``payload_buffer_threshold`` and ``payload_min_buffer`` control how a
         capped payload is shared between title and body; see
         ``enforce_payload_max_size()``. Result logs use disk after their memory
-        allowance; a zero disk size keeps them in memory.
-        ``attach_http_policy`` sets the rules that remote attachments,
-        and files a URL names (such as a ``template=``), are downloaded
-        under. ``None`` keeps each class default.
+        allowance; a zero disk size keeps them in memory. ``None`` keeps each
+        class default.
         """
         # Assign default arguments if specified
         for key, value in kwargs.items():
@@ -446,6 +447,19 @@ class AppriseAsset:
                 )
 
             self._attach_http_policy = attach_http_policy
+
+        if location is not None:
+            try:
+                self._location = (
+                    location
+                    if isinstance(location, ContentLocation)
+                    else ContentLocation(location.lower())
+                )
+
+            except (AttributeError, ValueError):
+                raise AppriseImproperlyConfigured(
+                    f"AppriseAsset location ({location}) is invalid."
+                ) from None
 
         if service_timeout is not None:
             # Store all durations as floats and reject bool values.
@@ -893,6 +907,13 @@ class AppriseAsset:
         # This decides which servers may be reached, so only the program
         # may change it.
         return self._attach_http_policy
+
+    @property
+    def location(self) -> Optional[ContentLocation]:
+        """Return where attachments and files named in URLs may come from."""
+        # This decides which files may be read, so only the program may
+        # change it.
+        return self._location
 
     @property
     def image_path_mask(self) -> Union[str, bool]:

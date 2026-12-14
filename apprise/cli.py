@@ -1203,10 +1203,12 @@ def main(
         storage_mode=storage_mode,
         # Apply the optional per-service delivery budget to every plugin.
         service_timeout=service_limit,
+        # Files on this machine may be used
+        location=ContentLocation.LOCAL,
     )
 
     # Create our Apprise object
-    a = Apprise(asset=asset, debug=debug, location=ContentLocation.LOCAL)
+    a = Apprise(asset=asset, debug=debug)
 
     # Track if we are performing a storage action
     storage_action = bool(urls and "storage".startswith(urls[0]))

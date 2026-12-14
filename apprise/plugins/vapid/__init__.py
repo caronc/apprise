@@ -398,11 +398,7 @@ class NotifyVapid(NotifyBase):
             raise AppriseImproperlyConfigured(msg) from None
 
         # Prepare our PEM Object
-        self.pem = _pem.ApprisePEMController(
-            self.store.path,
-            asset=self.asset,
-            location=self._content_location,
-        )
+        self.pem = _pem.ApprisePEMController(self.store.path, asset=self.asset)
 
         if key:
             if keyfile:
@@ -504,10 +500,7 @@ class NotifyVapid(NotifyBase):
 
         # Use the storage directory unless the user supplied a file
         self.subscriptions = subscription.WebPushSubscriptionManager(
-            store_path,
-            subfile=subfile,
-            asset=self.asset,
-            location=self._content_location,
+            store_path, subfile=subfile, asset=self.asset
         )
 
         if self.asset.pem_autogen:

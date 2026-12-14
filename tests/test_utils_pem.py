@@ -710,7 +710,8 @@ def test_utils_pem_keyfile_location(tmpdir):
 
     # A local key file is refused when only hosted content is allowed
     pem_c = utils.pem.ApprisePEMController(
-        path=str(tmpdir.mkdir("other")), location=ContentLocation.HOSTED
+        path=str(tmpdir.mkdir("other")),
+        asset=AppriseAsset(location=ContentLocation.HOSTED),
     )
     assert pem_c.load_private_key(prv) is False
     assert pem_c.load_public_key(pub) is False
@@ -721,19 +722,22 @@ def test_utils_pem_keyfile_location(tmpdir):
 
     # Keys stored in our own path always load
     pem_c = utils.pem.ApprisePEMController(
-        path=str(store), location=ContentLocation.HOSTED
+        path=str(store),
+        asset=AppriseAsset(location=ContentLocation.HOSTED),
     )
     assert pem_c.private_key(autogen=False) is not None
     assert pem_c.public_key(autogen=False) is not None
 
-    # Vapid passes its restriction along to its key file; the key is only
+    # Vapid's asset carries the restriction to its key file; the key is only
     # read when the first notification is sent
     url = f"vapid://user@example.com/?keyfile={prv}"
     obj = Apprise.instantiate(url)
     obj.notify("test")
     assert obj.pem.private_key(autodetect=False) is not None
 
-    obj = Apprise.instantiate(url, location=ContentLocation.HOSTED)
-    assert obj.pem.location == ContentLocation.HOSTED
+    obj = Apprise.instantiate(
+        url, asset=AppriseAsset(location=ContentLocation.HOSTED)
+    )
+    assert obj.pem.asset.location == ContentLocation.HOSTED
     assert obj.notify("test") is False
     assert obj.pem.private_key(autodetect=False) is None

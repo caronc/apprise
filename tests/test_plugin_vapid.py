@@ -2796,6 +2796,9 @@ def test_plugin_vapid_inline_fields():
     assert missing_fields(partial) == ["auth", "endpoint"]
 
 
+@pytest.mark.skipif(
+    "cryptography" not in sys.modules, reason="Requires cryptography"
+)
 def test_plugin_vapid_subfile_location(tmpdir):
     """A local subfile= is refused when only hosted content is allowed."""
     subfile = str(tmpdir.join("subscriptions.json"))
@@ -2816,7 +2819,8 @@ def test_plugin_vapid_subfile_location(tmpdir):
 
     # A subfile= from the URL is refused
     smgr = WebPushSubscriptionManager(
-        subfile=subfile, location=ContentLocation.HOSTED
+        subfile=subfile,
+        asset=asset.AppriseAsset(location=ContentLocation.HOSTED),
     )
     assert smgr.load() is False
 
@@ -2825,13 +2829,13 @@ def test_plugin_vapid_subfile_location(tmpdir):
 
     # Our own stored subscription file always loads
     smgr = WebPushSubscriptionManager(
-        str(tmpdir), location=ContentLocation.HOSTED
+        str(tmpdir), asset=asset.AppriseAsset(location=ContentLocation.HOSTED)
     )
     assert smgr.load() is True
 
-    # The plugin passes the restriction along
+    # The plugin's asset carries the restriction along
     obj = Apprise.instantiate(
         f"vapid://{SUBSCRIBER}/?subfile={subfile}",
-        location=ContentLocation.HOSTED,
+        asset=asset.AppriseAsset(location=ContentLocation.HOSTED),
     )
-    assert obj.subscriptions.location == ContentLocation.HOSTED
+    assert obj.subscriptions.asset.location == ContentLocation.HOSTED

@@ -34,12 +34,14 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from apprise import Apprise, AppriseAttachment, ContentLocation
 from apprise.asset import AppriseAsset
 from apprise.exception import (
     AppriseException,
     AppriseImproperlyConfigured,
     AppriseInvalidData,
 )
+from apprise.logger import LogCapture
 from apprise.utils.http import HTTPPolicy
 
 logging.disable(logging.CRITICAL)
@@ -520,3 +522,49 @@ def test_enforce_payload_max_size_configurable_tiers():
     title, body = custom_asset.enforce_payload_max_size("T" * 4, "B" * 20)
     assert title == "T" * 4
     assert len(body) == 8
+
+
+def test_asset_location():
+    """The asset says where attachments and files named in URLs come from.
+
+    - Unset is unrestricted; names are matched without regard to case
+    - Attachments built from the asset follow it
+    - Apprise(location=) and AppriseAttachment(location=) still work, but
+      log a deprecation warning
+    """
+    assert AppriseAsset().location is None
+    asset = AppriseAsset(location="Hosted")
+    assert asset.location is ContentLocation.HOSTED
+
+    # Anything that is not a location is refused
+    for value in ("invalid", 42):
+        with pytest.raises(AppriseImproperlyConfigured):
+            AppriseAsset(location=value)
+
+    with pytest.raises(AppriseImproperlyConfigured):
+        Apprise(location="invalid")
+
+    # Attachments follow it
+    hosted = AppriseAsset(location=ContentLocation.HOSTED)
+    assert AppriseAttachment(asset=hosted).location is ContentLocation.HOSTED
+
+    # Remove the global test-suite log suppression for this check
+    logging.disable(logging.NOTSET)
+    try:
+        with LogCapture(level=logging.DEPRECATE) as stream:
+            attach = AppriseAttachment(
+                asset=hosted, location=ContentLocation.LOCAL
+            )
+            manager = Apprise(location=ContentLocation.INACCESSIBLE)
+            logs = stream.getvalue()
+
+    finally:
+        # Restore log suppression for the remainder of the test suite
+        logging.disable(logging.CRITICAL)
+
+    assert "AppriseAttachment(location=) is deprecated" in logs
+    assert "Apprise(location=) is deprecated" in logs
+
+    # Each override still applies
+    assert attach.location is ContentLocation.LOCAL
+    assert manager.location is ContentLocation.INACCESSIBLE

@@ -72,7 +72,6 @@ class AppriseConfig:
         cache: bool | int = True,
         recursion: int = 0,
         insecure_includes: bool = False,
-        location: common.ContentLocation | None = None,
         **kwargs: Any,
     ) -> None:
         """Initialize the manager and optionally add configuration sources.
@@ -103,10 +102,6 @@ class AppriseConfig:
         prohibit inclusion entirely. This option is also required when trusted
         in-memory configuration must include local files.
 
-        ``location`` limits where files named in the loaded URLs (such as a
-        ``template=``) may come from, for every source this object loads.
-        Left unset, there is no restriction.
-
         See https://appriseit.com/getting-started/configuration/ for the
         configuration syntax and include examples.
         """
@@ -127,9 +122,6 @@ class AppriseConfig:
 
         # Initialize our insecure_includes flag
         self.insecure_includes = insecure_includes
-
-        # Where files named in the loaded URLs may come from
-        self.location = location
 
         if paths is not None:
             # Store our path(s)
@@ -245,7 +237,6 @@ class AppriseConfig:
                 cache=cache,
                 recursion=recursion,
                 insecure_includes=insecure_includes,
-                location=self.location,
             )
             if not isinstance(instance, ConfigBase):
                 return_status = False
@@ -315,7 +306,6 @@ class AppriseConfig:
             tag=tag,
             recursion=recursion,
             insecure_includes=insecure_includes,
-            location=self.location,
         )
 
         if not (
@@ -332,6 +322,11 @@ class AppriseConfig:
 
         # Return our status
         return True
+
+    @property
+    def location(self) -> Optional[common.ContentLocation]:
+        """Return where files named in the loaded URLs may come from."""
+        return self.asset.location
 
     def services(
         self,
@@ -392,7 +387,6 @@ class AppriseConfig:
         recursion: int = 0,
         insecure_includes: bool = False,
         suppress_exceptions: bool = True,
-        location: common.ContentLocation | None = None,
     ) -> ConfigBase | None:
         """Returns the instance of a instantiated configuration plugin based on
         the provided Config URL.
@@ -448,9 +442,6 @@ class AppriseConfig:
 
         # Insecure includes flag can never be parsed from the URL
         results["insecure_includes"] = insecure_includes
-
-        # Location rules can never be parsed from the URL
-        results["location"] = location
 
         if suppress_exceptions:
             try:

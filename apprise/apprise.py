@@ -32,6 +32,7 @@ import codecs
 from collections.abc import Iterator, Mapping, Sequence, Set as AbstractSet
 import concurrent.futures as cf
 import contextvars
+from copy import copy
 from functools import partial
 from itertools import chain
 import json
@@ -249,11 +250,7 @@ class Apprise:
         are instantiated with ``asset``; when no asset is supplied, a default
         :class:`AppriseAsset` is created and shared with them.
 
-        ``location`` applies an optional :class:`ContentLocation` restriction
-        when attachments are prepared, and to files that service URLs added
-        here name (such as a ``template=``). For example, callers can prevent
-        a remotely sourced request from attaching local content. A value of
-        ``None`` leaves attachment locations unrestricted.
+        ``location``: Deprecated; use ``AppriseAsset(location=...)``.
 
         ``log_callback`` receives captured entries synchronously as
         ``callback(entry, service)``. ``service`` is the plugin associated with
@@ -276,11 +273,16 @@ class Apprise:
             asset if isinstance(asset, AppriseAsset) else AppriseAsset()
         )
 
-        # Store our hosting location for optional strict rule handling
-        # of Attachments.  Setting this to None removes any attachment
-        # restrictions.  It is set before any services are added so it
-        # also applies to files they name in their URLs.
-        self.location = location
+        if location is not None:
+            logger.deprecate(
+                "Apprise(location=) is deprecated; use"
+                " AppriseAsset(location=) instead."
+            )
+
+            # Validate it, then apply it to our own copy of the asset
+            location = AppriseAsset(location=location).location
+            self.asset = copy(self.asset)
+            self.asset._location = location
 
         if services:
             self.add(services)
@@ -306,7 +308,6 @@ class Apprise:
         asset: Optional[AppriseAsset] = None,
         tag: Optional[Union[str, Sequence[str], AbstractSet[str]]] = None,
         suppress_exceptions: bool = True,
-        location: Optional[ContentLocation] = None,
     ) -> Optional[NotifyBase]:
         """Create a notification service from a URL or URL dictionary.
 
@@ -314,9 +315,6 @@ class Apprise:
         constructor components directly and must contain at least ``schema``
         so the matching plugin can be selected. ``tag`` replaces the tags in
         the parsed data, and ``asset`` is passed to the plugin instance.
-
-        ``location`` limits where files named in the URL (such as a
-        ``template=``) may come from, using the same rules as attachments.
 
         Invalid, unsupported, or disabled services return ``None``. Plugin
         constructor errors are also converted to ``None`` when
@@ -407,10 +405,6 @@ class Apprise:
 
         # Set our Asset Object
         results["asset"] = asset
-
-        if location is not None:
-            # Limit where files named in the URL may come from
-            results["_content_location"] = location
 
         if suppress_exceptions:
             try:
@@ -540,9 +534,7 @@ class Apprise:
 
             # Instantiate ourselves an object, this function throws or
             # returns None if it fails
-            instance = Apprise.instantiate(
-                service, asset=asset, tag=tag, location=self.location
-            )
+            instance = Apprise.instantiate(service, asset=asset, tag=tag)
             if not isinstance(instance, NotifyBase):
                 # No logging is required as instantiate() handles failure
                 # and/or success reasons for us
@@ -1400,9 +1392,7 @@ class Apprise:
 
         # Prepare attachments if required
         if attach is not None and not isinstance(attach, AppriseAttachment):
-            attach = AppriseAttachment(
-                attach, asset=self.asset, location=self.location
-            )
+            attach = AppriseAttachment(attach, asset=self.asset)
 
         # Allow Asset default value
         body_format = (
@@ -2241,7 +2231,6 @@ class Apprise:
             ],
             "locale": self.locale,
             "debug": self.debug,
-            "location": self.location.value if self.location else None,
             "log_level": self._log_level,
         }
 
@@ -2258,17 +2247,13 @@ class Apprise:
         self._log_callback = None
         self._log_level = state.get("log_level")
 
-        location = state.get("location")
-        self.location = (
-            location
-            if isinstance(location, ContentLocation)
-            else ContentLocation(location)
-            if location is not None
-            else None
-        )
-
         for entry in state["urls"]:
             self.add(entry["url"], asset=entry["asset"], tag=entry["tag"])
+
+    @property
+    def location(self) -> Optional[ContentLocation]:
+        """Return where attachments and files named in URLs may come from."""
+        return self.asset.location
 
     def __bool__(self) -> bool:
         """Allows the Apprise object to be wrapped in an 'if statement'.

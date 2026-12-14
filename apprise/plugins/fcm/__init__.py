@@ -284,9 +284,7 @@ class NotifyFCM(NotifyBase):
                 raise AppriseImproperlyConfigured(msg)
 
             # Our keyfile object is just an AppriseAttachment object
-            self.keyfile = AppriseAttachment(
-                asset=self.asset, location=self._content_location
-            )
+            self.keyfile = AppriseAttachment(asset=self.asset)
             # Add our definition to our template
             if not self.keyfile.add(keyfile):
                 # A keyfile that can't be loaded (such as an unsupported

@@ -95,8 +95,7 @@ class AppriseAttachment:
         to None (it's default value) the attachment location category will not
         be tested in any way (all attachment types will be allowed).
 
-        The location field is also a global option that can be set when
-        initializing the Apprise object.
+        ``location``: Deprecated; use ``AppriseAsset(location=...)``.
         """
 
         # Initialize our attachment listings
@@ -111,6 +110,10 @@ class AppriseAttachment:
         )
 
         if location:
+            logger.deprecate(
+                "AppriseAttachment(location=) is deprecated; use"
+                " AppriseAsset(location=) instead."
+            )
             try:
                 self.location = (
                     location
@@ -126,8 +129,8 @@ class AppriseAttachment:
                 logger.warning(err)
                 raise AppriseImproperlyConfigured(err) from None
         else:
-            # do not set location if no initialization was made for it
-            self.location = None
+            # Follow the location the asset was given, if any
+            self.location = self.asset.location
 
         # Now parse any paths specified
         if paths is not None and not self.add(paths):

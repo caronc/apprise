@@ -545,11 +545,12 @@ def test_attachment_parallel_services():
     assert all(entry == expected for entry in received)
 
 
-def test_attachment_objects_choose_a_location():
-    """Every AppriseAttachment in the library says where files may come from.
+def test_attachment_objects_follow_the_asset_location():
+    """Every AppriseAttachment in the library takes its location from an asset.
 
-    - Files named in a URL (templates, key files) must follow the location
-      rules, so each AppriseAttachment built for one passes location=.
+    - Files named in a URL (templates, key files) must follow the asset's
+      location, so each AppriseAttachment built for one passes asset=.
+    - None of them pass the deprecated location= argument.
     - Attachments handed over at send time were already checked by
       Apprise.notify(), so _build_send_calls() is the one exception.
     """
@@ -573,16 +574,14 @@ def test_attachment_objects_choose_a_location():
                 name = getattr(node.func, "id", None) or getattr(
                     node.func, "attr", None
                 )
-                if name != "AppriseAttachment":
+                if name != "AppriseAttachment" or func.name in send_time:
                     continue
 
-                if func.name in send_time or any(
-                    k.arg == "location" for k in node.keywords
-                ):
-                    continue
-
-                missing.append(f"{path.relative_to(root)}:{node.lineno}")
+                keywords = {k.arg for k in node.keywords}
+                if "asset" not in keywords or "location" in keywords:
+                    missing.append(f"{path.relative_to(root)}:{node.lineno}")
 
     assert not missing, (
-        "AppriseAttachment built without location=: " + ", ".join(missing)
+        "AppriseAttachment built without asset=, or with location=: "
+        + ", ".join(missing)
     )

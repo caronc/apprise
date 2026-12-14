@@ -290,9 +290,7 @@ class NotifyWorkflows(NotifyBase):
         )
 
         # Our template object is just an AppriseAttachment object
-        self.template = AppriseAttachment(
-            asset=self.asset, location=self._content_location
-        )
+        self.template = AppriseAttachment(asset=self.asset)
         if template:
             # Add our definition to our template
             self.template.add(template)

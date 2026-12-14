@@ -814,9 +814,7 @@ class NotifyTelegram(NotifyBase):
         self.include_image = include_image
 
         # Our Rich Message template is just an AppriseAttachment object
-        self.template = AppriseAttachment(
-            asset=self.asset, location=self._content_location
-        )
+        self.template = AppriseAttachment(asset=self.asset)
         if template:
             # Add our definition to our template
             self.template.add(template)

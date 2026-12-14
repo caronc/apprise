@@ -27,6 +27,7 @@
 from __future__ import annotations
 
 from collections import deque
+from copy import copy
 import os
 import re
 import time
@@ -115,7 +116,6 @@ class ConfigBase(URLBase):
         cache: bool | int = True,
         recursion: int = 0,
         insecure_includes: bool = False,
-        location: common.ContentLocation | None = None,
         **kwargs: object,
     ) -> None:
         """Initialize behavior shared by all configuration plugins.
@@ -142,10 +142,6 @@ class ConfigBase(URLBase):
         overrides ``NEVER``. This is useful when trusted in-memory content must
         include a local file, but it should not be enabled for untrusted input.
 
-        ``location`` limits where files named in the loaded URLs (such as a
-        ``template=``) may come from, for this source and the sources it
-        includes. Left unset, there is no restriction.
-
         Additional keyword arguments are handled by :class:`URLBase`. The
         optional ``encoding`` and ``format`` values select the source encoding
         and force ``text`` or ``yaml`` parsing respectively.
@@ -166,9 +162,6 @@ class ConfigBase(URLBase):
 
         # Initialize our insecure_includes flag
         self.insecure_includes = insecure_includes
-
-        # Where files named in the loaded URLs may come from
-        self.location = location
 
         if "encoding" in kwargs:
             # Store the encoding
@@ -254,12 +247,21 @@ class ConfigBase(URLBase):
         # Initialize our asset object
         asset = asset if isinstance(asset, AppriseAsset) else self.asset
 
+        if (
+            self.location == common.ContentLocation.HOSTED
+            and asset.location
+            in (
+                None,
+                common.ContentLocation.LOCAL,
+            )
+        ):
+            # An asset passed in can not loosen this source's location
+            asset = copy(asset)
+            asset._location = common.ContentLocation.HOSTED
+
         # Execute our config parse function which always returns a tuple
-        # of our services and our configuration; the location chosen by the
-        # program limits where files named in the URLs may come from
-        services, configs = fn(
-            content=content, asset=asset, location=self.location
-        )
+        # of our services and our configuration
+        services, configs = fn(content=content, asset=asset)
 
         # Free memory
         del content
@@ -323,6 +325,20 @@ class ConfigBase(URLBase):
                     )
                     continue
 
+                # HOSTED only includes web sources, and INACCESSIBLE none
+                if asset.location == common.ContentLocation.INACCESSIBLE or (
+                    asset.location == common.ContentLocation.HOSTED
+                    and C_MGR[schema].allow_cross_includes
+                    != common.ContentIncludeMode.ALWAYS
+                ):
+                    ConfigBase.logger.warning(
+                        "Including %s:// based configuration is prohibited"
+                        " by the configured location. Ignoring URL %s",
+                        schema,
+                        loggable_url,
+                    )
+                    continue
+
                 # Prepare our Asset Object
                 results["asset"] = asset
 
@@ -337,9 +353,6 @@ class ConfigBase(URLBase):
 
                 # Insecure Includes flag can never be parsed from the URL
                 results["insecure_includes"] = self.insecure_includes
-
-                # Included sources follow the same location rules
-                results["location"] = self.location
 
                 try:
                     # Attempt to create an instance of our plugin using the
@@ -385,6 +398,11 @@ class ConfigBase(URLBase):
     def read(self) -> str | None:
         """This object should be implimented by the child classes."""
         return None
+
+    @property
+    def location(self) -> common.ContentLocation | None:
+        """Return where files named in this source's URLs may come from."""
+        return self.asset.location
 
     def expired(self) -> bool:
         """Simply returns True if the configuration should be considered as
@@ -663,7 +681,6 @@ class ConfigBase(URLBase):
     def config_parse_text(
         content: str,
         asset: AppriseAsset | None = None,
-        location: common.ContentLocation | None = None,
     ) -> tuple[list[object], list[str]]:
         """Parse the specified content as though it were a simple text file
         only containing a list of URLs.
@@ -674,8 +691,6 @@ class ConfigBase(URLBase):
             referenced.
 
         You may also optionally associate an asset with the notification.
-        ``location`` limits where files named in the URLs (such as a
-        ``template=``) may come from.
 
         The file syntax is:
 
@@ -841,9 +856,6 @@ class ConfigBase(URLBase):
             # Set our Asset Object
             results["asset"] = asset
 
-            # Limit where files named in the URL may come from
-            results["_content_location"] = location
-
             # Store our preloaded entries
             preloaded.append(
                 {
@@ -906,7 +918,6 @@ class ConfigBase(URLBase):
     def config_parse_yaml(
         content: str,
         asset: AppriseAsset | None = None,
-        location: common.ContentLocation | None = None,
     ) -> tuple[list[object], list[str]]:
         """Parse the specified content as though it were a yaml file
         specifically formatted for Apprise.
@@ -917,8 +928,6 @@ class ConfigBase(URLBase):
             referenced.
 
         You may optionally associate an asset with the notification.
-        ``location`` limits where files named in the URLs (such as a
-        ``template=``) may come from.
         """
 
         try:
@@ -1780,9 +1789,6 @@ class ConfigBase(URLBase):
 
                 # Prepare our Asset Object
                 results_["asset"] = asset
-
-                # Limit where files named in the URL may come from
-                results_["_content_location"] = location
 
                 # Full URL parsers have already applied the query string. Hide
                 # qsd during their second normalization pass so those lower-

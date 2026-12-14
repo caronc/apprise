@@ -27,6 +27,7 @@
 
 import asyncio
 import concurrent.futures
+from importlib.util import find_spec
 import inspect
 from inspect import cleandoc
 
@@ -3331,7 +3332,13 @@ def test_apprise_ipv6_host_invalid():
         "slack://T1JJ3T3L2/A1BRTD4JD/TIiajkdnlazkcOXrIdevi7FQ/#general"
         "?template={file}",
         "tgram://123456789:abcdefg_hijklmnop/12315544/?template={file}",
-        "fcm://project/device/?mode=oauth2&keyfile={file}",
+        pytest.param(
+            "fcm://project/device/?mode=oauth2&keyfile={file}",
+            marks=pytest.mark.skipif(
+                find_spec("cryptography") is None,
+                reason="Requires cryptography",
+            ),
+        ),
         "mailto://user:pass@example.com/?pgppub={file}",
         "mailto://user:pass@example.com/?pgpprv={file}",
     ),
@@ -3346,11 +3353,20 @@ def test_apprise_location_limits_url_files(url, tmpdir):
     # Without a restriction, a local file can be used
     assert Apprise().add(local) is True
 
-    # When only hosted content is allowed, a local file is refused
-    hosted = Apprise(location=ContentLocation.HOSTED)
+    # When the asset only allows hosted content, a local file is refused
+    asset = AppriseAsset(location=ContentLocation.HOSTED)
+    hosted = Apprise(asset=asset)
     assert hosted.add(local) is False
-    assert len(Apprise(local, location=ContentLocation.HOSTED)) == 0
-    assert Apprise.instantiate(local, location=ContentLocation.HOSTED) is None
+    assert len(Apprise(local, asset=asset)) == 0
+    assert Apprise.instantiate(local, asset=asset) is None
+
+    # The deprecated Apprise(location=) still applies, to its own copy of
+    # the asset
+    shared = AppriseAsset()
+    manager = Apprise(asset=shared, location=ContentLocation.HOSTED)
+    assert manager.add(local) is False
+    assert manager.location == ContentLocation.HOSTED
+    assert shared.location is None
 
     # ... while hosted content is still allowed
     assert hosted.add(remote) is True
