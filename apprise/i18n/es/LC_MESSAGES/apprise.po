@@ -1063,6 +1063,14 @@ msgstr "Núcleo de tramado"
 msgid "Task Key"
 msgstr "Clave de la tarea"
 
+#: apprise/plugins/echonotify.py:39
+msgid "Push ID"
+msgstr "ID de notificación push"
+
+#: apprise/plugins/echonotify.py:49
+msgid "Signing Key"
+msgstr "Clave de firma"
+
 #: apprise/plugins/emby.py:113
 msgid "Modal"
 msgstr "Modal"

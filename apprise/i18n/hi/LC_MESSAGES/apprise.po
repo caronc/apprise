@@ -1063,6 +1063,14 @@ msgstr "डिदरिंग कर्नेल"
 msgid "Task Key"
 msgstr "कार्य कुंजी"
 
+#: apprise/plugins/echonotify.py:39
+msgid "Push ID"
+msgstr "पुश आईडी"
+
+#: apprise/plugins/echonotify.py:49
+msgid "Signing Key"
+msgstr "हस्ताक्षर कुंजी"
+
 #: apprise/plugins/emby.py:113
 msgid "Modal"
 msgstr "मोडल"
