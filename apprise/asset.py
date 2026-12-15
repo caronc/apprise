@@ -27,6 +27,7 @@
 
 from collections.abc import Sequence
 from datetime import datetime, tzinfo
+from functools import lru_cache
 from os.path import abspath, dirname, isfile, join
 import re
 import threading
@@ -43,11 +44,14 @@ from .common import (
 from .exception import AppriseImproperlyConfigured, AppriseInvalidData
 from .locale import AppriseLocale
 from .manager_plugins import NotificationManager
-from .utils.http import HTTPPolicy
 from .utils.time import zoneinfo
+from .utils.urlfilter import AppriseURLFilter
 
 # Grant access to our Notification Manager Singleton
 N_MGR = NotificationManager()
+
+# The same allow and reject lists are parsed once and shared between assets
+_url_filter = lru_cache(maxsize=16)(AppriseURLFilter)
 
 
 class AppriseAsset:
@@ -111,8 +115,8 @@ class AppriseAsset:
         "themes/{THEME}/apprise-logo.png"
     )
 
-    # Download rules (an HTTPPolicy) for remote attachments
-    _attach_http_policy = None
+    # Web addresses remote attachments may be downloaded from
+    _attach_url_filter = None
 
     # Where attachments and files named in URLs may come from
     _location = None
@@ -300,7 +304,8 @@ class AppriseAsset:
         allow_templates: Optional[bool] = None,
         secure_logging: Optional[bool] = None,
         image_path_mask: Optional[Union[str, bool]] = None,
-        attach_http_policy: Optional[HTTPPolicy] = None,
+        attach_allow_url: Optional[str] = None,
+        attach_reject_url: Optional[str] = None,
         location: Optional[Union[str, ContentLocation]] = None,
         payload_buffer_threshold: Optional[int] = None,
         payload_min_buffer: Optional[int] = None,
@@ -440,13 +445,19 @@ class AppriseAsset:
 
             self._image_path_mask = image_path_mask
 
-        if attach_http_policy is not None:
-            if not isinstance(attach_http_policy, HTTPPolicy):
-                raise AppriseImproperlyConfigured(
-                    "AppriseAsset attach_http_policy must be an HTTPPolicy."
+        if attach_allow_url is not None or attach_reject_url is not None:
+            try:
+                # An unset allow list allows any address
+                self._attach_url_filter = _url_filter(
+                    "*" if attach_allow_url is None else attach_allow_url,
+                    attach_reject_url or "",
                 )
 
-            self._attach_http_policy = attach_http_policy
+            except (AttributeError, TypeError):
+                raise AppriseImproperlyConfigured(
+                    "AppriseAsset attach_allow_url and attach_reject_url must"
+                    " be strings."
+                ) from None
 
         if location is not None:
             try:
@@ -902,11 +913,11 @@ class AppriseAsset:
         return self._secure_logging
 
     @property
-    def attach_http_policy(self) -> Optional[HTTPPolicy]:
-        """Return the rules remote attachment downloads must pass."""
+    def attach_url_filter(self) -> Optional[AppriseURLFilter]:
+        """Return the web addresses remote attachments may come from."""
         # This decides which servers may be reached, so only the program
         # may change it.
-        return self._attach_http_policy
+        return self._attach_url_filter
 
     @property
     def location(self) -> Optional[ContentLocation]:

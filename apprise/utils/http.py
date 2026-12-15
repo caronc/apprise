@@ -27,9 +27,10 @@
 
 """Opt-in HTTP destination checks for callers that fetch untrusted URLs.
 
-Apprise API imports HTTPPolicy, HTTPPolicySession and is_public_ip_address
-from here, so this module is shared between the two projects rather than
-being internal to Apprise. Anything in it that looks unused from inside
+Apprise API imports HTTPPolicySession from here, and AppriseURLFilter in
+apprise/utils/urlfilter.py builds on HTTPPolicy and is_public_ip_address,
+so this module is shared between the two projects rather than being
+internal to Apprise. Anything in it that looks unused from inside
 Apprise alone is most likely there for that caller; check apprise-api
 before removing it.
 

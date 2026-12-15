@@ -42,7 +42,6 @@ from apprise.exception import (
     AppriseInvalidData,
 )
 from apprise.logger import LogCapture
-from apprise.utils.http import HTTPPolicy
 
 logging.disable(logging.CRITICAL)
 
@@ -330,27 +329,40 @@ def test_image_path_mask():
         asset.image_path_mask = "/tmp"
 
 
-def test_attach_http_policy():
-    """attach_http_policy is set once, when the asset is created."""
-    # No rules of its own by default
-    assert AppriseAsset().attach_http_policy is None
+def test_attach_url_lists():
+    """The attachment allow and reject lists are set with the asset.
 
-    policy = HTTPPolicy(url_filter=lambda url: True)
-    asset = AppriseAsset(attach_http_policy=policy)
-    assert asset.attach_http_policy is policy
+    - Unset: no download rules
+    - A reject list alone allows every other address
+    - An allow list alone allows only what it names
+    """
+    assert AppriseAsset().attach_url_filter is None
+
+    asset = AppriseAsset(attach_reject_url="localhost*")
+    assert asset.attach_url_filter.is_allowed("https://example.com/a.json")
+    assert not asset.attach_url_filter.is_allowed("http://localhost/a.json")
+
+    asset = AppriseAsset(attach_allow_url="example.com")
+    assert asset.attach_url_filter.is_allowed("https://example.com/a.json")
+    assert not asset.attach_url_filter.is_allowed("https://other.com/a")
+
+    # The same lists are parsed once
+    again = AppriseAsset(attach_allow_url="example.com")
+    assert again.attach_url_filter is asset.attach_url_filter
 
     # Anything else is refused
-    for value in ("deny", lambda url: False, 42):
+    for kwargs in (
+        {"attach_allow_url": 42},
+        {"attach_reject_url": ["localhost"]},
+        {"attach_reject_url": "*" * 9},
+        {"_attach_url_filter": None},
+    ):
         with pytest.raises(AppriseImproperlyConfigured):
-            AppriseAsset(attach_http_policy=value)
-
-    # The internal name can not be used to get around the check
-    with pytest.raises(AppriseImproperlyConfigured):
-        AppriseAsset(_attach_http_policy=policy)
+            AppriseAsset(**kwargs)
 
     # It can not be changed afterwards
     with pytest.raises(AttributeError):
-        asset.attach_http_policy = None
+        asset.attach_url_filter = None
 
 
 def test_clean_theme():

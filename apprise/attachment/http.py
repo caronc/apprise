@@ -191,12 +191,12 @@ class AttachHTTP(AttachBase):
             # Use the caller's transport when it needs destination policy,
             # then the asset's download rules.  Otherwise use Requests' own,
             # with connections the time limit can reach.
-            policy = self.asset.attach_http_policy
+            url_filter = self.asset.attach_url_filter
             session = (
                 self.http_session
                 if self.http_session is not None
-                else HTTPPolicySession(policy)
-                if policy is not None
+                else HTTPPolicySession(url_filter.policy)
+                if url_filter is not None
                 else tracked_session()
             )
 

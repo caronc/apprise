@@ -1163,18 +1163,18 @@ def test_attach_http_asset_policy():
         return AttachHTTP(**results)
 
     try:
-        # This test permits loopback only to exercise the transport locally
-        allowed = AppriseAsset(
-            attach_http_policy=HTTPPolicy(address_filter=lambda _addr: True)
-        )
+        # Lists that allow loopback let the download through
+        allowed = AppriseAsset(attach_allow_url="*")
         assert attachment(allowed).download() is True
         assert len(hits) == 1
 
-        # Rules that refuse the URL stop the download before it starts
-        denied = AppriseAsset(
-            attach_http_policy=HTTPPolicy(url_filter=lambda _url: False)
-        )
+        # A rejected address stops the download before it starts
+        denied = AppriseAsset(attach_reject_url="127.0.*")
         assert attachment(denied).download() is False
+
+        # "internal" refuses the loopback address it resolves to
+        internal = AppriseAsset(attach_reject_url="internal")
+        assert attachment(internal).download() is False
 
         # A template named in a service URL follows the same rules
         obj = Apprise.instantiate(
