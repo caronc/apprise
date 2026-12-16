@@ -3482,3 +3482,107 @@ def test_apprise_truncate_keeps_checked_attachment(tmpdir):
 
     # Only the first attachment was sent, as truncate mode asks
     assert received == [1]
+
+
+def test_shared_pools_use_a_fixed_size():
+    """Each shared pool runs up to 32 calls at once, whatever the CPU count."""
+    import apprise.apprise as apprise_module
+
+    with (
+        mock.patch.object(apprise_module, "_shared_executor", None),
+        mock.patch.object(apprise_module, "_coordinator_executor", None),
+    ):
+        shared = apprise_module.get_shared_executor()
+        coordinator = apprise_module.get_coordinator_executor()
+        try:
+            assert apprise_module.POOL_SIZE_DEFAULT == 32
+            assert apprise_module.pool_size == 32
+            assert shared._max_workers == 32
+            assert coordinator._max_workers == 32
+
+        finally:
+            shared.shutdown(wait=False)
+            coordinator.shutdown(wait=False)
+
+
+def test_set_pool_size_swaps_the_pools_without_stopping_them():
+    """A new size makes new pools; the old ones keep working.
+
+    - The size never drops below POOL_SIZE_DEFAULT.
+    - Asking for the same size again changes nothing.
+    """
+    import apprise.apprise as apprise_module
+
+    default = apprise_module.POOL_SIZE_DEFAULT
+    with (
+        mock.patch.object(apprise_module, "_shared_executor", None),
+        mock.patch.object(apprise_module, "_coordinator_executor", None),
+        mock.patch.object(apprise_module, "pool_size", default),
+    ):
+        old_shared = apprise_module.get_shared_executor()
+        old_coordinator = apprise_module.get_coordinator_executor()
+        made = [old_shared, old_coordinator]
+        try:
+            apprise_module.set_pool_size(default + 40)
+            shared = apprise_module.get_shared_executor()
+            coordinator = apprise_module.get_coordinator_executor()
+            made += [shared, coordinator]
+            assert shared is not old_shared
+            assert coordinator is not old_coordinator
+            assert shared._max_workers == default + 40
+            assert coordinator._max_workers == default + 40
+
+            # The old pools were never shut down, so a send that picked
+            # one up just before the swap still runs
+            assert old_shared.submit(lambda: "sent").result(5) == "sent"
+            assert old_coordinator.submit(lambda: "ok").result(5) == "ok"
+
+            # The same size again keeps the pools as they are
+            apprise_module.set_pool_size(default + 40)
+            assert apprise_module.get_shared_executor() is shared
+
+            # A smaller size than the default is raised to the default
+            apprise_module.set_pool_size(1)
+            assert apprise_module.pool_size == default
+            shared = apprise_module.get_shared_executor()
+            made.append(shared)
+            assert shared._max_workers == default
+
+        finally:
+            for executor in made:
+                executor.shutdown(wait=False)
+
+
+def test_shared_pool_is_never_missing_while_resized():
+    """A pool is always handed back, even while another thread resizes."""
+    import apprise.apprise as apprise_module
+
+    default = apprise_module.POOL_SIZE_DEFAULT
+    made = []
+    stop = threading.Event()
+
+    def resize():
+        # Keep swapping the pools while the other thread asks for them
+        size = default
+        while not stop.is_set():
+            size = default + 1 if size == default else default
+            apprise_module.set_pool_size(size)
+
+    with (
+        mock.patch.object(apprise_module, "_shared_executor", None),
+        mock.patch.object(apprise_module, "_coordinator_executor", None),
+        mock.patch.object(apprise_module, "pool_size", default),
+    ):
+        resizer = threading.Thread(target=resize)
+        resizer.start()
+        try:
+            for _ in range(2000):
+                executor = apprise_module.get_shared_executor()
+                assert executor is not None
+                made.append(executor)
+
+        finally:
+            stop.set()
+            resizer.join()
+            for executor in {id(e): e for e in made}.values():
+                executor.shutdown(wait=False)
