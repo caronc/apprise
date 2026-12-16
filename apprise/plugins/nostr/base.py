@@ -68,11 +68,10 @@ import requests
 
 from ...attachment.base import AttachBase
 from ...common import NotifyFormat, NotifyType, PersistentStoreMode
-from ...exception import AppriseImproperlyConfigured
+from ...exception import AppriseImproperlyConfigured, AppriseSocketError
 from ...locale import gettext_lazy as _
 from ...utils.http import is_secure_http_url, read_bounded_response
 from ...utils.parse import is_hostname, parse_list
-from ...utils.socket import AppriseSocketError
 from ..base import NotifyBase
 from .crypto import (
     IS_HEX_KEY,

@@ -48,11 +48,10 @@ import re
 from typing import Any, Optional
 
 from ...common import NotifyType
-from ...exception import AppriseImproperlyConfigured
+from ...exception import AppriseImproperlyConfigured, AppriseSocketError
 from ...locale import gettext_lazy as _
 from ...url import PrivacyMode
 from ...utils.parse import parse_bool, parse_choice, parse_list
-from ...utils.socket import AppriseSocketError
 from ..base import NotifyBase
 from . import templates
 from .client import IRCClient

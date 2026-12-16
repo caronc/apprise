@@ -60,7 +60,6 @@ from .common import (
     NOTIFY_FORMATS,
     NOTIFY_TYPES,
     PERSISTENT_STORE_MODES,
-    ContentLocation,
     NotifyFormat,
     NotifyType,
     PersistentStoreMode,
@@ -1203,8 +1202,6 @@ def main(
         storage_mode=storage_mode,
         # Apply the optional per-service delivery budget to every plugin.
         service_timeout=service_limit,
-        # Files on this machine may be used
-        location=ContentLocation.LOCAL,
     )
 
     # Create our Apprise object

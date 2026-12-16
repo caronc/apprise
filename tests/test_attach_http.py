@@ -52,6 +52,7 @@ from apprise import (
 )
 from apprise.attachment.http import AttachHTTP
 from apprise.common import ContentLocation
+from apprise.logger import LogCapture
 from apprise.plugins import NotifyBase
 from apprise.utils import http as http_utils
 from apprise.utils.http import HTTPPolicy, HTTPPolicySession
@@ -990,7 +991,7 @@ def test_attach_http_without_watchdog():
     results = AttachHTTP.parse_url("http://localhost/file.txt")
     attachment = AttachHTTP(**results)
     with (
-        mock.patch.object(http_utils, "_WATCHDOG", http_utils._Watchdog()),
+        mock.patch.object(http_utils, "_WATCHDOG", http_utils.Watchdog()),
         mock.patch("threading.Thread.start", side_effect=RuntimeError),
         mock.patch("requests.Session.get") as mock_get,
     ):
@@ -1164,25 +1165,56 @@ def test_attach_http_asset_policy():
 
     try:
         # Lists that allow loopback let the download through
-        allowed = AppriseAsset(attach_allow_url="*")
+        allowed = AppriseAsset(allow_url="*")
         assert attachment(allowed).download() is True
         assert len(hits) == 1
 
         # A rejected address stops the download before it starts
-        denied = AppriseAsset(attach_reject_url="127.0.*")
+        denied = AppriseAsset(reject_url="127.0.*")
         assert attachment(denied).download() is False
 
         # "internal" refuses the loopback address it resolves to
-        internal = AppriseAsset(attach_reject_url="internal")
+        internal = AppriseAsset(reject_url="internal")
         assert attachment(internal).download() is False
 
-        # A template named in a service URL follows the same rules
+        # A template named in a service URL follows the same rules, and is
+        # refused before anything is downloaded
         obj = Apprise.instantiate(
             f"workflows://host:443/wf/sig/?template={url}", asset=denied
         )
-        assert obj.template[0].download() is False
+        assert obj is None
         assert len(hits) == 1
 
     finally:
         server.shutdown()
         server.server_close()
+
+
+@pytest.mark.parametrize(
+    "url, reject",
+    [
+        # Refused by the address as written
+        ("https://evil.com/template.json", "evil.com"),
+        # Refused once its host resolves to a private address
+        ("http://localhost:9/template.json", "internal"),
+    ],
+)
+def test_attach_http_refusal_is_logged(url, reject):
+    """A download the address rules refuse says so in the log."""
+    results = AttachHTTP.parse_url(url)
+    results["asset"] = AppriseAsset(reject_url=reject)
+    attach = AttachHTTP(**results)
+
+    # Remove the global test-suite log suppression for this check
+    logging.disable(logging.NOTSET)
+    try:
+        with LogCapture(level=logging.ERROR) as stream:
+            assert attach.download() is False
+            logs = stream.getvalue()
+
+    finally:
+        # Restore log suppression for the remainder of the test suite
+        logging.disable(logging.CRITICAL)
+
+    assert "refused by the download address rules" in logs
+    assert "Connection error" not in logs

@@ -25,21 +25,23 @@
 # ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 # POSSIBILITY OF SUCH DAMAGE.
 
+import logging
+import pickle
 import socket
 import time
 from unittest import mock
 
 import pytest
 
+from apprise import AppriseAsset
 from apprise.exception import AppriseImproperlyConfigured
+from apprise.logger import LogCapture
 from apprise.utils.urlfilter import (
-    _MAX_HOST_LENGTH,
-    _MAX_URL_LENGTH,
-    _MAX_WILDCARDS_PER_RULE,
+    MAX_HOST_LENGTH,
+    MAX_URL_LENGTH,
+    MAX_WILDCARDS_PER_RULE,
     AppriseURLFilter,
-    _resolve_addresses,
-    _TooManyWildcardsError,
-    _URLRule,
+    resolve_addresses,
 )
 
 
@@ -416,32 +418,85 @@ def test_internal_token_fails_closed_on_unresolvable_host():
         assert not af.is_allowed("http://this-does-not-resolve.invalid/x")
 
 
-def test_refusal_names_the_rule():
-    """refusal() says which rule refused a URL, and None when it is allowed."""
+def test_is_allowed_logs_the_reason():
+    """is_allowed() answers True or False and logs why a URL was refused."""
     af = AppriseURLFilter("example.com", "blocked.example internal")
-    assert af.refusal("not a url") == "invalid"
-    assert af.refusal("http://blocked.example/x", resolve=False) == "deny"
-    assert af.refusal("http://other.example/x", resolve=False) == "allow"
-    assert af.refusal("http://example.com/x", resolve=False) is None
-
-    # Looked up, a local address and a host with no address are told apart
     private = [
         (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("192.168.1.20", 0))
     ]
-    with mock.patch("socket.getaddrinfo", return_value=private):
-        assert af.refusal("http://example.com/x") == "internal"
 
-    with mock.patch(
-        "socket.getaddrinfo", side_effect=socket.gaierror("name not known")
+    # Remove the global test-suite log suppression for this check
+    logging.disable(logging.NOTSET)
+    try:
+        with LogCapture(level=logging.DEBUG) as stream:
+            assert af.is_allowed("not a url") is False
+            assert (
+                af.is_allowed("http://blocked.example/x", resolve=False)
+                is False
+            )
+            assert (
+                af.is_allowed("http://other.example/x", resolve=False) is False
+            )
+
+            # Looked up, a local address and a host with no address are
+            # both refused
+            with mock.patch("socket.getaddrinfo", return_value=private):
+                assert af.is_allowed("http://example.com/x") is False
+
+            with mock.patch(
+                "socket.getaddrinfo",
+                side_effect=socket.gaierror("name not known"),
+            ):
+                assert af.is_allowed("http://example.com/x") is False
+
+            logs = stream.getvalue()
+
+    finally:
+        # Restore log suppression for the remainder of the test suite
+        logging.disable(logging.CRITICAL)
+
+    for reason in (
+        "not a valid web address",
+        "matches the reject list",
+        "not on the allow list",
+        "on the local network",
+        "has no address",
     ):
-        assert af.refusal("http://example.com/x") == "unresolved"
+        assert reason in logs, reason
+
+    assert af.is_allowed("http://example.com/x", resolve=False) is True
+
+
+def test_rules_may_be_a_list():
+    """Rules can be one separated string or a list, read the same way.
+
+    - The asset turns a list into a tuple so the rules are shared
+    - A list entry that is not text is refused
+    """
+    af = AppriseURLFilter(["Example.com", " https://other.example/a "], [])
+    assert len(af.allow_rules) == 2
+    assert af.is_allowed("http://example.com/x", resolve=False)
+    assert af.is_allowed("https://other.example/a/b", resolve=False)
+    assert not af.is_allowed("http://third.example/", resolve=False)
+
+    asset = AppriseAsset(allow_url=["example.com"], reject_url=("bad.com",))
+    assert (
+        asset.url_filter
+        is AppriseAsset(
+            allow_url=("example.com",), reject_url=["bad.com"]
+        ).url_filter
+    )
+    assert asset.is_accepted_url("http://example.com/x")
+
+    with pytest.raises(AppriseImproperlyConfigured):
+        AppriseAsset(allow_url=[42])
 
 
 def test_internal_token_fails_closed_on_resolution_timeout():
     """A resolver timeout is treated as blocked."""
     af = AppriseURLFilter("*", "internal")
     with mock.patch(
-        "apprise.utils.urlfilter._HTTP_RESOLVER.resolve",
+        "apprise.utils.urlfilter.HTTP_RESOLVER.resolve",
         side_effect=socket.gaierror("timed out"),
     ):
         assert not af.is_allowed("http://slow-dns.example/x")
@@ -451,10 +506,10 @@ def test_dns_resolution_failure_is_closed():
     """A failed shared resolver cannot make a host appear public."""
 
     with mock.patch(
-        "apprise.utils.urlfilter._HTTP_RESOLVER.resolve",
+        "apprise.utils.urlfilter.HTTP_RESOLVER.resolve",
         side_effect=RuntimeError("resolver unavailable"),
     ):
-        assert _resolve_addresses("busy.example") is None
+        assert resolve_addresses("busy.example") is None
 
 
 def test_internal_token_skips_unparseable_resolved_records():
@@ -504,12 +559,6 @@ def test_malformed_url_does_not_raise():
     # Unbalanced IPv6 bracket: apprise's parse_url() raises here.
     assert not af.is_allowed("http://[/x")
     assert not af.is_allowed("http://[::1/x")
-
-
-def test_url_rule_rejects_non_string_value():
-    """A URL rule safely rejects values outside normal filter input."""
-
-    assert not _URLRule("https://example.com").match(None)
 
 
 def test_query_rules_match_candidate_queries():
@@ -580,6 +629,89 @@ def test_unsafe_configured_rule_is_rejected():
     with pytest.raises(AppriseImproperlyConfigured):
         AppriseURLFilter("https://example.com/%252e", "")
 
+    # A broken IPv6 address in either list
+    with pytest.raises(AppriseImproperlyConfigured):
+        AppriseURLFilter("http://[::1", "")
+
+    with pytest.raises(AppriseImproperlyConfigured):
+        AppriseURLFilter("", "https://[::1/path")
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [
+        # Ports that are not a number from 1 to 65535
+        "https://example.com:not-a-port/private",
+        "example.com:not-a-port",
+        "example.com:",
+        "example.com:0",
+        "example.com:65536",
+        "example.com:00000",
+        "example.com:065536",
+        # A port far too long to be one
+        "example.com:" + "9" * 5000,
+        # Digits that are not 0 to 9
+        "example.com:²",
+        # Ports and addresses are compared without leading zeros
+        "example.com:0*",
+        "example.com:080*",
+        "127.00.*",
+        "010.*.*.*",
+        # No host at all
+        "https://",
+        "https:///private",
+        # A user name, which addresses are never compared with
+        "https://user@example.com/private",
+        "user:pass@example.com",
+        # Full URL rules compare ports exactly, so a pattern never matches
+        "https://example.com:80*/",
+    ],
+)
+def test_rule_that_can_never_match_is_refused(rule):
+    """A rule that could never match stops configuration in either list."""
+    with pytest.raises(AppriseImproperlyConfigured):
+        AppriseURLFilter(rule, "")
+
+    with pytest.raises(AppriseImproperlyConfigured):
+        AppriseURLFilter("", rule)
+
+
+def test_rule_ports_may_use_wildcards():
+    """A host rule's port may be a number in range, or use * or ?."""
+    af = AppriseURLFilter(
+        "example.com:80*, example.org:844?, example.net:65535", ""
+    )
+    assert af.is_allowed("https://example.com:8080/", resolve=False)
+    assert af.is_allowed("https://example.org:8443/", resolve=False)
+    assert af.is_allowed("http://example.net:65535/", resolve=False)
+    assert not af.is_allowed("https://example.com:9090/", resolve=False)
+
+    # Wildcard hosts with numbers in them still load
+    af = AppriseURLFilter("10.?.0.1, 007.example.*", "")
+    assert af.is_allowed("http://10.1.0.1/", resolve=False)
+    assert af.is_allowed("http://007.example.com/", resolve=False)
+
+
+@pytest.mark.parametrize(
+    "rule, url",
+    [
+        # A port written with leading zeros
+        ("example.com:080", "http://example.com:80/"),
+        (
+            "https://example.com:0443/private",
+            "https://example.com:443/private",
+        ),
+        # An IPv4 address written as one number
+        ("2130706433", "http://127.0.0.1/"),
+        # An IPv6 address written out in full
+        ("[0:0:0:0:0:0:0:1]", "http://[::1]/"),
+        ("[0:0:0:0:0:0:0:1]:8080", "http://[::1]:8080/"),
+    ],
+)
+def test_reject_rule_matches_other_spellings(rule, url):
+    """A reject rule refuses an address however either one is spelled."""
+    assert not AppriseURLFilter("*", rule).is_allowed(url, resolve=False)
+
 
 def test_unresolvable_host_does_not_raise():
     """
@@ -596,11 +728,11 @@ def test_unresolvable_host_does_not_raise():
 
 def test_resolve_addresses_never_raises_on_bad_host():
     """
-    _resolve_addresses() resolution failure handling.
+    resolve_addresses() resolution failure handling.
     """
 
-    assert _resolve_addresses("a" * 300) is None
-    assert _resolve_addresses("xn--" + "a" * 70) is None
+    assert resolve_addresses("a" * 300) is None
+    assert resolve_addresses("xn--" + "a" * 70) is None
 
 
 def test_empty_parsed_host_is_blocked_not_crashed():
@@ -631,23 +763,23 @@ def test_excessive_wildcards_are_rejected_at_compile_time():
     """A pattern past the wildcard cap rejects invalid configuration."""
 
     # One more wildcard than the cap allows.
-    pattern = "*" + ("a*" * (_MAX_WILDCARDS_PER_RULE + 1))
-    with pytest.raises(_TooManyWildcardsError):
+    pattern = "*" + ("a*" * (MAX_WILDCARDS_PER_RULE + 1))
+    with pytest.raises(AppriseImproperlyConfigured):
         AppriseURLFilter("", pattern)
 
 
 def test_wildcard_count_at_the_cap_still_compiles_and_matches():
     """The cap does not reject legitimate patterns at or under the limit."""
 
-    # Exactly _MAX_WILDCARDS_PER_RULE wildcards, not one more.
-    pattern = "a*" * _MAX_WILDCARDS_PER_RULE
+    # Exactly MAX_WILDCARDS_PER_RULE wildcards, not one more.
+    pattern = "a*" * MAX_WILDCARDS_PER_RULE
     af = AppriseURLFilter(pattern, "")
     assert af.is_allowed("http://" + "a" * 20 + "/")
 
 
 def test_excessive_wildcard_pattern_stays_fast():
     """Allowed wildcard patterns match in bounded time."""
-    pattern = "*" + ("a*" * (_MAX_WILDCARDS_PER_RULE - 1)) + "b"
+    pattern = "*" + ("a*" * (MAX_WILDCARDS_PER_RULE - 1)) + "b"
     af = AppriseURLFilter("", pattern)
     hostile = "http://" + "a" * 253 + "/"
 
@@ -678,7 +810,7 @@ def test_overlong_url_is_rejected_before_matching():
     """A URL past the length ceiling is denied without ever being parsed."""
 
     af = AppriseURLFilter("*", "")
-    overlong = "http://example.com/" + ("a" * _MAX_URL_LENGTH)
+    overlong = "http://example.com/" + ("a" * MAX_URL_LENGTH)
     assert not af.is_allowed(overlong)
 
 
@@ -686,12 +818,108 @@ def test_overlong_host_is_rejected_before_matching():
     """A host past the length ceiling is denied, even in a short URL."""
 
     af = AppriseURLFilter("*", "")
-    overlong_host = "http://" + ("a" * (_MAX_HOST_LENGTH + 1)) + "/x"
+    overlong_host = "http://" + ("a" * (MAX_HOST_LENGTH + 1)) + "/x"
     assert not af.is_allowed(overlong_host)
 
     # Keep the post-parse guard covered independently of parser limits.
     with mock.patch(
         "apprise.utils.urlfilter.parse_url",
-        return_value={"host": "a" * (_MAX_HOST_LENGTH + 1)},
+        return_value={"host": "a" * (MAX_HOST_LENGTH + 1)},
     ):
         assert not af.is_allowed("http://example.com/x")
+
+
+def test_rule_ports_name_a_host():
+    """Hosts and ports are compared exactly as written, in either list.
+
+    - A rule naming no port covers only an address that writes none
+    - A rule naming a port covers only an address that writes it
+    - A trailing * in the host also covers every port
+    - A URL rule with a port refuses only that port's paths
+    """
+    af = AppriseURLFilter("*", "evil.com https://evil.com/secret")
+    for url in ("https://evil.com/a", "https://evil.com/secret/a"):
+        assert not af.is_allowed(url, resolve=False), url
+
+    # A port, even the default one, makes another host
+    assert af.is_allowed("https://evil.com:443/a", resolve=False)
+    assert af.is_allowed("http://evil.com:8080/a", resolve=False)
+
+    # A rule naming a port needs the address to write it
+    af = AppriseURLFilter("*", "evil.com:443 https://other.com:443/x")
+    assert not af.is_allowed("https://evil.com:443/", resolve=False)
+    assert not af.is_allowed("https://other.com:443/x/y", resolve=False)
+    assert af.is_allowed("https://evil.com/", resolve=False)
+    assert af.is_allowed("https://other.com/x/y", resolve=False)
+
+    # A trailing * covers every port
+    af = AppriseURLFilter("*", "evil.com* 127.0.* localhost*")
+    for url in (
+        "https://evil.com/",
+        "https://evil.com:443/",
+        "https://evil.com:8443/",
+        "http://127.0.0.1:8080/",
+        "http://localhost:9000/",
+    ):
+        assert not af.is_allowed(url, resolve=False), url
+
+    # A path refused on one port only
+    af = AppriseURLFilter("*", "example.com:3435/bad/path/")
+    assert not af.is_allowed(
+        "https://example.com:3435/bad/path/x", resolve=False
+    )
+    assert af.is_allowed("https://example.com:3435/good/", resolve=False)
+    assert af.is_allowed("https://example.com/bad/path/x", resolve=False)
+
+    # The allow list reads ports the same way
+    af = AppriseURLFilter("example.com", "")
+    assert af.is_allowed("https://example.com/", resolve=False)
+    assert not af.is_allowed("https://example.com:443/", resolve=False)
+    assert not af.is_allowed("https://example.com:8443/", resolve=False)
+
+
+def test_deny_rules_ignore_user_info():
+    """A username or password in the address does not hide its host."""
+    af = AppriseURLFilter("*", "https://evil.com/secret evil.net")
+    for url in (
+        "https://u@evil.com/secret/a",
+        "https://u:p@evil.com/secret/a",
+        "https://u:p@EVIL.net./a",
+    ):
+        assert not af.is_allowed(url, resolve=False), url
+
+    # The same holds for allow rules
+    af = AppriseURLFilter("https://good.com/files/", "")
+    assert af.is_allowed("https://u@good.com/files/x", resolve=False)
+
+
+def test_ip_spellings_are_normalized():
+    """Another way of writing an address does not get past a rule."""
+    af = AppriseURLFilter("*", "127.0.* [::1]")
+    for url in (
+        "http://2130706433/x",
+        "http://0x7f000001/x",
+        "http://017700000001/x",
+        "http://0x7f.1/x",
+        "http://[::ffff:127.0.0.1]/x",
+        "http://[0:0:0:0:0:0:0:1]/x",
+    ):
+        assert not af.is_allowed(url, resolve=False), url
+
+    # Hostnames that only look like numbers are left alone
+    af = AppriseURLFilter("*", "0.0.0.0")
+    assert af.is_allowed("http://1e100.net/", resolve=False)
+    assert af.is_allowed("http://09/", resolve=False)
+
+
+def test_parser_disagreement_is_refused():
+    """An address two parsers read differently is refused."""
+    af = AppriseURLFilter("*", "")
+    assert not af.is_allowed("http://a@b@evil.com/", resolve=False)
+
+
+def test_url_filter_can_be_pickled():
+    """A filter and its download policy survive pickling."""
+    af = pickle.loads(pickle.dumps(AppriseURLFilter("*", "evil.com")))
+    assert not af.policy.url_filter("https://evil.com/")
+    assert af.policy.url_filter("https://example.com/")

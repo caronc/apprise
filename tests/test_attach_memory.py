@@ -223,9 +223,10 @@ def test_attach_memory():
     assert re.search(r"[?&]mime=image/jpeg", response.url(), re.I)
     assert response.url().startswith("memory://test.jpeg")
 
-    # Test hosted configuration and that we can't add a valid memory file
+    # A memory object the program built itself is still accepted when the
+    # deprecated hosted location is set; only text paths are checked
     aa = AppriseAttachment(location=ContentLocation.HOSTED)
-    assert aa.add(response) is False
+    assert aa.add(response) is True
 
     # now test our base64 output
     assert isinstance(response.base64(), str)

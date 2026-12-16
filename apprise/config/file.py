@@ -28,7 +28,7 @@
 import os
 import re
 
-from ..common import ConfigFormat, ContentIncludeMode
+from ..common import ConfigFormat
 from ..locale import gettext_lazy as _
 from ..utils.disk import path_decode
 from .base import ConfigBase
@@ -42,9 +42,6 @@ class ConfigFile(ConfigBase):
 
     # The default protocol
     protocol = "file"
-
-    # Configuration file inclusion can only be of the same type
-    allow_cross_includes = ContentIncludeMode.STRICT
 
     def __init__(self, path, **kwargs):
         """Initialize File Object.

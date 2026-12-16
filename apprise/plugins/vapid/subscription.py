@@ -36,6 +36,7 @@ from urllib.parse import urlparse
 
 from ...apprise_attachment import AppriseAttachment
 from ...asset import AppriseAsset
+from ...attachment.file import AttachFile
 from ...common import ContentLocation
 from ...exception import AppriseInvalidData
 from ...logger import logger
@@ -602,10 +603,6 @@ class WebPushSubscriptionManager:
         # A remote or failed load must not retain an earlier local path.
         self.__local = None
 
-        # A subfile= from the URL follows the asset's location; our own
-        # stored file and a path handed to us directly always load
-        trusted = not (path is None and self.subfile)
-
         if path is None:
             path = self.subscription_file
             if not path:
@@ -615,12 +612,15 @@ class WebPushSubscriptionManager:
 
         # Create our attachment object
         attach = AppriseAttachment(asset=self.asset)
-        if trusted:
-            # Files Apprise keeps itself are always readable
-            attach.location = None
 
-        # Add our path
-        if not attach.add(path):
+        # Add our path.  Our own stored file is handed over as a file object,
+        # which the asset's path rules leave alone; a subfile= from the URL
+        # must pass them.
+        if not attach.add(
+            AttachFile(path, asset=self.asset)
+            if not self.subfile and path == self.subscription_file
+            else path
+        ):
             # We could not make sense of what we were handed
             logger.warning(
                 "Vapid subscription file could not be referenced: %s",

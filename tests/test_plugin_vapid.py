@@ -40,7 +40,7 @@ import pytest
 import requests
 
 from apprise import Apprise, asset, exception, url
-from apprise.common import ContentLocation, PersistentStoreMode
+from apprise.common import PersistentStoreMode
 from apprise.exception import AppriseImproperlyConfigured
 from apprise.plugins.vapid import VAPID_API_LOOKUP, NotifyVapid
 from apprise.plugins.vapid.subscription import (
@@ -2648,6 +2648,34 @@ def test_plugin_vapid_key_kept_with_files():
 @pytest.mark.skipif(
     "cryptography" not in sys.modules, reason="Requires cryptography"
 )
+def test_plugin_vapid_memory_mode_keeps_no_files(tmpdir):
+    """With persistent storage turned off, Vapid keeps no files.
+
+    - No key is written to, or read from, the storage folder
+    - A key given in the URL still loads
+    """
+    memory = asset.AppriseAsset(
+        storage_path=str(tmpdir), storage_mode=PersistentStoreMode.MEMORY
+    )
+    obj = NotifyVapid(SUBSCRIBER, targets=["phone"], asset=memory)
+    assert obj.pem.path is None
+    assert obj.pem.private_key() is None
+
+    obj = NotifyVapid(
+        SUBSCRIBER,
+        key=INLINE_KEY,
+        p256dh=INLINE_P256DH,
+        auth=INLINE_AUTH,
+        endpoint=FCM_ENDPOINT,
+        asset=memory,
+    )
+    assert obj.pem.private_key() is not None
+    assert os.listdir(str(tmpdir)) == []
+
+
+@pytest.mark.skipif(
+    "cryptography" not in sys.modules, reason="Requires cryptography"
+)
 @mock.patch("requests.post")
 def test_plugin_vapid_inline_sends_without_files(
     mock_post, patch_persistent_store_namespace
@@ -2800,7 +2828,7 @@ def test_plugin_vapid_inline_fields():
     "cryptography" not in sys.modules, reason="Requires cryptography"
 )
 def test_plugin_vapid_subfile_location(tmpdir):
-    """A local subfile= is refused when only hosted content is allowed."""
+    """A local subfile= is refused when no folder is allowed."""
     subfile = str(tmpdir.join("subscriptions.json"))
     smgr = WebPushSubscriptionManager()
     assert smgr.add(
@@ -2820,22 +2848,22 @@ def test_plugin_vapid_subfile_location(tmpdir):
     # A subfile= from the URL is refused
     smgr = WebPushSubscriptionManager(
         subfile=subfile,
-        asset=asset.AppriseAsset(location=ContentLocation.HOSTED),
+        asset=asset.AppriseAsset(allow_path=""),
     )
     assert smgr.load() is False
 
-    # A path handed over directly is the caller's own choice
-    assert smgr.load(subfile) is True
+    # A path handed over as text follows the same rules
+    assert smgr.load(subfile) is False
 
     # Our own stored subscription file always loads
     smgr = WebPushSubscriptionManager(
-        str(tmpdir), asset=asset.AppriseAsset(location=ContentLocation.HOSTED)
+        str(tmpdir), asset=asset.AppriseAsset(allow_path="")
     )
     assert smgr.load() is True
 
     # The plugin's asset carries the restriction along
     obj = Apprise.instantiate(
         f"vapid://{SUBSCRIBER}/?subfile={subfile}",
-        asset=asset.AppriseAsset(location=ContentLocation.HOSTED),
+        asset=asset.AppriseAsset(allow_path=""),
     )
-    assert obj.subscriptions.asset.location == ContentLocation.HOSTED
+    assert obj.subscriptions.asset.path_filter.allow_rules == ()

@@ -39,13 +39,7 @@ import requests
 
 from ..common import ContentLocation
 from ..locale import gettext_lazy as _
-from ..utils.http import (
-    ConnectionTracker,
-    HTTPPolicySession,
-    WatchdogUnavailableError,
-    track_connections,
-    tracked_session,
-)
+from ..utils.http import AppriseWatchdogUnavailable, TimedDownload
 from ..utils.parse import URL_ENCODED_PATH_SAFE_CHARS
 from .base import AttachBase
 
@@ -178,51 +172,34 @@ class AttachHTTP(AttachBase):
                 f" {url} (cert_verify={self.verify_certificate!r})"
             )
 
-            # Never wait longer than the time left, whether connecting or for
-            # the server to answer; a tiny minimum keeps requests from
-            # refusing the value once time has run out
-            request_timeout = self.request_timeout
-            if timeout:
-                left = max(started + timeout - time.monotonic(), 0.001)
-                request_timeout = tuple(
-                    min(value, left) for value in request_timeout
-                )
-
             # Use the caller's transport when it needs destination policy,
-            # then the asset's download rules.  Otherwise use Requests' own,
-            # with connections the time limit can reach.
-            url_filter = self.asset.attach_url_filter
-            session = (
-                self.http_session
-                if self.http_session is not None
-                else HTTPPolicySession(url_filter.policy)
-                if url_filter is not None
-                else tracked_session()
+            # then the asset's download rules, and cut the download off once
+            # its time is up, at any point and through every redirect
+            download = TimedDownload(
+                self.asset.url_filter,
+                timeout,
+                self.request_timeout,
+                session=self.http_session,
+                started=started,
             )
-
-            # Cut the download off once its time is up, at any point, and
-            # through every redirect. A server can trickle in a few bytes at
-            # a time and never trip the read timeout, so the time check
-            # cannot wait for data to arrive.
-            limit = ConnectionTracker()
 
             try:
                 with (
-                    track_connections(
-                        limit, started + timeout if timeout else None
-                    ),
-                    session.get(
+                    download.track(),
+                    download.session.get(
                         url,
                         headers=headers,
                         auth=auth,
                         params=self.qsd,
                         verify=self.verify_certificate,
-                        timeout=request_timeout,
+                        # Never wait longer than the time left, whether
+                        # connecting or for the server to answer
+                        timeout=download.request_timeout,
                         allow_redirects=self.redirects,
                         stream=True,
                     ) as r,
                 ):
-                    if limit.expired:
+                    if download.expired:
                         # Time ran out just as the reply arrived
                         raise requests.Timeout()
 
@@ -292,7 +269,7 @@ class AttachHTTP(AttachBase):
                     # If we get here, we can now safely write our content to
                     # disk
                     for chunk in r.iter_content(chunk_size=chunk_size):
-                        if limit.expired:
+                        if download.expired:
                             # Time is up.  This also stops a session the
                             # time limit could not cut off.
                             break
@@ -323,7 +300,7 @@ class AttachHTTP(AttachBase):
                             self._temp_file.write(chunk)
                             bytes_written = self._temp_file.tell()
 
-                    if limit.expired:
+                    if download.expired:
                         # Cut off part way through, so what we have is
                         # incomplete
                         self.logger.error(
@@ -347,17 +324,27 @@ class AttachHTTP(AttachBase):
                         self.detected_name = os.path.basename(self.fullpath)
 
             except requests.RequestException as e:
-                if limit.expired:
+                if download.expired:
                     # The time limit cut the connection off
                     self.logger.error(
                         "HTTP attachment download took longer than"
                         f" {timeout:g}s: {self.url(privacy=True)}"
                     )
 
+                elif download.refused(e):
+                    # The address, one it redirected to, or every address
+                    # it resolved to is not allowed
+                    self.logger.error(
+                        "HTTP attachment refused by the download address"
+                        " rules: %s",
+                        self.url(privacy=True),
+                    )
+
                 else:
                     self.logger.error(
                         "A Connection error occurred retrieving HTTP "
-                        f"configuration from {self.host}."
+                        "attachment from %s.",
+                        self.host,
                     )
 
                 self.logger.debug(f"Socket Exception: {e!s}")
@@ -368,7 +355,7 @@ class AttachHTTP(AttachBase):
                 # Return False (signifying a failure)
                 return False
 
-            except WatchdogUnavailableError as e:
+            except AppriseWatchdogUnavailable as e:
                 # No thread could be started to keep the time limit, so the
                 # download is not attempted without one
                 self.logger.error(
@@ -402,9 +389,8 @@ class AttachHTTP(AttachBase):
                 return False
 
             finally:
-                if session is not self.http_session:
-                    # Close our own session, but leave the caller's open
-                    session.close()
+                # Close our own session, but leave the caller's open
+                download.close()
 
         # Return our success
         return True

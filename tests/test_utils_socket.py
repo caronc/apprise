@@ -34,8 +34,12 @@ from unittest import mock
 
 import pytest
 
-from apprise.exception import AppriseException, AppriseInvalidData
-from apprise.utils.socket import AppriseSocketError, SocketTransport
+from apprise.exception import (
+    AppriseException,
+    AppriseInvalidData,
+    AppriseSocketError,
+)
+from apprise.utils.socket import SocketTransport
 
 # Disable logging for a cleaner testing output
 logging.disable(logging.CRITICAL)

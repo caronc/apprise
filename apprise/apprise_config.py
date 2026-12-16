@@ -71,7 +71,6 @@ class AppriseConfig:
         asset: AppriseAsset | None = None,
         cache: bool | int = True,
         recursion: int = 0,
-        insecure_includes: bool = False,
         **kwargs: Any,
     ) -> None:
         """Initialize the manager and optionally add configuration sources.
@@ -94,13 +93,10 @@ class AppriseConfig:
         configuration, and larger values allow the included sources to include
         others. Keep this value low when loading content you do not control.
 
-        Configuration plugins declare whether they may be included from other
-        source types. In strict mode, a local ``file://`` source may include
-        another local file, but a remote ``http://`` or ``https://`` source may
-        not reach into the local filesystem. ``insecure_includes=True`` relaxes
-        this strict same-type boundary; it does not override sources that
-        prohibit inclusion entirely. This option is also required when trusted
-        in-memory configuration must include local files.
+        A local file may only be included from a folder the asset's
+        ``allow_path`` allows, whether the configuration naming it is local
+        or read from the web.  ``insecure_includes`` is deprecated and
+        ignored.
 
         See https://appriseit.com/getting-started/configuration/ for the
         configuration syntax and include examples.
@@ -120,8 +116,14 @@ class AppriseConfig:
         # Initialize our recursion value
         self.recursion = recursion
 
-        # Initialize our insecure_includes flag
-        self.insecure_includes = insecure_includes
+        if "insecure_includes" in kwargs:
+            # Deprecated: remove this block once insecure_includes is no
+            # longer accepted.  The asset's allow_path decides which files may
+            # be included.
+            logger.deprecate(
+                "AppriseConfig(insecure_includes=) is deprecated and ignored;"
+                " use AppriseAsset(allow_path=) instead."
+            )
 
         if paths is not None:
             # Store our path(s)
@@ -141,7 +143,8 @@ class AppriseConfig:
         tag: Optional[Union[str, Sequence[str], AbstractSet[str]]] = None,
         cache: bool | int = True,
         recursion: int | None = None,
-        insecure_includes: bool | None = None,
+        # Deprecated: ignored; remove along with the AppriseConfig() one
+        insecure_includes: Optional[bool] = None,
     ) -> bool:
         """Add one or more configuration sources to the manager.
 
@@ -151,17 +154,15 @@ class AppriseConfig:
         newly created configuration sources and can later select which sources
         :meth:`services` reads; it does not tag each service found inside.
 
-        ``asset``, ``cache``, ``recursion``, and ``insecure_includes`` are
-        passed to sources created from strings. ``asset``, ``recursion``, and
-        ``insecure_includes`` fall back to this manager's values when omitted.
+        ``asset``, ``cache``, and ``recursion`` are passed to sources created
+        from strings. ``asset`` and ``recursion`` fall back to this manager's
+        values when omitted.
         An already instantiated :class:`ConfigBase` retains all of its own
         settings because it is stored directly.
 
         The cache setting may be true to retain parsed results, false to reload
         whenever services are requested, or a non-negative integer cache
         lifetime in seconds. ``recursion`` limits nested ``include`` entries.
-        ``insecure_includes`` relaxes strict cross-source inclusion rules; use
-        it only for trusted configuration.
 
         The return value is true only when every supplied item was accepted.
         Valid sources remain loaded when another item in the same collection
@@ -171,18 +172,19 @@ class AppriseConfig:
         # Initialize our return status
         return_status = True
 
+        if insecure_includes is not None:
+            # Deprecated: the asset's allow_path decides which files may be
+            # included
+            logger.deprecate(
+                "AppriseConfig.add(insecure_includes=) is deprecated and"
+                " ignored; use AppriseAsset(allow_path=) instead."
+            )
+
         # Initialize our default cache value
         cache = cache if cache is not None else self.cache
 
         # Initialize our default recursion value
         recursion = recursion if recursion is not None else self.recursion
-
-        # Initialize our default insecure_includes value
-        insecure_includes = (
-            insecure_includes
-            if insecure_includes is not None
-            else self.insecure_includes
-        )
 
         if asset is None:
             # prepare default asset
@@ -236,7 +238,6 @@ class AppriseConfig:
                 tag=tag,
                 cache=cache,
                 recursion=recursion,
-                insecure_includes=insecure_includes,
             )
             if not isinstance(instance, ConfigBase):
                 return_status = False
@@ -255,7 +256,8 @@ class AppriseConfig:
         tag: Optional[Union[str, Sequence[str], AbstractSet[str]]] = None,
         format: str | None = None,
         recursion: int | None = None,
-        insecure_includes: bool | None = None,
+        # Deprecated: ignored; remove along with the AppriseConfig() one
+        insecure_includes: Optional[bool] = None,
     ) -> bool:
         """Add raw configuration text as an in-memory source.
 
@@ -266,21 +268,21 @@ class AppriseConfig:
 
         ``asset`` is passed to services created from the content, while ``tag``
         labels the in-memory configuration source for filtering by
-        :meth:`services`. ``recursion`` and ``insecure_includes`` fall back to
-        this manager's defaults when omitted. Enable insecure includes only
-        when trusted in-memory content must include a source, such as a local
-        ``file://`` configuration, that the normal security boundary rejects.
+        :meth:`services`. ``recursion`` falls back to this manager's default
+        when omitted. A local file the content includes must sit in a folder
+        the asset's ``allow_path`` allows.
         """
+
+        if insecure_includes is not None:
+            # Deprecated: the asset's allow_path decides which files may be
+            # included
+            logger.deprecate(
+                "AppriseConfig.add_config(insecure_includes=) is deprecated"
+                " and ignored; use AppriseAsset(allow_path=) instead."
+            )
 
         # Initialize our default recursion value
         recursion = recursion if recursion is not None else self.recursion
-
-        # Initialize our default insecure_includes value
-        insecure_includes = (
-            insecure_includes
-            if insecure_includes is not None
-            else self.insecure_includes
-        )
 
         if asset is None:
             # prepare default asset
@@ -305,7 +307,6 @@ class AppriseConfig:
             asset=asset,
             tag=tag,
             recursion=recursion,
-            insecure_includes=insecure_includes,
         )
 
         if not (
@@ -322,11 +323,6 @@ class AppriseConfig:
 
         # Return our status
         return True
-
-    @property
-    def location(self) -> Optional[common.ContentLocation]:
-        """Return where files named in the loaded URLs may come from."""
-        return self.asset.location
 
     def services(
         self,
@@ -385,7 +381,8 @@ class AppriseConfig:
         tag: Optional[Union[str, Sequence[str], AbstractSet[str]]] = None,
         cache: bool | int | None = None,
         recursion: int = 0,
-        insecure_includes: bool = False,
+        # Deprecated: ignored; remove along with the AppriseConfig() one
+        insecure_includes: Optional[bool] = None,
         suppress_exceptions: bool = True,
     ) -> ConfigBase | None:
         """Returns the instance of a instantiated configuration plugin based on
@@ -393,6 +390,14 @@ class AppriseConfig:
 
         If the url fails to be parsed, then None is returned.
         """
+        if insecure_includes is not None:
+            # Deprecated: the asset's allow_path decides which files may be
+            # included
+            logger.deprecate(
+                "AppriseConfig.instantiate(insecure_includes=) is deprecated"
+                " and ignored; use AppriseAsset(allow_path=) instead."
+            )
+
         # Attempt to acquire the schema at the very least to allow our
         # configuration based urls.
         schema = GET_SCHEMA_RE.match(url)
@@ -439,9 +444,6 @@ class AppriseConfig:
 
         # Recursion can never be parsed from the URL
         results["recursion"] = recursion
-
-        # Insecure includes flag can never be parsed from the URL
-        results["insecure_includes"] = insecure_includes
 
         if suppress_exceptions:
             try:

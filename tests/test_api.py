@@ -64,9 +64,12 @@ from apprise import (
     __version__,
     plugins,
 )
+from apprise.exception import AppriseImproperlyConfigured
 from apprise.locale import LazyTranslation, gettext_lazy as _
+from apprise.logger import LogCapture
 from apprise.plugins.base import RequirementsSpec
 from apprise.utils.parse import parse_list
+from apprise.utils.pathfilter import PathRuleKind
 
 logging.disable(logging.CRITICAL)
 
@@ -3344,7 +3347,7 @@ def test_apprise_ipv6_host_invalid():
     ),
 )
 def test_apprise_location_limits_url_files(url, tmpdir):
-    """Files named in a URL follow the same location rules as attachments."""
+    """Files named in a URL follow the same path rules as attachments."""
     path = tmpdir.join("file.json")
     path.write("{}")
     local = url.format(file=f"file://{path}")
@@ -3353,8 +3356,8 @@ def test_apprise_location_limits_url_files(url, tmpdir):
     # Without a restriction, a local file can be used
     assert Apprise().add(local) is True
 
-    # When the asset only allows hosted content, a local file is refused
-    asset = AppriseAsset(location=ContentLocation.HOSTED)
+    # When the asset allows no folder, a local file is refused
+    asset = AppriseAsset(allow_path="")
     hosted = Apprise(asset=asset)
     assert hosted.add(local) is False
     assert len(Apprise(local, asset=asset)) == 0
@@ -3366,10 +3369,116 @@ def test_apprise_location_limits_url_files(url, tmpdir):
     manager = Apprise(asset=shared, location=ContentLocation.HOSTED)
     assert manager.add(local) is False
     assert manager.location == ContentLocation.HOSTED
-    assert shared.location is None
+    assert shared.path_filter.allow_rules == ((None, PathRuleKind.ANY),)
 
     # ... while hosted content is still allowed
     assert hosted.add(remote) is True
 
     # The restriction is kept when the object is copied through pickle
     assert pickle.loads(pickle.dumps(hosted)).add(local) is False
+
+
+def test_apprise_pickle_with_url_lists():
+    """An Apprise object whose asset holds download rules can be pickled."""
+    asset = AppriseAsset(reject_url="evil.com", allow_path="")
+    a = Apprise(asset=asset)
+    assert a.add("json://localhost")
+
+    copied = pickle.loads(pickle.dumps(a))
+    assert copied.asset.path_filter.allow_rules == ()
+    assert not copied.asset.url_filter.is_allowed(
+        "https://evil.com/", resolve=False
+    )
+
+
+def test_apprise_old_pickle_location():
+    """A location saved by an older release is kept when unpickled."""
+    a = Apprise()
+    state = a.__getstate__()
+
+    # Older releases stored the location beside the asset
+    state["location"] = "hosted"
+    restored = Apprise.__new__(Apprise)
+    restored.__setstate__(state)
+    assert restored.location == ContentLocation.HOSTED
+
+    # It never loosens an asset that is already stricter
+    state["asset"] = AppriseAsset(allow_path="", allow_url="")
+    restored.__setstate__(state)
+    assert restored.location == ContentLocation.INACCESSIBLE
+
+
+def test_apprise_location_setter():
+    """Setting Apprise.location still works and leaves a shared asset alone.
+
+    - A name or a ContentLocation is accepted
+    - LOCAL and None leave the asset as it is
+    - A restriction is never loosened
+    - Anything else is refused
+    - Reading or setting it logs a deprecation notice
+    """
+    shared = AppriseAsset()
+    a = Apprise(asset=shared)
+
+    # Nothing restricted reads as None, as older releases reported it
+    assert a.location is None
+
+    a.location = ContentLocation.LOCAL
+    a.location = None
+    assert a.location is None
+
+    a.location = "Hosted"
+    assert a.location == ContentLocation.HOSTED
+    assert shared.path_filter.allow_rules == ((None, PathRuleKind.ANY),)
+
+    a.location = "local"
+    assert a.location == ContentLocation.HOSTED
+
+    a.location = ContentLocation.INACCESSIBLE
+    assert a.location == ContentLocation.INACCESSIBLE
+
+    with pytest.raises(AppriseImproperlyConfigured):
+        a.location = "invalid"
+
+    # Remove the global test-suite log suppression for this check
+    logging.disable(logging.NOTSET)
+    try:
+        with LogCapture(level=logging.DEPRECATE) as stream:
+            assert a.location == ContentLocation.INACCESSIBLE
+            a.location = None
+            logs = stream.getvalue()
+
+    finally:
+        # Restore log suppression for the remainder of the test suite
+        logging.disable(logging.CRITICAL)
+
+    assert "Apprise.location is deprecated" in logs
+    assert "Apprise(location=) is deprecated" in logs
+
+
+def test_apprise_truncate_keeps_checked_attachment(tmpdir):
+    """Truncate mode keeps a send-time attachment for a stricter service."""
+    paths = []
+    for name in ("a.txt", "b.txt"):
+        path = tmpdir.join(name)
+        path.write(name)
+        paths.append(str(path))
+
+    # The caller may attach local files; this service may not name them
+    a = Apprise()
+    assert a.add(
+        "json://localhost/?overflow=truncate",
+        asset=AppriseAsset(allow_path=""),
+    )
+
+    received = []
+
+    def send(self, body, title="", notify_type=None, attach=None, **kwargs):
+        received.append(len(attach) if attach else 0)
+        return True
+
+    with mock.patch("apprise.plugins.custom_json.NotifyJSON.send", send):
+        assert a.notify("body", attach=paths)
+
+    # Only the first attachment was sent, as truncate mode asks
+    assert received == [1]

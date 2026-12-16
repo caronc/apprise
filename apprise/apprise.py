@@ -32,7 +32,6 @@ import codecs
 from collections.abc import Iterator, Mapping, Sequence, Set as AbstractSet
 import concurrent.futures as cf
 import contextvars
-from copy import copy
 from functools import partial
 from itertools import chain
 import json
@@ -66,7 +65,11 @@ from .dispatch import (
     timeout_result,
 )
 from .emojis import apply_emojis
-from .exception import AppriseImproperlyConfigured, AppriseTemplateError
+from .exception import (
+    AppriseImproperlyConfigured,
+    AppriseInvalidData,
+    AppriseTemplateError,
+)
 from .locale import AppriseLocale
 from .logger import NotifyLogEntry, logger
 from .manager_plugins import NotificationManager
@@ -235,6 +238,8 @@ class Apprise:
             ]
         ] = None,
         asset: Optional[AppriseAsset] = None,
+        # Deprecated: use the asset's allow_path and allow_url instead; remove
+        # this argument along with the location property below
         location: Optional[ContentLocation] = None,
         debug: bool = False,
         log_callback: Optional[
@@ -250,7 +255,8 @@ class Apprise:
         are instantiated with ``asset``; when no asset is supplied, a default
         :class:`AppriseAsset` is created and shared with them.
 
-        ``location``: Deprecated; use ``AppriseAsset(location=...)``.
+        ``location``: Deprecated; use the asset's ``allow_path`` and
+        ``allow_url`` lists instead.
 
         ``log_callback`` receives captured entries synchronously as
         ``callback(entry, service)``. ``service`` is the plugin associated with
@@ -274,15 +280,9 @@ class Apprise:
         )
 
         if location is not None:
-            logger.deprecate(
-                "Apprise(location=) is deprecated; use"
-                " AppriseAsset(location=) instead."
-            )
-
-            # Validate it, then apply it to our own copy of the asset
-            location = AppriseAsset(location=location).location
-            self.asset = copy(self.asset)
-            self.asset._location = location
+            # Deprecated: remove with the location argument.  The setting is
+            # applied to our own copy of the asset.
+            self.location = location
 
         if services:
             self.add(services)
@@ -2247,13 +2247,62 @@ class Apprise:
         self._log_callback = None
         self._log_level = state.get("log_level")
 
+        # Deprecated: remove once pickles holding a location are no longer
+        # read.  Older releases kept the location beside the asset; it can
+        # only make the asset stricter, so a restriction is never lost.
+        location = state.get("location")
+        if location is not None:
+            self.asset = self.asset.copy(
+                **AppriseAsset.location_preset(location)
+            )
+
         for entry in state["urls"]:
             self.add(entry["url"], asset=entry["asset"], tag=entry["tag"])
 
+    # Deprecated: the location property (getter and setter) only remains so
+    # older programs keep working; remove it with Apprise(location=)
     @property
     def location(self) -> Optional[ContentLocation]:
-        """Return where attachments and files named in URLs may come from."""
-        return self.asset.location
+        """Deprecated; return what the asset lets text name."""
+        logger.deprecate(
+            "Apprise.location is deprecated; read AppriseAsset.path_filter"
+            " and AppriseAsset.url_filter instead."
+        )
+
+        # No folder or web address may be named
+        url_filter = self.asset.url_filter
+        if not self.asset.path_filter.allow_rules:
+            return (
+                ContentLocation.INACCESSIBLE
+                if url_filter is not None and not url_filter.allow_rules
+                else ContentLocation.HOSTED
+            )
+
+        # Local files may be named.  Older releases reported this as None,
+        # so "if apprise.location:" keeps meaning "restricted".
+        return None
+
+    @location.setter
+    def location(
+        self, location: Optional[Union[str, ContentLocation]]
+    ) -> None:
+        """Deprecated; use the asset's allow_path and allow_url lists."""
+        logger.deprecate(
+            "Apprise(location=) is deprecated; use AppriseAsset(allow_path=)"
+            " and AppriseAsset(allow_url=) instead."
+        )
+
+        try:
+            # None leaves the asset as it is
+            if location is not None:
+                # Apply it to our own copy, leaving a shared asset untouched
+                self.asset = self.asset.copy(
+                    **AppriseAsset.location_preset(location)
+                )
+
+        except AppriseInvalidData as e:
+            # Report the reason the value was refused
+            raise AppriseImproperlyConfigured(f"Apprise {e}") from None
 
     def __bool__(self) -> bool:
         """Allows the Apprise object to be wrapped in an 'if statement'.

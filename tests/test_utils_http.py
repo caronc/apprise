@@ -37,6 +37,7 @@ skipif that needs urllib3-future installed.
 
 from concurrent.futures import TimeoutError as FutureTimeoutError
 import contextlib
+import errno
 from http.client import HTTPResponse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import socket
@@ -48,19 +49,92 @@ from unittest import mock
 
 import pytest
 import requests
-from urllib3.exceptions import ConnectTimeoutError, NewConnectionError
+from urllib3.exceptions import (
+    ConnectTimeoutError,
+    MaxRetryError,
+    NewConnectionError,
+)
 
-from apprise.utils import http
+from apprise.exception import AppriseException, AppriseSocketError
+from apprise.utils import http, socket as socket_utils
 from apprise.utils.http import (
+    AppriseAddressRefused,
+    AppriseWatchdogUnavailable,
     ConnectionTracker,
     HTTPPolicy,
     HTTPPolicySession,
     _active_tracker,
     is_public_ip_address,
     is_secure_http_url,
+    refused_by_policy,
     track_connections,
     tracked_session,
 )
+
+
+def test_download_errors_are_apprise_exceptions():
+    """The download errors are Apprise exceptions that keep their old types.
+
+    - There is one socket error, wherever it is imported from, and it is
+      not an OSError
+    - A refused address is a socket error and still a socket.gaierror
+    - A missing watchdog is still a RuntimeError
+    """
+    assert socket_utils.AppriseSocketError is AppriseSocketError
+    error = AppriseSocketError("broken")
+    assert isinstance(error, AppriseException)
+    assert not isinstance(error, OSError)
+    assert error.error_code == errno.EIO
+    assert str(error) == "broken"
+
+    refused = AppriseAddressRefused("refused")
+    assert isinstance(refused, AppriseSocketError)
+    assert isinstance(refused, socket.gaierror)
+    assert refused.error_code == socket.EAI_NONAME
+    assert str(refused) == "refused"
+
+    assert issubclass(AppriseWatchdogUnavailable, AppriseException)
+    assert issubclass(AppriseWatchdogUnavailable, RuntimeError)
+    assert AppriseWatchdogUnavailable("no thread").error_code == errno.EAGAIN
+
+
+def test_timed_download_expires_by_the_clock():
+    """A download is out of time once its deadline passes, even before the
+    watchdog has cut it off."""
+    # Started long enough ago that its 1 second is already used up
+    late = http.TimedDownload(
+        None, 1.0, (4.0, 4.0), started=time.monotonic() - 10
+    )
+    assert not late.tracker.expired
+    assert late.expired
+    late.close()
+
+    # No limit never expires
+    endless = http.TimedDownload(None, 0, (4.0, 4.0))
+    assert not endless.expired
+    endless.close()
+
+
+def test_refused_by_policy_finds_the_wrapped_refusal():
+    """A policy refusal is found however deeply it was wrapped."""
+    # Refused up front, by the URL itself
+    assert refused_by_policy(requests.exceptions.InvalidURL("denied"))
+
+    # Refused after the lookup, then wrapped as Requests and urllib3 do
+    new_conn = NewConnectionError(None, "no address")
+    new_conn.__cause__ = AppriseAddressRefused("refused")
+    retry = MaxRetryError(None, "/", reason=new_conn)
+    assert refused_by_policy(requests.exceptions.ConnectionError(retry))
+
+    # An ordinary failure, a text reason, and an error that wraps itself
+    # are not refusals
+    assert not refused_by_policy(requests.exceptions.ConnectionError())
+    texty = requests.exceptions.ConnectionError("down")
+    texty.reason = "the server is down"
+    assert not refused_by_policy(texty)
+    looped = requests.exceptions.ConnectionError()
+    looped.__cause__ = looped
+    assert not refused_by_policy(looped)
 
 
 def test_public_ip_classification():
@@ -575,7 +649,7 @@ def test_failed_connection_closes_its_socket():
             self._new_conn()
             raise OSError("tunnel failed")
 
-    class Connection(http._TrackedConnectionMixin, Opening):
+    class Connection(http.TrackedConnectionMixin, Opening):
         pass
 
     left, right = socket.socketpair()
@@ -629,7 +703,7 @@ def test_connection_being_opened_can_be_cut_off():
 
             self.sock = tls
 
-    class Connection(http._TrackedConnectionMixin, Opening):
+    class Connection(http.TrackedConnectionMixin, Opening):
         copy = None
 
     for fail in (False, True):
@@ -751,7 +825,7 @@ def test_failed_tunnel_closes_the_proxy_reply():
 
             response.close()
 
-    class Connection(http._TrackedConnectionMixin, Tunnel):
+    class Connection(http.TrackedConnectionMixin, Tunnel):
         pass
 
     for fail in (True, False):
@@ -1056,7 +1130,7 @@ def test_watchdog_survives_errors():
         def cut_off(self):
             raise TypeError()
 
-    watchdog = http._Watchdog()
+    watchdog = http.Watchdog()
     tracker = ConnectionTracker()
     watchdog.watch(Broken(), time.monotonic())
     watchdog.watch(tracker, time.monotonic() + 0.1)
@@ -1071,7 +1145,7 @@ def test_watchdog_survives_errors():
 
 def test_watchdog_order():
     """The soonest deadline is cut off first, whatever order it came in."""
-    watchdog = http._Watchdog()
+    watchdog = http.Watchdog()
     later, sooner = ConnectionTracker(), ConnectionTracker()
     try:
         watchdog.watch(later, time.monotonic() + 60.0)
@@ -1092,11 +1166,11 @@ def test_watchdog_order():
 
 def test_watchdog_without_thread():
     """A watchdog that cannot start a thread refuses the download."""
-    watchdog = http._Watchdog()
+    watchdog = http.Watchdog()
     first, second = ConnectionTracker(), ConnectionTracker()
     with (
         mock.patch("threading.Thread.start", side_effect=RuntimeError),
-        pytest.raises(http.WatchdogUnavailableError),
+        pytest.raises(AppriseWatchdogUnavailable),
     ):
         watchdog.watch(first, time.monotonic())
 
@@ -1115,7 +1189,7 @@ def test_watchdog_without_thread():
 
 def test_watchdog_forgets_finished_downloads():
     """Downloads that are over are not kept until their deadline."""
-    watchdog = http._Watchdog()
+    watchdog = http.Watchdog()
     running = ConnectionTracker()
     with mock.patch.object(http, "_WATCHDOG", watchdog):
         watchdog.watch(running, time.monotonic() + 3600.0)
@@ -1152,14 +1226,14 @@ def test_tracked_pool():
     tracked = http._tracked_pool(Pool)
     assert issubclass(tracked, Pool)
     assert issubclass(tracked.ConnectionCls, Connection)
-    assert issubclass(tracked.ConnectionCls, http._TrackedConnectionMixin)
+    assert issubclass(tracked.ConnectionCls, http.TrackedConnectionMixin)
 
     # Made once, and a tracked pool is left as it is
     assert http._tracked_pool(Pool) is tracked
     assert http._tracked_pool(tracked) is tracked
     assert (
         http._tracked_pool(http.HTTPConnectionPool)
-        is http._TrackedHTTPConnectionPool
+        is http.TrackedHTTPConnectionPool
     )
 
 
@@ -1168,7 +1242,7 @@ def test_tracked_session_proxy():
     adapter = tracked_session().get_adapter("http://")
     manager = adapter.proxy_manager_for("http://127.0.0.1:3128")
     for pool_cls in manager.pool_classes_by_scheme.values():
-        assert issubclass(pool_cls, http._TrackedPoolMixin)
+        assert issubclass(pool_cls, http.TrackedPoolMixin)
 
     # The same manager is handed back next time, unchanged
     assert adapter.proxy_manager_for("http://127.0.0.1:3128") is manager

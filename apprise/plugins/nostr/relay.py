@@ -49,9 +49,10 @@ import time
 from typing import Any, Optional
 from urllib.parse import urlsplit
 
+from ...exception import AppriseSocketError
 from ...logger import logger
 from ...utils.http import HTTPPolicy, is_public_ip_address
-from ...utils.socket import AppriseSocketError, SocketTransport
+from ...utils.socket import SocketTransport
 from .crypto import NostrKey
 
 # Used to confirm the server really agreed to a websocket upgrade

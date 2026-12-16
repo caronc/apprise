@@ -35,7 +35,7 @@ from unittest import mock
 
 import pytest
 
-from apprise import AppriseAsset, ContentLocation
+from apprise import AppriseAsset
 from apprise.exception import AppriseImproperlyConfigured
 from apprise.utils import pgp as pgp_module
 from apprise.utils.pgp import ApprisePGPController, _ensure_imghdr_shim
@@ -1707,8 +1707,8 @@ def test_private_key_not_found_no_path_emits_generic_debug():
 
 @pytest.mark.skipif(not pgp_module.PGP_SUPPORT, reason="Requires PGPy")
 def test_pgp_keyfile_location(tmpdir):
-    """Only a key file given to us follows the location rules."""
-    hosted = AppriseAsset(location=ContentLocation.HOSTED)
+    """Only a key file given to us follows the path rules."""
+    hosted = AppriseAsset(allow_path="")
 
     # Keys Apprise generates and keeps in its own path still work
     ctrl = ApprisePGPController(

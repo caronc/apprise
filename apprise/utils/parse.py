@@ -25,11 +25,13 @@
 # ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 # POSSIBILITY OF SUCH DAMAGE.
 from bisect import bisect_left, bisect_right
+from collections.abc import Iterable
 import contextlib
 from email.utils import formataddr as _formataddr
 from functools import reduce
+import os
 import re
-from typing import Any, Optional
+from typing import Any, Optional, Union
 from urllib.parse import quote, unquote, urlencode as _urlencode, urlparse
 
 from .disk import tidy_path
@@ -71,6 +73,21 @@ STRING_DELIMITERS = r"[\[\]\;,\s]+"
 
 # String Delimiters without the whitespace
 STRING_DELIMITERS_NO_WS = r"[\[\]\;,]+"
+
+# Where one path ends and the next begins when several are written in one
+# string.  Folder names may hold spaces, so:
+#  - a comma, semicolon, pipe or new line always ends a path
+#  - a space only ends one when another path starts right after it:
+#    /folder, //server/share, ~/folder, * (any folder), \folder,
+#    \\server\share, \\?\C:\folder, C:\folder or C:/folder
+#
+# Only the separator itself is matched (one space, never a run of them);
+# parse_paths() trims what is left around each path.  This keeps the work
+# in step with the length of the string, however it is written.
+PATH_DELIMITERS_RE = re.compile(
+    r"[,;|\r\n]+|\s(?=[/\\~*]|[a-z]:[\\/])",
+    re.I,
+)
 
 # The handling of custom arguments passed in the URL; we treat any
 # argument (which would otherwise appear in the qsd area of our parse_url()
@@ -1438,6 +1455,37 @@ def parse_list(*args, cast=None, allow_whitespace=True, sort=True):
         if allow_whitespace
         else [x.strip() for x in filter(bool, list(result)) if x.strip()]
     )
+
+
+def parse_paths(*args: Union[str, Iterable[str]]) -> list[str]:
+    """Split folder and file paths into a list, keeping their order.
+
+    - A string is split where one path ends (see PATH_DELIMITERS_RE), so
+      spaces inside a folder name are kept.
+    - A list already holds one path per entry; each is kept whole, so it
+      may even hold a comma.
+
+    ``parse_paths('/srv/my folder /srv/b, .git')`` becomes:
+        ['/srv/my folder', '/srv/b', '.git']
+    """
+
+    result = []
+    for arg in args:
+        # Split a string where each path ends; a list is already split
+        entries = (
+            PATH_DELIMITERS_RE.split(arg) if isinstance(arg, str) else arg
+        )
+
+        # Trim each entry and drop the empty ones.  os.fspath() also takes
+        # a pathlib.Path, and raises TypeError for anything that is not a
+        # path at all
+        result += [
+            entry
+            for entry in (os.fspath(entry).strip() for entry in entries)
+            if entry
+        ]
+
+    return result
 
 
 def validate_regex(value, regex=r"[^\s]+", flags=re.I, strip=True, fmt=None):

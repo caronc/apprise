@@ -1120,8 +1120,10 @@ class NotifyBase(URLBase):
         # Prepare it once for all calls made by this service.
         overflow = self.overflow_mode if overflow is None else overflow
         if attach and len(attach) > 1 and overflow == OverflowMode.TRUNCATE:
-            # Save the first attachment.
-            attach_ = AppriseAttachment(attach[0], asset=self.asset)
+            # Save the first attachment.  It was already checked against
+            # the collection's own asset, so that asset is used again
+            # rather than this service's, which may be stricter.
+            attach_ = AppriseAttachment(attach[0], asset=attach.asset)
         else:
             # Reuse the original attachment collection.
             attach_ = attach

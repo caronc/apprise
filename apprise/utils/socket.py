@@ -35,14 +35,10 @@ import ssl
 import time
 from typing import Optional, Union
 
-from ..exception import AppriseException, AppriseInvalidData
+from ..exception import AppriseInvalidData, AppriseSocketError
 from ..logger import logger
 
 TimeoutType = Optional[Union[float, tuple[Optional[float], Optional[float]]]]
-
-
-class AppriseSocketError(AppriseException):
-    """Raised for socket or TLS related failures."""
 
 
 class SocketTransport:

@@ -551,13 +551,7 @@ def test_attachment_objects_follow_the_asset_location():
     - Files named in a URL (templates, key files) must follow the asset's
       location, so each AppriseAttachment built for one passes asset=.
     - None of them pass the deprecated location= argument.
-    - Attachments handed over at send time were already checked by
-      Apprise.notify(), so _build_send_calls() is the one exception.
     """
-
-    # Functions that only handle attachments given at send time
-    send_time = {"_build_send_calls"}
-
     missing = []
     root = Path(apprise.__file__).parent
     for path in sorted(root.rglob("*.py")):
@@ -574,7 +568,7 @@ def test_attachment_objects_follow_the_asset_location():
                 name = getattr(node.func, "id", None) or getattr(
                     node.func, "attr", None
                 )
-                if name != "AppriseAttachment" or func.name in send_time:
+                if name != "AppriseAttachment":
                     continue
 
                 keywords = {k.arg for k in node.keywords}

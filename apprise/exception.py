@@ -95,3 +95,10 @@ class AppriseFileNotFound(AppriseDiskIOError, FileNotFoundError):
 
     def __init__(self, message):
         super().__init__(message, error_code=errno.ENOENT)
+
+
+class AppriseSocketError(AppriseException):
+    """Raised for socket, TLS or other network related failures."""
+
+    def __init__(self, message, error_code=errno.EIO):
+        super().__init__(message, error_code=error_code)

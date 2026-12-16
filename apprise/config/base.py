@@ -27,7 +27,6 @@
 from __future__ import annotations
 
 from collections import deque
-from copy import copy
 import os
 import re
 import time
@@ -47,6 +46,7 @@ from ..tag import AppriseTag
 from ..template import NotifyTemplate
 from ..url import URL_TOKEN_ALIASES, URLBase
 from ..utils.cwe312 import cwe312_loggable
+from ..utils.disk import path_decode
 from ..utils.parse import (
     GET_SCHEMA_RE,
     QSD_FULL_MODE_KEYS,
@@ -104,10 +104,6 @@ class ConfigBase(URLBase):
     # thousands of groups would otherwise take minutes and gigabytes.
     max_group_memberships = 100000
 
-    # By default all configuration is not includable using the 'include'
-    # line found in configuration files.
-    allow_cross_includes = common.ContentIncludeMode.NEVER
-
     # the config path manages the handling of relative include
     config_path = os.getcwd()
 
@@ -115,7 +111,6 @@ class ConfigBase(URLBase):
         self,
         cache: bool | int = True,
         recursion: int = 0,
-        insecure_includes: bool = False,
         **kwargs: object,
     ) -> None:
         """Initialize behavior shared by all configuration plugins.
@@ -131,16 +126,9 @@ class ConfigBase(URLBase):
         source; two also follows includes found in those child sources, and so
         on. A low limit protects against unexpectedly large or circular trees.
 
-        Each configuration plugin declares an
-        :class:`~apprise.common.ContentIncludeMode`. ``ALWAYS`` sources may be
-        included normally, ``NEVER`` sources cannot be included, and ``STRICT``
-        sources may only be included by a compatible source type. For example,
-        a local ``file://`` configuration can include another local file, but
-        an ``http://`` configuration cannot include a local file.
-        ``insecure_includes=True`` relaxes the ``STRICT`` compatibility check,
-        effectively treating strict sources as always includable; it never
-        overrides ``NEVER``. This is useful when trusted in-memory content must
-        include a local file, but it should not be enabled for untrusted input.
+        A local file is only included from a folder the asset's
+        ``allow_path`` allows, whether the configuration naming it is local
+        or read from the web.
 
         Additional keyword arguments are handled by :class:`URLBase`. The
         optional ``encoding`` and ``format`` values select the source encoding
@@ -159,9 +147,6 @@ class ConfigBase(URLBase):
 
         # Initialize our recursion value
         self.recursion = recursion
-
-        # Initialize our insecure_includes flag
-        self.insecure_includes = insecure_includes
 
         if "encoding" in kwargs:
             # Store the encoding
@@ -247,18 +232,6 @@ class ConfigBase(URLBase):
         # Initialize our asset object
         asset = asset if isinstance(asset, AppriseAsset) else self.asset
 
-        if (
-            self.location == common.ContentLocation.HOSTED
-            and asset.location
-            in (
-                None,
-                common.ContentLocation.LOCAL,
-            )
-        ):
-            # An asset passed in can not loosen this source's location
-            asset = copy(asset)
-            asset._location = common.ContentLocation.HOSTED
-
         # Execute our config parse function which always returns a tuple
         # of our services and our configuration
         services, configs = fn(content=content, asset=asset)
@@ -309,35 +282,22 @@ class ConfigBase(URLBase):
                     )
                     continue
 
-                # Handle cross inclusion based on allow_cross_includes rules
-                if (
-                    C_MGR[schema].allow_cross_includes
-                    == common.ContentIncludeMode.STRICT
-                    and schema not in self.schemas()
-                    and not self.insecure_includes
-                ) or C_MGR[
-                    schema
-                ].allow_cross_includes == common.ContentIncludeMode.NEVER:
-                    # Prevent the loading if insecure base protocols
-                    ConfigBase.logger.warning(
-                        f"Including {schema}:// based configuration is"
-                        f" prohibited. Ignoring URL {loggable_url}"
+                # An included local file must also sit inside the program's
+                # allowed folders
+                if schema == "file":
+                    real_path = asset.accepted_path(
+                        path_decode(results["path"])
                     )
-                    continue
+                    if real_path is None:
+                        ConfigBase.logger.warning(
+                            "Include was refused by the local path rules: %s",
+                            loggable_url,
+                        )
+                        continue
 
-                # HOSTED only includes web sources, and INACCESSIBLE none
-                if asset.location == common.ContentLocation.INACCESSIBLE or (
-                    asset.location == common.ContentLocation.HOSTED
-                    and C_MGR[schema].allow_cross_includes
-                    != common.ContentIncludeMode.ALWAYS
-                ):
-                    ConfigBase.logger.warning(
-                        "Including %s:// based configuration is prohibited"
-                        " by the configured location. Ignoring URL %s",
-                        schema,
-                        loggable_url,
-                    )
-                    continue
+                    # Read from the checked path, whose links are already
+                    # followed
+                    results["path"] = real_path
 
                 # Prepare our Asset Object
                 results["asset"] = asset
@@ -350,9 +310,6 @@ class ConfigBase(URLBase):
                 # Recursion can never be parsed from the URL; we decrement
                 # it one level
                 results["recursion"] = self.recursion - 1
-
-                # Insecure Includes flag can never be parsed from the URL
-                results["insecure_includes"] = self.insecure_includes
 
                 try:
                     # Attempt to create an instance of our plugin using the
@@ -398,11 +355,6 @@ class ConfigBase(URLBase):
     def read(self) -> str | None:
         """This object should be implimented by the child classes."""
         return None
-
-    @property
-    def location(self) -> common.ContentLocation | None:
-        """Return where files named in this source's URLs may come from."""
-        return self.asset.location
 
     def expired(self) -> bool:
         """Simply returns True if the configuration should be considered as

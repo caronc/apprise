@@ -26,6 +26,7 @@
 # POSSIBILITY OF SUCH DAMAGE.
 
 from collections.abc import Sequence
+from copy import copy
 from datetime import datetime, tzinfo
 from functools import lru_cache
 from os.path import abspath, dirname, isfile, join
@@ -44,14 +45,16 @@ from .common import (
 from .exception import AppriseImproperlyConfigured, AppriseInvalidData
 from .locale import AppriseLocale
 from .manager_plugins import NotificationManager
+from .utils.pathfilter import ANY_PATH, ApprisePathFilter, ApprisePathRules
 from .utils.time import zoneinfo
-from .utils.urlfilter import AppriseURLFilter
+from .utils.urlfilter import AppriseURLFilter, AppriseURLRules
 
 # Grant access to our Notification Manager Singleton
 N_MGR = NotificationManager()
 
 # The same allow and reject lists are parsed once and shared between assets
-_url_filter = lru_cache(maxsize=16)(AppriseURLFilter)
+cached_url_filter = lru_cache(maxsize=16)(AppriseURLFilter)
+cached_path_filter = lru_cache(maxsize=16)(ApprisePathFilter)
 
 
 class AppriseAsset:
@@ -115,11 +118,14 @@ class AppriseAsset:
         "themes/{THEME}/apprise-logo.png"
     )
 
-    # Web addresses remote attachments may be downloaded from
-    _attach_url_filter = None
+    # Web addresses downloads (attachments, files a URL names, and web
+    # configuration) may come from
+    _url_filter = None
 
-    # Where attachments and files named in URLs may come from
-    _location = None
+    # Local folders that a file named as text (in a URL, an attachment or an
+    # include) may be read from.  Any folder is allowed unless the program
+    # says otherwise.
+    _path_filter = ApprisePathFilter(ANY_PATH, "")
 
     # Image Path Mask
     _image_path_mask = abspath(
@@ -304,9 +310,10 @@ class AppriseAsset:
         allow_templates: Optional[bool] = None,
         secure_logging: Optional[bool] = None,
         image_path_mask: Optional[Union[str, bool]] = None,
-        attach_allow_url: Optional[str] = None,
-        attach_reject_url: Optional[str] = None,
-        location: Optional[Union[str, ContentLocation]] = None,
+        allow_url: Optional[AppriseURLRules] = None,
+        reject_url: Optional[AppriseURLRules] = None,
+        allow_path: Optional[ApprisePathRules] = None,
+        reject_path: Optional[ApprisePathRules] = None,
         payload_buffer_threshold: Optional[int] = None,
         payload_min_buffer: Optional[int] = None,
         result_log_memory_size: Optional[int] = None,
@@ -445,31 +452,52 @@ class AppriseAsset:
 
             self._image_path_mask = image_path_mask
 
-        if attach_allow_url is not None or attach_reject_url is not None:
+        if allow_url is not None or reject_url is not None:
             try:
-                # An unset allow list allows any address
-                self._attach_url_filter = _url_filter(
-                    "*" if attach_allow_url is None else attach_allow_url,
-                    attach_reject_url or "",
+                # A list not given keeps its current value; with no rules
+                # yet, any address is allowed and none is rejected
+                current = self._url_filter or cached_url_filter("*", "")
+                allow = current.allow_list if allow_url is None else allow_url
+                reject = (
+                    current.deny_list if reject_url is None else reject_url
+                )
+
+                # Lists become tuples so the same rules are parsed once and
+                # shared between assets
+                self._url_filter = cached_url_filter(
+                    allow if isinstance(allow, str) else tuple(allow),
+                    reject if isinstance(reject, str) else tuple(reject),
                 )
 
             except (AttributeError, TypeError):
                 raise AppriseImproperlyConfigured(
-                    "AppriseAsset attach_allow_url and attach_reject_url must"
-                    " be strings."
+                    "AppriseAsset allow_url and reject_url must be a string"
+                    " or a list of strings."
                 ) from None
 
-        if location is not None:
+        if allow_path is not None or reject_path is not None:
             try:
-                self._location = (
-                    location
-                    if isinstance(location, ContentLocation)
-                    else ContentLocation(location.lower())
+                # A list not given keeps its current value (any folder is
+                # allowed by default), while an empty one allows none
+                current = self._path_filter
+                allow = (
+                    current.allow_list if allow_path is None else allow_path
+                )
+                reject = (
+                    current.deny_list if reject_path is None else reject_path
                 )
 
-            except (AttributeError, ValueError):
+                # Lists become tuples so the same rules are parsed once and
+                # shared between assets
+                self._path_filter = cached_path_filter(
+                    allow if isinstance(allow, str) else tuple(allow),
+                    reject if isinstance(reject, str) else tuple(reject),
+                )
+
+            except (AttributeError, TypeError):
                 raise AppriseImproperlyConfigured(
-                    f"AppriseAsset location ({location}) is invalid."
+                    "AppriseAsset allow_path and reject_path must be a string"
+                    " or a list of strings."
                 ) from None
 
         if service_timeout is not None:
@@ -874,6 +902,70 @@ class AppriseAsset:
 
         return value.strip()
 
+    # Deprecated: only the old location= arguments use this; remove it with
+    # them
+    @staticmethod
+    def location_preset(value: Any) -> dict[str, str]:
+        """Return the settings a deprecated ``location=`` value stands for.
+
+        - HOSTED: no local folder may be named
+        - INACCESSIBLE: no local folder or web address may be named
+        - LOCAL: nothing changes
+
+        Raises AppriseInvalidData when ``value`` is not a location.
+        """
+        try:
+            # Read a ContentLocation, or a name such as "hosted" or "Hosted"
+            location = ContentLocation(value.lower())
+
+        except (AttributeError, ValueError):
+            # Not text, or not the name of a location
+            raise AppriseInvalidData(
+                f"location ({value}) is invalid."
+            ) from None
+
+        # An empty allow list allows nothing
+        return {
+            ContentLocation.HOSTED: {"allow_path": ""},
+            ContentLocation.INACCESSIBLE: {"allow_path": "", "allow_url": ""},
+        }.get(location, {})
+
+    def copy(self, **kwargs: Any) -> "AppriseAsset":
+        """Return a copy of this asset with only the given settings changed.
+
+        Takes the same keyword arguments as ``AppriseAsset()``; anything not
+        given keeps its current value.
+        """
+        # A copy, so this asset is left untouched
+        asset = copy(self)
+
+        # The timezone is the one setting the constructor resets when it is
+        # not given, so carry the current one over
+        kwargs.setdefault("timezone", self._tzinfo)
+
+        # Apply the changes through the constructor, so they are checked the
+        # same way
+        asset.__init__(**kwargs)
+        return asset
+
+    def accepted_path(self, path: str) -> Optional[str]:
+        """Return the real path to read ``path`` from, or None if refused.
+
+        Read the file from the path returned; its links were already
+        followed when it was checked.
+        """
+        return self._path_filter.resolve(path)
+
+    def is_accepted_url(self, url: str) -> bool:
+        """Return True when a download may be made from ``url``.
+
+        Only the address itself is checked here; the download also checks
+        every address its host resolves to.
+        """
+        return self._url_filter is None or self._url_filter.is_allowed(
+            url, resolve=False
+        )
+
     @property
     def plugin_paths(self) -> Sequence[str]:
         """Return the plugin paths defined."""
@@ -913,18 +1005,18 @@ class AppriseAsset:
         return self._secure_logging
 
     @property
-    def attach_url_filter(self) -> Optional[AppriseURLFilter]:
-        """Return the web addresses remote attachments may come from."""
+    def url_filter(self) -> Optional[AppriseURLFilter]:
+        """Return the web addresses any download may come from."""
         # This decides which servers may be reached, so only the program
         # may change it.
-        return self._attach_url_filter
+        return self._url_filter
 
     @property
-    def location(self) -> Optional[ContentLocation]:
-        """Return where attachments and files named in URLs may come from."""
+    def path_filter(self) -> ApprisePathFilter:
+        """Return the local folders files named as text may be read from."""
         # This decides which files may be read, so only the program may
         # change it.
-        return self._location
+        return self._path_filter
 
     @property
     def image_path_mask(self) -> Union[str, bool]:
