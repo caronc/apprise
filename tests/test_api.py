@@ -2901,6 +2901,8 @@ def test_apprise_details_email_token_types():
         ("NotifyPostmark", "target_email"),
         ("NotifyResend", "from_addr"),
         ("NotifyResend", "target_email"),
+        ("NotifySequenzy", "from_addr"),
+        ("NotifySequenzy", "target_email"),
         ("NotifyMailerSend", "from_email"),
         ("NotifyMailerSend", "target_email"),
         ("NotifyGroundmail", "from_addr"),

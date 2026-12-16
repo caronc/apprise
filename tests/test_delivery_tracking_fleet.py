@@ -271,6 +271,13 @@ FLEET = (
         {},
     ),
     (
+        "sequenzy",
+        f"sequenzy://{TOKEN}:user@example.com/one@example.ca/nine@example.ca",
+        "one@example.ca",
+        "nine@example.ca",
+        {},
+    ),
+    (
         "postmark",
         f"postmark://{TOKEN}:user@example.com/one@example.ca/nine@example.ca",
         "one@example.ca",
