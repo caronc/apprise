@@ -938,6 +938,12 @@ class NotifyNtfy(NotifyBase):
         # Support both 'xtags' (canonical) and legacy 'tags'.
         # Storing as 'xtags' prevents the config/base parser from
         # misinterpreting this as an apprise-level tag filter.
+        if "tags" in results["qsd"]:
+            NotifyNtfy.logger.deprecate(
+                "The ntfy tags= option is deprecated; use xtags= instead "
+                "(tags= clashes with Apprise's own tags in config files)"
+            )
+
         raw_xtags = (
             results["qsd"].get("xtags") or results["qsd"].get("tags") or ""
         )

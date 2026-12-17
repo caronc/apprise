@@ -1007,6 +1007,20 @@ def test_plugin_ntfy_xtags_no_apprise_tag_collision():
     )
 
 
+def test_plugin_ntfy_tags_is_deprecated():
+    """The old tags= name still works but logs a deprecation notice."""
+    with mock.patch.object(NotifyNtfy.logger, "deprecate") as deprecate:
+        r = NotifyNtfy.parse_url("ntfy://myhost/mytopic?tags=info")
+    assert r["xtags"] == ["info"]
+    assert deprecate.call_count == 1
+    assert "xtags=" in deprecate.call_args[0][0]
+
+    # The current name logs nothing
+    with mock.patch.object(NotifyNtfy.logger, "deprecate") as deprecate:
+        NotifyNtfy.parse_url("ntfy://myhost/mytopic?xtags=info")
+    assert deprecate.call_count == 0
+
+
 @mock.patch("requests.post")
 def test_plugin_ntfy_html_to_markdown_format(mock_post):
     """NotifyNtfy(): HTML body is converted to Markdown."""
