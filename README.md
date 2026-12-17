@@ -292,6 +292,7 @@ SMS Notifications for the most part do not have a both a `title` and `body`.  Th
 | [Unlimited Messaging](https://appriseit.com/services/unlimitedmessaging/) | umsg:// or unlimitedmessaging://  | (TCP) 443   | umsg://Token/ToPhoneNo<br/>umsg://Token/ToEmail<br/>umsg://AccountID@Token/ToPhoneNo1/ToEmail2/ToPhoneNoN/
 | [Voipms](https://appriseit.com/services/voipms/) | voipms://  | (TCP) 443   | voipms://password:email/FromPhoneNo<br/>voipms://password:email/FromPhoneNo/ToPhoneNo<br/>voipms://password:email/FromPhoneNo/ToPhoneNo1/ToPhoneNo2/ToPhoneNoN/
 | [Vonage](https://appriseit.com/services/vonage/) (formerly Nexmo) | vonage://  | (TCP) 443   | vonage://ApiKey:ApiSecret@FromPhoneNo<br/>vonage://ApiKey:ApiSecret@FromPhoneNo/ToPhoneNo<br/>vonage://ApiKey:ApiSecret@FromPhoneNo/ToPhoneNo1/ToPhoneNo2/ToPhoneNoN/
+| [WAYVZ SMS](https://appriseit.com/services/wayvz/) | wayvz://  | (TCP) 443   | wayvz://SenderID@ApiKey/ToPhoneNo<br/>wayvz://SenderID@ApiKey/ToPhoneNo1/ToPhoneNo2/ToPhoneNoN/
 
 ## Desktop Notifications
 
