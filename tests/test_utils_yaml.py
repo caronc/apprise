@@ -28,12 +28,16 @@
 """Tests for the small YAML/template inspection boundary."""
 
 import pytest
+import yaml
 
+from apprise.exception import AppriseInvalidData
 from apprise.utils.parse import QSD_FULL_MODE_KEYS
 from apprise.utils.template import TemplatePlaceholderMap, TemplateSchema
 from apprise.utils.yaml import (
     dropped_template,
     expanded_size,
+    merged_size,
+    safe_load,
     template_in_schema,
     template_references,
     templated_tag,
@@ -132,6 +136,67 @@ def test_yaml_templated_tag_handles_encoded_and_global_values():
     assert not templated_tag({"qsd": None, "tag": {"${OTHER}"}}, mapping)
     assert not templated_tag([], mapping)
     assert not templated_tag({"tag": set()}, None)
+
+
+def test_yaml_merged_size():
+    """Count entries that merge keys copy, and refuse merge loops."""
+    # Nothing to build
+    assert merged_size(None) == 0
+    assert merged_size(yaml.compose("text")) == 0
+
+    # Ordinary entries and lists copy nothing
+    assert merged_size(yaml.compose("{a: 1, b: [1, 2]}")) == 0
+
+    # Each merge copies every entry of the mappings it names
+    assert (
+        merged_size(
+            yaml.compose(
+                "base: &b {x: 1, y: 2}\n"
+                "one: {<<: *b, z: 3}\n"
+                "two: {<<: [*b, *b]}\n"
+            )
+        )
+        == 2 + 4
+    )
+
+    # A merge chain grows quickly, so measuring stops past the limit
+    lines = ["l0: &l0 {a: 1}"]
+    for i in range(1, 300):
+        lines.append(f"l{i}: &l{i} {{<<: [*l{i - 1}, *l{i - 1}]}}")
+    assert merged_size(yaml.compose("\n".join(lines))) > 100000
+
+    # An ordinary alias loop is left for the later checks
+    assert merged_size(yaml.compose("a: &a [*a]")) == 0
+
+    # A mapping that merges itself, or one it is inside of
+    assert merged_size(yaml.compose("a: &a {b: 1, <<: *a}")) is None
+    assert merged_size(yaml.compose("a: &a {b: {<<: [*a]}}")) is None
+
+
+def test_yaml_safe_load():
+    """Read YAML like yaml.safe_load(), refusing merges that cost too much."""
+    # Ordinary content, an empty document and a small merge
+    assert safe_load("a: 1\nb: [1, 2]") == {"a": 1, "b": [1, 2]}
+    assert safe_load("") is None
+    assert safe_load("base: &b {x: 1}\none: {<<: *b, y: 2}")["one"] == {
+        "x": 1,
+        "y": 2,
+    }
+
+    # A merge chain is refused before PyYAML copies anything
+    lines = ["l0: &l0 {a: 1}"]
+    for i in range(1, 300):
+        lines.append(f"l{i}: &l{i} {{<<: [*l{i - 1}, *l{i - 1}]}}")
+    with pytest.raises(AppriseInvalidData, match="merge keys"):
+        safe_load("\n".join(lines))
+
+    # A mapping that merges itself
+    with pytest.raises(AppriseInvalidData, match="its own mapping"):
+        safe_load("a: &a {b: 1, <<: *a}")
+
+    # Content PyYAML can not read
+    with pytest.raises(yaml.YAMLError):
+        safe_load("a: [1")
 
 
 def test_yaml_expanded_size():

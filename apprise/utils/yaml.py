@@ -25,16 +25,18 @@
 # ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 # POSSIBILITY OF SUCH DAMAGE.
 
-"""YAML-specific support for template variables.
+"""YAML-specific support for loading configuration and template variables.
 
 PyYAML remains responsible for parsing and constructing configuration data.
-These helpers only inspect the resulting ``urls`` values so template handling
-does not require a custom loader or depend on PyYAML's internal constructors.
+``safe_load()`` only measures the merge keys (``<<``) in a document before
+PyYAML builds it.  The other helpers inspect the resulting ``urls`` values so
+template handling does not require a custom loader.
 """
 
 from collections.abc import Collection
 from typing import Any, Optional
 
+from ..exception import AppriseInvalidData
 from .template import (
     TEMPLATE_VAR_RE,
     TemplatePlaceholderMap,
@@ -58,6 +60,9 @@ YAML_EXPANDED_MAX = 100000
 
 # Maximum nesting allowed after YAML aliases are expanded.
 YAML_DEPTH_MAX = 20
+
+# The tag PyYAML gives a ``<<`` merge key.
+MERGE_TAG = "tag:yaml.org,2002:merge"
 
 
 def expanded_size(value: Any) -> Optional[tuple[int, int]]:
@@ -108,6 +113,127 @@ def expanded_size(value: Any) -> Optional[tuple[int, int]]:
         pending.extend((child, False) for child in children)
 
     return sizes.get(id(value), (1, 0))
+
+
+def merged_size(node: Any) -> Optional[int]:
+    """Return how many entries merge keys (``<<``) make PyYAML copy.
+
+    - A merge key copies every entry of the mapping it names, so a short
+      chain of merges can ask PyYAML to copy millions.
+    - ``node`` is the document's structure before PyYAML builds it.
+    - None is returned when a mapping merges itself or a mapping it is
+      inside of.
+    """
+    # Entries each list or mapping holds once its merges are copied in.
+    sizes = {}
+
+    # Lists and mappings we are currently inside of.
+    active = set()
+
+    # Running total of entries copied by every merge key.
+    total = 0
+
+    # Work through the document without recursion.  Each entry is a node
+    # and whether everything inside it has already been measured.
+    pending = [(node, False)]
+    while pending:
+        current, measured = pending.pop()
+
+        # An empty document is None.  Every other entry is a node.
+        kind = getattr(current, "id", None)
+        if kind not in ("mapping", "sequence"):
+            # Plain values hold nothing to merge.
+            continue
+
+        # Aliases share one node, so its id identifies every copy of it.
+        marker = id(current)
+        if measured:
+            # Everything inside has been measured; add up this one.
+            size = 0
+            if kind == "mapping":
+                for key, value in current.value:
+                    if key.tag != MERGE_TAG:
+                        # An ordinary entry.
+                        size += 1
+                        continue
+
+                    # A merge names one mapping or a list of them.
+                    merged = value.value if value.id == "sequence" else [value]
+                    for entry in merged:
+                        if id(entry) in active:
+                            # It merges a mapping it is inside of, which
+                            # has no size yet.
+                            return None
+
+                        # Every entry of the named mapping is copied in.
+                        copied = sizes.get(id(entry), 0)
+                        size += copied
+                        total += copied
+
+                if total > YAML_EXPANDED_MAX:
+                    # Already too large; no need to measure the rest.
+                    return total
+
+            sizes[marker] = size
+            active.discard(marker)
+            continue
+
+        if marker in sizes or marker in active:
+            # An alias of something already measured, or of a list or
+            # mapping we are inside of.  Building the document handles
+            # (or refuses) those like any other alias.
+            continue
+
+        # Measure everything inside first, then come back to this one.
+        active.add(marker)
+        pending.append((current, True))
+
+        # A mapping holds (key, value) pairs; a list holds its items.
+        children = (
+            [item for pair in current.value for item in pair]
+            if kind == "mapping"
+            else current.value
+        )
+        pending.extend((child, False) for child in children)
+
+    return total
+
+
+def safe_load(content: str) -> Any:
+    """Read YAML like ``yaml.safe_load()``, checking merge keys first.
+
+    - AppriseInvalidData is raised when merge keys (``<<``) loop, or copy
+      more than YAML_EXPANDED_MAX entries.
+    - Anything else wrong is reported by PyYAML, as ``yaml.safe_load()``
+      would.
+    """
+    # PyYAML is only loaded once YAML is read.
+    import yaml
+
+    loader = yaml.SafeLoader(content)
+    try:
+        # Read the document's layout first.  Merge keys (<<) copy whole
+        # mappings while PyYAML builds it, so check that cost beforehand.
+        node = loader.get_single_node()
+        merged = merged_size(node)
+        if merged is None:
+            raise AppriseInvalidData(
+                "A merge key (<<) in Apprise YAML configuration refers to"
+                " its own mapping."
+            )
+
+        if merged > YAML_EXPANDED_MAX:
+            raise AppriseInvalidData(
+                "Apprise YAML configuration copies more than"
+                f" {YAML_EXPANDED_MAX} values through its merge keys (<<)."
+            )
+
+        # An empty document has nothing to build.
+        return None if node is None else loader.construct_document(node)
+
+    finally:
+        # Release what the loader is holding.
+        loader.dispose()
 
 
 def template_references(value: Any) -> set[str]:
