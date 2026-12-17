@@ -1781,7 +1781,7 @@ def test_apprise_cli_dry_run_failure(tmpdir):
 def test_config_yaml_loader_failure_is_reported():
     """A YAML loader failure returns an empty configuration."""
     with mock.patch(
-        "yaml.load",
+        "yaml.SafeLoader.construct_document",
         side_effect=AttributeError("no loader"),
     ):
         assert ConfigBase.config_parse_yaml("urls:\n  - json://a/\n") == (

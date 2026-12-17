@@ -3065,6 +3065,55 @@ def test_yaml_alias_bomb_is_refused():
         assert config == []
 
 
+def test_yaml_merge_bomb_is_refused():
+    """Merge keys that copy a huge number of entries are refused quickly."""
+    lines = ["version: 1", "l0: &l0 {a: 1}"]
+    for i in range(1, 21):
+        lines.append(f"l{i}: &l{i} {{<<: [*l{i - 1}, *l{i - 1}]}}")
+    lines.append("urls: [json://localhost]")
+
+    result, config = ConfigBase.config_parse_yaml("\n".join(lines))
+    assert result == []
+    assert config == []
+
+
+def test_yaml_merge_loop_is_refused():
+    """A mapping that merges itself is refused."""
+    result, config = ConfigBase.config_parse_yaml(
+        "version: 1\nx: &a {b: 1, <<: *a}\nurls: [json://localhost]"
+    )
+    assert result == []
+    assert config == []
+
+
+def test_yaml_merge_keys_still_load():
+    """Shared settings pulled in with merge keys still apply."""
+    result, _ = ConfigBase.config_parse_yaml(
+        cleandoc("""
+        version: 1
+        shared: &shared
+          tag: alerts
+          format: markdown
+        other: &other
+          tag: other
+        style: &style
+          format: text
+        urls:
+          - json://first/:
+              <<: *shared
+          - json://second/:
+              <<: [*other, *style]
+              format: html
+        """)
+    )
+
+    assert len(result) == 2
+    assert result[0].tags == {"alerts"}
+    assert "format=markdown" in result[0].url()
+    assert result[1].tags == {"other"}
+    assert "format=html" in result[1].url()
+
+
 @pytest.mark.parametrize(
     "content",
     (

@@ -64,6 +64,7 @@ from ..utils.yaml import (
     YAML_REAPPLY_SKIP,
     dropped_template,
     expanded_size,
+    safe_load as yaml_safe_load,
     template_in_schema,
     template_references,
     templated_tag,
@@ -925,7 +926,13 @@ class ConfigBase(URLBase):
         try:
             # Load our data safely. PyYAML keeps the last value when a mapping
             # repeats a key, matching Apprise's long-standing behavior.
-            result = yaml.load(content, Loader=yaml.SafeLoader)
+            result = yaml_safe_load(content)
+
+        except AppriseInvalidData as e:
+            # Merge keys (<<) that loop or copy too much.  The message
+            # already says which, so it is shown as is.
+            ConfigBase.logger.error("%s", e)
+            return ([], [])
 
         except (
             # A typed value PyYAML cannot build raises a plain Python error:
