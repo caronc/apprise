@@ -308,3 +308,46 @@ def test_plugin_streamlabs_alert_type_error():
             access_token="IcIcArukDQtuC1is1X1UdKZjTg118Lag2vScOmso",
             alert_type="bogus",
         )
+
+
+def test_plugin_streamlabs_call_case():
+    """NotifyStreamlabs() accepts call= in any case."""
+    obj = NotifyStreamlabs(
+        access_token="IcIcArukDQtuC1is1X1UdKZjTg118Lag2vScOmso",
+        call="donations",
+    )
+    assert obj.call == "DONATIONS"
+
+    # Surrounding whitespace is accepted too
+    obj = NotifyStreamlabs(
+        access_token="IcIcArukDQtuC1is1X1UdKZjTg118Lag2vScOmso",
+        call=" Alerts ",
+    )
+    assert obj.call == "ALERTS"
+
+    # The normalized value is written back by url()
+    obj2 = apprise.Apprise.instantiate(obj.url())
+    assert isinstance(obj2, NotifyStreamlabs)
+    assert obj2.call == "ALERTS"
+
+    # YAML tokens are passed as-is and override the URL arguments
+    config = apprise.AppriseConfig()
+    assert config.add_config(
+        """
+        urls:
+          - strmlabs://IcIcArukDQtuC1is1X1UdKZjTg118Lag2vScOmso:
+            - call: donations
+        """,
+        format="yaml",
+    )
+    servers = config.services()
+    assert len(servers) == 1
+    assert isinstance(servers[0], NotifyStreamlabs)
+    assert servers[0].call == "DONATIONS"
+
+    # Invalid calls are still rejected
+    with pytest.raises(AppriseImproperlyConfigured, match=r"\(bogus\)"):
+        NotifyStreamlabs(
+            access_token="IcIcArukDQtuC1is1X1UdKZjTg118Lag2vScOmso",
+            call="bogus",
+        )

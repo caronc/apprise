@@ -209,11 +209,11 @@ class NotifyStreamlabs(NotifyBase):
 
         # Store the call
         try:
-            if call not in STRMLABS_CALLS:
+            self.call = parse_choice(call, STRMLABS_CALLS)
+            if not self.call:
                 # allow the outer except to handle this common response
                 raise
-            else:
-                self.call = call
+
         except Exception as e:
             # Invalid region specified
             msg = f"The streamlabs call specified ({call}) is invalid."
