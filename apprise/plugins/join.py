@@ -183,7 +183,7 @@ class NotifyJoin(NotifyBase):
             "image": {
                 "name": _("Include Image"),
                 "type": "bool",
-                "default": False,
+                "default": True,
                 "map_to": "include_image",
             },
             "priority": {
@@ -446,7 +446,9 @@ class NotifyJoin(NotifyBase):
 
         # Include images with our message
         results["include_image"] = parse_bool(
-            results["qsd"].get("image", True)
+            results["qsd"].get(
+                "image", NotifyJoin.template_args["image"]["default"]
+            )
         )
 
         return results
