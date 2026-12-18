@@ -25,6 +25,7 @@
 # ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 # POSSIBILITY OF SUCH DAMAGE.
 
+import ipaddress
 import logging
 import pickle
 import socket
@@ -915,7 +916,94 @@ def test_ip_spellings_are_normalized():
 def test_parser_disagreement_is_refused():
     """An address two parsers read differently is refused."""
     af = AppriseURLFilter("*", "")
-    assert not af.is_allowed("http://a@b@evil.com/", resolve=False)
+    for url in (
+        "http://a@b@evil.com/",
+        # Backslash in authority: urllib3/Requests connect to the host before
+        # the backslash, while urlsplit/parse_url read the host after "@".
+        "http://127.0.0.1\\@good.com/x",
+        "http://evil.com\\@good.com/x",
+        "http://evil.com:8080\\@good.com/x",
+        # Malformed scheme separators and schemeless paths/queries/userinfo:
+        # parse_url extracts a host while urlsplit has hostname=None.
+        "http:/localhost/resources",
+        "http:\\\\localhost/resources",
+        "http:///localhost/resources",
+        "localhost/resources",
+        "localhost?token=secret",
+        "localhost#frag",
+        "user@localhost",
+    ):
+        assert not af.is_allowed(url, resolve=False), url
+
+    # Specific allow/deny lists cannot be bypassed by backslash userinfo or
+    # malformed scheme separators, while percent-encoded userinfo still works.
+    strict = AppriseURLFilter("good.com", "evil.com internal")
+    assert not strict.is_allowed(
+        "http://127.0.0.1\\@good.com/x", resolve=False
+    )
+    assert not strict.is_allowed("http://evil.com\\@good.com/x", resolve=False)
+    assert strict.is_allowed("http://user%5C@good.com/x", resolve=False)
+
+    deny_path = AppriseURLFilter("*", "localhost/resources")
+    assert not deny_path.is_allowed("http:/localhost/resources", resolve=False)
+    assert not deny_path.is_allowed(
+        "http:\\\\localhost/resources", resolve=False
+    )
+    assert not deny_path.is_allowed("localhost/resources", resolve=False)
+
+
+def test_raw_control_characters_are_refused():
+    """Raw ASCII control characters (which urlsplit silently strips) fail."""
+    allow_public = AppriseURLFilter("https://example.com/public", "")
+    allow_all = AppriseURLFilter("*", "")
+
+    for url in (
+        "https://example.com/pub\nlic",
+        "https://example.com/public\r\n",
+        "https://example.com/public\t",
+        "https://example.com\r\n/public",
+        "https://example.com/public?a=1\tb=2",
+        "https://example.com/public\x7f",
+    ):
+        assert not allow_public.is_allowed(url, resolve=False), url
+        assert not allow_all.is_allowed(url, resolve=False), url
+
+
+def test_internal_token_blocks_legacy_ip_literals_without_dns():
+    """Legacy IPv4 literals classify locally without calling DNS."""
+    af = AppriseURLFilter("*", "internal")
+
+    with mock.patch("socket.getaddrinfo") as getaddrinfo:
+        for url in (
+            "http://2130706433/x",
+            "http://0x7f000001/x",
+            "http://017700000001/x",
+            "http://0x7f.1/x",
+            "http://[::ffff:127.0.0.1]/x",
+        ):
+            assert not af.is_allowed(url), url
+
+        # Public decimal IPv4 literal (8.8.8.8) also avoids DNS
+        assert af.is_allowed("http://134744072/x")
+
+        assert resolve_addresses("2130706433") == [
+            ipaddress.IPv4Address("127.0.0.1")
+        ]
+        assert resolve_addresses("0x7f000001") == [
+            ipaddress.IPv4Address("127.0.0.1")
+        ]
+        getaddrinfo.assert_not_called()
+
+    # Even if DNS answers with a public IP, legacy loopback literals stay
+    # blocked.
+    with mock.patch(
+        "socket.getaddrinfo",
+        return_value=[
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.215.14", 0))
+        ],
+    ):
+        assert not af.is_allowed("http://2130706433/x")
+        assert not af.is_allowed("http://0x7f000001/x")
 
 
 def test_url_filter_can_be_pickled():
