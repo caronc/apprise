@@ -32,12 +32,15 @@ from inspect import cleandoc
 # Disable logging for a cleaner testing output
 import logging
 import os
+from pathlib import PurePosixPath
 import random
 import re
 import sys
 import time
 from unittest import mock
 from urllib.parse import unquote
+
+import pytest
 
 from apprise import Apprise, NotificationManager, utils
 from apprise.common import NotifyType
@@ -3124,6 +3127,71 @@ def test_dict_full_update():
     assert dict_1["d"]["y"] == 26
     assert dict_1["d"]["z"] == 27
     assert dict_1["e"] == 5
+
+
+def test_parse_paths_keeps_spaces_in_names():
+    """utils: parse_paths() splits only where a path ends.
+
+    - Commas, semicolons, pipes and new lines always split
+    - A space splits only before a new path (/, ~, *, C:\\, \\\\server)
+    - List entries are kept whole; anything not a path raises TypeError
+    """
+    parse_paths = utils.parse.parse_paths
+
+    # Spaces inside a name are kept; a space before a new path splits
+    assert parse_paths("/srv/my folder /srv/b, .git") == [
+        "/srv/my folder",
+        "/srv/b",
+        ".git",
+    ]
+
+    # Names are separated with a comma; a space keeps them together
+    assert parse_paths(".git, .config") == [".git", ".config"]
+    assert parse_paths(".git .config") == [".git .config"]
+
+    # Every separator, with extra spacing and empty entries
+    assert parse_paths(" /a;/b|/c \n\n /d ,, ~/e * ") == [
+        "/a",
+        "/b",
+        "/c",
+        "/d",
+        "~/e",
+        "*",
+    ]
+
+    # A folder name may hold spaces; the comma still separates entries
+    assert parse_paths("/a path with a space/and another dir, /etc") == [
+        "/a path with a space/and another dir",
+        "/etc",
+    ]
+    assert parse_paths(
+        "C:\\Program Files\\Apprise, C:\\Program Files (x86)\\Apprise"
+    ) == ["C:\\Program Files\\Apprise", "C:\\Program Files (x86)\\Apprise"]
+
+    # Windows drives (either slash) and network shares
+    assert parse_paths(
+        "C:\\Program Files\\Apprise d:/data \\\\server\\share"
+    ) == ["C:\\Program Files\\Apprise", "d:/data", "\\\\server\\share"]
+
+    # Nothing to split
+    assert parse_paths("") == []
+    assert parse_paths(" , ") == []
+
+    # List entries are kept whole, even with a comma; a Path is accepted
+    assert parse_paths(
+        ["/srv/a,b", " /srv/my folder ", PurePosixPath("/p q"), ""]
+    ) == [
+        "/srv/a,b",
+        "/srv/my folder",
+        "/p q",
+    ]
+
+    # Several arguments are joined in order
+    assert parse_paths("/a /b", ["/c d"]) == ["/a", "/b", "/c d"]
+
+    # A list entry that is not a path is an error, not skipped
+    with pytest.raises(TypeError):
+        parse_paths([None])
 
 
 def test_parse_list():

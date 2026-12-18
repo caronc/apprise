@@ -124,7 +124,7 @@ def test_attachment_disabled_credentials(logs):
     attach = AppriseAttachment(location=ContentLocation.INACCESSIBLE)
     assert attach.add(SECRET_ATTACH_URL) is False
 
-    assert "Attachments are disabled" in logs.text
+    assert "refused by the allow and reject lists" in logs.text
     assert SECRET not in logs.text
 
 

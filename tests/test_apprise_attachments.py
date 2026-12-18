@@ -25,6 +25,7 @@
 # ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 # POSSIBILITY OF SUCH DAMAGE.
 
+import ast
 import base64
 from inspect import cleandoc
 import json
@@ -32,12 +33,14 @@ import json
 # Disable logging for a cleaner testing output
 import logging
 from os.path import dirname, getsize, join
+from pathlib import Path
 import sys
 from unittest import mock
 
 import pytest
 import requests
 
+import apprise
 from apprise import Apprise, AppriseAsset, AttachmentManager
 from apprise.apprise_attachment import AppriseAttachment
 from apprise.attachment import AttachBase
@@ -540,3 +543,39 @@ def test_attachment_parallel_services():
     # 40 notifications, 8 services, 2 attachments, all of them intact
     assert len(received) == 640
     assert all(entry == expected for entry in received)
+
+
+def test_attachment_objects_follow_the_asset_location():
+    """Every AppriseAttachment in the library takes its location from an asset.
+
+    - Files named in a URL (templates, key files) must follow the asset's
+      location, so each AppriseAttachment built for one passes asset=.
+    - None of them pass the deprecated location= argument.
+    """
+    missing = []
+    root = Path(apprise.__file__).parent
+    for path in sorted(root.rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for func in ast.walk(tree):
+            if not isinstance(func, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+
+            for node in ast.walk(func):
+                if not isinstance(node, ast.Call):
+                    continue
+
+                # Matches AppriseAttachment(...) and x.AppriseAttachment(...)
+                name = getattr(node.func, "id", None) or getattr(
+                    node.func, "attr", None
+                )
+                if name != "AppriseAttachment":
+                    continue
+
+                keywords = {k.arg for k in node.keywords}
+                if "asset" not in keywords or "location" in keywords:
+                    missing.append(f"{path.relative_to(root)}:{node.lineno}")
+
+    assert not missing, (
+        "AppriseAttachment built without asset=, or with location=: "
+        + ", ".join(missing)
+    )

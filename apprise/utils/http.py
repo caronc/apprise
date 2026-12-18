@@ -27,9 +27,10 @@
 
 """Opt-in HTTP destination checks for callers that fetch untrusted URLs.
 
-Apprise API imports HTTPPolicy, HTTPPolicySession and is_public_ip_address
-from here, so this module is shared between the two projects rather than
-being internal to Apprise. Anything in it that looks unused from inside
+Apprise API imports HTTPPolicySession from here, and AppriseURLFilter in
+apprise/utils/urlfilter.py builds on HTTPPolicy and is_public_ip_address,
+so this module is shared between the two projects rather than being
+internal to Apprise. Anything in it that looks unused from inside
 Apprise alone is most likely there for that caller; check apprise-api
 before removing it.
 
@@ -65,6 +66,7 @@ from concurrent.futures import (
 import contextlib
 from contextlib import contextmanager
 import contextvars
+import errno
 import heapq
 import ipaddress
 import itertools
@@ -87,11 +89,35 @@ from urllib3.exceptions import (
 from urllib3.poolmanager import PoolManager
 from urllib3.util.connection import allowed_gai_family
 
+from ..exception import AppriseException, AppriseSocketError
 from .parse import is_hostname
 
 # Keep this sentinel local because urllib3's private equivalent varies by
 # version and is absent from the widely used 1.26.x series.
 _DEFAULT_TIMEOUT = object()
+
+
+class AppriseAddressRefused(AppriseSocketError, socket.gaierror):
+    """Raised when the download rules refuse every address a host resolves
+    to.
+
+    It is also a ``socket.gaierror``, so the connection code underneath
+    Requests treats it like a failed address lookup.
+    """
+
+    def __init__(
+        self, message: str, error_code: int = socket.EAI_NONAME
+    ) -> None:
+        super().__init__(message, error_code=error_code)
+
+
+class AppriseWatchdogUnavailable(AppriseException, RuntimeError):
+    """Raised when no thread can be started to keep a download's time
+    limit."""
+
+    def __init__(self, message: str, error_code: int = errno.EAGAIN) -> None:
+        super().__init__(message, error_code=error_code)
+
 
 # DNS work is shared so many policies cannot create unbounded thread pools.
 _DNS_POOL = ThreadPoolExecutor(
@@ -291,6 +317,40 @@ def _set_socket_options(sock, options):
         sock.setsockopt(*opt)
 
 
+def refused_by_policy(exc: BaseException) -> bool:
+    """Return True when a request failed because the policy refused it.
+
+    - The URL, or one it redirected to, was refused (InvalidURL).
+    - Every address its host resolved to was refused, as ``internal``
+      does for a private address.
+    """
+    # Requests and urllib3 wrap the original error a few times over
+    seen = set()
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        if isinstance(
+            exc, (requests.exceptions.InvalidURL, AppriseAddressRefused)
+        ):
+            return True
+
+        # Follow the error this one wraps: its cause, the reason urllib3
+        # gives, or the error Requests was raised with
+        exc = next(
+            (
+                inner
+                for inner in (
+                    exc.__cause__,
+                    getattr(exc, "reason", None),
+                    exc.args[0] if exc.args else None,
+                )
+                if isinstance(inner, BaseException)
+            ),
+            None,
+        )
+
+    return False
+
+
 class HTTPPolicy:
     """Validate URLs and pin connections to approved DNS answers.
 
@@ -393,9 +453,8 @@ class HTTPPolicy:
             approved.append(answer)
 
         if not approved:
-            raise socket.gaierror(
-                socket.EAI_NONAME,
-                "No DNS address passed the outbound HTTP policy",
+            raise AppriseAddressRefused(
+                "No DNS address passed the outbound HTTP policy"
             )
 
         return approved
@@ -453,7 +512,7 @@ class HTTPPolicy:
         raise OSError("getaddrinfo returned no usable addresses")
 
 
-class _PolicyConnectionMixin:
+class PolicyConnectionMixin:
     """Route urllib3 connections through an HTTPPolicy."""
 
     policy = None
@@ -582,11 +641,7 @@ class ConnectionTracker:
             self.connections.clear()
 
 
-class WatchdogUnavailableError(RuntimeError):
-    """No thread could be started to keep a download's time limit."""
-
-
-class _Watchdog:
+class Watchdog:
     """One thread that cuts off each tracked download once its time is up."""
 
     def __init__(self) -> None:
@@ -608,7 +663,7 @@ class _Watchdog:
     def watch(self, tracker: ConnectionTracker, deadline: float) -> None:
         """Cut off ``tracker`` once ``time.monotonic()`` passes ``deadline``.
 
-        Raises WatchdogUnavailableError if no thread can be started to
+        Raises AppriseWatchdogUnavailable if no thread can be started to
         watch it, so a download never runs without its time limit.
         """
         with self._wake:
@@ -622,7 +677,7 @@ class _Watchdog:
                     thread.start()
 
                 except RuntimeError as exc:
-                    raise WatchdogUnavailableError(
+                    raise AppriseWatchdogUnavailable(
                         "No thread could be started to keep the time limit"
                     ) from exc
 
@@ -668,7 +723,7 @@ class _Watchdog:
 
 
 # Shared by every download, so each one does not need its own thread
-_WATCHDOG = _Watchdog()
+_WATCHDOG = Watchdog()
 
 
 @contextmanager
@@ -680,7 +735,7 @@ def track_connections(
     - ``tracker``: each connection used in this thread is added to it.
     - ``deadline``: a ``time.monotonic()`` value to cut them off at, or
       ``None`` for no limit.
-    - Raises WatchdogUnavailableError if no thread can be started to keep
+    - Raises AppriseWatchdogUnavailable if no thread can be started to keep
       the time.
     - Only tracked_session() and HTTPPolicySession connections can be
       reached; other transports keep theirs out of reach.
@@ -713,7 +768,7 @@ def _track(conn: Any) -> None:
         tracker.add(conn)
 
 
-class _TrackedConnectionMixin:
+class TrackedConnectionMixin:
     """Let the download using a connection cut it off at any time."""
 
     # The tracker of the download using this connection right now
@@ -822,7 +877,7 @@ class _TrackedConnectionMixin:
         return super().request(*args, **kwargs)
 
 
-class _TrackedPoolMixin:
+class TrackedPoolMixin:
     """Stop tracking a connection once it goes back to its pool."""
 
     def _put_conn(self, conn: Any) -> None:
@@ -835,36 +890,36 @@ class _TrackedPoolMixin:
         super()._put_conn(conn)
 
 
-class _TrackedHTTPConnection(_TrackedConnectionMixin, HTTPConnection):
+class TrackedHTTPConnection(TrackedConnectionMixin, HTTPConnection):
     """An HTTP connection a download can cut off."""
 
 
-class _TrackedHTTPSConnection(_TrackedConnectionMixin, HTTPSConnection):
+class TrackedHTTPSConnection(TrackedConnectionMixin, HTTPSConnection):
     """An HTTPS connection a download can cut off."""
 
 
-class _TrackedHTTPConnectionPool(_TrackedPoolMixin, HTTPConnectionPool):
+class TrackedHTTPConnectionPool(TrackedPoolMixin, HTTPConnectionPool):
     """Use connections a download can cut off for HTTP."""
 
-    ConnectionCls = _TrackedHTTPConnection
+    ConnectionCls = TrackedHTTPConnection
 
 
-class _TrackedHTTPSConnectionPool(_TrackedPoolMixin, HTTPSConnectionPool):
+class TrackedHTTPSConnectionPool(TrackedPoolMixin, HTTPSConnectionPool):
     """Use connections a download can cut off for HTTPS."""
 
-    ConnectionCls = _TrackedHTTPSConnection
+    ConnectionCls = TrackedHTTPSConnection
 
 
 # The pool a download can cut off, for each kind of pool urllib3 uses
 _TRACKED_POOLS: dict[type, type] = {
-    HTTPConnectionPool: _TrackedHTTPConnectionPool,
-    HTTPSConnectionPool: _TrackedHTTPSConnectionPool,
+    HTTPConnectionPool: TrackedHTTPConnectionPool,
+    HTTPSConnectionPool: TrackedHTTPSConnectionPool,
 }
 
 
 def _tracked_pool(pool_cls: type) -> type:
     """Return a pool like ``pool_cls`` whose connections can be cut off."""
-    if issubclass(pool_cls, _TrackedPoolMixin):
+    if issubclass(pool_cls, TrackedPoolMixin):
         # Already one
         return pool_cls
 
@@ -874,12 +929,12 @@ def _tracked_pool(pool_cls: type) -> type:
         # a SOCKS proxy uses
         connection_cls = type(
             pool_cls.ConnectionCls.__name__,
-            (_TrackedConnectionMixin, pool_cls.ConnectionCls),
+            (TrackedConnectionMixin, pool_cls.ConnectionCls),
             {},
         )
         tracked = type(
             pool_cls.__name__,
-            (_TrackedPoolMixin, pool_cls),
+            (TrackedPoolMixin, pool_cls),
             {"ConnectionCls": connection_cls},
         )
         _TRACKED_POOLS[pool_cls] = tracked
@@ -895,7 +950,7 @@ def _track_pools(manager: PoolManager) -> None:
     }
 
 
-class _TrackedHTTPAdapter(HTTPAdapter):
+class TrackedHTTPAdapter(HTTPAdapter):
     """Install connection pools a download can cut off into Requests."""
 
     def init_poolmanager(
@@ -928,7 +983,7 @@ def tracked_session() -> requests.Session:
     """
     # Behaves like requests.get() otherwise, proxies and all
     session = requests.Session()
-    adapter = _TrackedHTTPAdapter()
+    adapter = TrackedHTTPAdapter()
     session.mount("http://", adapter)
     session.mount("https://", adapter)
     return session
@@ -939,12 +994,12 @@ def _policy_pool_classes(policy):
 
     # The tracking comes first, so it wraps the socket the policy opens
     class PolicyHTTPConnection(
-        _TrackedConnectionMixin, _PolicyConnectionMixin, HTTPConnection
+        TrackedConnectionMixin, PolicyConnectionMixin, HTTPConnection
     ):
         pass
 
     class PolicyHTTPSConnection(
-        _TrackedConnectionMixin, _PolicyConnectionMixin, HTTPSConnection
+        TrackedConnectionMixin, PolicyConnectionMixin, HTTPSConnection
     ):
         pass
 
@@ -952,12 +1007,12 @@ def _policy_pool_classes(policy):
     PolicyHTTPConnection.policy = policy
     PolicyHTTPSConnection.policy = policy
 
-    class PolicyHTTPConnectionPool(_TrackedHTTPConnectionPool):
+    class PolicyHTTPConnectionPool(TrackedHTTPConnectionPool):
         """Use a policy-aware connection class for HTTP."""
 
         ConnectionCls = PolicyHTTPConnection
 
-    class PolicyHTTPSConnectionPool(_TrackedHTTPSConnectionPool):
+    class PolicyHTTPSConnectionPool(TrackedHTTPSConnectionPool):
         """Use a policy-aware connection class for HTTPS."""
 
         ConnectionCls = PolicyHTTPSConnection
@@ -968,7 +1023,7 @@ def _policy_pool_classes(policy):
     }
 
 
-class _PolicyHTTPAdapter(HTTPAdapter):
+class PolicyHTTPAdapter(HTTPAdapter):
     """Install policy-aware connection pools into Requests."""
 
     def __init__(self, policy, *args, **kwargs):
@@ -1018,7 +1073,7 @@ class HTTPPolicySession(requests.Session):
         self.trust_env = False
 
         # Install a policy-aware adapter for all HTTP and HTTPS requests.
-        adapter = _PolicyHTTPAdapter(policy)
+        adapter = PolicyHTTPAdapter(policy)
         self.mount("http://", adapter)
         self.mount("https://", adapter)
 
@@ -1026,3 +1081,92 @@ class HTTPPolicySession(requests.Session):
         """Validate the initial URL and every redirect before transmission."""
         self.policy.validate_url(request.url)
         return super().send(request, **kwargs)
+
+
+class TimedDownload:
+    """One web download, held to the download rules and a time limit.
+
+    - ``url_filter``: the asset's download rules, or None for none.
+    - ``timeout``: seconds the whole download may take; 0 means no limit.
+    - ``request_timeout``: the (connect, read) timeouts to start from.
+    - ``session``: a session the caller owns; it is used as given and is
+      left open.
+    - ``started``: a ``time.monotonic()`` value the time limit counts from;
+      now when not given.
+    """
+
+    def __init__(
+        self,
+        url_filter: Any,
+        timeout: float,
+        request_timeout: tuple[float, float],
+        session: Optional[requests.Session] = None,
+        started: Optional[float] = None,
+    ) -> None:
+        """Prepare the session and the time limit for one download."""
+        # When the download must be over by; None means no limit
+        started = time.monotonic() if started is None else started
+        self.deadline = started + timeout if timeout else None
+
+        # The timeouts each connection starts from
+        self.base_request_timeout = request_timeout
+
+        # Use the caller's session when given, then one that checks the
+        # download rules.  Otherwise use Requests' own, with connections the
+        # time limit can reach.
+        self.own_session = session is None
+        self.session = (
+            session
+            if session is not None
+            else HTTPPolicySession(url_filter.policy)
+            if url_filter is not None
+            else tracked_session()
+        )
+
+        # The connections in use, so they can be cut off once time is up.
+        # A server can trickle in a few bytes at a time and never trip the
+        # read timeout, so the time check can't wait for data to arrive.
+        self.tracker = ConnectionTracker()
+
+    @property
+    def request_timeout(self) -> tuple[float, float]:
+        """Return the (connect, read) timeouts, never longer than the time
+        left."""
+        if self.deadline is None:
+            # No time limit
+            return self.base_request_timeout
+
+        # A tiny minimum keeps Requests from refusing the value once time
+        # has run out
+        left = max(self.deadline - time.monotonic(), 0.001)
+        connect, read = self.base_request_timeout
+        return (min(connect, left), min(read, left))
+
+    @property
+    def expired(self) -> bool:
+        """Return True once the time limit is up.
+
+        The clock is checked too, so a reply finishing just after the time
+        limit isn't used while the watchdog thread waits for its turn.
+        """
+        return self.tracker.expired or (
+            self.deadline is not None and time.monotonic() >= self.deadline
+        )
+
+    def track(self) -> contextlib.AbstractContextManager[None]:
+        """Return a context that cuts the download off once time is up.
+
+        Raises AppriseWatchdogUnavailable if no thread can keep the time.
+        """
+        return track_connections(self.tracker, self.deadline)
+
+    def refused(self, exc: BaseException) -> bool:
+        """Return True when the download rules refused the request."""
+        return isinstance(
+            self.session, HTTPPolicySession
+        ) and refused_by_policy(exc)
+
+    def close(self) -> None:
+        """Close the session, unless it is the caller's."""
+        if self.own_session:
+            self.session.close()

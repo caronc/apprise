@@ -60,7 +60,6 @@ from .common import (
     NOTIFY_FORMATS,
     NOTIFY_TYPES,
     PERSISTENT_STORE_MODES,
-    ContentLocation,
     NotifyFormat,
     NotifyType,
     PersistentStoreMode,
@@ -1206,7 +1205,7 @@ def main(
     )
 
     # Create our Apprise object
-    a = Apprise(asset=asset, debug=debug, location=ContentLocation.LOCAL)
+    a = Apprise(asset=asset, debug=debug)
 
     # Track if we are performing a storage action
     storage_action = bool(urls and "storage".startswith(urls[0]))

@@ -392,6 +392,25 @@ def test_attach_file_removed_during_check(tmpdir):
     assert not attach
 
 
+@pytest.mark.skipif(
+    not hasattr(os, "symlink") or os.name == "nt",
+    reason="Requires symbolic link support",
+)
+def test_attach_file_link_keeps_name(tmpdir):
+    """A file named through a link is sent under the name it was given."""
+    target = tmpdir.join("report-2026.log")
+    target.write("content")
+    link = tmpdir.join("latest.log")
+    os.symlink(str(target), str(link))
+
+    attach = AppriseAttachment(str(link))
+    assert len(attach) == 1
+
+    # It is read from the file the link leads to, under the link's name
+    assert attach[0].path == str(target)
+    assert attach[0].name == "latest.log"
+
+
 def test_attach_file_closed_handles_released(tmpdir):
     """Closed handles are not kept; open ones are still closed for you."""
     path = tmpdir.join("file.txt")

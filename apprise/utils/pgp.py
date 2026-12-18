@@ -29,12 +29,16 @@ from base64 import b64encode
 from datetime import datetime, timedelta, timezone
 import hashlib
 import os
+from typing import TYPE_CHECKING, Any, Optional
 
 from ..apprise_attachment import AppriseAttachment
 from ..asset import AppriseAsset
 from ..exception import AppriseImproperlyConfigured, ApprisePluginException
 from ..logger import logger
 from ..utils.cwe312 import cwe312_loggable
+
+if TYPE_CHECKING:
+    from .wkd import AppriseWKDController
 
 
 def _ensure_imghdr_shim():
@@ -89,14 +93,14 @@ class ApprisePGPController:
 
     def __init__(
         self,
-        path,
-        pub_keyfile=None,
-        prv_keyfile=None,
-        email=None,
-        asset=None,
-        wkd=None,
-        **kwargs,
-    ):
+        path: Optional[str],
+        pub_keyfile: Optional[str] = None,
+        prv_keyfile: Optional[str] = None,
+        email: Optional[str] = None,
+        asset: Optional[AppriseAsset] = None,
+        wkd: Optional["AppriseWKDController"] = None,
+        **kwargs: Any,
+    ) -> None:
         """Configure PGP key storage and discovery.
 
         ``path`` stores generated keys. Explicit key files and a WKD

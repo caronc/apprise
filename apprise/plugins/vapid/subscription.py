@@ -36,6 +36,7 @@ from urllib.parse import urlparse
 
 from ...apprise_attachment import AppriseAttachment
 from ...asset import AppriseAsset
+from ...attachment.file import AttachFile
 from ...common import ContentLocation
 from ...exception import AppriseInvalidData
 from ...logger import logger
@@ -612,8 +613,14 @@ class WebPushSubscriptionManager:
         # Create our attachment object
         attach = AppriseAttachment(asset=self.asset)
 
-        # Add our path
-        if not attach.add(path):
+        # Add our path.  Our own stored file is handed over as a file object,
+        # which the asset's path rules leave alone; a subfile= from the URL
+        # must pass them.
+        if not attach.add(
+            AttachFile(path, asset=self.asset)
+            if not self.subfile and path == self.subscription_file
+            else path
+        ):
             # We could not make sense of what we were handed
             logger.warning(
                 "Vapid subscription file could not be referenced: %s",

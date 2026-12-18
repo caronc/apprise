@@ -56,6 +56,10 @@ class AttachFile(AttachBase):
         # verification at this point.
         self.dirty_path = path_decode(path)
 
+        # The file name as given.  The path rules may later point dirty_path
+        # at the file a link leads to, but the attachment keeps this name.
+        self.given_name = os.path.basename(self.dirty_path)
+
         # Track our file as it was saved.  URLs always use forward slashes,
         # so Windows backslashes are swapped out for them here.
         self.__original_path = os.path.normpath(path).replace(os.sep, "/")
@@ -121,7 +125,7 @@ class AttachFile(AttachBase):
         # We're good to go if we get here. Set our minimum requirements of
         # a call do download() before returning a success
         self.download_path = self.dirty_path
-        self.detected_name = os.path.basename(self.download_path)
+        self.detected_name = self.given_name
 
         # We don't need to set our self.detected_mimetype as it can be
         # pulled at the time it's needed based on the detected_name

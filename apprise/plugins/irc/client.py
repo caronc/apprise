@@ -36,8 +36,9 @@ import string
 import time
 from typing import Callable, Optional, Union
 
+from ...exception import AppriseSocketError
 from ...logger import logger
-from ...utils.socket import AppriseSocketError, SocketTransport
+from ...utils.socket import SocketTransport
 from .protocol import (
     IRCAuthMode,
     is_ping,

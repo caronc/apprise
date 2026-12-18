@@ -28,18 +28,21 @@
 # Disable logging for a cleaner testing output
 from datetime import timezone, tzinfo
 import logging
+import os
 import sys
 import threading
 from zoneinfo import ZoneInfo
 
 import pytest
 
+from apprise import Apprise, AppriseAttachment, ContentLocation
 from apprise.asset import AppriseAsset
 from apprise.exception import (
     AppriseException,
     AppriseImproperlyConfigured,
     AppriseInvalidData,
 )
+from apprise.logger import LogCapture
 
 logging.disable(logging.CRITICAL)
 
@@ -327,6 +330,42 @@ def test_image_path_mask():
         asset.image_path_mask = "/tmp"
 
 
+def test_attach_url_lists():
+    """The attachment allow and reject lists are set with the asset.
+
+    - Unset: no download rules
+    - A reject list alone allows every other address
+    - An allow list alone allows only what it names
+    """
+    assert AppriseAsset().url_filter is None
+
+    asset = AppriseAsset(reject_url="localhost*")
+    assert asset.url_filter.is_allowed("https://example.com/a.json")
+    assert not asset.url_filter.is_allowed("http://localhost/a.json")
+
+    asset = AppriseAsset(allow_url="example.com")
+    assert asset.url_filter.is_allowed("https://example.com/a.json")
+    assert not asset.url_filter.is_allowed("https://other.com/a")
+
+    # The same lists are parsed once
+    again = AppriseAsset(allow_url="example.com")
+    assert again.url_filter is asset.url_filter
+
+    # Anything else is refused
+    for kwargs in (
+        {"allow_url": 42},
+        {"reject_url": [42]},
+        {"reject_url": "*" * 9},
+        {"_url_filter": None},
+    ):
+        with pytest.raises(AppriseImproperlyConfigured):
+            AppriseAsset(**kwargs)
+
+    # It can not be changed afterwards
+    with pytest.raises(AttributeError):
+        asset.url_filter = None
+
+
 def test_clean_theme():
     """A theme must name a single folder."""
     assert AppriseAsset(theme="great.theme").theme == "great.theme"
@@ -496,3 +535,110 @@ def test_enforce_payload_max_size_configurable_tiers():
     title, body = custom_asset.enforce_payload_max_size("T" * 4, "B" * 20)
     assert title == "T" * 4
     assert len(body) == 8
+
+
+def test_location_presets():
+    """The deprecated location= settings narrow the asset's allow lists.
+
+    - Apprise(location=) and AppriseAttachment(location=) still work, but
+      log a deprecation warning
+    - HOSTED allows no folder; INACCESSIBLE also allows no web address
+    - Names are matched without regard to case; anything else is refused
+    """
+    with pytest.raises(AppriseImproperlyConfigured):
+        Apprise(location="invalid")
+
+    # Remove the global test-suite log suppression for this check
+    logging.disable(logging.NOTSET)
+    try:
+        with LogCapture(level=logging.DEPRECATE) as stream:
+            attach = AppriseAttachment(location="Hosted")
+            manager = Apprise(location=ContentLocation.INACCESSIBLE)
+            logs = stream.getvalue()
+
+    finally:
+        # Restore log suppression for the remainder of the test suite
+        logging.disable(logging.CRITICAL)
+
+    assert "AppriseAttachment(location=) is deprecated" in logs
+    assert "Apprise(location=) is deprecated" in logs
+
+    # Each one narrowed its own asset
+    assert attach.asset.path_filter.allow_rules == ()
+    assert attach.asset.url_filter is None
+    assert manager.asset.path_filter.allow_rules == ()
+    assert not manager.asset.url_filter.is_allowed(
+        "https://example.com/", resolve=False
+    )
+
+
+def test_asset_copy(tmpdir):
+    """copy() changes only the settings it is given.
+
+    - The original asset is left untouched
+    - A list not given keeps its current value
+    - Every other setting, the timezone included, is kept
+    - Values are checked the same way as by AppriseAsset()
+    """
+    path = str(tmpdir.join("file.txt"))
+    tmpdir.join("file.txt").write("x")
+    asset = AppriseAsset(
+        reject_url="evil.com", reject_path=".git", timezone="Asia/Tokyo"
+    )
+
+    closed = asset.copy(allow_path="", allow_url="")
+    assert closed is not asset
+    assert closed.accepted_path(path) is None
+    assert asset.accepted_path(path) == os.path.realpath(path)
+
+    # Each reject list was kept
+    assert closed.path_filter.deny_list == ".git"
+    assert closed.url_filter.deny_list == "evil.com"
+    assert not closed.is_accepted_url("https://example.com/")
+    assert asset.is_accepted_url("https://example.com/")
+    assert not asset.is_accepted_url("https://evil.com/")
+
+    # Everything else is the same
+    assert closed.tzinfo is asset.tzinfo
+    assert closed.app_id == asset.app_id
+    assert asset.copy().path_filter is asset.path_filter
+
+    with pytest.raises(AppriseImproperlyConfigured):
+        asset.copy(allow_path=42)
+
+    # With no rules set, every address is accepted
+    assert AppriseAsset().is_accepted_url("https://example.com/")
+
+
+def test_asset_location_preset():
+    """location_preset() gives the lists a deprecated location stands for.
+
+    - HOSTED allows no folder; INACCESSIBLE also allows no web address
+    - LOCAL changes nothing
+    - Names are matched without regard to case; anything else is refused
+    - AppriseAsset no longer takes a location
+    """
+    assert AppriseAsset.location_preset("Hosted") == {"allow_path": ""}
+    assert AppriseAsset.location_preset(ContentLocation.INACCESSIBLE) == {
+        "allow_path": "",
+        "allow_url": "",
+    }
+    for location in (ContentLocation.LOCAL, "local"):
+        assert AppriseAsset.location_preset(location) == {}
+
+    for value in ("invalid", 42, None):
+        with pytest.raises(AppriseInvalidData):
+            AppriseAsset.location_preset(value)
+
+    with pytest.raises(AppriseImproperlyConfigured):
+        AppriseAsset(location=ContentLocation.HOSTED)
+
+
+def test_attachment_invalid_location_message():
+    """An invalid AppriseAttachment location is reported as plain text."""
+    with pytest.raises(AppriseImproperlyConfigured) as exc:
+        AppriseAttachment(location="invalid")
+
+    assert str(exc.value) == (
+        "An invalid Attachment location (invalid) was specified."
+    )

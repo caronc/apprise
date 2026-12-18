@@ -26,7 +26,10 @@
 # POSSIBILITY OF SUCH DAMAGE.
 
 # Disable logging for a cleaner testing output
+import contextlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import logging
+import threading
 import time
 from typing import ClassVar
 from unittest import mock
@@ -34,11 +37,14 @@ from unittest import mock
 import pytest
 import requests
 
-from apprise import NotificationManager
+from apprise import AppriseAsset, AppriseConfig, NotificationManager
 from apprise.common import ConfigFormat
 from apprise.config.http import ConfigHTTP
 from apprise.exception import AppriseImproperlyConfigured
+from apprise.logger import LogCapture
 from apprise.plugins import NotifyBase
+from apprise.utils import http as http_utils
+from apprise.utils.http import AppriseWatchdogUnavailable
 
 logging.disable(logging.CRITICAL)
 
@@ -55,7 +61,7 @@ REQUEST_EXCEPTIONS = (
 )
 
 
-@mock.patch("requests.post")
+@mock.patch("requests.Session.post")
 def test_config_http(mock_post):
     """
     API: ConfigHTTP() object
@@ -393,7 +399,7 @@ def test_config_http(mock_post):
     ch.max_buffer_size = max_buffer_size
 
 
-@mock.patch("requests.post")
+@mock.patch("requests.Session.post")
 def test_config_http_streaming(mock_post):
     """A response is read in pieces and dropped once it is too large."""
 
@@ -460,3 +466,203 @@ def test_config_http_streaming(mock_post):
     ch.max_buffer_size = 0
     mock_post.return_value = StreamResponse([b"a" * 300000])
     assert ch.read() == "a" * 300000
+
+
+def test_config_http_follows_download_rules():
+    """Web configuration, included or not, follows the asset's URL rules."""
+    hits = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            hits.append(self.path)
+            body = b"json://localhost"
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    url = f"http://127.0.0.1:{server.server_port}/apprise.txt"
+
+    def config(asset):
+        return ConfigHTTP(**ConfigHTTP.parse_url(url), asset=asset)
+
+    try:
+        # Lists that allow loopback let the read through
+        assert config(AppriseAsset(allow_url="*")).read() is not None
+        assert len(hits) == 1
+
+        # A rejected address, or "internal", stops the read before it starts
+        assert config(AppriseAsset(reject_url="127.0.*")).read() is None
+        assert config(AppriseAsset(reject_url="internal")).read() is None
+        assert len(hits) == 1
+
+        # An include line follows the same rules
+        for asset, expected in (
+            (AppriseAsset(allow_url="*"), 1),
+            (AppriseAsset(reject_url="127.0.*"), 0),
+        ):
+            ac = AppriseConfig(asset=asset, recursion=1)
+            assert ac.add_config(f"include {url}", format="text")
+            assert len(ac.services()) == expected
+
+        assert len(hits) == 2
+
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+@pytest.mark.parametrize(
+    "url, reject",
+    [
+        # Refused by the address as written
+        ("https://evil.com/apprise.txt", "evil.com"),
+        # Refused once its host resolves to a private address
+        ("http://localhost:9/apprise.txt", "internal"),
+    ],
+)
+def test_config_http_refusal_is_logged(url, reject):
+    """A read the address rules refuse says so in the log."""
+    ch = ConfigHTTP(
+        **ConfigHTTP.parse_url(url),
+        asset=AppriseAsset(reject_url=reject),
+    )
+
+    # Remove the global test-suite log suppression for this check
+    logging.disable(logging.NOTSET)
+    try:
+        with LogCapture(level=logging.ERROR) as stream:
+            assert ch.read() is None
+            logs = stream.getvalue()
+
+    finally:
+        # Restore log suppression for the remainder of the test suite
+        logging.disable(logging.CRITICAL)
+
+    assert "refused by the download address rules" in logs
+    assert "Connection error" not in logs
+
+
+@pytest.mark.parametrize("allow_url", [None, "*"])
+def test_config_http_trickle(allow_url):
+    """A server that trickles its configuration in is cut off in time.
+
+    - Without download rules (Requests' own session)
+    - With download rules (the session that checks every address)
+    """
+    stop = threading.Event()
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain")
+            self.end_headers()
+
+            # One byte at a time, never long enough apart to trip the
+            # read timeout
+            with contextlib.suppress(OSError):
+                while not stop.is_set():
+                    self.wfile.write(b"x")
+                    self.wfile.flush()
+                    time.sleep(0.1)
+
+        def log_message(self, *args):
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever)
+    thread.start()
+    try:
+        ch = ConfigHTTP(
+            **ConfigHTTP.parse_url(
+                f"http://127.0.0.1:{server.server_port}/apprise.txt"
+            ),
+            asset=AppriseAsset(service_timeout=0.5, allow_url=allow_url),
+        )
+
+        started = time.monotonic()
+        assert ch.read() is None
+
+        # Without the limit this would never end; allow a slow machine
+        assert time.monotonic() - started < 5.0
+
+    finally:
+        stop.set()
+        server.shutdown()
+        thread.join()
+        server.server_close()
+
+
+@mock.patch("requests.Session.post")
+def test_config_http_time_limit(mock_post):
+    """The read time limit applies to slow and late replies, and 0 turns it
+    off."""
+
+    class SlowResponse:
+        """A reply whose body arrives after the time limit."""
+
+        status_code = requests.codes.ok
+        headers: ClassVar[dict[str, str]] = {"Content-Type": "text/plain"}
+        encoding = "utf-8"
+
+        def iter_content(self, chunk_size=1, **kwargs):
+            # Ten times the limit, so the watchdog fires part way through
+            # even on a slow machine
+            time.sleep(1.0)
+            yield b"json://localhost"
+
+        def close(self):
+            return
+
+        def raise_for_status(self):
+            return
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args, **kwargs):
+            return
+
+    def config(service_timeout):
+        return ConfigHTTP(
+            **ConfigHTTP.parse_url("http://localhost/apprise.txt"),
+            asset=AppriseAsset(service_timeout=service_timeout),
+        )
+
+    # This reply has no connection to cut off, but the read still fails
+    mock_post.return_value = SlowResponse()
+    assert config(0.1).read() is None
+
+    # 0 turns the limit off
+    assert config(0).read() == "json://localhost"
+
+    # A reply that arrives just after time ran out is not used
+    def late(*args, **kwargs):
+        time.sleep(1.0)
+        return SlowResponse()
+
+    mock_post.side_effect = late
+    assert config(0.1).read() is None
+
+
+@mock.patch("requests.Session.post")
+def test_config_http_needs_its_time_limit(mock_post):
+    """A read is not made when no thread can keep its time limit."""
+    ch = ConfigHTTP(**ConfigHTTP.parse_url("http://localhost/apprise.txt"))
+
+    with mock.patch.object(
+        http_utils._WATCHDOG,
+        "watch",
+        side_effect=AppriseWatchdogUnavailable("no thread"),
+    ):
+        assert ch.read() is None
+
+    # Nothing was sent
+    assert mock_post.call_count == 0

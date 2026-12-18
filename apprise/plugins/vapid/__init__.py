@@ -397,8 +397,17 @@ class NotifyVapid(NotifyBase):
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg) from None
 
+        # Memory-only setups have no storage directory, so no key or
+        # subscription file is written or read there; a key= or keyfile=
+        # still works
+        store_path = (
+            None
+            if self.store.mode == PersistentStoreMode.MEMORY
+            else self.store.path
+        )
+
         # Prepare our PEM Object
-        self.pem = _pem.ApprisePEMController(self.store.path, asset=self.asset)
+        self.pem = _pem.ApprisePEMController(store_path, asset=self.asset)
 
         if key:
             if keyfile:
@@ -490,13 +499,6 @@ class NotifyVapid(NotifyBase):
 
         # Keep explicit paths in generated URLs, but omit internal storage.
         self.subfile_specified = subfile is not None
-
-        # Memory-only setups have no storage directory
-        store_path = (
-            None
-            if self.store.mode == PersistentStoreMode.MEMORY
-            else self.store.path
-        )
 
         # Use the storage directory unless the user supplied a file
         self.subscriptions = subscription.WebPushSubscriptionManager(

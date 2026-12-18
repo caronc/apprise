@@ -43,7 +43,7 @@ import pytest
 import requests
 
 from apprise import Apprise, AppriseAttachment, NotifyType
-from apprise.exception import AppriseImproperlyConfigured
+from apprise.exception import AppriseImproperlyConfigured, AppriseSocketError
 from apprise.plugins.nostr import NotifyNostr, crypto
 from apprise.plugins.nostr.base import NOSTR_DEFAULT_BLOSSOM, NostrMode
 from apprise.plugins.nostr.crypto import NostrKey, bech32_encode
@@ -52,7 +52,6 @@ from apprise.plugins.nostr.relay import (
     NostrRelay,
     RelayTransport,
 )
-from apprise.utils.socket import AppriseSocketError
 
 logging.disable(logging.CRITICAL)
 

@@ -36,7 +36,7 @@ from unittest import mock
 
 import pytest
 
-from apprise.exception import AppriseImproperlyConfigured
+from apprise.exception import AppriseImproperlyConfigured, AppriseSocketError
 from apprise.plugins.irc import NotifyIRC
 from apprise.plugins.irc.client import IRCClient
 from apprise.plugins.irc.protocol import (
@@ -54,7 +54,6 @@ from apprise.plugins.irc.state import (
     IRCState,
     IRCStateMachine,
 )
-from apprise.utils.socket import AppriseSocketError
 
 # Disable logging for a cleaner testing output
 logging.disable(logging.CRITICAL)

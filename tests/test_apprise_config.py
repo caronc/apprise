@@ -39,12 +39,12 @@ from apprise import (
     AppriseConfig,
     ConfigFormat,
     ConfigurationManager,
-    ContentIncludeMode,
     NotificationManager,
     NotifyFormat,
 )
 from apprise.config import ConfigBase
 from apprise.config.file import ConfigFile
+from apprise.config.http import ConfigHTTP
 from apprise.logger import LogCapture
 from apprise.plugins import NotifyBase
 
@@ -465,9 +465,6 @@ def test_apprise_config_instantiate():
     )
 
     class BadConfig(ConfigBase):
-        # always allow incusion
-        allow_cross_includes = ContentIncludeMode.ALWAYS
-
         def __init__(self, **kwargs):
             super().__init__(**kwargs)
 
@@ -496,9 +493,6 @@ def test_invalid_apprise_config(tmpdir):
     """Parse invalid configuration includes."""
 
     class BadConfig(ConfigBase):
-        # always allow incusion
-        allow_cross_includes = ContentIncludeMode.ALWAYS
-
         def __init__(self, **kwargs):
             super().__init__(**kwargs)
 
@@ -532,7 +526,7 @@ def test_invalid_apprise_config(tmpdir):
     t.write(buf)
 
     # Create ourselves a config object with caching disbled
-    ac = AppriseConfig(recursion=2, insecure_includes=True, cache=False)
+    ac = AppriseConfig(recursion=2, cache=False)
 
     # Nothing loaded yet
     assert len(ac) == 0
@@ -726,52 +720,12 @@ def test_recursive_config_inclusion(tmpdir):
 
     """
 
-    # To test our config classes, we make three dummy configs
-    class ConfigCrossPostAlways(ConfigFile):
-        """A dummy config that is set to always allow inclusion."""
-
-        service_name = "always"
-
-        # protocol
-        protocol = "always"
-
-        # Always type
-        allow_cross_includes = ContentIncludeMode.ALWAYS
-
-    class ConfigCrossPostStrict(ConfigFile):
-        """A dummy config that is set to strict inclusion."""
-
-        service_name = "strict"
-
-        # protocol
-        protocol = "strict"
-
-        # Always type
-        allow_cross_includes = ContentIncludeMode.STRICT
-
-    class ConfigCrossPostNever(ConfigFile):
-        """A dummy config that is set to never allow inclusion."""
-
-        service_name = "never"
-
-        # protocol
-        protocol = "never"
-
-        # Always type
-        allow_cross_includes = ContentIncludeMode.NEVER
-
-    # store our entries
-    C_MGR["never"] = ConfigCrossPostNever
-    C_MGR["strict"] = ConfigCrossPostStrict
-    C_MGR["always"] = ConfigCrossPostAlways
-
     # Make our new path valid
     suite = tmpdir.mkdir("apprise_config_recursion")
 
     cfg01 = suite.join("cfg01.cfg")
     cfg02 = suite.mkdir("dir1").join("cfg02.cfg")
     cfg03 = suite.mkdir("dir2").join("cfg03.cfg")
-    cfg04 = suite.mkdir("dir3").join("cfg04.cfg")
 
     # Populate our files with valid configuration include lines
     cfg01.write(f"""
@@ -800,19 +754,6 @@ include invalid://entry
 
 # Include non includable type
 include memory://""")
-
-    cfg04.write(f"""
-# xml entry
-xml://localhost:8080
-
-# always include of our file
-include always://{cfg04!s}
-
-# never include of our file
-include never://{cfg04!s}
-
-# strict include of our file
-include strict://{cfg04!s}""")
 
     # Create ourselves a config object
     ac = AppriseConfig()
@@ -861,48 +802,6 @@ include strict://{cfg04!s}""")
     # 11 services loaded because we reloaded ourselves 10 times
     # after loading the first entry
     assert len(ac.services()) == 11
-
-    # Test our include modes (strict, always, and never)
-
-    # Create ourselves a config object
-    ac = AppriseConfig(recursion=1)
-
-    # There are no services loaded
-    assert len(ac) == 0
-
-    # load our configuration
-    assert ac.add(configs=str(cfg04)) is True
-
-    # verify it loaded
-    assert len(ac) == 1
-
-    # 2 services loaded
-    # 1 - from the file read (which is set at mode STRICT
-    # 1 - from the always://
-    #
-    # The never:// can ever be includeed, and the strict:// is ot of type
-    #  file:// (the one doing the include) so it is also ignored.
-    #
-    # By turning on the insecure_includes, we can include the strict files too
-    assert len(ac.services()) == 2
-
-    # Create ourselves a config object
-    ac = AppriseConfig(recursion=1, insecure_includes=True)
-
-    # There are no services loaded
-    assert len(ac) == 0
-
-    # load our configuration
-    assert ac.add(configs=str(cfg04)) is True
-
-    # verify it loaded
-    assert len(ac) == 1
-
-    # 3 services loaded
-    # 1 - from the file read (which is set at mode STRICT
-    # 1 - from the always://
-    # 1 - from the strict:// (due to insecure_includes set)
-    assert len(ac.services()) == 3
 
 
 def test_apprise_config_file_loading(tmpdir):
@@ -1589,3 +1488,184 @@ def test_configuration_manager_no_import_failures():
 
     # Leave the manager in a clean state for subsequent tests
     C_MGR.unload_modules()
+
+
+def test_config_path_rules_limit_url_files(tmpdir):
+    """Every configuration source follows the asset's path rules.
+
+    - By default, or inside an allowed folder, services may name local files
+    - With no folder allowed, services naming local files are refused
+    - A configuration read from the web follows the same rules
+    """
+    path = tmpdir.join("template.json")
+    path.write("{}")
+    url = f"workflows://host:443/wf/sig/?template=file://{path}"
+
+    for fmt, content in (("text", url), ("yaml", f"urls:\n  - {url}\n")):
+        cfg_file = tmpdir.join(f"apprise.{fmt}")
+        cfg_file.write(content)
+
+        for kwargs, expected in (
+            ({}, 1),
+            ({"allow_path": str(tmpdir)}, 1),
+            ({"allow_path": ""}, 0),
+        ):
+            # In-memory content
+            config = AppriseConfig(asset=AppriseAsset(**kwargs))
+            assert config.add_config(content, format=fmt) is True
+            assert len(config.services()) == expected
+
+            # A local configuration file
+            config = AppriseConfig(asset=AppriseAsset(**kwargs))
+            assert config.add(str(cfg_file)) is True
+            assert len(config.services()) == expected
+
+            # A remote configuration follows the same rules
+            config = AppriseConfig(asset=AppriseAsset(**kwargs))
+            assert config.add(f"http://localhost/apprise?format={fmt}")
+            with mock.patch.object(ConfigHTTP, "read", return_value=content):
+                assert len(config.services()) == expected
+
+    # The path rules can not be changed from inside the configuration
+    config = AppriseConfig(asset=AppriseAsset(allow_path=""))
+    assert config.add_config(
+        f"asset:\n  allow_path: '*'\nurls:\n  - {url}\n",
+        format="yaml",
+    )
+    assert len(config.services()) == 0
+
+
+def test_config_from_the_web_follows_the_path_rules(tmpdir):
+    """A configuration read from a URL follows the caller's path rules.
+
+    - Files it names or includes inside an allowed folder are used
+    - A rejected name, or a folder that isn't allowed, is refused
+    - The same holds when the web configuration is itself included
+    """
+    path = tmpdir.join("template.json")
+    path.write("{}")
+    child = tmpdir.join("child.txt")
+    child.write("json://localhost")
+
+    # A service naming a local template, and an include of a local file
+    content = (
+        f"workflows://host:443/wf/sig/?template=file://{path}\n"
+        f"include {child}\n"
+    )
+
+    # A local file including the web configuration
+    parent = tmpdir.join("parent.txt")
+    parent.write("include http://localhost/apprise?format=text")
+
+    for kwargs, expected in (
+        ({}, 2),
+        ({"allow_path": str(tmpdir)}, 2),
+        ({"allow_path": str(tmpdir), "reject_path": "*.json"}, 1),
+        ({"allow_path": "/somewhere/else"}, 0),
+        ({"allow_path": ""}, 0),
+    ):
+        asset = AppriseAsset(**kwargs)
+
+        # Read straight from the web
+        config = AppriseConfig(asset=asset, recursion=1)
+        assert config.add("http://localhost/apprise?format=text") is True
+        with mock.patch.object(ConfigHTTP, "read", return_value=content):
+            assert len(config.services()) == expected
+
+        # Included from a local file
+        if kwargs.get("allow_path", str(tmpdir)) == str(tmpdir):
+            config = AppriseConfig(asset=asset, recursion=2)
+            assert config.add(str(parent)) is True
+            with mock.patch.object(ConfigHTTP, "read", return_value=content):
+                assert len(config.services()) == expected
+
+    # The caller's own asset is used as is
+    shared = AppriseAsset(allow_path=str(tmpdir))
+    assert ConfigHTTP(host="localhost", asset=shared).asset is shared
+
+
+def test_config_path_rules_limit_includes(tmpdir):
+    """The asset's path rules limit which local files may be included.
+
+    - By default, or inside an allowed folder, local files may be included
+    - With no folder allowed, none may be
+    - In-memory content follows the same rules as a file
+    - A web source may still be included
+    - insecure_includes is deprecated and changes nothing
+    """
+    child = tmpdir.join("child.txt")
+    child.write("json://localhost")
+    parent = tmpdir.join("parent.txt")
+    parent.write("include child.txt")
+
+    for kwargs, expected in (
+        ({}, 1),
+        ({"allow_path": str(tmpdir)}, 1),
+        ({"allow_path": ""}, 0),
+    ):
+        config = AppriseConfig(recursion=1, asset=AppriseAsset(**kwargs))
+        assert config.add(str(parent)) is True
+        assert len(config.services()) == expected
+
+        config = AppriseConfig(recursion=1, asset=AppriseAsset(**kwargs))
+        assert config.add_config(f"include {child}", format="text")
+        assert len(config.services()) == expected
+
+    # Remove the global test-suite log suppression for this check
+    logging.disable(logging.NOTSET)
+    try:
+        with LogCapture(level=logging.DEPRECATE) as stream:
+            config = AppriseConfig(
+                recursion=1,
+                insecure_includes=True,
+                asset=AppriseAsset(allow_path=""),
+            )
+            assert config.add(str(parent), insecure_includes=True) is True
+            assert config.add_config(
+                f"include {child}", format="text", insecure_includes=True
+            )
+            cfg = AppriseConfig.instantiate(
+                str(parent),
+                asset=AppriseAsset(allow_path=""),
+                recursion=1,
+                insecure_includes=True,
+            )
+            logs = stream.getvalue()
+
+    finally:
+        # Restore log suppression for the remainder of the test suite
+        logging.disable(logging.CRITICAL)
+
+    assert "AppriseConfig(insecure_includes=) is deprecated" in logs
+    assert "add(insecure_includes=) is deprecated" in logs
+    assert "add_config(insecure_includes=) is deprecated" in logs
+    assert "instantiate(insecure_includes=) is deprecated" in logs
+    assert len(config.services()) == 0
+    assert len(cfg.services()) == 0
+
+    config = AppriseConfig(recursion=1, asset=AppriseAsset(allow_path=""))
+    assert config.add_config(
+        "include http://localhost/apprise?format=text", format="text"
+    )
+    with mock.patch.object(
+        ConfigHTTP, "read", return_value="json://localhost"
+    ):
+        assert len(config.services()) == 1
+
+
+def test_config_content_is_not_logged():
+    """Raw configuration content stays out of the debug log."""
+    # Remove the global test-suite log suppression for this check
+    logging.disable(logging.NOTSET)
+    try:
+        with LogCapture(level=logging.DEBUG) as stream:
+            config = AppriseConfig()
+            assert config.add_config("json://user:hunter22@localhost")
+            logs = stream.getvalue()
+
+    finally:
+        # Restore log suppression for the remainder of the test suite
+        logging.disable(logging.CRITICAL)
+
+    assert "Loading raw configuration (30 characters)." in logs
+    assert "hunter22" not in logs

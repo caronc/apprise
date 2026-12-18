@@ -118,31 +118,6 @@ class ConfigFormat(str, Enum):
 CONFIG_FORMATS: frozenset[str] = frozenset(e.value for e in ConfigFormat)
 
 
-class ContentIncludeMode(str, Enum):
-    """The different Content inclusion modes.
-
-    All content based plugins will have one of these associated with it.
-    """
-
-    # - Content inclusion of same type only; hence a file:// can include
-    #   a file://
-    # - Cross file inclusion is not allowed unless insecure_includes (a flag)
-    #   is set to True. In these cases STRICT acts as type ALWAYS
-    STRICT = "strict"
-
-    # This content type can never be included
-    NEVER = "never"
-
-    # This content can always be included
-    ALWAYS = "always"
-
-
-# Define our file inclusion types so we can verify if we need to
-CONTENT_INCLUDE_MODES: frozenset[str] = frozenset(
-    e.value for e in ContentIncludeMode
-)
-
-
 class ContentLocation(str, Enum):
     """This is primarily used for handling file attachments.  The idea is to
     track the source of the attachment itself.  We don't want remote calls to a
@@ -154,6 +129,8 @@ class ContentLocation(str, Enum):
 
     Obviously local uses of apprise can access both local and remote type
     files.
+
+    NOTE: This will be deprecated in future versions.
     """
 
     # Content is located locally (on the same server as apprise)

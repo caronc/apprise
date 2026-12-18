@@ -61,7 +61,7 @@ logging.disable(logging.CRITICAL)
 @pytest.fixture
 def requests_remote_config(mocker: MockerFixture) -> Mock:
     """
-    Patch requests.post globally.
+    Patch requests.Session.post globally.
 
     The config loader will still go through its normal HTTP logic, but all
     outbound GETs will receive controlled in-memory responses.
@@ -89,8 +89,10 @@ def requests_remote_config(mocker: MockerFixture) -> Mock:
         resp.encoding = "utf-8"
         return resp
 
-    # Patch the actual requests.post symbol that ConfigHTTP uses internally
-    mock_post: Mock = mocker.patch("requests.post", side_effect=fake_post)
+    # Patch the session post that ConfigHTTP uses internally
+    mock_post: Mock = mocker.patch(
+        "requests.Session.post", side_effect=fake_post
+    )
     return mock_post
 
 
