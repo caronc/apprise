@@ -446,9 +446,6 @@ class NotifyMatrix(NotifyBase):
         # Our device ID assigned by the Matrix server during login
         self.device_id = None
 
-        # This gets incremented for each request made against the v3 API
-        self.transaction_id = 0
-
         # Lazy-initialized E2EE account (MatrixOlmAccount or None)
         self._e2ee_account = None
 
@@ -596,11 +593,6 @@ class NotifyMatrix(NotifyBase):
                 parts = self.user_id.split(":", 1)
                 if len(parts) == 2:
                     self.home_server = parts[1]
-
-        # This gets incremented for each request made against the v3 API
-        self.transaction_id = (
-            0 if not self.access_token else self.store.get("transaction_id", 0)
-        )
 
         # Restore E2EE account from store if available
         if self.e2ee and MATRIX_E2EE_SUPPORT:
@@ -1049,7 +1041,6 @@ class NotifyMatrix(NotifyBase):
 
         if self.access_token is None and self.password and not self.user:
             self.access_token = self.password
-            self.transaction_id = uuid.uuid4()
 
         if (
             self.access_token is None
@@ -1217,9 +1208,10 @@ class NotifyMatrix(NotifyBase):
             )
 
             # Always use PUT with a transaction ID
-            # (spec-compliant since 2015)
-            path = "/rooms/{}/send/m.room.message/{}".format(
-                NotifyMatrix.quote(room_id), self.transaction_id
+            # (spec-compliant since 2015).  Each event appends its own
+            # random ID, so no two requests ever share one.
+            path = "/rooms/{}/send/m.room.message/".format(
+                NotifyMatrix.quote(room_id)
             )
 
             if image_url and self.version == MatrixVersion.V2:
@@ -1236,7 +1228,9 @@ class NotifyMatrix(NotifyBase):
 
                     # Post our content
                     postokay, _, _ = self._fetch(
-                        path, payload=image_payload, method="PUT"
+                        path + uuid.uuid4().hex,
+                        payload=image_payload,
+                        method="PUT",
                     )
                     if not postokay:
                         # Mark our failure
@@ -1244,18 +1238,6 @@ class NotifyMatrix(NotifyBase):
                         continue
 
                     self.mark_delivered(image_key, per_message=True)
-
-                    # Advance the transaction ID so the next send is unique
-                    if self.access_token != self.password:
-                        self.transaction_id += 1
-                        self.store.set(
-                            "transaction_id",
-                            self.transaction_id,
-                            expires=self.default_cache_expiry_sec,
-                        )
-                        path = "/rooms/{}/send/m.room.message/{}".format(
-                            NotifyMatrix.quote(room_id), self.transaction_id
-                        )
 
             if attachments:
                 for attachment_no, attachment in enumerate(
@@ -1274,22 +1256,10 @@ class NotifyMatrix(NotifyBase):
 
                     # Post the attachment event
                     postokay, _, _ = self._fetch(
-                        path, payload=attachment, method="PUT"
+                        path + uuid.uuid4().hex,
+                        payload=attachment,
+                        method="PUT",
                     )
-
-                    # Increment the transaction ID to avoid future messages
-                    # being recognized as retransmissions and ignored
-                    if self.access_token != self.password:
-                        self.transaction_id += 1
-                        self.store.set(
-                            "transaction_id",
-                            self.transaction_id,
-                            expires=self.default_cache_expiry_sec,
-                        )
-                        path = "/rooms/{}/send/m.room.message/{}".format(
-                            NotifyMatrix.quote(room_id),
-                            self.transaction_id,
-                        )
 
                     if not postokay:
                         # Mark our failure
@@ -1346,17 +1316,8 @@ class NotifyMatrix(NotifyBase):
             if not self.is_delivered(message_key):
                 # Post the visible message
                 postokay, _, _ = self._fetch(
-                    path, payload=payload, method="PUT"
+                    path + uuid.uuid4().hex, payload=payload, method="PUT"
                 )
-
-                # Advance the transaction ID so Matrix accepts the next event
-                if self.access_token != self.password:
-                    self.transaction_id += 1
-                    self.store.set(
-                        "transaction_id",
-                        self.transaction_id,
-                        expires=self.default_cache_expiry_sec,
-                    )
 
                 if not postokay:
                     # Report the failed room
@@ -1713,7 +1674,6 @@ class NotifyMatrix(NotifyBase):
             "access_token",
             "home_server",
             "user_id",
-            "transaction_id",
             "device_id",
             "e2ee_keys_uploaded",
         )
@@ -2863,19 +2823,17 @@ class NotifyMatrix(NotifyBase):
             )
             return True
 
-        if self.access_token != self.password:
-            self.transaction_id += 1
-            self.store.set(
-                "transaction_id",
-                self.transaction_id,
-                expires=self.default_cache_expiry_sec,
-            )
-        path = "/sendToDevice/m.room.encrypted/{}".format(self.transaction_id)
+        # A random ID per request can never repeat, even on servers
+        # (Conduit and its forks) that refuse one used on another endpoint.
+        # Keep it for the log entry below.
+        txn_id = uuid.uuid4().hex
+        path = "/sendToDevice/m.room.encrypted/{}".format(txn_id)
         postokay, _, _ = self._fetch(
             path,
             payload={"messages": to_device_msgs},
             method="PUT",
         )
+
         if not postokay:
             self.logger.warning(
                 "Matrix E2EE: failed to deliver room key to devices in %s.",
@@ -2888,7 +2846,7 @@ class NotifyMatrix(NotifyBase):
             "(txnId=%s).",
             built_count,
             room_id,
-            self.transaction_id,
+            txn_id,
         )
         return True
 
@@ -3006,8 +2964,9 @@ class NotifyMatrix(NotifyBase):
             session._counter - 1,
         )
 
+        # A random transaction ID so Matrix accepts this as a new event
         path = "/rooms/{}/send/m.room.encrypted/{}".format(
-            NotifyMatrix.quote(room_id), self.transaction_id
+            NotifyMatrix.quote(room_id), uuid.uuid4().hex
         )
         encrypted_payload = {
             "algorithm": "m.megolm.v1.aes-sha2",
@@ -3040,14 +2999,6 @@ class NotifyMatrix(NotifyBase):
         postokay, _, _ = self._fetch(
             path, payload=encrypted_payload, method="PUT"
         )
-
-        if self.access_token != self.password:
-            self.transaction_id += 1
-            self.store.set(
-                "transaction_id",
-                self.transaction_id,
-                expires=self.default_cache_expiry_sec,
-            )
 
         return postokay
 
@@ -3181,8 +3132,9 @@ class NotifyMatrix(NotifyBase):
         ciphertext_event = session.encrypt(inner_event)
         self._e2ee_save_megolm(room_id, session)
 
+        # A random transaction ID so Matrix accepts this as a new event
         path = "/rooms/{}/send/m.room.encrypted/{}".format(
-            NotifyMatrix.quote(room_id), self.transaction_id
+            NotifyMatrix.quote(room_id), uuid.uuid4().hex
         )
         encrypted_payload = {
             "algorithm": "m.megolm.v1.aes-sha2",
@@ -3194,13 +3146,6 @@ class NotifyMatrix(NotifyBase):
         postokay, _, _ = self._fetch(
             path, payload=encrypted_payload, method="PUT"
         )
-        if self.access_token != self.password:
-            self.transaction_id += 1
-            self.store.set(
-                "transaction_id",
-                self.transaction_id,
-                expires=self.default_cache_expiry_sec,
-            )
         return postokay
 
     def _dm_room_find_or_create(self, user):
