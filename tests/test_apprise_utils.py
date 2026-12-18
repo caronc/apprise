@@ -3129,6 +3129,21 @@ def test_dict_full_update():
 def test_parse_list():
     """utils: parse_list() testing"""
 
+    # Entries that only differ by surrounding whitespace are duplicates
+    assert utils.parse.parse_list(
+        "Tag A, Tag A,Tag B", allow_whitespace=False
+    ) == ["Tag A", "Tag B"]
+
+    # Blank and space-only entries are dropped whether sorting or not
+    assert utils.parse.parse_list(
+        ",Tag B, ,,Tag A, ", allow_whitespace=False
+    ) == ["Tag A", "Tag B"]
+    assert utils.parse.parse_list(
+        ",Tag B, ,,Tag A, ", allow_whitespace=False, sort=False
+    ) == ["Tag B", "Tag A"]
+    assert utils.parse.parse_list(",b,,a, ") == ["a", "b"]
+    assert utils.parse.parse_list(",b,,a, ", sort=False) == ["b", "a"]
+
     # A simple single array entry (As str)
     results = utils.parse.parse_list(
         ".mkv,.avi,.divx,.xvid,.mov,.wmv,.mp4,.mpg,.mpeg,.vob,.iso"
