@@ -32,6 +32,7 @@ from json import dumps, loads
 # Disable logging for a cleaner testing output
 import logging
 import os
+import re
 from typing import Union
 from unittest import mock
 
@@ -1605,16 +1606,15 @@ def test_plugin_matrix_attachments_api_v3(mock_post, mock_put):
         mock_post.call_args_list[2][0][0]
         == "http://localhost/_matrix/media/v3/upload"
     )
-    assert (
-        mock_put.call_args_list[0][0][0]
-        == "http://localhost/_matrix/client/v3/rooms/%21abc123%3Alocalhost/"
-        "send/m.room.message/0"
-    )
-    assert (
-        mock_put.call_args_list[1][0][0]
-        == "http://localhost/_matrix/client/v3/rooms/%21abc123%3Alocalhost/"
-        "send/m.room.message/1"
-    )
+    # The attachment and the message each carry their own transaction ID
+    paths = [c[0][0] for c in mock_put.call_args_list[:2]]
+    for path in paths:
+        assert re.match(
+            r"^http://localhost/_matrix/client/v3/rooms/%21abc123%3Alocalhost/"
+            r"send/m\.room\.message/[0-9a-f]{32}$",
+            path,
+        )
+    assert paths[0] != paths[1]
 
     # Attach a zip file type
     attach = AppriseAttachment(
@@ -2038,16 +2038,16 @@ def test_plugin_matrix_attachments_api_v2(mock_post, mock_get, mock_put):
         == "https://matrix.example.com/_matrix/media/r0/upload"
     )
     assert mock_put.call_count == 2
-    assert (
-        mock_put.call_args_list[0][0][0]
-        == "https://matrix.example.com/_matrix/client/r0"
-        "/rooms/%21abc123%3Alocalhost/send/m.room.message/0"
-    )
-    assert (
-        mock_put.call_args_list[1][0][0]
-        == "https://matrix.example.com/_matrix/client/r0/"
-        "rooms/%21abc123%3Alocalhost/send/m.room.message/1"
-    )
+
+    # The attachment and the message each carry their own transaction ID
+    paths = [c[0][0] for c in mock_put.call_args_list]
+    for path in paths:
+        assert re.match(
+            r"^https://matrix\.example\.com/_matrix/client/r0/rooms/"
+            r"%21abc123%3Alocalhost/send/m\.room\.message/[0-9a-f]{32}$",
+            path,
+        )
+    assert paths[0] != paths[1]
 
     # Attach an unsupported file type; these are skipped
     attach = AppriseAttachment(
@@ -2178,11 +2178,14 @@ def test_plugin_matrix_v2_compliance(mock_post, mock_put):
     assert bool(obj.notify(body="test message")) is True
 
     # Confirm the fix:
-    # 1. Path contains the transaction ID '0'
+    # 1. Path ends with a random transaction ID
     # 2. Method is PUT
     assert mock_put.call_count == 1
     assert "/_matrix/client/r0/rooms/" in mock_put.call_args_list[0][0][0]
-    assert "/send/m.room.message/0" in mock_put.call_args_list[0][0][0]
+    assert re.search(
+        r"/send/m\.room\.message/[0-9a-f]{32}$",
+        mock_put.call_args_list[0][0][0],
+    )
 
 
 @mock.patch("requests.put")
@@ -2383,6 +2386,13 @@ def test_plugin_matrix_transaction_ids_api_v3_no_cache(
     # the number defined is the number of notifications to send
     batch = [10, 1, 5]
 
+    # Every room event must carry a new random transaction ID
+    send_url = re.compile(
+        r"^http://localhost/_matrix/client/v3/rooms/"
+        r"%21abc123%3Alocalhost/send/m\.room\.message/(?P<txn>[0-9a-f]{32})$"
+    )
+    txn_ids = set()
+
     for notifications in batch:
         # Instantiate our object
         obj = Apprise.instantiate("matrix://user:pass@localhost/#general?v=3")
@@ -2410,13 +2420,11 @@ def test_plugin_matrix_transaction_ids_api_v3_no_cache(
             == "http://localhost/_matrix/client/v3/join/%23general%3Alocalhost"
         )
         assert mock_put.call_count == 1
-        assert (
-            mock_put.call_args_list[0][0][0]
-            == "http://localhost/_matrix/client/v3/rooms/"
-            + "%21abc123%3Alocalhost/send/m.room.message/0"
-        )
+        match = send_url.match(mock_put.call_args_list[0][0][0])
+        assert match
+        txn_ids.add(match.group("txn"))
 
-        for no, _ in enumerate(range(notifications), start=1):
+        for _ in range(notifications):
             # Clean our slate
             mock_post.reset_mock()
             mock_get.reset_mock()
@@ -2434,11 +2442,9 @@ def test_plugin_matrix_transaction_ids_api_v3_no_cache(
             assert mock_get.call_count == 0
             assert mock_post.call_count == 0
             assert mock_put.call_count == 1
-            assert (
-                mock_put.call_args_list[0][0][0]
-                == "http://localhost/_matrix/client/v3/rooms/"
-                + f"%21abc123%3Alocalhost/send/m.room.message/{no}"
-            )
+            match = send_url.match(mock_put.call_args_list[0][0][0])
+            assert match
+            txn_ids.add(match.group("txn"))
 
         mock_post.reset_mock()
         mock_get.reset_mock()
@@ -2456,6 +2462,9 @@ def test_plugin_matrix_transaction_ids_api_v3_no_cache(
         )
         mock_post.reset_mock()
         assert mock_put.call_count == 0
+
+    # No transaction ID was ever sent twice
+    assert len(txn_ids) == sum(batch) + len(batch)
 
 
 @mock.patch("requests.put")
@@ -2493,8 +2502,13 @@ def test_plugin_matrix_transaction_ids_api_v3_w_cache(
         storage_path=str(tmpdir),
     )
 
-    # Message Counter
-    transaction_id = 1
+    # Every room event must carry a new random transaction ID, even when
+    # a later object picks up the cached login
+    send_url = re.compile(
+        r"^http://localhost/_matrix/client/v3/rooms/"
+        r"%21abc123%3Alocalhost/send/m\.room\.message/(?P<txn>[0-9a-f]{32})$"
+    )
+    txn_ids = set()
 
     for no, notifications in enumerate(batch):
         # Instantiate our object
@@ -2527,14 +2541,13 @@ def test_plugin_matrix_transaction_ids_api_v3_w_cache(
                 == "http://localhost/_matrix/client/v3/"
                 "join/%23general%3Alocalhost"
             )
-            assert mock_put.call_count == 1
-            assert (
-                mock_put.call_args_list[0][0][0]
-                == "http://localhost/_matrix/client/v3/rooms/"
-                + "%21abc123%3Alocalhost/send/m.room.message/0"
-            )
 
-        for no, _ in enumerate(range(notifications), start=transaction_id):
+        assert mock_put.call_count == 1
+        match = send_url.match(mock_put.call_args_list[0][0][0])
+        assert match
+        txn_ids.add(match.group("txn"))
+
+        for _ in range(notifications):
             # Clean our slate
             mock_post.reset_mock()
             mock_get.reset_mock()
@@ -2549,20 +2562,12 @@ def test_plugin_matrix_transaction_ids_api_v3_w_cache(
                 is True
             )
 
-            # Increment transaction counter
-            transaction_id += 1
-
             assert mock_get.call_count == 0
             assert mock_post.call_count == 0
             assert mock_put.call_count == 1
-            assert (
-                mock_put.call_args_list[0][0][0]
-                == "http://localhost/_matrix/client/v3/rooms/"
-                + f"%21abc123%3Alocalhost/send/m.room.message/{no}"
-            )
-
-        # Increment transaction counter
-        transaction_id += 1
+            match = send_url.match(mock_put.call_args_list[0][0][0])
+            assert match
+            txn_ids.add(match.group("txn"))
 
         mock_post.reset_mock()
         mock_get.reset_mock()
@@ -2575,6 +2580,52 @@ def test_plugin_matrix_transaction_ids_api_v3_w_cache(
         assert mock_get.call_count == 0
         assert mock_post.call_count == 0
         assert mock_put.call_count == 0
+
+    # No transaction ID was ever sent twice
+    assert len(txn_ids) == sum(batch) + len(batch)
+
+
+@mock.patch("requests.put")
+@mock.patch("requests.get")
+@mock.patch("requests.post")
+def test_plugin_matrix_shared_session_txn_ids(
+    mock_post, mock_get, mock_put, tmpdir
+):
+    """Two objects sharing one cached login never reuse a transaction ID."""
+
+    # Prepare a good response
+    response = _Response()
+    response.status_code = requests.codes.ok
+    response.content = MATRIX_GOOD_RESPONSE.encode("utf-8")
+    mock_post.return_value = response
+    mock_get.return_value = response
+    mock_put.return_value = response
+
+    # Both objects read and write the same storage, like two processes
+    asset = AppriseAsset(
+        storage_mode=PersistentStoreMode.FLUSH,
+        storage_path=str(tmpdir),
+    )
+    url = "matrix://user:pass@localhost/#general?v=3"
+
+    # Log in once so the login is cached
+    assert Apprise.instantiate(url, asset=asset).notify(body="warm-up")
+
+    # Both objects load the cached login before either one sends
+    first = Apprise.instantiate(url, asset=asset)
+    second = Apprise.instantiate(url, asset=asset)
+    mock_post.reset_mock()
+    mock_put.reset_mock()
+    assert first.notify(body="from first")
+    assert second.notify(body="from second")
+
+    # The cached login was reused, so no new login was made
+    assert mock_post.call_count == 0
+
+    # Each message reached the server under its own transaction ID
+    assert mock_put.call_count == 2
+    paths = [c[0][0] for c in mock_put.call_args_list]
+    assert paths[0] != paths[1]
 
 
 @mock.patch("requests.put")
@@ -2641,10 +2692,10 @@ def test_plugin_matrix_v3_url_with_port_assembly(
         "join/%23general%3Alocalhost"
     )
     assert mock_put.call_count == 1
-    assert (
-        mock_put.call_args_list[0][0][0]
-        == "https://matrix.example.com/_matrix/client/v3/rooms/"
-        + "%21abc123%3Alocalhost/send/m.room.message/0"
+    assert re.match(
+        r"^https://matrix\.example\.com/_matrix/client/v3/rooms/"
+        r"%21abc123%3Alocalhost/send/m\.room\.message/[0-9a-f]{32}$",
+        mock_put.call_args_list[0][0][0],
     )
 
     mock_post.reset_mock()
@@ -3558,8 +3609,6 @@ def _matrix_sas_plugin(user_id="@u:h", device_id="APPRISE"):
 def test_plugin_matrix_sas_send_event_and_cancel():
     """_send_event builds the /sendToDevice request; _cancel/_fail no-op
     without an active transaction."""
-    import re
-
     obj = _matrix_sas_plugin()
     verifier = matrix_sas.MatrixSASAutoVerifier(obj)
 
@@ -4826,7 +4875,6 @@ def test_plugin_matrix_sas_refresh_state():
 @pytest.mark.skipif(not CRYPTOGRAPHY_AVAILABLE, reason="Requires cryptography")
 def test_plugin_matrix_sas_auto_verify_flow():
     """Exercise the full same-user SAS event flow."""
-    import re
     from time import time
 
     from cryptography.hazmat.primitives.asymmetric.x25519 import (
@@ -5888,6 +5936,93 @@ def test_plugin_matrix_e2ee_send(mock_post, mock_get, mock_put):
     assert "one_time_keys" not in loads(uploads[0].kwargs["data"])
 
 
+@pytest.mark.parametrize(
+    "credentials",
+    [
+        {"user": "sender", "password": "pass"},
+        {"password": "tok123"},
+    ],
+    ids=["login", "token"],
+)
+@mock.patch("requests.put")
+@mock.patch("requests.get")
+@mock.patch("requests.post")
+@pytest.mark.skipif(not CRYPTOGRAPHY_AVAILABLE, reason="Requires cryptography")
+def test_plugin_matrix_e2ee_unique_txn_ids(
+    mock_post, mock_get, mock_put, credentials
+):
+    """Every E2EE request uses its own transaction ID."""
+    from apprise.plugins.matrix.e2ee import MatrixOlmAccount
+
+    # Recipient device (acts as a room member)
+    recipient = MatrixOlmAccount()
+    signed_dev = recipient.device_keys_payload("@other:localhost", "OTHERDEV")
+    signed_otk = _make_signed_otk(recipient, "@other:localhost", "OTHERDEV")
+
+    def _mk_resp(d):
+        r = _Response()
+        r.status_code = requests.codes.ok
+        r.content = dumps(d).encode()
+        return r
+
+    # Answer each POST by the endpoint it was sent to
+    post_responses = {
+        "/login": {
+            "access_token": "tok123",
+            "user_id": "@sender:localhost",
+            "home_server": "localhost",
+            "device_id": "SENDERDEV",
+        },
+        "/join/%23room%3Alocalhost": {"room_id": "!room:localhost"},
+        "/keys/query": {
+            "device_keys": {"@other:localhost": {"OTHERDEV": signed_dev}}
+        },
+        "/keys/claim": {
+            "one_time_keys": {
+                "@other:localhost": {
+                    "OTHERDEV": {"signed_curve25519:KEYID": signed_otk}
+                }
+            }
+        },
+    }
+    mock_post.side_effect = lambda url, **kwargs: _mk_resp(
+        next(
+            (v for k, v in post_responses.items() if url.endswith(k)),
+            {},
+        )
+    )
+
+    # Token mode asks who it is; both modes read the room members
+    mock_get.side_effect = lambda url, **kwargs: _mk_resp(
+        {"user_id": "@sender:localhost", "device_id": "SENDERDEV"}
+        if url.endswith("/account/whoami")
+        else {"joined": {"@other:localhost": {}}}
+    )
+    mock_put.return_value = _mk_resp({})
+
+    obj = NotifyMatrix(
+        host="localhost",
+        targets=["#room"],
+        e2ee=True,
+        secure=True,
+        discovery=False,
+        **credentials,
+    )
+
+    # Two notifications to the same room
+    assert obj.send(body="first") is True
+    assert obj.send(body="second") is True
+
+    # Room key share, then one encrypted event per notification
+    paths = [c.args[0] for c in mock_put.call_args_list]
+    assert len(paths) == 3
+    assert "/sendToDevice/m.room.encrypted/" in paths[0]
+
+    # No ID is ever reused, even across different endpoints
+    txn_ids = [p.rsplit("/", 1)[-1] for p in paths]
+    assert len(set(txn_ids)) == len(txn_ids)
+
+
 @mock.patch("requests.put")
 @mock.patch("requests.get")
 @mock.patch("requests.post")
@@ -6640,37 +6775,11 @@ def test_plugin_matrix_e2ee_share_room_key_branches(
     ):
         assert obj._e2ee_share_room_key("!r:h", session) is False
 
-    # token-as-password mode: transaction_id is a UUID, not an int.
-    # Previously, the unconditional `+= 1` raised TypeError (UUID + int).
-    # With the guard in place the UUID is used as-is and the send succeeds.
-    import uuid as _uuid_mod
-
-    uuid_obj = NotifyMatrix(
-        host="h", password="rawtoken", targets=["#r"], e2ee=True
+    # The room key goes out with a random transaction ID
+    assert re.search(
+        r"/sendToDevice/m\.room\.encrypted/[0-9a-f]{32}$",
+        mock_put.call_args[0][0],
     )
-    uuid_obj.access_token = "rawtoken"
-    uuid_obj.password = "rawtoken"
-    uuid_obj.transaction_id = _uuid_mod.uuid4()  # UUID, not int
-    uuid_obj.home_server = "h"
-    uuid_obj.user_id = "@tok:h"
-    uuid_obj.device_id = "TOKDEV"
-    uuid_obj._e2ee_account = MatrixOlmAccount()
-
-    uuid_session = MatrixMegOlmSession()
-    uuid_otk = _make_signed_otk(recipient, "@other:h", "DEV", their_otk_b64)
-    uuid_claim = {
-        "one_time_keys": {
-            "@other:h": {"DEV": {"signed_curve25519:KID": uuid_otk}}
-        }
-    }
-    mock_post.return_value = _mk_resp(uuid_claim)
-    mock_put.return_value = _mk_resp({})
-    with mock.patch.object(
-        uuid_obj, "_e2ee_room_members", return_value=dict_members
-    ):
-        # Must not raise TypeError; transaction_id stays as UUID
-        assert uuid_obj._e2ee_share_room_key("!r:h", uuid_session) is True
-        assert isinstance(uuid_obj.transaction_id, _uuid_mod.UUID)
 
 
 @mock.patch("requests.put")
@@ -7090,31 +7199,11 @@ def test_plugin_matrix_e2ee_send_attachment_errors(
                 is True
             )
 
-        # access_token == password -> transaction ID not incremented
-        obj2 = NotifyMatrix(
-            host="h",
-            user="u",
-            password="tok",
-            targets=["!r:h"],
-            e2ee=True,
-            secure=True,
-            discovery=False,
+        # The attachment event goes out with a random transaction ID
+        assert re.search(
+            r"/rooms/%21r%3Ah/send/m\.room\.encrypted/[0-9a-f]{32}$",
+            mock_put.call_args[0][0],
         )
-        obj2.access_token = "tok"
-        obj2.password = "tok"
-        obj2.home_server = "h"
-        obj2.user_id = "@u:h"
-        obj2.device_id = "DEV"
-        obj2._e2ee_account = MatrixOlmAccount()
-        sess2 = MatrixMegOlmSession()
-        txn_before = obj2.transaction_id
-        upload_r = _mk_resp({"content_uri": "mxc://h/x"})
-        put_r = _mk_resp({})
-        with mock.patch("requests.post", return_value=upload_r):
-            mock_put.return_value = put_r
-            result = obj2._e2ee_send_attachment(_BadAttach(), "!r:h", sess2)
-        assert result is True
-        assert obj2.transaction_id == txn_before
 
         # Image mimetype -> is_image branch (no 'filename' field added)
         class _ImageAttach:
@@ -7125,9 +7214,14 @@ def test_plugin_matrix_e2ee_send_attachment_errors(
             def __len__(self):
                 return 4
 
-        with mock.patch("requests.post", return_value=upload_r):
-            mock_put.return_value = put_r
-            result = obj2._e2ee_send_attachment(_ImageAttach(), "!r:h", sess2)
+        with mock.patch(
+            "requests.post",
+            return_value=_mk_resp({"content_uri": "mxc://h/x"}),
+        ):
+            mock_put.return_value = _mk_resp({})
+            result = obj_noauth._e2ee_send_attachment(
+                _ImageAttach(), "!r:h", sess_noauth
+            )
         assert result is True
 
     finally:
