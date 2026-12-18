@@ -1423,14 +1423,14 @@ def parse_list(*args, cast=None, allow_whitespace=True, sort=True):
     # Remove empty entries; sorting also removes duplicates.
     if sort:
         return (
-            sorted(filter(bool, list(set(result))))
+            sorted(filter(bool, set(result)))
             if allow_whitespace
             else sorted({x.strip() for x in result if x.strip()})
         )
     return (
-        list(filter(bool, list(result)))
+        list(filter(bool, result))
         if allow_whitespace
-        else [x.strip() for x in filter(bool, list(result)) if x.strip()]
+        else [x.strip() for x in result if x.strip()]
     )
 
 
