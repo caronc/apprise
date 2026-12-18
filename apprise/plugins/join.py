@@ -446,7 +446,9 @@ class NotifyJoin(NotifyBase):
 
         # Include images with our message
         results["include_image"] = parse_bool(
-            results["qsd"].get("image", True)
+            results["qsd"].get(
+                "image", NotifyJoin.template_args["image"]["default"]
+            )
         )
 
         return results
