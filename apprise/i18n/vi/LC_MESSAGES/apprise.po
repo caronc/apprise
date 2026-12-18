@@ -1063,6 +1063,14 @@ msgstr "Lõi tạo hạt"
 msgid "Task Key"
 msgstr "Khóa công việc"
 
+#: apprise/plugins/echonotify.py:39
+msgid "Push ID"
+msgstr "ID thông báo đẩy"
+
+#: apprise/plugins/echonotify.py:49
+msgid "Signing Key"
+msgstr "Khóa ký"
+
 #: apprise/plugins/emby.py:113
 msgid "Modal"
 msgstr "Hộp thoại"
