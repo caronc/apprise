@@ -27,7 +27,8 @@
 #
 # Sign-up at https://wxpusher.zjiecode.com/
 #
-# Login and acquire your App Token
+# For personal notifications use the Simple Push Token (SPT) from
+# the WxPusher client. For users and topics, acquire an App Token.
 #   - Open the backend of the application:
 #         https://wxpusher.zjiecode.com/admin/
 #   - Find the appToken menu from the left menu bar, here you can reset the
@@ -112,17 +113,17 @@ class NotifyWxPusher(NotifyBase):
     notify_url = "https://wxpusher.zjiecode.com/api/send/message"
 
     # Define object templates
-    templates = ("{schema}://{token}/{targets}",)
+    templates = ("{schema}://{token}/{targets}", "{schema}://{token}")
 
     # Define our template tokens
     template_tokens = dict(
         NotifyBase.template_tokens,
         **{
             "token": {
-                "name": _("App Token"),
+                "name": _("App Token or Simple Push Token"),
                 "type": "string",
                 "required": True,
-                "regex": (r"^AT_[^\s]+$", "i"),
+                "regex": (r"^(?:AT_[^\s]+|SPT_[A-Za-z0-9_-]+)$", "i"),
                 "private": True,
             },
             "target_topic": {
@@ -139,7 +140,7 @@ class NotifyWxPusher(NotifyBase):
             "targets": {
                 "name": _("Targets"),
                 "type": "list:string",
-                "required": True,
+                "required": False,
             },
         },
     )
@@ -169,13 +170,18 @@ class NotifyWxPusher(NotifyBase):
         """Initialize WxPusher Object."""
         super().__init__(**kwargs)
 
-        # App Token (associated with WxPusher account)
         self.token = validate_regex(
             token, *self.template_tokens["token"]["regex"]
         )
         if not self.token:
-            msg = f"An invalid WxPusher App Token ({token}) was specified."
+            msg = "An invalid WxPusher token was specified."
             self.logger.warning(msg)
+            raise AppriseImproperlyConfigured(msg)
+
+        # A Simple Push Token identifies both the recipient and the credential.
+        self.simple_push = self.token.upper().startswith("SPT_")
+        if self.simple_push and (targets or self.user or self.password):
+            msg = "WxPusher Simple Push Tokens do not accept extra targets."
             raise AppriseImproperlyConfigured(msg)
 
         # Used for URL generation afterwards only
@@ -210,7 +216,7 @@ class NotifyWxPusher(NotifyBase):
     def send(self, body, title="", notify_type=NotifyType.INFO, **kwargs):
         """Perform WxPusher Notification."""
 
-        if not self._users and not self._topics:
+        if not self.simple_push and not self._users and not self._topics:
             # There were no services to notify
             self.logger.warning("There were no WxPusher targets to notify")
             return False
@@ -222,33 +228,34 @@ class NotifyWxPusher(NotifyBase):
             "Accept": "application/json",
         }
 
-        # Prepare our payload
         payload = {
-            "appToken": self.token,
             "content": body,
             "summary": title,
             "contentType": self.__content_type_map[self.notify_format],
-            "topicIds": self._topics,
-            "uids": self._users,
-            # unsupported at this time
-            # 'verifyPay': False,
-            # 'verifyPayType': 0,
-            "url": None,
         }
+        url = self.notify_url
+        if self.simple_push:
+            url += "/simple-push"
+            payload["spt"] = self.token
+        else:
+            payload.update(
+                appToken=self.token,
+                topicIds=self._topics,
+                uids=self._users,
+                url=None,
+            )
 
-        # Some Debug Logging
+        # Never log the payload or raw response, which may contain tokens.
         self.logger.debug(
-            f"WxPusher POST URL: {self.notify_url} "
-            f"(cert_verify={self.verify_certificate})"
+            f"WxPusher POST URL: {url} (cert_verify={self.verify_certificate})"
         )
-        self.logger.debug(f"WxPusher Payload: {payload}")
 
         # Always call throttle before any remote server i/o is made
         self.throttle()
 
         try:
             r = requests.post(
-                self.notify_url,
+                url,
                 data=json.dumps(payload).encode("utf-8"),
                 headers=headers,
                 verify=self.verify_certificate,
@@ -264,66 +271,53 @@ class NotifyWxPusher(NotifyBase):
                 # TypeError = r.content is None
                 # AttributeError = r is None
                 content = {}
-                self.logger.debug(
-                    "Failed to parse WxPusher JSON response; body: %r",
-                    (r.content or b"")[:2000],
-                )
+                self.logger.debug("Failed to parse WxPusher JSON response.")
 
-            # 1000 is the expected return code for a successful query
+            code = content.get("code") if isinstance(content, dict) else None
             if (
-                r.status_code == requests.codes.ok
-                and content
-                and content.get("code") == 1000
+                r.status_code != requests.codes.ok
+                or code != 1000
+                or (self.simple_push and content.get("success") is False)
             ):
-                # We're good!
-                self.logger.info(
-                    "Sent WxPusher notification to %d targets.",
-                    len(self._users) + len(self._topics),
+                reason = WXPUSHER_RESPONSE_CODES.get(
+                    code if isinstance(code, int) and code != 1000 else None,
+                    "Unexpected response.",
                 )
-
-            else:
-                error_str = (
-                    content.get("msg")
-                    if content
-                    else (
-                        WXPUSHER_RESPONSE_CODES.get(
-                            content.get("code") if content else None,
-                            "An unknown error occured.",
-                        )
-                    )
-                )
-
-                # We had a problem
-                status_str = (
-                    error_str
-                    if error_str
-                    else NotifyWxPusher.http_response_code_lookup(
-                        r.status_code
-                    )
-                )
-
                 self.logger.warning(
-                    "Failed to send WxPusher notification, "
-                    "code={}/{}: {}".format(
-                        r.status_code,
-                        "unk" if not content else content.get("code"),
-                        status_str,
-                    )
+                    "Failed to send WxPusher notification (HTTP %s): %s",
+                    r.status_code,
+                    reason,
                 )
-
-                self.logger.debug(
-                    "Response Details:\r\n%r",
-                    content if content else (r.content or b"")[:2000],
-                )
-
-                # Mark our failure
                 return False
+
+            if self.simple_push:
+                # A request can succeed while its only target is rejected.
+                rows = content.get("data")
+                if not (
+                    isinstance(rows, list)
+                    and len(rows) == 1
+                    and isinstance(rows[0], dict)
+                    and rows[0].get("code") == 1000
+                ):
+                    self.logger.warning(
+                        "WxPusher did not accept the recipient."
+                    )
+                    return False
+
+            self.logger.info(
+                "Sent WxPusher notification to %d targets.",
+                1
+                if self.simple_push
+                else len(self._users) + len(self._topics),
+            )
 
         except requests.RequestException as e:
             self.logger.warning(
                 "A Connection error occurred sending WxPusher notification."
             )
-            self.logger.debug(f"Socket Exception: {e!s}")
+            self.logger.debug(
+                "WxPusher connection error: %s", type(e).__name__
+            )
 
             return False
 
@@ -343,6 +337,14 @@ class NotifyWxPusher(NotifyBase):
 
         # Define any URL parameters
         params = self.url_parameters(privacy=privacy, *args, **kwargs)
+
+        if self.simple_push:
+            token = self.pprint(
+                self.token, privacy, mode=PrivacyMode.Secret, safe=""
+            )
+            return (
+                f"{self.secure_protocol}://{token}/?{self.urlencode(params)}"
+            )
 
         return "{schema}://{token}/{targets}/?{params}".format(
             schema=self.secure_protocol,
@@ -375,7 +377,7 @@ class NotifyWxPusher(NotifyBase):
         # by default
         results["targets"] = NotifyWxPusher.split_path(results["fullpath"])
 
-        # App Token
+        # App Token or Simple Push Token
         if "token" in results["qsd"] and len(results["qsd"]["token"]):
             # Extract the App token from an argument
             results["token"] = NotifyWxPusher.unquote(results["qsd"]["token"])
