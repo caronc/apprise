@@ -27,7 +27,6 @@
 
 import atexit
 import base64
-import binascii
 import builtins
 from collections.abc import Iterator, Sequence, Set as AbstractSet
 import contextlib
@@ -54,27 +53,10 @@ from .common import (
 from .exception import AppriseImproperlyConfigured
 from .logger import logger
 from .utils.disk import atomic_write, path_decode
-from .utils.flock import FileLock
+from .utils.flock import AppriseLockState, FileLock
 
 # Used for writing/reading time stored in cache file
 EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
-
-# AUTO mode stores that save their changes when Python exits.  The set only
-# holds weak references, so it never keeps a store alive.
-_AUTO_STORES = weakref.WeakSet()
-
-
-def _flush_auto_stores() -> None:
-    """Save every AUTO mode store that is still in use."""
-    # This runs before Python starts tearing down its modules.  A store
-    # saved any later can no longer open files, so its changes would be lost.
-    for store in list(_AUTO_STORES):
-        store.flush()
-
-
-# Save AUTO mode stores when Python exits
-atexit.register(_flush_auto_stores)
-
 
 # What reading a damaged cache file raises.  ValueError covers bad JSON and
 # text that is not valid UTF-8; RecursionError, very deeply nested JSON.
@@ -87,6 +69,28 @@ DAMAGED_CONTENT_ERRORS = (
     AttributeError,
     RecursionError,
 )
+
+# AUTO mode stores that save their changes when Python exits.  The set only
+# holds weak references, so it never keeps a store alive.
+_AUTO_STORES = weakref.WeakSet()
+
+
+def _flush_auto_stores() -> None:
+    """Save every AUTO mode store that is still in use."""
+    # This runs before Python starts tearing down its modules.  A store
+    # saved any later can no longer open files, so its changes would be lost.
+    for store in list(_AUTO_STORES):
+        try:
+            store.flush()
+
+        except Exception as e:
+            # One store that can't be saved must not stop the others
+            logger.warning("A persistent store could not be saved at exit.")
+            logger.debug("Persistent Storage Exception: %s", str(e))
+
+
+# Save AUTO mode stores when Python exits
+atexit.register(_flush_auto_stores)
 
 
 class CacheObject:
@@ -136,26 +140,33 @@ class CacheObject:
     ) -> None:
         """Sets a new expiry."""
 
-        if isinstance(expires, datetime):
-            self.__expires = expires.astimezone(timezone.utc)
+        try:
+            if isinstance(expires, datetime):
+                self.__expires = expires.astimezone(timezone.utc)
 
-        elif expires in (None, False):
-            # Accepted - no expiry
-            self.__expires = None
+            elif expires in (None, False):
+                # Accepted - no expiry
+                self.__expires = None
 
-        elif expires is True:
-            # Force expiry to now
-            self.__expires = datetime.now(tz=timezone.utc)
+            elif expires is True:
+                # Force expiry to now
+                self.__expires = datetime.now(tz=timezone.utc)
 
-        elif isinstance(expires, (float, int)):
-            self.__expires = datetime.now(tz=timezone.utc) + timedelta(
-                seconds=expires
-            )
+            elif isinstance(expires, (float, int)):
+                self.__expires = datetime.now(tz=timezone.utc) + timedelta(
+                    seconds=expires
+                )
 
-        else:  # Unsupported
+            else:  # Unsupported
+                raise AppriseImproperlyConfigured(
+                    f"An invalid expiry time ({expires}) was specified"
+                )
+
+        except (OverflowError, ValueError):
+            # Such as NaN, infinity, or a time too far away for a date
             raise AppriseImproperlyConfigured(
-                f"An invalid expiry time ({expires} was specified"
-            )
+                f"An invalid expiry time ({expires}) was specified"
+            ) from None
 
     def hash(self) -> str:
         """Our checksum to track the validity of our data."""
@@ -246,7 +257,10 @@ class CacheObject:
                 # Convert our object back to a bytes
                 value = base64.b64decode(value)
 
-            except binascii.Error:
+            except (TypeError, ValueError):
+                # TypeError is thrown if content is not a string
+                # ValueError (binascii.Error included) is thrown if the
+                # string is not valid base64 or not plain ASCII
                 logger.trace("CacheObject (bin) corrupted while loading")
                 return None
 
@@ -419,8 +433,10 @@ class PersistentStore:
         # disk, even keys we never saw
         self.__purged = False
 
-        # How deep we are in nested lock() calls
+        # How deep we are in nested lock() calls, and the process counting
+        # them.  A forked child starts its count over.
         self.__lock_depth = 0
+        self.__lock_pid = os.getpid()
 
         # A memory store is never shared with other processes, so a plain
         # thread lock is all it needs
@@ -450,6 +466,15 @@ class PersistentStore:
             self.__base_path = None
             self.__temp_path = None
             self.__data_path = None
+
+        # The lock shared by everything using this namespace on disk.  We
+        # keep hold of it so what it learns (such as being stuck) lasts
+        # between our calls.
+        self.__file_lock = (
+            FileLock.get(os.path.join(self.__base_path, self.__lock_file))
+            if self.__base_path
+            else None
+        )
 
         # Tracks when we have content to flush
         self.__dirty = False
@@ -578,7 +603,8 @@ class PersistentStore:
 
         # Lock the namespace while we write, so a prune can't delete the
         # file mid-write.  If the lock stays busy we write anyway.
-        with self.__namespace_lock().hold(self.lock_timeout):
+        lock = self.__namespace_lock()
+        with lock.hold(self.__wait(lock, self.lock_timeout)):
             return self.__write(data, key, compress, _recovery)
 
     def __write(
@@ -621,9 +647,11 @@ class PersistentStore:
                 # Compress first, so the size is known before writing
                 content = gzip.compress(content)
 
+            # Measure the folder again rather than trust an older count,
+            # since other stores may have written to it since
             if (
                 self.max_file_size > 0
-                and (len(content) + self.size() - prev_size)
+                and (len(content) + self.size(lazy=False) - prev_size)
                 > self.max_file_size
             ):
                 # The content to store is too large.
@@ -640,6 +668,9 @@ class PersistentStore:
                 io_file,
                 temp_dir=self.__temp_path,
                 backup=self.__backup(io_file),
+                # Once in place it's saved, even where the folder can't be
+                # synced (such as some network shares)
+                strict=False,
             ) as f:
                 f.write(content)
 
@@ -818,7 +849,7 @@ class PersistentStore:
         replaced = key in self._cache and self._cache[key].persistent
 
         # Store our new cache
-        self._cache[key] = CacheObject(value, expires, persistent=persistent)
+        self._cache[key] = cache
 
         # Set our dirty flag, but never clear it.  An earlier change may
         # still be waiting to be written.
@@ -845,17 +876,16 @@ class PersistentStore:
 
         if args:
             for arg in args:
-                try:
-                    del self._cache[arg]
+                # Remove our copy, if we have one
+                self._cache.pop(arg, None)
 
-                    # Set our dirty flag (if not set already)
-                    self.__dirty = True
+                # Set our dirty flag (if not set already)
+                self.__dirty = True
 
-                    # Track the key so the next save removes it from disk
-                    self.__changed.add(arg)
-
-                except KeyError:
-                    pass
+                # Track the key so the next save removes it from disk.  We
+                # do this even without a copy, since another store may
+                # have saved it since we last read the disk.
+                self.__changed.add(arg)
 
         else:
             # Remove everything, even if this store looks empty.  Other
@@ -891,9 +921,10 @@ class PersistentStore:
                     # Set our dirty flag
                     self.__dirty = True
 
-                if self._cache[key].persistent:
-                    # Track the key so the next save removes it from disk
-                    self.__changed.add(key)
+                # Our copy expired, so we have no value of our own to save.
+                # Saves already leave expired values out, so another
+                # store's newer value for this key is kept.
+                self.__changed.discard(key)
 
                 del self._cache[key]
 
@@ -920,25 +951,18 @@ class PersistentStore:
         # Prepare our cache file
         cache_file = self.cache_file
         try:
-            with gzip.open(cache_file, "rb") as f:
-                # Read our ontent from disk
-                self._cache = {}
-                content = self.__read_cache_bytes(f).decode(self.encoding)
-                for k, v in json.loads(content).items():
-                    co = CacheObject.instantiate(v)
-                    if co:
-                        # Verify our object before assigning it
-                        self._cache[k] = co
-
-                    elif not self.__dirty:
-                        # Track changes from our loadset
-                        self.__dirty = True
+            # Read our content from disk.  Anything dropped from it makes
+            # us dirty, so the next save leaves it out.
+            self._cache, self.__dirty = self.__read_entries()
 
         except DAMAGED_CONTENT_ERRORS:
             # Let users known there was a problem
             logger.warning(
                 "Corrupted access persistent cache content: %s", cache_file
             )
+
+            # None of it can be used, so start from nothing
+            self._cache = {}
 
             if not _recovery and self.__set_aside(cache_file):
                 # Start again without it
@@ -1061,10 +1085,22 @@ class PersistentStore:
         lock = self.__namespace_lock()
 
         # How long we may wait for the lock
-        wait = self.lock_timeout if timeout is None else timeout
+        wait = self.__wait(
+            lock, self.lock_timeout if timeout is None else timeout
+        )
 
         # Wait our turn (FileLock logs it if the lock stays busy)
         held = lock.acquire(wait)
+
+        # The process we entered in; it changes if we fork inside lock()
+        pid = os.getpid()
+
+        if held and self.__lock_pid != pid:
+            # We're a forked copy.  A thread that was inside lock() when we
+            # forked doesn't exist here, so its count goes too.  Holding the
+            # lock means no other thread here is inside it either.
+            self.__lock_depth = 0
+            self.__lock_pid = pid
 
         # Only the outermost lock() refreshes and saves.  If we didn't get
         # the lock we can't track nesting, so every call does both.
@@ -1072,17 +1108,21 @@ class PersistentStore:
         if held:
             self.__lock_depth += 1
 
+        # True only when no other thread or process can get in
+        alone = held and lock.state is AppriseLockState.HELD
+
         try:
             if outer:
                 # Start from the newest values other processes saved
-                self.__refresh()
+                self.__refresh(alone)
 
-            # True only when no other thread or process can get in
-            yield held and lock.held
+            yield alone
 
         finally:
-            if held:
-                # Leaving one level of lock()
+            if held and pid == os.getpid():
+                # Leaving one level of lock().  Skipped when we forked
+                # inside it, since the child started its count over and a
+                # thread there may be inside lock() now.
                 self.__lock_depth -= 1
 
             try:
@@ -1101,11 +1141,26 @@ class PersistentStore:
         return (
             self.__memory_lock
             if self.__mode == PersistentStoreMode.MEMORY
-            else FileLock.get(os.path.join(self.__base_path, self.__lock_file))
+            else self.__file_lock
         )
 
-    def __refresh(self) -> None:
-        """Read in what other processes saved, keeping our own changes."""
+    @staticmethod
+    def __wait(lock: FileLock, timeout: float) -> float:
+        """Return how long to wait for ``lock``, at most ``timeout`` seconds.
+
+        A lock that stayed busy for a whole wait last time was likely left
+        behind (such as by a crashed client on a network share).  It is
+        tried once without waiting until it can be taken again, so every
+        save is not held up by it.
+        """
+        # Wait the full time unless the last try found it stuck
+        return 0.0 if lock.state is AppriseLockState.BUSY else timeout
+
+    def __refresh(self, held: bool) -> None:
+        """Read in what other processes saved, keeping our own changes.
+
+        ``held``: whether this thread holds the namespace lock.
+        """
 
         if self.__mode == PersistentStoreMode.MEMORY:
             # Nothing here is shared with anyone else
@@ -1113,13 +1168,16 @@ class PersistentStore:
 
         if self._cache is None:
             # Nothing loaded yet, so a fresh load is all we need
-            self.__load_cache()
+            if self.__load_cache() and held:
+                # Our copy matches the disk until we let go of the lock
+                self.__namespace_lock().synced = self
+
             return
 
         # Merge what's on disk with our own changes
-        self.__merge()
+        self.__merge(held)
 
-    def __merge(self) -> None:
+    def __merge(self, held: bool) -> None:
         """Fold the copy saved on disk into our cache.
 
         - Keys this store set or removed keep our version.
@@ -1129,7 +1187,14 @@ class PersistentStore:
         - Values kept in memory only (``persistent=False``) never reach the
           disk, so ours carry over unchanged.
         - If the disk copy can't be read, our cache is left as it is.
+        - ``held``: whether this thread holds the namespace lock.  The disk
+          is not read again while nobody can have changed it since.
         """
+        lock = self.__namespace_lock()
+        if held and lock.synced is self:
+            # We've held the lock since our copy last matched the disk
+            return
+
         # Start from what's on disk, unless clear() wiped everything
         saved = {} if self.__purged else self.__read_disk()
         if saved is None:
@@ -1153,6 +1218,10 @@ class PersistentStore:
 
         # What's on disk, plus our own changes
         self._cache = saved
+
+        if held:
+            # Our copy matches the disk until we let go of the lock
+            lock.synced = self
 
     def __read_cache_bytes(self, f: gzip.GzipFile) -> bytes:
         """Return the unpacked cache content read from ``f``.
@@ -1178,6 +1247,34 @@ class PersistentStore:
 
         return content
 
+    def __read_entries(self) -> tuple[dict[str, CacheObject], bool]:
+        """Read the cache file and return its usable entries.
+
+        - Also returns whether any entry was left out (damaged or expired).
+        - Errors are passed on (FileNotFoundError, OSError, or one of
+          ``DAMAGED_CONTENT_ERRORS``), since each caller handles them its
+          own way.
+        """
+        with gzip.open(self.cache_file, "rb") as f:
+            # Unpack and parse it
+            content = json.loads(
+                self.__read_cache_bytes(f).decode(self.encoding)
+            )
+
+        entries = {}
+        dropped = False
+        for k, v in content.items():
+            co = CacheObject.instantiate(v)
+            if co:
+                # Keep only entries that are intact and not expired
+                entries[k] = co
+
+            else:
+                # Left out; whoever saves next drops it from the disk too
+                dropped = True
+
+        return entries, dropped
+
     def __read_disk(self) -> Optional[dict[str, CacheObject]]:
         """Return the entries saved on disk right now.
 
@@ -1186,19 +1283,8 @@ class PersistentStore:
         starts a new one.
         """
         try:
-            with gzip.open(self.cache_file, "rb") as f:
-                # Read our content from disk
-                content = json.loads(
-                    self.__read_cache_bytes(f).decode(self.encoding)
-                )
-
-            entries = {}
-            for k, v in content.items():
-                co = CacheObject.instantiate(v)
-                if co:
-                    # Keep only entries that are intact and not expired
-                    entries[k] = co
-
+            # Read our content from disk
+            entries, _ = self.__read_entries()
             return entries
 
         except FileNotFoundError:
@@ -1257,12 +1343,20 @@ class PersistentStore:
 
         # Keep other savers out while we read, merge and write.  If the
         # lock stays busy we save anyway.
-        with self.__namespace_lock().hold(timeout):
+        lock = self.__namespace_lock()
+        # Only a lock that truly holds everyone off can be trusted
+        with lock.hold(self.__wait(lock, timeout)) as held:
             # Pick up what other processes saved since our last read
-            self.__merge()
+            self.__merge(held)
 
             # Write the merged copy
-            if not self.__save(force=force, _recovery=_recovery):
+            saved = self.__save(force=force, _recovery=_recovery)
+            if held:
+                # A good save leaves the disk matching our copy.  After a
+                # failed one, read it again next time to be safe.
+                lock.synced = self if saved else None
+
+            if not saved:
                 return False
 
             # Saved, so nothing is pending any more
@@ -1398,6 +1492,9 @@ class PersistentStore:
                 cache_file,
                 temp_dir=self.__temp_path,
                 backup=self.__backup(cache_file),
+                # Once in place it's saved, even where the folder can't be
+                # synced (such as some network shares)
+                strict=False,
             ) as f:
                 f.write(content)
 
@@ -1410,8 +1507,10 @@ class PersistentStore:
             # We've already made our best effort to recover; give up
             return False
 
-        except TypeError as e:
-            # JSON object contains content that can not be encoded to disk
+        except (TypeError, ValueError, RecursionError) as e:
+            # JSON object contains content that can not be encoded to disk,
+            # such as an object that refers to itself or one nested too
+            # deeply
             logger.error(
                 "Persistent cache can not be written; bad input data: %s",
                 cache_file,
@@ -1589,11 +1688,17 @@ class PersistentStore:
 
         # Prepare our File Expiry.  A missing or negative value falls
         # back to the default expiry.
-        expires = datetime.now() - timedelta(
-            seconds=expires
-            if isinstance(expires, (float, int)) and expires >= 0
-            else PersistentStore.default_file_expiry
-        )
+        try:
+            expires = datetime.now() - timedelta(
+                seconds=expires
+                if isinstance(expires, (float, int)) and expires >= 0
+                else PersistentStore.default_file_expiry
+            )
+
+        except OverflowError:
+            # Further back than a date can go (such as infinity), so no
+            # file is old enough to remove
+            expires = datetime.min
 
         # Get our namespaces
         namespaces = PersistentStore.disk_scan(path, namespace)
@@ -1685,7 +1790,9 @@ class PersistentStore:
 
                 # Another thread in this process may be using it
                 in_use = not lock.acquire(0)
-                if not in_use and (lock.busy or lock.depth > 1):
+                if not in_use and (
+                    lock.state is AppriseLockState.BUSY or lock.depth > 1
+                ):
                     # Another process has it, or this thread is inside a
                     # lock() on it right now
                     lock.release()
@@ -1966,7 +2073,25 @@ class PersistentStore:
         """Delete selected files, cached data, or all stored content.
 
         Examples: ``delete("key", "key2")`` or ``delete(all=True)``.
+
+        The namespace lock is held meanwhile, so a save in progress elsewhere
+        can't put back what was just deleted.
         """
+        lock = self.__namespace_lock()
+        with lock.hold(self.__wait(lock, self.lock_timeout)):
+            return self.__delete(
+                *args, all=all, temp=temp, cache=cache, validate=validate
+            )
+
+    def __delete(
+        self,
+        *args: str,
+        all: Optional[bool] = None,
+        temp: Optional[bool] = None,
+        cache: Optional[bool] = None,
+        validate: bool = True,
+    ) -> bool:
+        """delete(), once the namespace lock is held (or given up on)."""
 
         # Our failure flag
         has_error = False
@@ -1988,6 +2113,11 @@ class PersistentStore:
         if cache is None:
             cache = bool(all)
 
+        if cache:
+            # The cache file goes below, so no store's copy can be trusted
+            # to match the disk any more
+            self.__namespace_lock().synced = None
+
         if cache and self._cache is not None:
             # Reset our object.  Even an empty cache can have removals
             # waiting to be saved.
@@ -1999,7 +2129,12 @@ class PersistentStore:
             self.__changed.clear()
             self.__purged = False
 
-        for path in self.files(exclude=False):
+        # Set when the cache file (or its backup) could not be removed
+        cache_left = False
+
+        # List the folder again rather than trust an older list, since other
+        # stores may have added files since
+        for path in self.files(exclude=False, lazy=False):
             # Some information we use to validate the actions of our clean()
             # call. This is so we don't remove anything we shouldn't
             base = os.path.dirname(path)
@@ -2087,8 +2222,19 @@ class PersistentStore:
                 # Permission error of some kind or disk problem...
                 # There is nothing we can do at this point
                 has_error = True
+                cache_left = cache_left or base == self.__base_path
                 logger.error("Failed to remove persistent file: %s", ppath)
                 logger.debug("Persistent Storage Exception: %s", str(e))
+
+        if cache_left:
+            # The old cache is still on disk.  Keep ours empty and treat it
+            # as wiped, so its keys are never read back in and our next
+            # save replaces it.
+            if self._cache is None:
+                self._cache = {}
+
+            self.__purged = True
+            self.__dirty = True
 
         # Reset our reference variables
         self.__cache_size = None
@@ -2113,3 +2259,25 @@ class PersistentStore:
     def mode(self) -> PersistentStoreMode:
         """Returns the Persistent Storage mode."""
         return self.__mode
+
+    @staticmethod
+    def forget_inherited_changes() -> None:
+        """Drop the unsaved changes a forked child copied from its parent.
+
+        - The parent still has them and saves them itself.  If the child
+          saved its copy too (such as when it exits), it could put back an
+          older value over one the parent saved since.
+        - The values stay readable in the child; only changes it makes from
+          here on are saved by it.
+        """
+        for store in list(_AUTO_STORES):
+            store.__changed.clear()
+            store.__dirty = False
+            store.__purged = False
+
+
+if hasattr(os, "register_at_fork"):  # pragma: no branch
+    # Windows has no fork(), so there is nothing to drop there
+    os.register_at_fork(
+        after_in_child=PersistentStore.forget_inherited_changes
+    )

@@ -34,6 +34,7 @@ from inspect import cleandoc
 import logging
 import os
 from pathlib import PurePosixPath
+import platform
 import random
 import re
 import sys
@@ -4481,8 +4482,9 @@ def test_atomic_write_replaces_a_file_in_one_step(tmpdir):
     assert _read(path) == b"new"
     assert os.listdir(str(tmpdir)) == ["data.json"]
 
-    # Both the file and the folder holding it were put on disk
-    assert fsync.call_count == 2
+    # Both the file and the folder holding it were put on disk.  Windows
+    # can't sync a folder, so only the file is.
+    assert fsync.call_count == (1 if platform.system() == "Windows" else 2)
 
     # Text is written too
     with utils.disk.atomic_write(path, "w", encoding="utf-8") as f:
@@ -4551,11 +4553,12 @@ def test_atomic_write_leaves_the_old_file_when_saving_fails(tmpdir):
     assert _read(path) == b"old"
     assert os.listdir(str(tmpdir)) == ["data"]
 
-    # The old backup can't be replaced
+    # The swap fails
     with (
+        mock.patch("os.replace", side_effect=OSError(errno.EACCES, "no")),
         mock.patch("os.unlink", side_effect=OSError(errno.EACCES, "no")),
         pytest.raises(OSError),
-        utils.disk.atomic_write(path, backup=path + ".bak") as f,
+        utils.disk.atomic_write(path) as f,
     ):
         f.write(b"new")
 
@@ -4563,6 +4566,98 @@ def test_atomic_write_leaves_the_old_file_when_saving_fails(tmpdir):
     # the untouched original
     assert _read(path) == b"old"
     assert len(os.listdir(str(tmpdir))) == 2
+
+
+def test_atomic_write_saves_when_no_backup_can_be_kept(tmpdir):
+    """A backup that can't be kept (such as on a share) never stops a save."""
+    path = os.path.join(str(tmpdir), "data")
+    backup = path + ".bak"
+    with open(path, "wb") as f:
+        f.write(b"old")
+
+    with (
+        mock.patch("os.link", side_effect=OSError(errno.EPERM, "no links")),
+        mock.patch("shutil.copy2", side_effect=OSError(errno.EACCES, "no")),
+        utils.disk.atomic_write(path, backup=backup) as f,
+    ):
+        f.write(b"new")
+
+    assert _read(path) == b"new"
+    assert not os.path.exists(backup)
+
+
+def test_atomic_write_removes_temp_files_left_behind(tmpdir):
+    """Old temporary files a stopped save left behind are removed."""
+    folder = str(tmpdir)
+    path = os.path.join(folder, "data")
+
+    def make(name, age):
+        # A file last changed ``age`` seconds ago
+        full = os.path.join(folder, name)
+        with open(full, "wb") as f:
+            f.write(b"x")
+
+        when = time.time() - age
+        os.utime(full, (when, when))
+        return name
+
+    stale = make("data.abc123.tmp", utils.disk.STALE_TEMP_AGE + 60)
+    fresh = make("data.def456.tmp", 5)
+    other = make("other.ghi789.tmp", utils.disk.STALE_TEMP_AGE + 60)
+    keep = make("data.keep", utils.disk.STALE_TEMP_AGE + 60)
+
+    with utils.disk.atomic_write(path) as f:
+        f.write(b"new")
+
+    # Only the stale one of ours went; a save may still be writing the
+    # fresh one, and the rest are not ours
+    assert sorted(os.listdir(folder)) == sorted(["data", fresh, other, keep])
+    assert stale not in os.listdir(folder)
+
+
+def test_sweep_temp_files_never_raises(tmpdir):
+    """Temporary files that can't be looked at or removed are left be."""
+    folder = str(tmpdir)
+    name = "data.abc123.tmp"
+    with open(os.path.join(folder, name), "wb"):
+        pass
+
+    with mock.patch.object(utils.disk, "STALE_TEMP_AGE", -60):
+        # The folder can't be read
+        with mock.patch("os.listdir", side_effect=OSError()):
+            utils.disk.sweep_temp_files(folder, "data.")
+
+        # The file can't be removed
+        with mock.patch("os.unlink", side_effect=OSError()):
+            utils.disk.sweep_temp_files(folder, "data.")
+
+        assert os.listdir(folder) == [name]
+
+        # Removed once it can be
+        utils.disk.sweep_temp_files(folder, "data.")
+
+    assert os.listdir(folder) == []
+
+    # A folder that is gone is not an error
+    utils.disk.sweep_temp_files(os.path.join(folder, "missing"), "data.")
+
+
+def test_atomic_write_leaves_nothing_open_on_a_bad_mode(tmpdir):
+    """A mode open() refuses leaves no file and no open handle behind."""
+    folder = str(tmpdir)
+    fds = "/proc/self/fd"
+    before = len(os.listdir(fds)) if os.path.isdir(fds) else None
+
+    with (
+        pytest.raises(ValueError),
+        utils.disk.atomic_write(os.path.join(folder, "data"), mode="bad"),
+    ):
+        pass
+
+    assert os.listdir(folder) == []
+    if before is not None:
+        # Where open handles can be counted, none was left open
+        assert len(os.listdir(fds)) == before
 
 
 def test_atomic_write_uses_the_temporary_folder_given(tmpdir):
@@ -4598,32 +4693,37 @@ def test_sync_file_skips_file_systems_that_cannot_sync(tmpdir):
             utils.disk.sync_file(f.fileno())
 
 
-def test_sync_folder_skips_folders_that_cannot_sync(tmpdir):
-    """Only a real write error is raised by sync_folder()."""
-    utils.disk.sync_folder(str(tmpdir))
+@pytest.mark.skipif(
+    platform.system() == "Windows", reason="Windows can't sync a folder"
+)
+def test_sync_dir_skips_folders_that_cannot_sync(tmpdir):
+    """Only a real write error is raised by sync_dir()."""
+    utils.disk.sync_dir(str(tmpdir))
 
     # A file system that can't sync a folder is not an error
     for code in utils.disk.UNSUPPORTED_SYNC_ERRORS:
         with mock.patch("os.fsync", side_effect=OSError(code, "no")):
-            utils.disk.sync_folder(str(tmpdir))
-
-    # Nor is Windows, which never opens the folder
-    with (
-        mock.patch("platform.system", return_value="Windows"),
-        mock.patch("os.open", side_effect=AssertionError("not opened")),
-    ):
-        utils.disk.sync_folder(str(tmpdir))
+            utils.disk.sync_dir(str(tmpdir))
 
     # A real write error is
     with (
         mock.patch("os.fsync", side_effect=OSError(errno.EIO, "I/O")),
         pytest.raises(OSError),
     ):
-        utils.disk.sync_folder(str(tmpdir))
+        utils.disk.sync_dir(str(tmpdir))
 
     # So is a folder that can't be opened
     with pytest.raises(OSError):
-        utils.disk.sync_folder(os.path.join(str(tmpdir), "missing"))
+        utils.disk.sync_dir(os.path.join(str(tmpdir), "missing"))
+
+
+def test_sync_dir_skipped_on_windows(tmpdir):
+    """Windows never opens the folder, since it can't sync one."""
+    with (
+        mock.patch("platform.system", return_value="Windows"),
+        mock.patch("os.open", side_effect=AssertionError("not opened")),
+    ):
+        utils.disk.sync_dir(str(tmpdir))
 
 
 def test_atomic_write_reports_a_folder_that_was_not_saved(tmpdir):
@@ -4631,7 +4731,7 @@ def test_atomic_write_reports_a_folder_that_was_not_saved(tmpdir):
     path = os.path.join(str(tmpdir), "file")
     with (
         mock.patch.object(
-            utils.disk, "sync_folder", side_effect=OSError(errno.EIO, "I/O")
+            utils.disk, "sync_dir", side_effect=OSError(errno.EIO, "I/O")
         ),
         pytest.raises(OSError),
         utils.disk.atomic_write(path) as f,
@@ -4651,10 +4751,10 @@ def test_atomic_write_saves_a_bare_file_name(tmpdir, monkeypatch):
 def test_atomic_write_can_count_a_save_whose_folder_was_not_synced(tmpdir):
     """With strict off, a save readers already see is kept and logged."""
     path = os.path.join(str(tmpdir), "file")
-    utils.disk.UNSYNCED_FOLDERS.clear()
+    utils.disk.UNSYNCED_DIRS.clear()
     with (
         mock.patch.object(
-            utils.disk, "sync_folder", side_effect=OSError(errno.EIO, "I/O")
+            utils.disk, "sync_dir", side_effect=OSError(errno.EIO, "I/O")
         ),
         mock.patch.object(utils.disk.logger, "log") as log,
     ):
@@ -4672,15 +4772,15 @@ def test_atomic_write_can_count_a_save_whose_folder_was_not_synced(tmpdir):
 
     # A full list of folders starts over
     with (
-        mock.patch.object(utils.disk, "MAX_UNSYNCED_FOLDERS", 1),
+        mock.patch.object(utils.disk, "MAX_UNSYNCED_DIRS", 1),
         mock.patch.object(
-            utils.disk, "sync_folder", side_effect=OSError(errno.EIO, "I/O")
+            utils.disk, "sync_dir", side_effect=OSError(errno.EIO, "I/O")
         ),
         utils.disk.atomic_write(path, strict=False) as f,
     ):
         f.write(b"three")
 
-    assert list(utils.disk.UNSYNCED_FOLDERS) == [str(tmpdir)]
+    assert list(utils.disk.UNSYNCED_DIRS) == [str(tmpdir)]
 
 
 def test_bytes_to_str():

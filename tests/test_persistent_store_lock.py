@@ -26,30 +26,35 @@
 # POSSIBILITY OF SUCH DAMAGE.
 
 import contextlib
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 import errno
+import gc
 import gzip
 import json
 
 # Disable logging for a cleaner testing output
 import logging
 import os
+import platform
 import shutil
 import subprocess
 import sys
 import threading
 import time
 from unittest import mock
+import warnings
 
 import pytest
 
 from apprise import persistent_store
+from apprise.exception import AppriseImproperlyConfigured
 from apprise.persistent_store import (
     CacheObject,
     PersistentStore,
     PersistentStoreMode,
 )
-from apprise.utils import flock
+from apprise.utils import disk, flock
+from apprise.utils.flock import AppriseLockState
 
 logging.disable(logging.CRITICAL)
 
@@ -77,6 +82,12 @@ for _ in range(rounds):
 """
 
 # System file locks are needed to stand in for another process
+needs_file_locks = pytest.mark.skipif(
+    flock.fcntl is None and flock.msvcrt is None,
+    reason="Requires file locks",
+)
+
+# Some tests break fcntl itself to see how a failure is handled
 needs_fcntl = pytest.mark.skipif(
     flock.fcntl is None, reason="Requires fcntl file locks"
 )
@@ -95,8 +106,23 @@ def lock_path(store):
 def hold_elsewhere(path):
     """Lock ``path`` through a file of its own, like another process."""
     fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
-    flock.fcntl.flock(fd, flock.fcntl.LOCK_EX)
+    if flock.fcntl is not None:
+        # A second open file is locked apart from ours, even in this process
+        flock.fcntl.flock(fd, flock.fcntl.LOCK_EX)
+
+    else:
+        # Windows locks belong to a file handle, so a second handle stands
+        # in for another process
+        flock.msvcrt.locking(fd, flock.msvcrt.LK_NBLCK, 1)
+
     return fd
+
+
+def let_go(fd):
+    """Release a lock taken by hold_elsewhere() and close its file."""
+    # Windows may free a lock some time after its file closes, so release
+    # it first
+    flock.FileLock.unlock(fd)
 
 
 def test_saves_keep_keys_other_stores_saved(tmpdir):
@@ -353,7 +379,7 @@ def test_lock_keeps_a_counter_between_processes(tmpdir):
     assert make_store(tmpdir).get("count") == 100
 
 
-@needs_fcntl
+@needs_file_locks
 def test_lock_gives_up_on_a_busy_process_lock(tmpdir):
     """A lock another process holds past the timeout is skipped."""
     store = make_store(tmpdir)
@@ -374,7 +400,7 @@ def test_lock_gives_up_on_a_busy_process_lock(tmpdir):
             assert store.flush()
 
     finally:
-        os.close(fd)
+        let_go(fd)
 
     assert make_store(tmpdir).get("count") == 3
 
@@ -544,7 +570,7 @@ def test_disk_prune_skips_a_namespace_in_use(tmpdir):
     assert os.path.isfile(lock_path(store))
 
 
-@needs_fcntl
+@needs_file_locks
 def test_disk_prune_skips_a_namespace_another_process_holds(tmpdir):
     """A namespace another process holds keeps all of its files."""
     store = make_store(tmpdir)
@@ -558,7 +584,7 @@ def test_disk_prune_skips_a_namespace_another_process_holds(tmpdir):
         assert os.path.isfile(lock_path(store))
 
     finally:
-        os.close(fd)
+        let_go(fd)
 
     # Free again, so the next prune removes it
     PersistentStore.disk_prune(path=str(tmpdir), expires=0, action=True)
@@ -723,6 +749,22 @@ def test_damaged_copies_are_pruned_with_temporary_files(tmpdir):
     assert not os.path.exists(aside_path(store))
 
 
+@pytest.mark.parametrize("expires", [float("inf"), 10**20, 10**12])
+def test_disk_prune_keeps_everything_for_a_huge_expiry(tmpdir, expires):
+    """An expiry too far back to be a date removes nothing."""
+    store = make_store(tmpdir)
+    assert store.set("a", 1)
+    assert store.flush()
+
+    # Make it as old as a file can be
+    os.utime(store.cache_file, (0, 0))
+    result = PersistentStore.disk_prune(
+        path=str(tmpdir), expires=expires, action=True
+    )
+    assert result == {"shared": []}
+    assert os.path.exists(store.cache_file)
+
+
 def test_saves_put_the_cache_on_disk_and_keep_a_backup(tmpdir):
     """A save is synced to disk and the copy it replaces is kept."""
     store = make_store(tmpdir)
@@ -733,8 +775,9 @@ def test_saves_put_the_cache_on_disk_and_keep_a_backup(tmpdir):
         assert store.set("a", 2)
         assert store.flush()
 
-    # The new copy and the folder holding it
-    assert fsync.call_count == 2
+    # The new copy and the folder holding it.  Windows can't sync a folder,
+    # so only the copy is.
+    assert fsync.call_count == (1 if platform.system() == "Windows" else 2)
 
     # The copy it replaced is the backup
     backup = store.cache_file[: -len(".psdata")] + "._psbak"
@@ -858,15 +901,58 @@ def test_an_oversized_cache_is_never_saved(tmpdir):
         assert make_store(tmpdir).get("a") == "x" * 100
 
 
-def test_a_save_the_disk_could_not_keep_is_reported(tmpdir):
-    """A save whose folder could not reach the disk is a failed save."""
+def test_a_folder_that_cannot_sync_still_saves(tmpdir):
+    """A folder that can't be synced (such as on a share) still saves."""
     store = make_store(tmpdir)
     assert store.set("a", 1)
     with mock.patch(
-        "apprise.utils.disk.sync_folder",
+        "apprise.utils.disk.sync_dir",
         side_effect=OSError(errno.EIO, "I/O"),
     ):
-        assert store.flush() is False
+        assert store.flush() is True
+        assert store.write(b"data", key="k") is True
+
+    assert make_store(tmpdir).get("a") == 1
+    assert store.read(key="k") == b"data"
+
+
+@needs_file_locks
+def test_a_stuck_lock_is_waited_on_once(tmpdir):
+    """A lock left busy is waited on once, then tried without waiting."""
+    store = make_store(tmpdir)
+    assert store.set("count", 0)
+    assert store.flush()
+
+    fd = hold_elsewhere(lock_path(store))
+    try:
+        with mock.patch.object(PersistentStore, "lock_timeout", 0.5):
+            # The first try waits out the whole timeout
+            started = time.monotonic()
+            with store.lock() as held:
+                assert held is False
+                store.set("count", 1)
+
+            assert time.monotonic() - started >= 0.5
+
+            # Later ones don't wait on it again, and still save
+            started = time.monotonic()
+            with store.lock() as held:
+                assert held is False
+                store.set("count", 2)
+
+            assert store.write(b"data", key="k") is True
+            assert store.set("count", 3)
+            assert store.flush() is True
+            assert time.monotonic() - started < 0.4
+
+    finally:
+        let_go(fd)
+
+    # Free again, so it is held as usual
+    with store.lock() as held:
+        assert held is True
+
+    assert make_store(tmpdir).get("count") == 3
 
 
 def test_damaged_cache_entries_never_log_their_content():
@@ -990,3 +1076,473 @@ def test_disk_prune_skips_a_namespace_being_written(tmpdir):
         assert store.write(b"new", key="data") is True
 
     assert store.read(key="data") == b"new"
+
+
+def test_locked_updates_read_the_disk_once(tmpdir):
+    """A save inside lock() does not read again what lock() just read."""
+    store = make_store(tmpdir)
+    assert store.set("count", 0)
+    assert store.flush()
+
+    with mock.patch("gzip.open", wraps=gzip.open) as opened:
+        for _ in range(5):
+            with store.lock() as held:
+                assert held is True
+                store.set("count", store.get("count") + 1)
+
+                # A save made inside the block reads nothing either
+                assert store.flush()
+
+    # One read each, when lock() starts
+    assert opened.call_count == 5
+    assert make_store(tmpdir).get("count") == 5
+
+
+def test_locked_updates_read_saves_made_meanwhile(tmpdir):
+    """A save by another store inside our lock() is read back, not lost."""
+    store = make_store(tmpdir)
+    other = make_store(tmpdir)
+    assert store.set("x", 1)
+    assert store.flush()
+
+    with store.lock():
+        # Another store saves while this thread holds the lock
+        assert other.set("b", 2)
+        assert other.flush()
+        store.set("a", 1)
+
+    fresh = make_store(tmpdir)
+    assert (fresh.get("a"), fresh.get("b"), fresh.get("x")) == (1, 2, 1)
+
+    # The cache file removed meanwhile is not brought back either
+    with store.lock():
+        other.delete(cache=True)
+        store.set("c", 3)
+
+    fresh = make_store(tmpdir)
+    assert (fresh.get("c"), fresh.get("x")) == (3, None)
+
+
+def test_a_failed_save_reads_the_disk_again(tmpdir):
+    """After a save fails inside lock(), the next save reads the disk."""
+    store = make_store(tmpdir)
+    assert store.set("a", 1)
+    assert store.flush()
+
+    lock = flock.FileLock.get(lock_path(store))
+    with store.lock():
+        assert lock.synced is store
+        store.set("a", 2)
+        with mock.patch.object(
+            PersistentStore, "_PersistentStore__save", return_value=False
+        ):
+            assert store.flush() is False
+
+        assert lock.synced is None
+
+    # Released, so nothing is trusted any more
+    assert lock.synced is None
+    assert make_store(tmpdir).get("a") == 2
+
+
+# Saves a value, then stops right before the new file is swapped into place
+STOPPED_SAVE_SCRIPT = """
+import os
+import sys
+import time
+from unittest import mock
+import warnings
+from apprise.persistent_store import PersistentStore, PersistentStoreMode
+
+store = PersistentStore(
+    namespace="shared", path=sys.argv[1], mode=PersistentStoreMode.AUTO
+)
+store.set("a", 1)
+
+def stall(src, dst):
+    # Tell the test we're mid-save, then wait to be stopped
+    print("saving", flush=True)
+    time.sleep(60)
+
+with mock.patch("os.replace", side_effect=stall):
+    store.flush()
+"""
+
+
+def test_a_stopped_save_leaves_nothing_for_long(tmpdir):
+    """A temporary file left by a killed process goes with the next save."""
+    env = dict(os.environ)
+    env["PYTHONPATH"] = REPO_ROOT + os.pathsep + env.get("PYTHONPATH", "")
+
+    # Stop a process in the middle of a save, the way docker stop or the
+    # out-of-memory killer would
+    proc = subprocess.Popen(
+        [sys.executable, "-c", STOPPED_SAVE_SCRIPT, str(tmpdir)],
+        env=env,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert proc.stdout.readline().strip() == "saving"
+        proc.kill()
+
+    finally:
+        proc.wait(timeout=60)
+        proc.stdout.close()
+
+    # It had no chance to clean up after itself
+    store = make_store(tmpdir)
+    temp = os.path.join(store.path, "tmp")
+    left = os.listdir(temp)
+    assert len(left) == 1
+
+    # Once old enough that no save could still be writing it, the next
+    # save removes it
+    when = time.time() - disk.STALE_TEMP_AGE - 60
+    os.utime(os.path.join(temp, left[0]), (when, when))
+    assert store.set("b", 2)
+    assert store.flush()
+    assert os.listdir(temp) == []
+
+
+def test_delete_holds_the_namespace_lock(tmpdir):
+    """Files are deleted while the namespace lock is held."""
+    store = make_store(tmpdir)
+    assert store.write(b"data", key="data") is True
+    assert store.set("key", "value") is True
+    assert store.flush() is True
+
+    # Note how deep the lock was each time a file was removed
+    lock = flock.FileLock.get(lock_path(store))
+    depths = []
+    real_unlink = os.unlink
+
+    def unlink(path, *args, **kwargs):
+        """Remove ``path``, noting how deep the lock is."""
+        depths.append(lock.depth)
+        return real_unlink(path, *args, **kwargs)
+
+    with mock.patch("os.unlink", side_effect=unlink):
+        assert store.delete() is True
+
+    assert depths
+    assert set(depths) == {1}
+
+    # It's let go afterwards
+    assert lock.depth == 0
+    assert store.get("key") is None
+    assert store.read(key="data") is None
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="Requires fork()")
+@pytest.mark.skipif(flock.fcntl is None, reason="Requires fcntl file locks")
+@pytest.mark.parametrize(
+    "mode, expected",
+    [
+        # Read from the disk, so the parent's last save is seen
+        (PersistentStoreMode.AUTO, 2),
+        # Kept in memory, so the child has what was there when it forked
+        (PersistentStoreMode.MEMORY, 1),
+    ],
+)
+def test_a_forked_child_can_lock_a_store_it_inherited(tmpdir, mode, expected):
+    """A store copied into a forked child locks and refreshes normally."""
+    store = make_store(tmpdir, mode=mode)
+    with store.lock():
+        store.set("key", 1)
+
+    inside = threading.Event()
+    leave = threading.Event()
+
+    def holder():
+        """Stay inside lock() until told to leave, then save a change."""
+        with store.lock():
+            inside.set()
+            leave.wait(10)
+            store.set("key", 2)
+
+    thread = threading.Thread(target=holder)
+    thread.start()
+    assert inside.wait(10)
+
+    # Fork while another thread is inside lock()
+    read_fd, write_fd = os.pipe()
+    with warnings.catch_warnings():
+        # Python warns about forking a process that runs threads
+        warnings.simplefilter("ignore", DeprecationWarning)
+        pid = os.fork()
+
+    if pid == 0:  # pragma: no cover
+        # The child: wait for the parent to let go, then lock and read
+        os.close(read_fd)
+        try:
+            with store.lock(timeout=10) as alone:
+                found = store.get("key")
+
+            os.write(write_fd, "{} {}".format(alone, found).encode())
+
+        finally:
+            os._exit(0)
+
+    os.close(write_fd)
+    leave.set()
+    thread.join()
+    os.waitpid(pid, 0)
+    with os.fdopen(read_fd, "rb") as f:
+        result = f.read().decode()
+
+    # The child got the lock, and read what it should
+    assert result == "True {}".format(expected)
+
+
+def test_a_forked_store_starts_its_lock_count_over(tmpdir):
+    """A lock() count copied from a parent is dropped in the child."""
+    store = make_store(tmpdir)
+    with store.lock():
+        store.set("key", 1)
+
+    # Another store saves a change our copy hasn't seen
+    other = make_store(tmpdir)
+    with other.lock():
+        other.set("key", 2)
+
+    # As if forked while another thread was inside lock()
+    store._PersistentStore__lock_depth = 1
+    with (
+        mock.patch("os.getpid", return_value=os.getpid() + 1),
+        store.lock() as alone,
+    ):
+        # It counts as the outer lock(), so the disk is read again
+        assert alone is True
+        assert store.get("key") == 2
+
+    assert store._PersistentStore__lock_depth == 0
+
+
+def test_stale_lock_exit_after_fork_keeps_new_holds(tmpdir):
+    """A lock() left after fork() doesn't undo one the child entered."""
+    store = make_store(tmpdir)
+    lock = store._PersistentStore__namespace_lock()
+    entered, leave = threading.Event(), threading.Event()
+    seen = []
+
+    def child_thread():
+        with store.lock() as alone:
+            seen.append(alone)
+            entered.set()
+            leave.wait(5)
+
+    with contextlib.ExitStack() as stack:
+        with store.lock():
+            # What the child runs right after fork(); from here on we are
+            # the child
+            flock.reset_file_locks()
+            stack.enter_context(
+                mock.patch("os.getpid", return_value=os.getpid() + 1)
+            )
+
+            # A thread in the child enters lock() before we leave ours
+            thread = threading.Thread(target=child_thread)
+            thread.start()
+            assert entered.wait(5)
+
+        # Our exit left the child thread's hold and count alone
+        assert lock.depth == 1
+        assert lock.state is AppriseLockState.HELD
+        assert store._PersistentStore__lock_depth == 1
+
+        leave.set()
+        thread.join()
+
+    assert seen == [True]
+    assert lock.depth == 0
+    assert store._PersistentStore__lock_depth == 0
+
+
+def test_delete_removes_files_another_store_added(tmpdir):
+    """delete() lists the folder again, so newer files go too."""
+    store = make_store(tmpdir)
+    assert store.files(exclude=False) == []
+
+    # Another store writes after our list was made
+    other = make_store(tmpdir)
+    assert other.write(b"data", key="added") is True
+
+    assert store.delete(all=True) is True
+    assert other.files(exclude=False, lazy=False) == []
+
+
+def test_write_counts_files_another_store_added(tmpdir):
+    """write() measures the folder again before checking the limit."""
+    store = make_store(tmpdir)
+    store.max_file_size = 100
+    assert store.size() == 0
+
+    # Another store fills most of the room after we measured
+    other = make_store(tmpdir)
+    assert other.write(b"x" * 80, key="first", compress=False) is True
+
+    # Ours no longer fits
+    assert store.write(b"y" * 40, key="second", compress=False) is False
+    assert store.write(b"y" * 10, key="second", compress=False) is True
+
+
+@pytest.mark.parametrize("loaded", [True, False])
+def test_a_failed_cache_delete_keeps_the_store_wiped(tmpdir, loaded):
+    """When the cache file can't be removed, its keys stay gone."""
+    store = make_store(tmpdir)
+    store.set("old", 1)
+    store.flush()
+
+    # A fresh store hasn't read the cache file in yet
+    store = make_store(tmpdir) if not loaded else store
+    cache_file = store.cache_file
+    unlink = os.unlink
+
+    def refuse(path, *args, **kwargs):
+        if path == cache_file:
+            raise OSError(errno.EACCES, "denied")
+        return unlink(path, *args, **kwargs)
+
+    with mock.patch("os.unlink", side_effect=refuse):
+        assert store.delete(cache=True) is False
+
+    # Still on disk, but never read back in by us
+    assert os.path.exists(cache_file)
+    assert store.get("old") is None
+
+    # Our next save replaces it
+    store.set("new", 2)
+    assert store.flush() is True
+
+    fresh = make_store(tmpdir)
+    assert fresh.get("old") is None
+    assert fresh.get("new") == 2
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="Requires fork()")
+def test_a_forked_child_never_saves_its_parents_changes(tmpdir):
+    """A child exiting doesn't put back an older value the parent had."""
+    store = make_store(tmpdir)
+    store.set("key", "old")
+
+    read_fd, write_fd = os.pipe()
+    with warnings.catch_warnings():
+        # Python warns about forking a process that runs threads
+        warnings.simplefilter("ignore", DeprecationWarning)
+        pid = os.fork()
+
+    if pid == 0:  # pragma: no cover
+        # The child: once the parent has saved, exit the way Python does
+        try:
+            os.read(read_fd, 1)
+            persistent_store._flush_auto_stores()
+            del store
+            gc.collect()
+
+        finally:
+            os._exit(0)
+
+    store.set("key", "new")
+    assert store.flush() is True
+    os.write(write_fd, b"x")
+    os.waitpid(pid, 0)
+    os.close(read_fd)
+    os.close(write_fd)
+
+    # The parent's value is still the one on disk
+    assert make_store(tmpdir).get("key") == "new"
+
+
+def test_a_forked_child_saves_only_its_own_changes(tmpdir):
+    """Inherited changes are dropped; the child's own are still saved."""
+    store = make_store(tmpdir)
+    store.set("parent", 1)
+
+    # What the child runs right after fork()
+    PersistentStore.forget_inherited_changes()
+
+    # Still readable, but not saved by us
+    assert store.get("parent") == 1
+    store.set("child", 2)
+    assert store.flush() is True
+
+    fresh = make_store(tmpdir)
+    assert fresh.get("parent") is None
+    assert fresh.get("child") == 2
+
+
+@pytest.mark.parametrize("saved", [True, False])
+def test_prune_keeps_a_newer_value_another_store_saved(tmpdir, saved):
+    """Pruning our expired copy never removes another store's new value."""
+    store = make_store(tmpdir)
+    store.set("key", "old", expires=0.05)
+    if saved:
+        # Both stores start from the same saved value
+        assert store.flush() is True
+
+    # Another store saves a fresh value for the key
+    other = make_store(tmpdir)
+    other.set("key", "new")
+    assert other.flush() is True
+
+    # Our copy expires and is pruned
+    time.sleep(0.1)
+    assert store.prune() is True
+    assert store.flush() is True
+
+    assert make_store(tmpdir).get("key") == "new"
+
+
+def test_prune_still_removes_an_expired_value_from_disk(tmpdir):
+    """An expired value nobody replaced is gone from the file after prune."""
+    store = make_store(tmpdir)
+    store.set("key", "old", expires=0.05)
+    store.set("other", "kept")
+    assert store.flush() is True
+
+    time.sleep(0.1)
+    assert store.prune() is True
+    assert store.flush() is True
+
+    with gzip.open(store.cache_file, "rb") as f:
+        saved = json.loads(f.read())
+
+    assert "key" not in saved
+    assert "other" in saved
+
+
+@pytest.mark.parametrize(
+    "expires",
+    [
+        float("nan"),
+        float("inf"),
+        10**30,
+        datetime.max.replace(tzinfo=timezone(timedelta(hours=-1))),
+    ],
+)
+def test_an_unusable_expiry_is_refused(tmpdir, expires):
+    """An expiry no date can hold raises the usual configuration error."""
+    store = make_store(tmpdir)
+    with pytest.raises(AppriseImproperlyConfigured):
+        store.set("key", "value", expires=expires)
+
+    assert store.get("key") is None
+
+
+@pytest.mark.parametrize(
+    "mode", [PersistentStoreMode.AUTO, PersistentStoreMode.FLUSH]
+)
+def test_clear_removes_a_key_another_store_added(tmpdir, mode):
+    """clear("key") removes it even when our copy never had it."""
+    store = make_store(tmpdir, mode=mode)
+    assert store.get("key") is None
+
+    # Another store saves the key after we read the disk
+    other = make_store(tmpdir)
+    other.set("key", "value")
+    assert other.flush() is True
+
+    store.clear("key")
+    assert store.flush() is True
+    assert make_store(tmpdir).get("key") is None

@@ -6494,8 +6494,8 @@ def test_plugin_matrix_e2ee_senders_never_share_a_message_index(tmpdir):
 
 @pytest.mark.skipif(not CRYPTOGRAPHY_AVAILABLE, reason="Requires cryptography")
 @pytest.mark.skipif(flock.fcntl is None, reason="Requires fcntl file locks")
-def test_plugin_matrix_e2ee_encrypt_refuses_while_storage_is_busy(tmpdir):
-    """Nothing is encrypted while another sender holds the storage lock."""
+def test_plugin_matrix_e2ee_encrypt_storage_trouble(tmpdir):
+    """Storage that can't be locked or saved switches to our own session."""
     from apprise.plugins.matrix.e2ee import MatrixMegOlmSession
 
     obj = NotifyMatrix(
@@ -6509,49 +6509,129 @@ def test_plugin_matrix_e2ee_encrypt_refuses_while_storage_is_busy(tmpdir):
             storage_path=str(tmpdir),
         ),
     )
-    session = MatrixMegOlmSession()
+    shared = MatrixMegOlmSession()
     with obj.store.lock():
-        obj.store.set("e2ee_megolm_!r:h", session.to_dict())
+        obj.store.set("e2ee_megolm_!r:h", shared.to_dict())
 
     event = {"type": "m.room.message", "content": {"body": "hello"}}
 
-    # Another process holds the lock past our short wait
-    path = os.path.join(obj.store.path, ".lock")
-    fd = os.open(path, os.O_RDWR)
-    flock.fcntl.flock(fd, flock.fcntl.LOCK_EX)
-    try:
-        with mock.patch.object(PersistentStore, "lock_timeout", 0.05):
-            assert obj._e2ee_encrypt("!r:h", session, event) is None
+    def saved_counter():
+        """Return the shared session's next index, as saved."""
+        data = obj.store.get("e2ee_megolm_!r:h")
+        return MatrixMegOlmSession.from_dict(data)._counter
 
-    finally:
-        os.close(fd)
-
-    # No message index was used up, here or on disk
-    assert session._counter == 0
-    saved = obj.store.get("e2ee_megolm_!r:h")
-    assert MatrixMegOlmSession.from_dict(saved)._counter == 0
-
-    # Storage that can't keep senders apart is refused as well
     with mock.patch.object(
-        flock.fcntl,
-        "flock",
-        side_effect=OSError(errno.ENOLCK, "No locks available"),
+        obj, "_e2ee_share_room_key", return_value=True
+    ) as share:
+        # Another process holds the lock past our short wait
+        path = os.path.join(obj.store.path, ".lock")
+        fd = os.open(path, os.O_RDWR)
+        flock.fcntl.flock(fd, flock.fcntl.LOCK_EX)
+        try:
+            with mock.patch.object(PersistentStore, "lock_timeout", 0.05):
+                own, _ = obj._e2ee_encrypt("!r:h", shared, event)
+
+        finally:
+            os.close(fd)
+
+        # A session of our own was made, and the room got its key
+        assert own.session_id != shared.session_id
+        assert own._counter == 1
+        assert share.call_count == 1
+
+        # The shared session was left alone
+        assert shared._counter == 0
+        assert saved_counter() == 0
+
+        # Storage that can't keep senders apart uses it again
+        with mock.patch.object(
+            flock.fcntl,
+            "flock",
+            side_effect=OSError(errno.ENOLCK, "No locks available"),
+        ):
+            session, _ = obj._e2ee_encrypt("!r:h", shared, event)
+
+        assert session is own
+        assert own._counter == 2
+
+        # So does storage that can't save the next index
+        with mock.patch.object(obj.store, "flush", return_value=False):
+            session, _ = obj._e2ee_encrypt("!r:h", shared, event)
+
+        assert session is own
+        assert own._counter == 3
+
+        # Its key was only shared once
+        assert share.call_count == 1
+
+        # The shared session whose index was never saved is dropped, so
+        # its older copy can never be saved over a newer one later
+        assert obj.store.get("e2ee_megolm_!r:h") is None
+        disk = PersistentStore(
+            path=os.path.dirname(obj.store.path),
+            namespace=os.path.basename(obj.store.path),
+        )
+        assert disk.get("e2ee_megolm_!r:h") is None
+
+        # With no shared session saved, our own is used
+        session, _ = obj._e2ee_encrypt("!r:h", shared, event)
+        assert session is own
+        assert own._counter == 4
+
+        # A session of our own that is due to rotate is replaced
+        with mock.patch.object(
+            MatrixMegOlmSession, "should_rotate", return_value=True
+        ):
+            session, _ = obj._e2ee_encrypt("!r:h", shared, event)
+
+        assert session.session_id != own.session_id
+        assert share.call_count == 2
+
+        # The next send starts a new shared session, which is then used
+        fresh = obj._e2ee_get_megolm("!r:h")
+        session, _ = obj._e2ee_encrypt("!r:h", fresh, event)
+        assert session.session_id == fresh.session_id
+
+        # Saved past the index it just used, ready for the next sender
+        assert saved_counter() == session._counter == 1
+
+    # A key that can't reach the room means nothing can be sent
+    obj._e2ee_own[2].clear()
+    with (
+        mock.patch.object(obj.store, "flush", return_value=False),
+        mock.patch.object(obj, "_e2ee_share_room_key", return_value=False),
     ):
-        assert obj._e2ee_encrypt("!r:h", session, event) is None
+        assert obj._e2ee_encrypt("!r:h", shared, event) is None
 
-    assert session._counter == 0
 
-    # Once free again, encryption goes ahead
-    session, _ = obj._e2ee_encrypt("!r:h", session, event)
-    assert session._counter == 1
+@pytest.mark.skipif(not CRYPTOGRAPHY_AVAILABLE, reason="Requires cryptography")
+def test_plugin_matrix_e2ee_own_session_after_fork():
+    """A forked copy never carries on from its parent's own session."""
+    obj = NotifyMatrix(
+        host="h", user="u", password="pass", targets=["#r"], e2ee=True
+    )
+    event = {"type": "m.room.message", "content": {"body": "hello"}}
 
-    # A used index that could not be saved is never sent
-    with mock.patch.object(obj.store, "flush", return_value=False):
-        assert obj._e2ee_encrypt("!r:h", session, event) is None
+    with mock.patch.object(obj, "_e2ee_share_room_key", return_value=True):
+        parent, _ = obj._e2ee_encrypt_own("!r:h", event)
+        assert obj._e2ee_encrypt_own("!r:h", event)[0] is parent
 
-    # Nor one the store could not even take in
-    with mock.patch.object(obj.store, "set", return_value=False):
-        assert obj._e2ee_encrypt("!r:h", session, event) is None
+        # As if forked while a thread was using the parent's sessions
+        _, lock, _ = obj._e2ee_own
+        assert lock.acquire(timeout=1)
+        try:
+            with mock.patch("os.getpid", return_value=os.getpid() + 1):
+                child, _ = obj._e2ee_encrypt_own("!r:h", event)
+
+        finally:
+            lock.release()
+
+    # The child made a session of its own, without waiting on the lock
+    assert child.session_id != parent.session_id
+    assert child._counter == 1
+
+    # The parent's session was left where it was
+    assert parent._counter == 2
 
 
 @pytest.mark.skipif(not CRYPTOGRAPHY_AVAILABLE, reason="Requires cryptography")
@@ -6566,7 +6646,8 @@ def test_plugin_matrix_e2ee_encrypt_picks_the_newest_usable_session():
     event = {"type": "m.room.message", "content": {"body": "hello"}}
     ours = MatrixMegOlmSession()
 
-    # Nothing saved: ours is used and saved
+    # The saved copy is ours: it is used and saved past the index taken
+    obj.store.set(key, ours.to_dict())
     session, _ = obj._e2ee_encrypt("!r:h", ours, event)
     assert session is ours
     assert obj.store.get(key)["counter"] == 1
@@ -6579,24 +6660,58 @@ def test_plugin_matrix_e2ee_encrypt_picks_the_newest_usable_session():
     assert session is ours
     assert ours._counter == 2
 
-    # A newer session the room has no key for yet: ours is kept
-    newer = MatrixMegOlmSession()
-    obj.store.set(key, newer.to_dict())
+    # A saved copy ahead of ours: we carry on from it
+    ahead = ours.to_dict()
+    ahead["counter"] = 5
+    obj.store.set(key, ahead)
     session, _ = obj._e2ee_encrypt("!r:h", ours, event)
-    assert session is ours
+    assert session.session_id == ours.session_id
+    assert session._counter == 6
+    assert ours._counter == 2
 
-    # Once the room has the newer session's key, that session is used
+    # Once the room has a newer session's key, that session is used
+    newer = MatrixMegOlmSession()
     obj.store.set(key, newer.to_dict())
     obj.store.set("e2ee_key_shared_!r:h", newer.session_id)
     session, _ = obj._e2ee_encrypt("!r:h", ours, event)
     assert session.session_id == newer.session_id
     assert session._counter == 1
 
-    # An unreadable saved copy is replaced by ours
-    obj.store.set(key, {"version": -1})
-    session, _ = obj._e2ee_encrypt("!r:h", ours, event)
-    assert session is ours
-    assert obj.store.get(key)["session_id"] == ours.session_id
+    # Any saved copy we can't safely carry on from uses our own session
+    # instead, and leaves the saved copy alone
+    with mock.patch.object(
+        obj, "_e2ee_share_room_key", return_value=True
+    ) as share:
+        # A newer session the room has no key for yet
+        newest = MatrixMegOlmSession()
+        obj.store.set(key, newest.to_dict())
+        session, _ = obj._e2ee_encrypt("!r:h", ours, event)
+        assert session.session_id not in (
+            ours.session_id,
+            newest.session_id,
+        )
+        assert obj.store.get(key)["session_id"] == newest.session_id
+        assert obj.store.get(key)["counter"] == 0
+        own = session
+
+        # An unreadable saved copy
+        obj.store.set(key, {"version": -1})
+        session, _ = obj._e2ee_encrypt("!r:h", ours, event)
+        assert session is own
+        assert obj.store.get(key) == {"version": -1}
+
+        # Nothing saved (removed or expired since we loaded ours)
+        obj.store.clear(key)
+        session, _ = obj._e2ee_encrypt("!r:h", ours, event)
+        assert session is own
+        assert obj.store.get(key) is None
+
+    # Our own session's key went to the room once
+    assert share.call_count == 1
+    assert own._counter == 3
+
+    # Ours was never used past where it was
+    assert ours._counter == 2
 
 
 @mock.patch("requests.put")
@@ -7118,7 +7233,7 @@ def test_plugin_matrix_e2ee_send_to_room_formats(
             is False
         )
 
-    # Storage stayed busy, so nothing is encrypted or sent
+    # The room could not get a key to read it with, so nothing is sent
     obj = _make_obj(NotifyFormat.TEXT)
     session3 = MatrixMegOlmSession()
     obj.store.set("e2ee_megolm_!r:h", session3.to_dict())
@@ -7337,7 +7452,7 @@ def test_plugin_matrix_e2ee_send_attachment_errors(
                 is False
             )
 
-        # Storage stayed busy, so nothing is encrypted or sent
+        # The room could not get a key to read it with, so nothing is sent
         mock_put.reset_mock()
         with (
             mock.patch(
@@ -7369,6 +7484,9 @@ def test_plugin_matrix_e2ee_send_attachment_errors(
         obj_noauth.device_id = "DEV"
         obj_noauth._e2ee_account = MatrixOlmAccount()
         sess_noauth = MatrixMegOlmSession()
+
+        # Saved, as _e2ee_get_megolm() would have done
+        obj_noauth.store.set("e2ee_megolm_!r:h", sess_noauth.to_dict())
         with mock.patch(
             "requests.post",
             return_value=_mk_resp({"content_uri": "mxc://h/y"}),
@@ -8390,6 +8508,9 @@ def test_plugin_matrix_rich_title_separator(
     if encrypted:
         obj._e2ee_account = MatrixOlmAccount()
         session = MatrixMegOlmSession()
+
+        # Saved, as _e2ee_get_megolm() would have done
+        obj.store.set("e2ee_megolm_!room:localhost", session.to_dict())
         obj.store.set("e2ee_key_shared_!room:localhost", session.session_id)
 
         def capture_encrypt(event):

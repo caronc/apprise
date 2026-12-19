@@ -38,12 +38,14 @@
 #
 # Usage:
 #
-#   with FileLock.get("/path/to/folder/.lock").hold(timeout=10) as held:
+#   lock = FileLock.get("/path/to/folder/.lock")
+#   with lock.hold(timeout=10) as held:
 #       if held:
 #           ...  # Other threads and processes are held off
 
 from collections.abc import Iterator
 import contextlib
+from enum import Enum
 import errno
 import logging
 import os
@@ -70,6 +72,52 @@ except ImportError:
 
 from ..logger import logger
 
+# Every lock this process is using, keyed by lock file path, so everything
+# using the same file shares one lock.  Entries are weak references, so a
+# lock nobody uses any more is freed instead of piling up in a
+# long-running program.
+FILE_LOCKS: "weakref.WeakValueDictionary[str, FileLock]" = (
+    weakref.WeakValueDictionary()
+)
+
+# The locks (by path, or by id when they have none) that stayed busy and were
+# warned about, until they are taken again
+BUSY_LOCKS: "set[object]" = set()
+
+# The lock files that could not be locked at all and were warned about
+UNLOCKABLE_LOCKS: "set[str]" = set()
+
+# The most entries each set above keeps.  A long-running program (such as
+# Apprise API) can touch a lot of paths, so a full set is emptied rather
+# than left to grow.  At worst, a warning shows up again.
+MAX_WARNED_LOCKS = 1024
+
+# Guards FILE_LOCKS.  It is re-entrant because something being cleaned up
+# while this is held may need a lock of its own.
+FILE_LOCKS_GUARD = threading.RLock()
+
+# Every lock made in this process, including ones not in FILE_LOCKS (such as
+# a memory store's lock, which has no file).  A forked child resets them all.
+# It holds weak references, so it never keeps a lock alive.
+ALL_LOCKS: "weakref.WeakSet[FileLock]" = weakref.WeakSet()
+
+
+class AppriseLockState(str, Enum):
+    """What the last attempt to take a FileLock got."""
+
+    # Not taken yet, or let go since
+    UNLOCKED = "unlocked"
+
+    # Taken; other threads and processes are held off
+    HELD = "held"
+
+    # Another thread or process kept it past the time limit
+    BUSY = "busy"
+
+    # File locks don't work here (such as on some network shares, or a lock
+    # file that can't be opened).  Only threads in this process take turns.
+    UNSUPPORTED = "unsupported"
+
 
 class FileLock:
     """Lets one thread or process at a time work on what a file guards.
@@ -78,8 +126,8 @@ class FileLock:
       thread holding it may enter again without waiting on itself.
     - Other processes are held off with a system lock on the lock file.
       The system releases it by itself when the process ends or crashes.
-    - Every wait has a time limit.  When it runs out, ``busy`` is set and
-      the caller decides whether to carry on without the lock.
+    - Every wait has a time limit. ``state`` then tells what the attempt
+      got, and the caller decides whether to carry on without the lock.
     - A lock that stays busy is logged as a warning once, then at debug
       level until it is taken again, so the log is not flooded.
     - A lock file that can't be locked at all (such as on a network share
@@ -117,9 +165,22 @@ class FileLock:
         # The open lock file while the system lock is held
         self.fd = None
 
-        # Set when we last gave up because another process kept the lock
-        # past the time limit
-        self.busy = False
+        # What the last attempt got.  Only the thread holding the lock
+        # should rely on it while the lock is in use.
+        self.state = AppriseLockState.UNLOCKED
+
+        # Whoever last matched its copy to what this lock guards while
+        # holding it.  Cleared on the final release, since other processes
+        # may change things from then on.
+        self.synced = None
+
+        # The thread holding the lock, so only it can let go.  A thread
+        # that forks inside a block then can't release, in the child, a
+        # lock another thread there has taken since.
+        self.owner = None
+
+        # Let a forked child find us to reset
+        ALL_LOCKS.add(self)
 
     @staticmethod
     def get(path: str) -> "FileLock":
@@ -140,27 +201,20 @@ class FileLock:
 
             return lock
 
-    @property
-    def held(self) -> bool:
-        """Whether other processes are held off right now.
-
-        Only meaningful to the thread holding the lock.  A lock without a
-        file has no other processes to hold off, so it counts as held.
-        """
-        return self.path is None or self.fd is not None
-
     def acquire(self, timeout: float) -> bool:
         """Wait up to ``timeout`` seconds for the lock.
 
-        - Returns True once this thread holds it; call release() after.
+        - Returns True once this thread is in; call release() after, from
+          the same thread.
+          ``state`` then says whether other processes are held off
+          (``HELD``), one of them kept the lock (``BUSY``), or file locks
+          don't work here (``UNSUPPORTED``).
         - Returns False when another thread in this process kept it past
           the time limit.  Nothing is held, so do not call release().
-        - Check ``held`` afterwards: it is False when the system lock could
-          not be taken.  ``busy`` then tells whether another process had it
-          (True) or locking does not work here (False).
         """
-        # A negative wait is treated as no wait at all
-        timeout = max(0.0, timeout)
+        # A negative wait is treated as no wait at all, and an endless (or
+        # huge) one as the longest wait the system allows
+        timeout = min(max(0.0, timeout), threading.TIMEOUT_MAX)
 
         # Note the start time, so the file lock only gets what time is left
         started = time.monotonic()
@@ -175,23 +229,35 @@ class FileLock:
         # up) doesn't try to take it twice.
         self.depth += 1
         if self.depth == 1:
-            # Fresh attempt
-            self.busy = False
+            # This thread holds it now
+            self.owner = threading.get_ident()
 
-            if self.path:
-                # Hold off other processes with whatever time is left
-                self.fd = self.lock_file(
-                    timeout - (time.monotonic() - started)
+            try:
+                # Fresh attempt.  Without a lock file, only threads take
+                # turns, so having the thread lock is all it takes.
+                self.fd, self.state = (
+                    # Hold off other processes with whatever time is left
+                    self.lock_file(timeout - (time.monotonic() - started))
+                    if self.path
+                    else (None, AppriseLockState.HELD)
                 )
 
-            if self.busy:
+            except BaseException:
+                # Interrupted (such as by Ctrl+C) while waiting.  Undo our
+                # entry, so the lock isn't left taken by nobody.
+                self.depth = 0
+                self.owner = None
+                self.thread_lock.release()
+                raise
+
+            if self.state is AppriseLockState.BUSY:
                 self.report_busy(timeout)
 
             else:
                 # Not busy, so the next busy spell warns again
                 BUSY_LOCKS.discard(self.path or id(self))
 
-                if not self.held:
+                if self.state is AppriseLockState.UNSUPPORTED:
                     # The lock file could not be locked at all
                     self.report_unlockable()
 
@@ -214,11 +280,15 @@ class FileLock:
           and decides what to do; the reason was logged already.
         """
         if not self.acquire(timeout):
+            # Another thread kept it.  Our state belongs to that thread, so
+            # it's left alone.
             yield False
             return
 
         try:
-            yield self.held
+            # A real bool, since every state is a non-empty string and so
+            # would always count as true in an ``if``
+            yield self.state is AppriseLockState.HELD
 
         finally:
             self.release()
@@ -270,29 +340,56 @@ class FileLock:
         )
 
     def release(self) -> None:
-        """Let go of one entry; the last one frees the lock for others."""
+        """Let go of one entry; the last one frees the lock for others.
+
+        - A call from a thread that doesn't hold the lock does nothing.
+        - So after a fork, a block entered in the parent can end without
+          releasing what a thread in the child has taken since.
+        """
+        if self.depth == 0 or self.owner != threading.get_ident():
+            # Nothing of ours is held.  This happens when a thread forks
+            # while holding the lock: the child's copy was reset, but the
+            # thread still leaves its block, perhaps while another thread
+            # in the child has taken the lock since.
+            return
 
         # Count this exit
         self.depth -= 1
-        if self.depth == 0 and self.fd is not None:
-            # Release the system lock so other processes can take it
-            fd, self.fd = self.fd, None
-            self.unlock(fd)
-            logger.trace("Lock released: %s", self.path)
+        if self.depth == 0:
+            # Others may change what we guard from here on
+            self.synced = None
+
+            # No thread holds it any more
+            self.owner = None
+
+            if self.state is AppriseLockState.HELD:
+                # Let go.  A BUSY or UNSUPPORTED state is kept, so the next
+                # caller can tell how the last attempt went.
+                self.state = AppriseLockState.UNLOCKED
+
+            if self.fd is not None:
+                # Release the system lock so other processes can take it
+                fd, self.fd = self.fd, None
+                self.unlock(fd)
+                logger.trace("Lock released: %s", self.path)
 
         # Let the next thread in this process take its turn
         self.thread_lock.release()
 
-    def lock_file(self, timeout: float) -> Optional[int]:
-        """Take the system lock on our lock file and return it open.
+    def lock_file(
+        self, timeout: float
+    ) -> tuple[Optional[int], AppriseLockState]:
+        """Take the system lock on our lock file; return it open and our state.
 
-        Returns None when the lock can't be taken in time (``busy`` is set)
-        or at all.  The reason is logged at debug level.
+        - ``(fd, HELD)`` once taken.  Keep the file open until release.
+        - ``(None, BUSY)`` when another process kept it past ``timeout``.
+        - ``(None, UNSUPPORTED)`` when it can't be locked at all.  The reason
+          is logged at debug level.
         """
         if fcntl is None and msvcrt is None:
             # This system offers no file locks; threads still take turns
             logger.debug("File locks are not supported here: %s", self.path)
-            return None
+            return None, AppriseLockState.UNSUPPORTED
 
         # Stop waiting at this time
         deadline = time.monotonic() + max(0.0, timeout)
@@ -305,62 +402,73 @@ class FileLock:
 
         # Open the lock file, creating it when it is missing
         fd = self.open_file()
-        while fd is not None:
-            try:
-                # Try to take the system lock without blocking
-                locked = self.try_lock(fd)
+        try:
+            while fd is not None:
+                try:
+                    # Try to take the system lock without blocking
+                    locked = self.try_lock(fd)
 
-            except OSError as e:
-                # Such as a network share that does not support file locks
-                self.unlock(fd)
-                logger.debug("Could not lock %s: %s", self.path, str(e))
-                return None
+                except OSError as e:
+                    # Such as a network share that does not support file
+                    # locks
+                    logger.debug("Could not lock %s: %s", self.path, str(e))
+                    return None, AppriseLockState.UNSUPPORTED
 
-            if locked:
-                if self.is_current(fd):
-                    # We hold the same file every other process opens
-                    return fd
+                if locked:
+                    if self.is_current(fd):
+                        # We hold the same file every other process opens.
+                        # It's the caller's to close from here on.
+                        held, fd = fd, None
+                        return held, AppriseLockState.HELD
 
-                # remove() deleted the file while we waited on it, so it no
-                # longer protects anything.  Let it go and lock the new one.
-                self.unlock(fd)
-                logger.trace(
-                    "Lock file was replaced; locking the new one: %s",
-                    self.path,
-                )
-                swaps += 1
-                if swaps > self.max_swaps:
-                    logger.debug(
-                        "Lock file keeps being replaced: %s", self.path
+                    # remove() deleted the file while we waited on it, so it
+                    # no longer protects anything.  Let it go and lock the
+                    # new one.  Forget it before closing it, so it's never
+                    # closed twice.
+                    old, fd = fd, None
+                    self.unlock(old)
+                    logger.trace(
+                        "Lock file was replaced; locking the new one: %s",
+                        self.path,
                     )
-                    return None
+                    swaps += 1
+                    if swaps > self.max_swaps:
+                        logger.debug(
+                            "Lock file keeps being replaced: %s", self.path
+                        )
+                        return None, AppriseLockState.UNSUPPORTED
 
-                # Open (and create) the replacement
-                fd = self.open_file()
-                continue
+                    # Open (and create) the replacement
+                    fd = self.open_file()
+                    continue
 
-            # Another process holds it; stop once our time runs out
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                # acquire() reports it
+                # Another process holds it; stop once our time runs out
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    # acquire() reports it
+                    return None, AppriseLockState.BUSY
+
+                if delay == self.poll_min:
+                    # The first time we find it taken
+                    logger.trace(
+                        "Lock held by another process; waiting up to "
+                        "%.2fs: %s",
+                        remaining,
+                        self.path,
+                    )
+
+                # Pause before trying again, never past the deadline
+                time.sleep(min(delay, remaining))
+                delay = min(delay * 2, self.poll_max)
+
+            # The lock file could not be opened; the reason was logged
+            return None, AppriseLockState.UNSUPPORTED
+
+        finally:
+            if fd is not None:
+                # We're not keeping it, even if interrupted (such as by
+                # Ctrl+C) while waiting; close it
                 self.unlock(fd)
-                self.busy = True
-                return None
-
-            if delay == self.poll_min:
-                # The first time we find it taken
-                logger.trace(
-                    "Lock held by another process; waiting up to %.2fs: %s",
-                    remaining,
-                    self.path,
-                )
-
-            # Pause before trying again, never past the deadline
-            time.sleep(min(delay, remaining))
-            delay = min(delay * 2, self.poll_max)
-
-        # The lock file could not be opened; the reason was logged
-        return None
 
     def open_file(self) -> Optional[int]:
         """Open the lock file, creating it (and its folder) when missing."""
@@ -460,9 +568,10 @@ class FileLock:
             # Removed and not created again yet
             return False
 
-        except OSError:
-            # We can't tell; keep the lock we already hold
-            return True
+        except OSError as e:
+            # We can't tell, so it can't be trusted to hold everyone off
+            logger.debug("Could not check lock file %s: %s", self.path, str(e))
+            return False
 
         return (held.st_dev, held.st_ino) == (current.st_dev, current.st_ino)
 
@@ -533,49 +642,38 @@ class FileLock:
             self.thread_lock.release()
 
 
-# Every lock this process is using, keyed by lock file path, so everything
-# using the same file shares one lock.  Entries are weak references, so a
-# lock nobody uses any more is freed instead of piling up in a
-# long-running program.
-FILE_LOCKS: "weakref.WeakValueDictionary[str, FileLock]" = (
-    weakref.WeakValueDictionary()
-)
-
-# The locks (by path, or by id when they have none) that stayed busy and were
-# warned about, until they are taken again
-BUSY_LOCKS: "set[object]" = set()
-
-# The lock files that could not be locked at all and were warned about
-UNLOCKABLE_LOCKS: "set[str]" = set()
-
-# The most entries each set above keeps.  A long-running program (such as
-# Apprise API) can touch a lot of paths, so a full set is emptied rather
-# than left to grow.  At worst, a warning shows up again.
-MAX_WARNED_LOCKS = 1024
-
-# Guards FILE_LOCKS.  It is re-entrant because something being cleaned up
-# while this is held may need a lock of its own.
-FILE_LOCKS_GUARD = threading.RLock()
-
-
 def reset_file_locks() -> None:
     """Forget the locks a forked child copied from its parent.
 
-    The child is a new process.  It holds none of its parent's locks, and a
-    thread that held one in the parent does not exist in the child.  Start
-    it with a fresh set so it never waits on a lock nobody will release.
+    - The child is a new process.  It holds none of its parent's locks, and
+      a thread that held one in the parent does not exist in the child, so
+      every lock starts over with nothing held.
+    - Each lock is reset where it is, since stores keep hold of theirs.
+      New ones would leave a store waiting on a lock nobody will release.
+    - Every lock is reset, including ones made without ``get()``.
     """
-    global FILE_LOCKS, FILE_LOCKS_GUARD
+    global ALL_LOCKS, FILE_LOCKS, FILE_LOCKS_GUARD
 
-    for lock in list(FILE_LOCKS.values()):
+    locks = list(ALL_LOCKS)
+    for lock in locks:
         if lock.fd is not None:
             # Only close our copy.  Releasing it would also release the
             # parent's lock, since both share the same open file.
             with contextlib.suppress(OSError):
                 os.close(lock.fd)
 
-    # Start over with nothing held
-    FILE_LOCKS = weakref.WeakValueDictionary()
+        # Start over with nothing held
+        lock.thread_lock = threading.RLock()
+        lock.depth = 0
+        lock.fd = None
+        lock.state = AppriseLockState.UNLOCKED
+        lock.synced = None
+        lock.owner = None
+
+    # The same locks in fresh sets and a fresh guard, in case another thread
+    # was using them when we forked
+    ALL_LOCKS = weakref.WeakSet(locks)
+    FILE_LOCKS = weakref.WeakValueDictionary(list(FILE_LOCKS.items()))
     FILE_LOCKS_GUARD = threading.RLock()
 
 

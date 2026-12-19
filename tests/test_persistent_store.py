@@ -730,7 +730,8 @@ def test_persistent_storage_corruption_handling(tmpdir):
         mock.patch("os.rename", side_effect=OSError()),
         mock.patch("os.unlink", side_effect=OSError()),
     ):
-        assert not pc.flush(force=True)
+        # The old backup can't be refreshed; the save still goes ahead
+        assert pc.flush(force=True)
 
     # Create another entry
     pc["mykey"] = 42
@@ -907,8 +908,8 @@ def test_persistent_storage_corruption_handling(tmpdir):
 
     # Causes an initialization
     pc["abc"] = 1
-    with mock.patch("os.unlink", side_effect=OSError()):
-        # Now we can't set data
+    with mock.patch("tempfile.mkstemp", side_effect=OSError()):
+        # Now we can't save, so we can't set data
         with pytest.raises(KeyError):
             pc["new-key"] = "value"
         # However keys that alrady exist don't get caught in check
@@ -944,17 +945,9 @@ def test_persistent_storage_corruption_handling(tmpdir):
 
     # Create a key
     pc.set("abc", "a-test-value")
-    with mock.patch("os.unlink", side_effect=(OSError(), None)):
-        # We failed to move our content in place
-        assert pc.flush(force=True) is False
-
-    with mock.patch("os.unlink", side_effect=(OSError(), FileNotFoundError())):
-        # We failed to move our content in place
-        assert pc.flush(force=True) is False
-
-    with mock.patch("os.unlink", side_effect=(OSError(), OSError())):
-        # We failed to move our content in place
-        assert pc.flush(force=True) is False
+    with mock.patch("os.unlink", side_effect=OSError()):
+        # The old backup can't be removed; the content is still saved
+        assert pc.flush(force=True) is True
 
 
 def test_persistent_custom_io(tmpdir):
@@ -1060,18 +1053,16 @@ def test_persistent_custom_io(tmpdir):
 
     pc.delete()
     with mock.patch("os.unlink", side_effect=OSError()):
-        # The old backup can't be removed, so nothing is replaced
-        assert pc.write(b"test") is False
+        # The old backup can't be removed; the save still goes ahead
+        assert pc.write(b"test") is True
 
     pc.delete()
     with mock.patch("os.replace", side_effect=OSError()):
         # The new file can't be swapped into place
         assert pc.write(b"test") is False
 
-    with (
-        mock.patch("os.stat", side_effect=OSError()),
-        mock.patch("os.close", side_effect=(None, OSError())),
-    ):
+    with mock.patch("os.stat", side_effect=OSError()):
+        # The current file can't be measured, so nothing is written
         assert pc.write(b"test") is False
 
 
@@ -1270,6 +1261,16 @@ def test_persistent_storage_cache_object(tmpdir):
         )
         is None
     )
+
+    # A bytes entry that is not base64 text only drops that entry
+    for value in (123, "é€"):
+        assert (
+            CacheObject.instantiate(
+                {"v": value, "x": None, "c": "bytes"},
+                verify=False,
+            )
+            is None
+        )
 
     obj = CacheObject.instantiate(
         {
@@ -1764,3 +1765,47 @@ def test_persistent_storage_auto_saved_at_exit(tmpdir):
         namespace="abc", path=str(tmpdir), mode=PersistentStoreMode.AUTO
     )
     assert reloaded.get("key") == "value"
+
+
+def test_persistent_storage_exit_saves_every_store_it_can(tmpdir):
+    """A store that fails to save at exit doesn't stop the others."""
+    stores = [
+        PersistentStore(
+            namespace=name, path=str(tmpdir), mode=PersistentStoreMode.AUTO
+        )
+        for name in ("abc", "def")
+    ]
+    for store in stores:
+        assert store.set("key", "value") is True
+
+    # Whichever store comes first, the other is still saved
+    for bad in stores:
+        good = stores[1] if bad is stores[0] else stores[0]
+        with mock.patch.object(bad, "flush", side_effect=RuntimeError()):
+            persistent_store._flush_auto_stores()
+
+        assert os.path.isfile(good.cache_file)
+        os.unlink(good.cache_file)
+        good.set("key", "again")
+
+
+@pytest.mark.parametrize("problem", ["loop", "nested"])
+def test_persistent_storage_unsavable_value(tmpdir, problem):
+    """A value JSON can't write fails the save instead of raising."""
+    store = PersistentStore(
+        namespace="abc", path=str(tmpdir), mode=PersistentStoreMode.AUTO
+    )
+    if problem == "loop":
+        # A list that contains itself
+        value = []
+        value.append(value)
+
+    else:
+        # Deeper than Python can follow
+        value = []
+        for _ in range(100000):
+            value = [value]
+
+    assert store.set("key", value) is True
+    assert store.flush() is False
+    assert not os.path.isfile(store.cache_file)

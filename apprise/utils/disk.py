@@ -34,6 +34,7 @@ import platform
 import re
 import shutil
 import tempfile
+import time
 from typing import IO, Optional
 
 from ..logger import logger
@@ -46,8 +47,17 @@ UNSUPPORTED_SYNC_ERRORS = frozenset(
 
 # The folders a non-strict atomic_write() could not put on disk, warned about
 # once each.  A full set starts over rather than growing without end.
-UNSYNCED_FOLDERS: "set[str]" = set()
-MAX_UNSYNCED_FOLDERS = 1024
+UNSYNCED_DIRS: "set[str]" = set()
+MAX_UNSYNCED_DIRS = 1024
+
+# Ends the name of every temporary file atomic_write() makes, so the ones a
+# stopped program left behind can be found and removed
+TEMP_SUFFIX = ".tmp"
+
+# How old (in seconds) such a temporary file must be before it counts as
+# left behind.  It's far longer than any save takes, and allows for clocks
+# that differ between a network share and this machine.
+STALE_TEMP_AGE = 3600
 
 # Pre-Escape content since we reference it so much
 ESCAPED_PATH_SEPARATOR = re.escape("\\/")
@@ -171,7 +181,7 @@ def sync_file(fd: int) -> None:
             raise
 
 
-def sync_folder(path: str) -> None:
+def sync_dir(path: str) -> None:
     """Make sure files just placed in a folder stay there after a crash.
 
     - Skipped on Windows, which can't open a folder like a file.
@@ -194,6 +204,45 @@ def sync_folder(path: str) -> None:
         os.close(fd)
 
 
+def sweep_temp_files(folder: str, prefix: str) -> None:
+    """Remove temporary files atomic_write() left behind in ``folder``.
+
+    - Only names that start with ``prefix`` and end in ``TEMP_SUFFIX`` are
+      looked at, so nothing else in the folder is ever touched.
+    - Only files older than ``STALE_TEMP_AGE`` go, so a save still running
+      (even in another process) keeps its file.
+    - Never raises.  Whatever can't be removed is tried again next time.
+    """
+    # Anything not changed since this time was left by a save that never
+    # finished (such as one stopped by SIGTERM, SIGKILL or a power loss)
+    cutoff = time.time() - STALE_TEMP_AGE
+
+    try:
+        names = os.listdir(folder)
+
+    except OSError:
+        # The folder is gone or can't be read; nothing to tidy
+        return
+
+    for name in names:
+        if not (name.startswith(prefix) and name.endswith(TEMP_SUFFIX)):
+            # Not one of our temporary files
+            continue
+
+        temp = os.path.join(folder, name)
+        try:
+            if os.lstat(temp).st_mtime >= cutoff:
+                # Recent enough that a save may still be writing it
+                continue
+
+            os.unlink(temp)
+            logger.debug("Removed a temporary file left behind: %s", temp)
+
+        except OSError as e:
+            # Gone already, or not ours to remove; tried again next time
+            logger.debug("Could not remove temporary file %s: %s", temp, e)
+
+
 @contextlib.contextmanager
 def atomic_write(
     path: str,
@@ -210,8 +259,12 @@ def atomic_write(
     - When the block ends, the file is put on disk and then swapped into
       place in one step, so a crash never leaves half a file behind.
     - ``backup``: where to keep the file being replaced, if there is one.
+      If it can't be kept, the save still goes ahead.
     - An error raised before the swap leaves ``path`` as it was.  The
       temporary file is removed and the error is passed on.
+    - A temporary file a stopped program left behind (such as after
+      SIGKILL or a power loss) is removed by the next save of ``path``,
+      once it is ``STALE_TEMP_AGE`` seconds old.
     - An error putting the folder on disk after the swap is passed on
       too, but then ``path`` already holds the new content.  It may not
       survive a crash, so treat it as not saved.
@@ -222,12 +275,22 @@ def atomic_write(
     # A bare file name means the current folder
     folder = os.path.dirname(path) or os.curdir
 
+    # Our temporary files are named after the file they replace
+    prefix = os.path.basename(path) + "."
+
+    # Clear out any a stopped program left behind for this same file
+    sweep_temp_files(temp_dir or folder, prefix)
+
     # The temporary name never ends in the suffix of a file that is read
     fd, temp = tempfile.mkstemp(
-        prefix=os.path.basename(path), dir=temp_dir or folder
+        prefix=prefix, suffix=TEMP_SUFFIX, dir=temp_dir or folder
     )
     try:
-        with os.fdopen(fd, mode, encoding=encoding) as f:
+        # Reopen it by name, so an open() that fails (such as on a bad
+        # mode) never leaves the handle open.  Windows can't remove a file
+        # that is still open.
+        os.close(fd)
+        with open(temp, mode, encoding=encoding) as f:
             yield f
 
             # Put the content on disk before it replaces the old one
@@ -235,21 +298,27 @@ def atomic_write(
             sync_file(f.fileno())
 
         if backup:
-            # Keep the file being replaced.  A hard link keeps it without
-            # ever taking it away from ``path``.
-            with contextlib.suppress(FileNotFoundError):
-                os.unlink(backup)
-
             try:
-                os.link(path, backup)
+                # Keep the file being replaced.  A hard link keeps it without
+                # ever taking it away from ``path``.
+                with contextlib.suppress(FileNotFoundError):
+                    os.unlink(backup)
 
-            except FileNotFoundError:
-                # A new file; there is nothing to keep
-                pass
+                try:
+                    os.link(path, backup)
 
-            except OSError:
-                # Such as a file system without hard links
-                shutil.copy2(path, backup)
+                except FileNotFoundError:
+                    # A new file; there is nothing to keep
+                    pass
+
+                except OSError:
+                    # Such as a file system without hard links
+                    shutil.copy2(path, backup)
+
+            except OSError as e:
+                # The backup is only a spare copy, so failing to keep it
+                # (such as on a share that refuses) never stops the save
+                logger.debug("Could not keep a backup of %s: %s", path, str(e))
 
         # Swap it into place in one step
         os.replace(temp, path)
@@ -263,19 +332,19 @@ def atomic_write(
 
     try:
         # Put the swap itself on disk too
-        sync_folder(folder)
+        sync_dir(folder)
 
     except OSError as e:
         if strict:
             raise
 
         # Saved and seen by readers; it only may not survive a crash
-        quiet = folder in UNSYNCED_FOLDERS
-        if len(UNSYNCED_FOLDERS) >= MAX_UNSYNCED_FOLDERS:
+        quiet = folder in UNSYNCED_DIRS
+        if len(UNSYNCED_DIRS) >= MAX_UNSYNCED_DIRS:
             # Start over rather than grow without end
-            UNSYNCED_FOLDERS.clear()
+            UNSYNCED_DIRS.clear()
 
-        UNSYNCED_FOLDERS.add(folder)
+        UNSYNCED_DIRS.add(folder)
         logger.log(
             logging.DEBUG if quiet else logging.WARNING,
             "Saved %s, but its folder could not be put on disk: %s",
