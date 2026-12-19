@@ -107,9 +107,15 @@ def resolve_addresses(
 
     Failures return ``None`` so callers can deny an unclassified target.
     """
+    # Normalize legacy IPv4 spellings (such as 2130706433 or 0x7f000001) and
+    # IPv4-mapped IPv6 addresses so literal IPs never fall through to DNS.
+    normalized = normalize_host(host)
+
     # A literal IP (optionally bracketed, e.g. "[::1]") needs no lookup.
     literal = (
-        host[1:-1] if host.startswith("[") and host.endswith("]") else host
+        normalized[1:-1]
+        if normalized.startswith("[") and normalized.endswith("]")
+        else normalized
     )
     try:
         # Return the address as-is when the host is already an IP
@@ -662,8 +668,13 @@ class AppriseURLFilter:
           set.
         - Why a URL was refused is logged at debug level, without the URL.
         """
-        # Reject invalid or unusually long values before parsing or matching.
-        if not isinstance(url, str) or len(url) > MAX_URL_LENGTH:
+        # Reject invalid, control-character, or unusually long values before
+        # parsing; urlsplit() silently strips CR, LF, and TAB.
+        if (
+            not isinstance(url, str)
+            or len(url) > MAX_URL_LENGTH
+            or any(ord(char) < 0x20 or ord(char) == 0x7F for char in url)
+        ):
             logger.debug("URL refused: not a valid web address")
             return False
 
@@ -711,11 +722,16 @@ class AppriseURLFilter:
         # Compare the host in lower case, without a trailing dot
         host = host.lower().rstrip(".")
 
-        # An address such as http://a@b@example.com/ is read differently
-        # by different parsers.  Refuse it rather than check one host and
-        # connect to another.
-        if raw_host is not None and (
-            raw_host.rstrip(".") != host.strip("[]") or raw_port != port
+        # An address such as http://a@b@example.com/, http://a\@b/, or
+        # http:/example.com/a is read differently by different parsers.
+        # Refuse it rather than check one host or path and connect to
+        # another.  Bare hosts (without a scheme or path, such as
+        # "localhost" or "myserver:3000") have no urlsplit() hostname and
+        # remain allowed for host rules.
+        if "\\" in raw_url.netloc or (
+            any(sep in url for sep in "/\\?#@")
+            if raw_host is None
+            else (raw_host.rstrip(".") != host.strip("[]") or raw_port != port)
         ):
             logger.debug("URL refused: not a valid web address")
             return False
@@ -733,7 +749,7 @@ class AppriseURLFilter:
         for pattern, kind in self.deny_rules:
             if kind == URLRuleKind.INTERNAL:
                 # Only looked up when asked, as it needs a DNS lookup.
-                if resolve and self.is_internal(host):
+                if resolve and self.is_internal(candidate.host):
                     return False
 
             elif pattern.match(candidate):
