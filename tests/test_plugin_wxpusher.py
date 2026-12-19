@@ -398,3 +398,69 @@ def test_notify_wxpusher_plugin_result_list(mock_post):
 
     # We should now fail
     assert bool(obj.notify("test")) is False
+
+
+@mock.patch("requests.post")
+def test_wxpusher_simple_push(mock_post):
+    """An SPT is private and needs no additional target."""
+    token = "SPT_MixedCaseExample"
+    url = f"wxpusher://{token}"
+    obj = Apprise.instantiate(url)
+    assert isinstance(obj, NotifyWxPusher)
+    assert obj.url(privacy=True).startswith("wxpusher://****/")
+    assert token not in obj.url(privacy=True)
+    assert Apprise.instantiate(obj.url()).token == token
+    assert Apprise.instantiate(f"wxpusher://?token={token}").token == token
+
+    response = mock_post.return_value
+    response.status_code = 200
+    response.content = dumps({"code": 1000, "data": [{"code": 1000}]})
+    assert obj.notify(body="备份完成", title="NAS")
+    mock_post.assert_called_once()
+    assert mock_post.call_args.args == (
+        "https://wxpusher.zjiecode.com/api/send/message/simple-push",
+    )
+    assert loads(mock_post.call_args.kwargs["data"]) == {
+        "spt": token,
+        "content": "备份完成",
+        "summary": "NAS",
+        "contentType": 1,
+    }
+    assert mock_post.call_args.kwargs["timeout"] == obj.request_timeout
+
+
+@mock.patch("requests.post")
+def test_wxpusher_simple_push_errors(mock_post):
+    """Reject ambiguous targets and fail closed on incomplete responses."""
+    for suffix in (
+        "SPT_",
+        "SPT_demo/123",
+        "SPT_demo/?to=UID_user",
+        "AT_demo@SPT_other",
+        "SPT_bad%2Ftoken",
+    ):
+        assert not Apprise().add(f"wxpusher://{suffix}")
+    mock_post.assert_not_called()
+
+    obj = Apprise.instantiate("wxpusher://SPT_demo")
+    response = mock_post.return_value
+    response.status_code = 200
+    for content in (
+        [],
+        {"code": 1001, "data": [{"code": 1000}]},
+        {"code": 1000, "success": False, "data": [{"code": 1000}]},
+        {"code": 1000},
+        {"code": 1000, "data": {}},
+        {"code": 1000, "data": []},
+        {"code": 1000, "data": [None]},
+        {"code": 1000, "data": [{"code": 1000}, {"code": 1000}]},
+        {"code": 1000, "data": [{"code": 1001}]},
+    ):
+        response.content = dumps(content)
+        assert not obj.send("test")
+
+    response.status_code = 503
+    response.content = dumps({"code": 1000, "data": [{"code": 1000}]})
+    assert not obj.send("test")
+    mock_post.side_effect = requests.Timeout()
+    assert not obj.send("test")
