@@ -1152,6 +1152,7 @@ class NotifyMatrix(NotifyBase):
                         notify_type,
                         body_format,
                         body_passthrough,
+                        txn_key=message_key,
                     ):
                         # Mark our failure
                         has_error = True
@@ -1179,7 +1180,10 @@ class NotifyMatrix(NotifyBase):
                             target_error = True
                             break
                         if not self._e2ee_send_attachment(
-                            attachment, room_id, session
+                            attachment,
+                            room_id,
+                            session,
+                            txn_key=attachment_key,
                         ):
                             has_error = True
                             target_error = True
@@ -1209,7 +1213,7 @@ class NotifyMatrix(NotifyBase):
 
             # Always use PUT with a transaction ID
             # (spec-compliant since 2015).  Each event appends its own
-            # random ID, so no two requests ever share one.
+            # ID, which only a retry of that same event sends again.
             path = "/rooms/{}/send/m.room.message/".format(
                 NotifyMatrix.quote(room_id)
             )
@@ -1228,7 +1232,7 @@ class NotifyMatrix(NotifyBase):
 
                     # Post our content
                     postokay, _, _ = self._fetch(
-                        path + uuid.uuid4().hex,
+                        path + self._txn_id(image_key, per_message=True),
                         payload=image_payload,
                         method="PUT",
                     )
@@ -1256,7 +1260,7 @@ class NotifyMatrix(NotifyBase):
 
                     # Post the attachment event
                     postokay, _, _ = self._fetch(
-                        path + uuid.uuid4().hex,
+                        path + self._txn_id(attachment_key),
                         payload=attachment,
                         method="PUT",
                     )
@@ -1316,7 +1320,9 @@ class NotifyMatrix(NotifyBase):
             if not self.is_delivered(message_key):
                 # Post the visible message
                 postokay, _, _ = self._fetch(
-                    path + uuid.uuid4().hex, payload=payload, method="PUT"
+                    path + self._txn_id(message_key),
+                    payload=payload,
+                    method="PUT",
                 )
 
                 if not postokay:
@@ -2010,6 +2016,27 @@ class NotifyMatrix(NotifyBase):
             return b""
 
         return content[:2000]
+
+    def _txn_id(self, key: Any = None, per_message: bool = False) -> str:
+        """Return the transaction ID for one event of this notification.
+
+        - Each event gets its own random ID.
+        - A retry of the same notification gets the same ID back for the
+          same ``key``, so Matrix sees a resend and never posts it twice.
+        - Without a ``key``, a new ID is returned every time.
+        """
+        # A random ID for a request no retry needs to match
+        if key is None:
+            return uuid.uuid4().hex
+
+        # Reuse the ID an earlier attempt of this notification sent
+        txn_id = self.recall(("txn", key), per_message=per_message)
+        if txn_id is None:
+            # First attempt; keep the new ID in case a retry follows
+            txn_id = uuid.uuid4().hex
+            self.remember(("txn", key), txn_id, per_message=per_message)
+
+        return txn_id
 
     def _fetch(
         self,
@@ -2823,10 +2850,11 @@ class NotifyMatrix(NotifyBase):
             )
             return True
 
-        # A random ID per request can never repeat, even on servers
-        # (Conduit and its forks) that refuse one used on another endpoint.
+        # This share gets its own ID, separate from the room messages,
+        # since Conduit and its forks refuse one used on another endpoint.
+        # A retry of this share for the same session sends the same ID.
         # Keep it for the log entry below.
-        txn_id = uuid.uuid4().hex
+        txn_id = self._txn_id(("share", room_id, session.session_id))
         path = "/sendToDevice/m.room.encrypted/{}".format(txn_id)
         postokay, _, _ = self._fetch(
             path,
@@ -2858,11 +2886,14 @@ class NotifyMatrix(NotifyBase):
         notify_type,
         body_format=None,
         body_passthrough=None,
+        txn_key: Any = None,
     ):
         """Encrypt and send one message to *room_id* via MegOLM.
 
         Shares the MegOLM session key with room members when the
         session is new or has just been rotated.
+        ``txn_key`` lets a retry resend the event with the same
+        transaction ID.
         Returns ``True`` on success, ``False`` on failure.
         """
         session = self._e2ee_get_megolm(room_id)
@@ -2964,9 +2995,9 @@ class NotifyMatrix(NotifyBase):
             session._counter - 1,
         )
 
-        # A random transaction ID so Matrix accepts this as a new event
+        # This event's own transaction ID; a retry reuses it
         path = "/rooms/{}/send/m.room.encrypted/{}".format(
-            NotifyMatrix.quote(room_id), uuid.uuid4().hex
+            NotifyMatrix.quote(room_id), self._txn_id(txn_key)
         )
         encrypted_payload = {
             "algorithm": "m.megolm.v1.aes-sha2",
@@ -3002,7 +3033,9 @@ class NotifyMatrix(NotifyBase):
 
         return postokay
 
-    def _e2ee_send_attachment(self, attachment, room_id, session):
+    def _e2ee_send_attachment(
+        self, attachment, room_id, session, txn_key: Any = None
+    ):
         """Encrypt *attachment* and deliver it to *room_id* via MegOLM.
 
         Steps:
@@ -3011,6 +3044,9 @@ class NotifyMatrix(NotifyBase):
         3. Build an ``m.room.message`` inner event whose ``file`` field
            carries the EncryptedFile metadata (key + iv + sha256).
         4. Encrypt the inner event with MegOLM and PUT to the room.
+
+        ``txn_key`` lets a retry resend the event with the same
+        transaction ID.
 
         Returns ``True`` on success, ``False`` on any failure.
         """
@@ -3132,9 +3168,9 @@ class NotifyMatrix(NotifyBase):
         ciphertext_event = session.encrypt(inner_event)
         self._e2ee_save_megolm(room_id, session)
 
-        # A random transaction ID so Matrix accepts this as a new event
+        # This event's own transaction ID; a retry reuses it
         path = "/rooms/{}/send/m.room.encrypted/{}".format(
-            NotifyMatrix.quote(room_id), uuid.uuid4().hex
+            NotifyMatrix.quote(room_id), self._txn_id(txn_key)
         )
         encrypted_payload = {
             "algorithm": "m.megolm.v1.aes-sha2",

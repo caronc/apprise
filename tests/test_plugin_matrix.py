@@ -2628,6 +2628,59 @@ def test_plugin_matrix_shared_session_txn_ids(
     assert paths[0] != paths[1]
 
 
+@pytest.mark.parametrize(
+    "options",
+    ["v=3", "v=2&image=yes"],
+    ids=["message", "image"],
+)
+@mock.patch("requests.put")
+@mock.patch("requests.get")
+@mock.patch("requests.post")
+def test_plugin_matrix_retry_reuses_txn_id(
+    mock_post, mock_get, mock_put, options
+):
+    """A retry resends an event under its original transaction ID."""
+
+    # Prepare a good response
+    response = _Response()
+    response.status_code = requests.codes.ok
+    response.content = MATRIX_GOOD_RESPONSE.encode("utf-8")
+    mock_post.return_value = response
+    mock_get.return_value = response
+
+    # The server stores the first event, but its reply never arrives
+    mock_put.side_effect = [
+        requests.ConnectionError("reply lost"),
+        response,
+        response,
+        response,
+        response,
+    ]
+
+    aobj = Apprise()
+    assert aobj.add(
+        "matrix://user:pass@localhost/#general?{}&retry=1&wait=0".format(
+            options
+        )
+    )
+    assert aobj.notify(body="hello")
+
+    # The retry sent the first event again under the same ID, so the
+    # server can tell it is a resend and not post it twice
+    paths = [c[0][0] for c in mock_put.call_args_list]
+    assert paths[0] == paths[1]
+
+    # Every other event used an ID of its own
+    assert len(set(paths)) == len(paths) - 1
+
+    # A new notification starts over with new IDs
+    mock_put.reset_mock()
+    mock_put.side_effect = None
+    mock_put.return_value = response
+    assert aobj.notify(body="next")
+    assert not {c[0][0] for c in mock_put.call_args_list} & set(paths)
+
+
 @mock.patch("requests.put")
 @mock.patch("requests.get")
 @mock.patch("requests.post")
@@ -6021,6 +6074,87 @@ def test_plugin_matrix_e2ee_unique_txn_ids(
     # No ID is ever reused, even across different endpoints
     txn_ids = [p.rsplit("/", 1)[-1] for p in paths]
     assert len(set(txn_ids)) == len(txn_ids)
+
+
+@mock.patch("requests.put")
+@mock.patch("requests.get")
+@mock.patch("requests.post")
+@pytest.mark.skipif(not CRYPTOGRAPHY_AVAILABLE, reason="Requires cryptography")
+def test_plugin_matrix_e2ee_retry_reuses_txn_id(mock_post, mock_get, mock_put):
+    """An E2EE retry resends the room key under its original ID."""
+    from apprise.plugins.matrix.e2ee import MatrixOlmAccount
+
+    # Recipient device (acts as a room member)
+    recipient = MatrixOlmAccount()
+    signed_dev = recipient.device_keys_payload("@other:localhost", "OTHERDEV")
+    signed_otk = _make_signed_otk(recipient, "@other:localhost", "OTHERDEV")
+
+    def _mk_resp(d):
+        r = _Response()
+        r.status_code = requests.codes.ok
+        r.content = dumps(d).encode()
+        return r
+
+    # Answer each POST by the endpoint it was sent to
+    post_responses = {
+        "/login": {
+            "access_token": "tok123",
+            "user_id": "@sender:localhost",
+            "home_server": "localhost",
+            "device_id": "SENDERDEV",
+        },
+        "/join/%23room%3Alocalhost": {"room_id": "!room:localhost"},
+        "/keys/query": {
+            "device_keys": {"@other:localhost": {"OTHERDEV": signed_dev}}
+        },
+        "/keys/claim": {
+            "one_time_keys": {
+                "@other:localhost": {
+                    "OTHERDEV": {"signed_curve25519:KEYID": signed_otk}
+                }
+            }
+        },
+    }
+    mock_post.side_effect = lambda url, **kwargs: _mk_resp(
+        next(
+            (v for k, v in post_responses.items() if url.endswith(k)),
+            {},
+        )
+    )
+
+    # The room has one other member
+    mock_get.side_effect = lambda url, **kwargs: _mk_resp(
+        {"joined": {"@other:localhost": {}}}
+    )
+
+    # The room key reaches the server, but its reply never arrives
+    mock_put.side_effect = [
+        requests.ConnectionError("reply lost"),
+        _mk_resp({}),
+        _mk_resp({}),
+    ]
+
+    obj = NotifyMatrix(
+        host="localhost",
+        user="sender",
+        password="pass",
+        targets=["#room"],
+        e2ee=True,
+        secure=True,
+        discovery=False,
+        retry=1,
+        wait=0,
+    )
+    aobj = Apprise()
+    assert aobj.add(obj)
+    assert aobj.notify(body="hello")
+
+    # The room key went out twice under one ID, then the message
+    paths = [c.args[0] for c in mock_put.call_args_list]
+    assert len(paths) == 3
+    assert "/sendToDevice/m.room.encrypted/" in paths[0]
+    assert paths[0] == paths[1]
+    assert "/rooms/%21room%3Alocalhost/send/m.room.encrypted/" in paths[2]
 
 
 @mock.patch("requests.put")
