@@ -184,9 +184,9 @@ def markdown_adjust(
             link_start_idx = bang
 
     if link_start_idx != -1:
-        # Confirm that the split lands before the closing parenthesis.
+        # A split at the closing parenthesis leaves it in the next chunk.
         link_end_idx = text.find(")", link_start_idx, forward_end)
-        if link_end_idx != -1 and link_start_idx < split_at < link_end_idx:
+        if link_end_idx != -1 and link_start_idx < split_at <= link_end_idx:
             # Move the split back to before the opening "[" or "!".
             return link_start_idx
 
