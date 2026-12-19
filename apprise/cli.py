@@ -1124,7 +1124,7 @@ def main(
         )
 
     plugin_paths_ = DEFAULT_PLUGIN_PATHS
-    if DEFAULT_ENV_APPRISE_PLUGIN_PATH in os.environ:
+    if os.environ.get(DEFAULT_ENV_APPRISE_PLUGIN_PATH, "").strip():
         logger.debug(
             f"Loading provided {DEFAULT_ENV_APPRISE_PLUGIN_PATH} environment "
             "variable"
@@ -1150,7 +1150,13 @@ def main(
     plugin_paths = (
         plugin_path
         if plugin_path
-        else [path for path in plugin_paths_ if exists(path_decode(path))]
+        else [
+            path
+            for path in plugin_paths_
+            # An empty entry (such as one left behind by a trailing ;) would
+            # otherwise resolve to the current working directory
+            if path.strip() and exists(path_decode(path))
+        ]
     )
 
     if INVALID_ENV:

@@ -1055,6 +1055,64 @@ def test_apprise_cli_modules(tmpdir):
         assert result.exit_code == 0
 
 
+def test_apprise_cli_plugin_path_env_empty_entries(tmpdir, monkeypatch):
+    """
+    CLI: an empty APPRISE_PLUGIN_PATH entry does not load plugins from the
+    current working directory
+
+    """
+    # The plugin directory our environment variable points to
+    plugin_dir = tmpdir.mkdir("plugins")
+    plugin_dir.join("envhook.py").write(
+        cleandoc("""
+    from apprise.decorators import notify
+
+    @notify(on="envhook")
+    def mywrapper(body, title, notify_type, *args, **kwargs):
+        pass
+    """)
+    )
+
+    # The directory we run from; nothing in it should ever be loaded
+    cwd = tmpdir.mkdir("cwd")
+    cwd.join("cwdhook.py").write(
+        cleandoc("""
+    from apprise.decorators import notify
+
+    @notify(on="cwdhook")
+    def mywrapper(body, title, notify_type, *args, **kwargs):
+        pass
+    """)
+    )
+    monkeypatch.chdir(str(cwd))
+
+    runner = CliRunner()
+    try:
+        # A leading or trailing delimiter leaves an empty entry behind
+        for value in (f"{plugin_dir};", f";{plugin_dir}"):
+            with environ(APPRISE_PLUGIN_PATH=value):
+                result = runner.invoke(cli.main, ["-b", "body", "envhook://"])
+                assert result.exit_code == 0
+
+            # Our plugin directory was scanned, the working directory was not
+            assert "envhook" in N_MGR
+            assert "cwdhook" not in N_MGR
+
+        # A blank variable falls back to the default plugin paths
+        for value in ("", "   "):
+            with environ(APPRISE_PLUGIN_PATH=value):
+                result = runner.invoke(
+                    cli.main, ["-b", "body", "--dry-run", "json://localhost"]
+                )
+                assert result.exit_code == 0
+
+            assert "cwdhook" not in N_MGR
+
+    finally:
+        # Clear loaded modules
+        N_MGR.unload_modules()
+
+
 @pytest.mark.skipif(
     sys.platform == "win32", reason="Unreliable results to be determined"
 )
