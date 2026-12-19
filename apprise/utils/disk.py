@@ -24,12 +24,30 @@
 # CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
 # ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 # POSSIBILITY OF SUCH DAMAGE.
+from collections.abc import Iterator
+import contextlib
+import errno
+import logging
 import os
 from os.path import expanduser
 import platform
 import re
+import shutil
+import tempfile
+from typing import IO, Optional
 
 from ..logger import logger
+
+# What fsync() raises on a file system that can't do it (such as some network
+# shares).  Saving goes on without it there.
+UNSUPPORTED_SYNC_ERRORS = frozenset(
+    {errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS}
+)
+
+# The folders a non-strict atomic_write() could not put on disk, warned about
+# once each.  A full set starts over rather than growing without end.
+UNSYNCED_FOLDERS: "set[str]" = set()
+MAX_UNSYNCED_FOLDERS = 1024
 
 # Pre-Escape content since we reference it so much
 ESCAPED_PATH_SEPARATOR = re.escape("\\/")
@@ -137,6 +155,133 @@ def dir_size(path, max_depth=3, missing_okay=True, _depth=0, _errors=None):
         logger.debug(f"dir_size Exception: {e!s}")
 
     return (total, _errors)
+
+
+def sync_file(fd: int) -> None:
+    """Make sure what was written to an open file is on disk.
+
+    - Skipped on a file system that can't do it, such as some network
+      shares.  A real write error still raises ``OSError``.
+    """
+    try:
+        os.fsync(fd)
+
+    except OSError as e:
+        if e.errno not in UNSUPPORTED_SYNC_ERRORS:
+            raise
+
+
+def sync_folder(path: str) -> None:
+    """Make sure files just placed in a folder stay there after a crash.
+
+    - Skipped on Windows, which can't open a folder like a file.
+    - Skipped on a file system that can't sync a folder, such as some
+      network shares.
+    - Any other error, such as a folder that can't be opened, raises
+      ``OSError`` so a caller never takes an unsaved change as saved.
+    """
+    if platform.system() == "Windows":
+        # Windows can't open a folder to sync it
+        return
+
+    # Open the folder read-only so it can be synced
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        # Quietly skips file systems that can't sync; real errors still raise
+        sync_file(fd)
+
+    finally:
+        os.close(fd)
+
+
+@contextlib.contextmanager
+def atomic_write(
+    path: str,
+    mode: str = "wb",
+    temp_dir: Optional[str] = None,
+    backup: Optional[str] = None,
+    encoding: Optional[str] = None,
+    strict: bool = True,
+) -> Iterator[IO]:
+    """Write a file so readers only ever see its old or its new content.
+
+    - Yields a temporary file to write to, made in ``temp_dir`` (the folder
+      of ``path`` when not given; it must be on the same disk).
+    - When the block ends, the file is put on disk and then swapped into
+      place in one step, so a crash never leaves half a file behind.
+    - ``backup``: where to keep the file being replaced, if there is one.
+    - An error raised before the swap leaves ``path`` as it was.  The
+      temporary file is removed and the error is passed on.
+    - An error putting the folder on disk after the swap is passed on
+      too, but then ``path`` already holds the new content.  It may not
+      survive a crash, so treat it as not saved.
+    - ``strict``: set it to False when a caller must not report a save
+      that readers already see as failed.  The folder error is then
+      logged (a warning once per folder) and the save counts.
+    """
+    # A bare file name means the current folder
+    folder = os.path.dirname(path) or os.curdir
+
+    # The temporary name never ends in the suffix of a file that is read
+    fd, temp = tempfile.mkstemp(
+        prefix=os.path.basename(path), dir=temp_dir or folder
+    )
+    try:
+        with os.fdopen(fd, mode, encoding=encoding) as f:
+            yield f
+
+            # Put the content on disk before it replaces the old one
+            f.flush()
+            sync_file(f.fileno())
+
+        if backup:
+            # Keep the file being replaced.  A hard link keeps it without
+            # ever taking it away from ``path``.
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(backup)
+
+            try:
+                os.link(path, backup)
+
+            except FileNotFoundError:
+                # A new file; there is nothing to keep
+                pass
+
+            except OSError:
+                # Such as a file system without hard links
+                shutil.copy2(path, backup)
+
+        # Swap it into place in one step
+        os.replace(temp, path)
+
+    except BaseException:
+        # Leave nothing behind
+        with contextlib.suppress(OSError):
+            os.unlink(temp)
+
+        raise
+
+    try:
+        # Put the swap itself on disk too
+        sync_folder(folder)
+
+    except OSError as e:
+        if strict:
+            raise
+
+        # Saved and seen by readers; it only may not survive a crash
+        quiet = folder in UNSYNCED_FOLDERS
+        if len(UNSYNCED_FOLDERS) >= MAX_UNSYNCED_FOLDERS:
+            # Start over rather than grow without end
+            UNSYNCED_FOLDERS.clear()
+
+        UNSYNCED_FOLDERS.add(folder)
+        logger.log(
+            logging.DEBUG if quiet else logging.WARNING,
+            "Saved %s, but its folder could not be put on disk: %s",
+            path,
+            str(e),
+        )
 
 
 def bytes_to_str(value):

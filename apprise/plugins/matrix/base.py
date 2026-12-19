@@ -2449,7 +2449,7 @@ class NotifyMatrix(NotifyBase):
         )
         return True
 
-    def _e2ee_get_megolm(self, room_id):
+    def _e2ee_get_megolm(self, room_id: str) -> MatrixMegOlmSession:
         """Return the current outbound MegOLM session for *room_id*.
 
         Creates a new session when none exists or when the existing one
@@ -2457,36 +2457,132 @@ class NotifyMatrix(NotifyBase):
         ``e2ee_key_shared_*`` flag so the new session key is re-shared.
         """
         store_key = "e2ee_megolm_{}".format(room_id)
-        session_data = self.store.get(store_key)
 
-        if session_data:
-            try:
-                session = MatrixMegOlmSession.from_dict(session_data)
-                if not session.should_rotate():
-                    return session
-            except Exception:
-                # Cached session is unreadable or from an older incompatible
-                # format; force creation of a fresh one below.
-                pass
+        # Other senders on this login may share the session.  The lock
+        # makes sure only one of them creates (or rotates) it, and the rest
+        # pick up the one it saved.
+        with self.store.lock():
+            session_data = self.store.get(store_key)
 
-        # New or rotated session
-        session = MatrixMegOlmSession()
-        self.store.set(
-            store_key,
-            session.to_dict(),
-            expires=self.default_cache_expiry_sec,
-        )
-        # Clear key-shared flag so we share the new session key
-        self.store.clear("e2ee_key_shared_{}".format(room_id))
-        return session
+            if session_data:
+                try:
+                    session = MatrixMegOlmSession.from_dict(session_data)
+                    if not session.should_rotate():
+                        return session
+                except Exception:
+                    # Cached session is unreadable or from an older
+                    # incompatible format; force creation of a fresh one
+                    # below.
+                    pass
 
-    def _e2ee_save_megolm(self, room_id, session):
-        """Persist the updated MegOLM session state."""
-        self.store.set(
+            # New or rotated session
+            session = MatrixMegOlmSession()
+            self.store.set(
+                store_key,
+                session.to_dict(),
+                expires=self.default_cache_expiry_sec,
+            )
+            # Clear key-shared flag so we share the new session key
+            self.store.clear("e2ee_key_shared_{}".format(room_id))
+            return session
+
+    def _e2ee_save_megolm(
+        self, room_id: str, session: MatrixMegOlmSession
+    ) -> bool:
+        """Persist the updated MegOLM session state; False if it can't be."""
+        return self.store.set(
             "e2ee_megolm_{}".format(room_id),
             session.to_dict(),
             expires=self.default_cache_expiry_sec,
         )
+
+    def _e2ee_encrypt(
+        self,
+        room_id: str,
+        session: MatrixMegOlmSession,
+        inner_event: dict[str, Any],
+    ) -> Optional[tuple[MatrixMegOlmSession, str]]:
+        """Encrypt *inner_event* with the room's MegOLM session.
+
+        Every MegOLM message needs its own message index.  If two messages
+        share one, room members can't decrypt the second.  Other senders on
+        this login (such as several Apprise API workers) may have used
+        *session* since we loaded it:
+
+        - We hold the store's lock while we reload the session, take the
+          next index and save it back, so nobody else can take it too.
+        - If another sender switched to a newer session that the room
+          already has the key for, we switch to it as well.
+        - We return None (and nothing should be sent) if we couldn't get
+          the lock or couldn't save the index we used, since another
+          sender could then reuse it.
+
+        Returns ``(session, ciphertext)``; build the event from the session
+        returned, since it may not be the one passed in.
+        """
+        store_key = "e2ee_megolm_{}".format(room_id)
+
+        with self.store.lock() as locked:
+            if not locked:
+                # Someone else may be using the next index right now, or
+                # this storage can't lock at all
+                self.logger.warning(
+                    "Matrix E2EE could not lock its storage for room %s; "
+                    "the message was not sent so an encryption index is "
+                    "never reused",
+                    room_id,
+                )
+                return None
+
+            # Reload it, in case another sender saved a newer copy
+            session_data = self.store.get(store_key)
+            try:
+                current = (
+                    MatrixMegOlmSession.from_dict(session_data)
+                    if session_data
+                    else None
+                )
+
+            except Exception:
+                # Unreadable or an older format, so stick with ours
+                current = None
+
+            if current is None:
+                # Nothing saved (expired or cleared); ours gets saved below
+                pass
+
+            elif current.session_id == session.session_id:
+                if current._counter > session._counter:
+                    # Another sender used it since; pick up where they
+                    # left off
+                    session = current
+
+            elif (
+                self.store.get("e2ee_key_shared_{}".format(room_id))
+                == current.session_id
+            ):
+                # Another sender switched to a newer session the room
+                # already has the key for, so use it too
+                session = current
+
+            # Take the next index and save right away so nobody else
+            # takes it
+            ciphertext = session.encrypt(inner_event)
+            if not (
+                self._e2ee_save_megolm(room_id, session) and self.store.flush()
+            ):
+                # Otherwise the next sender would reuse our index.  We check
+                # both: a store that couldn't load its cache refuses set(),
+                # and then flush() has nothing to do and looks fine.
+                self.logger.warning(
+                    "Matrix E2EE could not save its session for room %s; "
+                    "the message was not sent so an encryption index is "
+                    "never reused",
+                    room_id,
+                )
+                return None
+
+        return session, ciphertext
 
     def _e2ee_room_members(self, room_id):
         """Query device keys for all joined members of *room_id*.
@@ -2952,8 +3048,13 @@ class NotifyMatrix(NotifyBase):
             "room_id": room_id,
         }
 
-        ciphertext = session.encrypt(inner_event)
-        self._e2ee_save_megolm(room_id, session)
+        # Encrypt it using a fresh message index
+        encrypted = self._e2ee_encrypt(room_id, session, inner_event)
+        if encrypted is None:
+            # Not sent; the reason was logged
+            return False
+
+        session, ciphertext = encrypted
 
         self.logger.trace(
             "Matrix E2EE: MegOLM ciphertext produced for room %s "
@@ -3128,9 +3229,13 @@ class NotifyMatrix(NotifyBase):
             "room_id": room_id,
         }
 
-        # Encrypt with MegOLM and send
-        ciphertext_event = session.encrypt(inner_event)
-        self._e2ee_save_megolm(room_id, session)
+        # Encrypt it with MegOLM using a fresh message index
+        encrypted = self._e2ee_encrypt(room_id, session, inner_event)
+        if encrypted is None:
+            # Not sent; the reason was logged
+            return False
+
+        session, ciphertext_event = encrypted
 
         # A random transaction ID so Matrix accepts this as a new event
         path = "/rooms/{}/send/m.room.encrypted/{}".format(

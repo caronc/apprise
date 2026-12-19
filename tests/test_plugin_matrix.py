@@ -46,6 +46,7 @@ from apprise import (
     AppriseAttachment,
     NotifyFormat,
     NotifyType,
+    PersistentStore,
     PersistentStoreMode,
 )
 from apprise.exception import (
@@ -59,6 +60,7 @@ from apprise.plugins.matrix import (
     NotifyMatrix,
     sas as matrix_sas,
 )
+from apprise.utils import flock
 
 logging.disable(logging.CRITICAL)
 
@@ -6444,6 +6446,159 @@ def test_plugin_matrix_e2ee_get_megolm_rotation(mock_post, mock_get, mock_put):
     assert obj.store.get("e2ee_key_shared_!r:h") is None
 
 
+@pytest.mark.skipif(not CRYPTOGRAPHY_AVAILABLE, reason="Requires cryptography")
+def test_plugin_matrix_e2ee_senders_never_share_a_message_index(tmpdir):
+    """Two senders sharing one login each use a message index of their own."""
+    from apprise.plugins.matrix.e2ee import MatrixMegOlmSession
+
+    # Both read and write the same storage, like two processes
+    asset = AppriseAsset(
+        storage_mode=PersistentStoreMode.AUTO,
+        storage_path=str(tmpdir),
+    )
+
+    def sender():
+        return NotifyMatrix(
+            host="h",
+            user="u",
+            password="pass",
+            targets=["#r"],
+            e2ee=True,
+            asset=asset,
+        )
+
+    # Save the room's session where both senders will find it
+    first, second = sender(), sender()
+    seed = MatrixMegOlmSession()
+    with first.store.lock():
+        first.store.set("e2ee_megolm_!r:h", seed.to_dict())
+
+    # Both load the same session before either one encrypts
+    one = first._e2ee_get_megolm("!r:h")
+    two = second._e2ee_get_megolm("!r:h")
+    assert one.session_id == two.session_id == seed.session_id
+    assert one._counter == two._counter == 0
+
+    event = {"type": "m.room.message", "content": {"body": "hello"}}
+    one, _ = first._e2ee_encrypt("!r:h", one, event)
+    two, _ = second._e2ee_encrypt("!r:h", two, event)
+
+    # The second sender carried on from the index the first one used
+    assert one._counter == 1
+    assert two._counter == 2
+
+    # The saved session is as far along as the furthest sender
+    saved = sender().store.get("e2ee_megolm_!r:h")
+    assert MatrixMegOlmSession.from_dict(saved)._counter == 2
+
+
+@pytest.mark.skipif(not CRYPTOGRAPHY_AVAILABLE, reason="Requires cryptography")
+@pytest.mark.skipif(flock.fcntl is None, reason="Requires fcntl file locks")
+def test_plugin_matrix_e2ee_encrypt_refuses_while_storage_is_busy(tmpdir):
+    """Nothing is encrypted while another sender holds the storage lock."""
+    from apprise.plugins.matrix.e2ee import MatrixMegOlmSession
+
+    obj = NotifyMatrix(
+        host="h",
+        user="u",
+        password="pass",
+        targets=["#r"],
+        e2ee=True,
+        asset=AppriseAsset(
+            storage_mode=PersistentStoreMode.AUTO,
+            storage_path=str(tmpdir),
+        ),
+    )
+    session = MatrixMegOlmSession()
+    with obj.store.lock():
+        obj.store.set("e2ee_megolm_!r:h", session.to_dict())
+
+    event = {"type": "m.room.message", "content": {"body": "hello"}}
+
+    # Another process holds the lock past our short wait
+    path = os.path.join(obj.store.path, ".lock")
+    fd = os.open(path, os.O_RDWR)
+    flock.fcntl.flock(fd, flock.fcntl.LOCK_EX)
+    try:
+        with mock.patch.object(PersistentStore, "lock_timeout", 0.05):
+            assert obj._e2ee_encrypt("!r:h", session, event) is None
+
+    finally:
+        os.close(fd)
+
+    # No message index was used up, here or on disk
+    assert session._counter == 0
+    saved = obj.store.get("e2ee_megolm_!r:h")
+    assert MatrixMegOlmSession.from_dict(saved)._counter == 0
+
+    # Storage that can't keep senders apart is refused as well
+    with mock.patch.object(
+        flock.fcntl,
+        "flock",
+        side_effect=OSError(errno.ENOLCK, "No locks available"),
+    ):
+        assert obj._e2ee_encrypt("!r:h", session, event) is None
+
+    assert session._counter == 0
+
+    # Once free again, encryption goes ahead
+    session, _ = obj._e2ee_encrypt("!r:h", session, event)
+    assert session._counter == 1
+
+    # A used index that could not be saved is never sent
+    with mock.patch.object(obj.store, "flush", return_value=False):
+        assert obj._e2ee_encrypt("!r:h", session, event) is None
+
+    # Nor one the store could not even take in
+    with mock.patch.object(obj.store, "set", return_value=False):
+        assert obj._e2ee_encrypt("!r:h", session, event) is None
+
+
+@pytest.mark.skipif(not CRYPTOGRAPHY_AVAILABLE, reason="Requires cryptography")
+def test_plugin_matrix_e2ee_encrypt_picks_the_newest_usable_session():
+    """Encryption continues from the newest saved session it may use."""
+    from apprise.plugins.matrix.e2ee import MatrixMegOlmSession
+
+    obj = NotifyMatrix(
+        host="h", user="u", password="pass", targets=["#r"], e2ee=True
+    )
+    key = "e2ee_megolm_!r:h"
+    event = {"type": "m.room.message", "content": {"body": "hello"}}
+    ours = MatrixMegOlmSession()
+
+    # Nothing saved: ours is used and saved
+    session, _ = obj._e2ee_encrypt("!r:h", ours, event)
+    assert session is ours
+    assert obj.store.get(key)["counter"] == 1
+
+    # A saved copy behind ours: ours is kept
+    behind = ours.to_dict()
+    behind["counter"] = 0
+    obj.store.set(key, behind)
+    session, _ = obj._e2ee_encrypt("!r:h", ours, event)
+    assert session is ours
+    assert ours._counter == 2
+
+    # A newer session the room has no key for yet: ours is kept
+    newer = MatrixMegOlmSession()
+    obj.store.set(key, newer.to_dict())
+    session, _ = obj._e2ee_encrypt("!r:h", ours, event)
+    assert session is ours
+
+    # Once the room has the newer session's key, that session is used
+    obj.store.set(key, newer.to_dict())
+    obj.store.set("e2ee_key_shared_!r:h", newer.session_id)
+    session, _ = obj._e2ee_encrypt("!r:h", ours, event)
+    assert session.session_id == newer.session_id
+    assert session._counter == 1
+
+    # An unreadable saved copy is replaced by ours
+    obj.store.set(key, {"version": -1})
+    session, _ = obj._e2ee_encrypt("!r:h", ours, event)
+    assert session is ours
+    assert obj.store.get(key)["session_id"] == ours.session_id
+
+
 @mock.patch("requests.put")
 @mock.patch("requests.get")
 @mock.patch("requests.post")
@@ -6963,6 +7118,17 @@ def test_plugin_matrix_e2ee_send_to_room_formats(
             is False
         )
 
+    # Storage stayed busy, so nothing is encrypted or sent
+    obj = _make_obj(NotifyFormat.TEXT)
+    session3 = MatrixMegOlmSession()
+    obj.store.set("e2ee_megolm_!r:h", session3.to_dict())
+    obj.store.set("e2ee_key_shared_!r:h", session3.session_id)
+    with mock.patch.object(obj, "_e2ee_encrypt", return_value=None):
+        assert (
+            obj._e2ee_send_to_room("!r:h", "body", "", NotifyType.INFO)
+            is False
+        )
+
 
 @mock.patch("requests.put")
 @mock.patch("requests.get")
@@ -7170,6 +7336,22 @@ def test_plugin_matrix_e2ee_send_attachment_errors(
                 obj._e2ee_send_attachment(_BadAttach(), "!r:h", session)
                 is False
             )
+
+        # Storage stayed busy, so nothing is encrypted or sent
+        mock_put.reset_mock()
+        with (
+            mock.patch(
+                "requests.post",
+                return_value=_mk_resp({"content_uri": "mxc://h/x"}),
+            ),
+            mock.patch.object(obj, "_e2ee_encrypt", return_value=None),
+        ):
+            assert (
+                obj._e2ee_send_attachment(_BadAttach(), "!r:h", session)
+                is False
+            )
+
+        assert mock_put.call_count == 0
 
         # No access_token -> Authorization header omitted, upload still works
         obj_noauth = NotifyMatrix(

@@ -26,6 +26,7 @@
 # POSSIBILITY OF SUCH DAMAGE.
 
 from datetime import datetime, timedelta, timezone
+import errno
 import gzip
 import json
 
@@ -34,7 +35,6 @@ import logging
 import os
 import shutil
 import sys
-import tempfile
 import time
 from unittest import mock
 import zlib
@@ -55,27 +55,6 @@ logging.disable(logging.CRITICAL)
 
 # Attachment Directory
 TEST_VAR_DIR = os.path.join(os.path.dirname(__file__), "var")
-
-
-# Keep the real close method so simulated failures do not leak file handles.
-_real_ntf_close = tempfile._TemporaryFileWrapper.close
-
-
-def _flaky_close(always=False):
-    """Mock close errors while still releasing the real file handle.
-
-    Raise on every call when ``always`` is true; otherwise, raise only once.
-    """
-    state = {"calls": 0}
-
-    def _close(self, *args, **kwargs):
-        # Perform the real close regardless of the simulated outcome
-        _real_ntf_close(self)
-        state["calls"] += 1
-        if always or state["calls"] == 1:
-            raise OSError()
-
-    return _close
 
 
 def test_persistent_storage_asset(tmpdir):
@@ -333,8 +312,9 @@ def test_persistent_storage_flush_mode(tmpdir):
     assert pc.set("key", "value")
 
     path_content = os.listdir(path)
-    # var, cache.psdata, and tmp
-    assert len(path_content) == 3
+    # var, cache.psdata, tmp, and the .lock file saves take turns with
+    assert len(path_content) == 4
+    assert ".lock" in path_content
 
     # Assignments (causes another disk write)
     pc["key"] = "value2"
@@ -370,13 +350,14 @@ def test_persistent_storage_flush_mode(tmpdir):
     assert len(os.listdir(str(tmpdir))) == 1
     assert namespace in os.listdir(str(tmpdir))
 
+    # var, cache.psdata, cache._psbak, tmp, and .lock
     path_content = os.listdir(path)
-    assert len(path_content) == 4
+    assert len(path_content) == 5
 
     # Another write doesn't change the file count
     pc["key"] = "value3"
     path_content = os.listdir(path)
-    assert len(path_content) == 4
+    assert len(path_content) == 5
 
     # Our temporary directory used for all file handling in this namespace
     assert pc.temp_dir in path_content
@@ -674,7 +655,7 @@ def test_persistent_storage_corruption_handling(tmpdir):
 
     with (
         mock.patch("json.loads", side_effect=TypeError()),
-        mock.patch("os.unlink", side_effect=FileNotFoundError()),
+        mock.patch("os.replace", side_effect=FileNotFoundError()),
         pytest.raises(KeyError),
     ):
         pc["mykey"] = 44
@@ -685,13 +666,13 @@ def test_persistent_storage_corruption_handling(tmpdir):
 
     with (
         mock.patch("json.loads", side_effect=TypeError()),
-        mock.patch("os.unlink", side_effect=OSError()),
+        mock.patch("os.replace", side_effect=OSError()),
         pytest.raises(KeyError),
     ):
         pc["mykey"] = 45
 
     pc["my-new-key"] = 43
-    with mock.patch("gzip.open", side_effect=OSError()):
+    with mock.patch("tempfile.mkstemp", side_effect=OSError()):
         # We will fail to flush our content to disk
         assert pc.flush(force=True) is False
 
@@ -733,7 +714,8 @@ def test_persistent_storage_corruption_handling(tmpdir):
         namespace=namespace, path=str(tmpdir), mode=PersistentStoreMode.FLUSH
     )
 
-    assert "mykey" not in pc
+    # Saving my-new-key earlier kept mykey, which was already on disk
+    assert pc["mykey"] == 42
     pc["mykey"] = 42
     del pc
 
@@ -752,86 +734,29 @@ def test_persistent_storage_corruption_handling(tmpdir):
 
     # Create another entry
     pc["mykey"] = 42
-    with mock.patch("tempfile.NamedTemporaryFile", side_effect=OSError()):
+    with mock.patch("tempfile.mkstemp", side_effect=OSError()):
+        # The temporary file can't be made
         assert not pc.flush(force=True)
 
-        # Temporary file cleanup failure
-        with mock.patch(
-            "tempfile._TemporaryFileWrapper.close", side_effect=OSError()
-        ):
-            assert not pc.flush(force=True)
-
-    # Create another entry
+    #
+    # Recursion loop checking: a missing folder is made again only once
+    #
     pc["mykey"] = 43
-    mock_ntf = mock.MagicMock()
-    mock_ntf.name = os.path.join(tmpdir, "file")
-
-    #
-    # Recursion loop checking
-    #
-    with mock.patch(
-        "tempfile.NamedTemporaryFile",
-        side_effect=[FileNotFoundError(), FileNotFoundError(), mock_ntf],
+    for force, recovery in (
+        (True, True),
+        (False, True),
+        (False, False),
+        (True, False),
     ):
-        # No way to have recursion loop
-        assert not pc.flush(force=True, _recovery=True)
+        with mock.patch("tempfile.mkstemp", side_effect=FileNotFoundError()):
+            assert not pc.flush(force=force, _recovery=recovery)
 
-    with mock.patch(
-        "tempfile.NamedTemporaryFile",
-        side_effect=[FileNotFoundError(), FileNotFoundError(), mock_ntf],
-    ):
-        # No way to have recursion loop
-        assert not pc.flush(force=False, _recovery=True)
-
-    with mock.patch(
-        "tempfile.NamedTemporaryFile",
-        side_effect=[FileNotFoundError(), FileNotFoundError(), mock_ntf],
-    ):
-        # No way to have recursion loop
-        assert not pc.flush(force=False, _recovery=False)
-
-    with mock.patch(
-        "tempfile.NamedTemporaryFile",
-        side_effect=[FileNotFoundError(), FileNotFoundError(), mock_ntf],
-    ):
-        # No way to have recursion loop
-        assert not pc.flush(force=True, _recovery=False)
-
-    with (
-        mock.patch(
-            "tempfile._TemporaryFileWrapper.close",
-            autospec=True,
-            side_effect=_flaky_close(),
-        ),
-        mock.patch("os.unlink", side_effect=(OSError())),
-    ):
+    with mock.patch("os.fsync", side_effect=OSError(errno.EIO, "I/O error")):
+        # A real write error is reported
         assert not pc.flush(force=True)
 
-    with mock.patch(
-        "tempfile._TemporaryFileWrapper.close",
-        autospec=True,
-        side_effect=_flaky_close(always=True),
-    ):
-        assert not pc.flush(force=True)
-
-    with (
-        mock.patch(
-            "tempfile._TemporaryFileWrapper.close",
-            autospec=True,
-            side_effect=_flaky_close(),
-        ),
-        mock.patch("os.unlink", side_effect=OSError()),
-    ):
-        assert not pc.flush(force=True)
-
-    with (
-        mock.patch(
-            "tempfile._TemporaryFileWrapper.close",
-            autospec=True,
-            side_effect=_flaky_close(),
-        ),
-        mock.patch("os.unlink", side_effect=FileNotFoundError()),
-    ):
+    with mock.patch("os.replace", side_effect=OSError()):
+        # The new copy can't be swapped into place
         assert not pc.flush(force=True)
 
     del pc
@@ -855,7 +780,7 @@ def test_persistent_storage_corruption_handling(tmpdir):
     # We'll have encoding issues
     assert pc.write(data) is False
 
-    with mock.patch("gzip.open", side_effect=FileNotFoundError()):
+    with mock.patch("tempfile.mkstemp", side_effect=FileNotFoundError()):
         pc = PersistentStore(namespace=namespace, path=str(tmpdir))
 
         # recovery mode will kick in and even it will fail
@@ -1120,18 +1045,14 @@ def test_persistent_custom_io(tmpdir):
         fd.close()
 
     # Handle error capuring when failing to write to disk
-    with mock.patch(
-        "gzip.open",
-        new_callable=mock.mock_open,
-        read_data="mocked file content",
-    ) as mock_file:
-        mock_file.side_effect = zlib.error
-
-        # We fail to write to disk
+    with mock.patch("gzip.compress", side_effect=zlib.error):
         assert pc.write(b"test") is False
 
-        # We support other errors too
-        mock_file.side_effect = OSError
+    with mock.patch("tempfile.mkstemp", side_effect=OSError()):
+        assert pc.write(b"test") is False
+
+    with mock.patch("tempfile.mkstemp", side_effect=FileNotFoundError()):
+        # A missing folder is made again only once, never in a loop
         assert pc.write(b"test") is False
 
     with pytest.raises(exception.AppriseImproperlyConfigured):
@@ -1139,79 +1060,17 @@ def test_persistent_custom_io(tmpdir):
 
     pc.delete()
     with mock.patch("os.unlink", side_effect=OSError()):
-        # Write our data and the __move() will fail under the hood
+        # The old backup can't be removed, so nothing is replaced
         assert pc.write(b"test") is False
 
     pc.delete()
-    with mock.patch("os.rename", side_effect=OSError()):
-        # Write our data and the __move() will fail under the hood
+    with mock.patch("os.replace", side_effect=OSError()):
+        # The new file can't be swapped into place
         assert pc.write(b"test") is False
-
-    pc.delete()
-    with mock.patch("os.unlink", side_effect=(OSError(), FileNotFoundError())):
-        # Write our data and the __move() will fail under the hood
-        assert pc.write(b"test") is False
-
-    pc.delete()
-    with mock.patch("os.unlink", side_effect=(OSError(), None)):
-        # Write our data and the __move() will fail under the hood
-        assert pc.write(b"test") is False
-
-    pc.delete()
-    with mock.patch("os.unlink", side_effect=(OSError(), OSError())):
-        # Write our data and the __move() will fail under the hood
-        assert pc.write(b"test") is False
-
-    pc.delete()
-    with mock.patch("os.rename", side_effect=(None, OSError(), None)):
-        assert pc.write(b"test") is False
-
-    with mock.patch("os.rename", side_effect=(None, OSError(), OSError())):
-        assert pc.write(b"test") is False
-
-    with mock.patch(
-        "os.rename", side_effect=(None, OSError(), FileNotFoundError())
-    ):
-        assert pc.write(b"test") is False
-
-    pc.delete()
-    with mock.patch("os.rename", side_effect=(None, None, None, OSError())):
-        # not enough reason to fail
-        assert pc.write(b"test") is True
 
     with (
         mock.patch("os.stat", side_effect=OSError()),
         mock.patch("os.close", side_effect=(None, OSError())),
-    ):
-        assert pc.write(b"test") is False
-
-    pc.delete()
-    with mock.patch(
-        "tempfile._TemporaryFileWrapper.close",
-        autospec=True,
-        side_effect=_flaky_close(always=True),
-    ):
-        assert pc.write(b"test") is False
-
-    pc.delete()
-    with (
-        mock.patch(
-            "tempfile._TemporaryFileWrapper.close",
-            autospec=True,
-            side_effect=_flaky_close(),
-        ),
-        mock.patch("os.unlink", side_effect=OSError()),
-    ):
-        assert pc.write(b"test") is False
-
-    pc.delete()
-    with (
-        mock.patch(
-            "tempfile._TemporaryFileWrapper.close",
-            autospec=True,
-            side_effect=_flaky_close(),
-        ),
-        mock.patch("os.unlink", side_effect=FileNotFoundError()),
     ):
         assert pc.write(b"test") is False
 

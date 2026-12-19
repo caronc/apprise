@@ -29,7 +29,7 @@ import atexit
 import base64
 import binascii
 import builtins
-from collections.abc import Sequence, Set as AbstractSet
+from collections.abc import Iterator, Sequence, Set as AbstractSet
 import contextlib
 from datetime import datetime, timedelta, timezone
 import glob
@@ -39,7 +39,6 @@ from itertools import chain
 import json
 import os
 import re
-import tempfile
 import time
 from typing import Any, Optional, Union
 import weakref
@@ -54,7 +53,8 @@ from .common import (
 )
 from .exception import AppriseImproperlyConfigured
 from .logger import logger
-from .utils.disk import path_decode
+from .utils.disk import atomic_write, path_decode
+from .utils.flock import FileLock
 
 # Used for writing/reading time stored in cache file
 EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
@@ -76,27 +76,17 @@ def _flush_auto_stores() -> None:
 atexit.register(_flush_auto_stores)
 
 
-def _ntf_tidy(ntf):
-    """Reusable NamedTemporaryFile Cleanup."""
-    if ntf:
-        # Cleanup
-        with contextlib.suppress(OSError):
-            ntf.close()
-
-        try:
-            os.unlink(ntf.name)
-            logger.trace("Persistent temporary file removed: %s", ntf.name)
-
-        except (FileNotFoundError, AttributeError):
-            # AttributeError: something weird was passed in, no action required
-            # FileNotFound: no worries; we were removing it anyway
-            pass
-
-        except OSError as e:
-            logger.error(
-                "Persistent temporary file removal failed: %s", ntf.name
-            )
-            logger.debug("Persistent Storage Exception: %s", str(e))
+# What reading a damaged cache file raises.  ValueError covers bad JSON and
+# text that is not valid UTF-8; RecursionError, very deeply nested JSON.
+DAMAGED_CONTENT_ERRORS = (
+    gzip.BadGzipFile,
+    EOFError,
+    zlib.error,
+    ValueError,
+    TypeError,
+    AttributeError,
+    RecursionError,
+)
 
 
 class CacheObject:
@@ -226,8 +216,11 @@ class CacheObject:
                     "SHA1SUM not expected string"
                 )
 
-        except (TypeError, KeyError) as e:
-            logger.trace(f"CacheObject could not be parsed from {content}")
+        except (TypeError, KeyError, ValueError, OverflowError, OSError) as e:
+            # A missing field or an unusable expiry (NaN, or far too big).
+            # Only this entry is dropped.  Don't log the content, since it
+            # may hold a password or key.
+            logger.trace("CacheObject could not be parsed")
             logger.trace("CacheObject exception: %s", str(e))
             return None
 
@@ -245,9 +238,7 @@ class CacheObject:
             except (TypeError, ValueError):
                 # TypeError is thrown if content is not string
                 # ValueError is thrown if the string is not a valid format
-                logger.trace(
-                    f"CacheObject (dt) corrupted loading from {content}"
-                )
+                logger.trace("CacheObject (dt) corrupted while loading")
                 return None
 
         elif class_name == "bytes":
@@ -256,16 +247,14 @@ class CacheObject:
                 value = base64.b64decode(value)
 
             except binascii.Error:
-                logger.trace(
-                    f"CacheObject (bin) corrupted loading from {content}"
-                )
+                logger.trace("CacheObject (bin) corrupted while loading")
                 return None
 
         # Initialize our object
         co = CacheObject(value, expires, persistent=persistent)
         if verify and co.hash()[: co.hash_length] != hashsum:
-            # Our object was tampered with
-            logger.debug(f"Tampering detected with cache entry {co}")
+            # Our object was tampered with (don't log its value)
+            logger.debug("Tampering detected with a cache entry")
             del co
             return None
 
@@ -380,6 +369,14 @@ class PersistentStore:
     # Our Persistent Store File Extension
     __extension = ".psdata"
 
+    # The file processes lock to take turns in a namespace.  The leading dot
+    # keeps it out of files(), size() and delete().
+    __lock_file = ".lock"
+
+    # How long (in seconds) lock() and flush() wait for another thread or
+    # process before carrying on without the lock
+    lock_timeout = 10.0
+
     # Identify our backup file extension
     __backup_extension = "._psbak"
 
@@ -413,6 +410,21 @@ class PersistentStore:
 
         # Files to renew on calls to flush
         self.__renew = set()
+
+        # Keys we set or removed since our last save.  Only these get
+        # written, so changes from other processes are kept.
+        self.__changed = set()
+
+        # Set by clear() with no keys, so the next save wipes everything on
+        # disk, even keys we never saw
+        self.__purged = False
+
+        # How deep we are in nested lock() calls
+        self.__lock_depth = 0
+
+        # A memory store is never shared with other processes, so a plain
+        # thread lock is all it needs
+        self.__memory_lock = FileLock()
 
         if not isinstance(namespace, str) or not self.__valid_key.fullmatch(
             namespace
@@ -564,6 +576,20 @@ class PersistentStore:
             # Nothing further can be done
             return False
 
+        # Lock the namespace while we write, so a prune can't delete the
+        # file mid-write.  If the lock stays busy we write anyway.
+        with self.__namespace_lock().hold(self.lock_timeout):
+            return self.__write(data, key, compress, _recovery)
+
+    def __write(
+        self,
+        data: Union[bytes, str],
+        key: str,
+        compress: bool,
+        _recovery: bool = False,
+    ) -> bool:
+        """write() once the namespace lock is held."""
+
         if _recovery:
             # Attempt to recover from a bad directory structure or setup
             self.__prepare()
@@ -586,35 +612,41 @@ class PersistentStore:
             logger.debug("Persistent Storage Exception: %s", str(e))
             return False
 
-        # Create a temporary file to write our content into
-        # ntf = NamedTemporaryFile
-        ntf = None
-        new_file_size = 0
         try:
-            if isinstance(data, str):
-                data = data.encode(self.encoding)
-
-            ntf = tempfile.NamedTemporaryFile(  # noqa: SIM115
-                mode="wb", dir=self.__temp_path, delete=False
+            content = (
+                data.encode(self.encoding) if isinstance(data, str) else data
             )
 
-            # Close our file
-            ntf.close()
+            if compress:
+                # Compress first, so the size is known before writing
+                content = gzip.compress(content)
 
-            # Pointer to our open call
-            open_ = open if not compress else gzip.open
+            if (
+                self.max_file_size > 0
+                and (len(content) + self.size() - prev_size)
+                > self.max_file_size
+            ):
+                # The content to store is too large.
+                logger.warning(
+                    "Persistent content exceeds allowable maximum file length"
+                    f" ({int(self.max_file_size / 1024)}KB); provide"
+                    f" {int(len(content) / 1024)}KB"
+                )
+                return False
 
-            with open_(ntf.name, mode="wb") as fd:
-                # Write our content
-                fd.write(data)
-
-            # Get our file size
-            new_file_size = os.stat(ntf.name).st_size
+            # Readers only ever see the old or the new content.  The old one
+            # is kept as a backup.
+            with atomic_write(
+                io_file,
+                temp_dir=self.__temp_path,
+                backup=self.__backup(io_file),
+            ) as f:
+                f.write(content)
 
             # Log our progress
             logger.trace(
                 "Wrote %d bytes of data to persistent key: %s",
-                new_file_size,
+                len(content),
                 key,
             )
 
@@ -622,47 +654,16 @@ class PersistentStore:
             # This happens if the directory path is gone preventing the file
             # from being created...
             if not _recovery:
-                return self.write(
-                    data=data, key=key, compress=compress, _recovery=True
-                )
+                return self.__write(data, key, compress, _recovery=True)
 
             # We've already made our best effort to recover if we are here in
             # our code base... we're going to have to exit
-
-            # Tidy our Named Temporary File
-            _ntf_tidy(ntf)
-
-            # Early Exit
             return False
 
         except (OSError, UnicodeEncodeError, zlib.error) as e:
             # We can't access the file or it does not exist
             logger.warning("Could not write to persistent key: %s", key)
             logger.debug("Persistent Storage Exception: %s", str(e))
-
-            # Tidy our Named Temporary File
-            _ntf_tidy(ntf)
-
-            return False
-
-        if (
-            self.max_file_size > 0
-            and (new_file_size + self.size() - prev_size) > self.max_file_size
-        ):
-            # The content to store is too large.
-            logger.warning(
-                "Persistent content exceeds allowable maximum file length"
-                f" ({int(self.max_file_size / 1024)}KB); provide"
-                f" {int(new_file_size / 1024)}KB"
-            )
-            return False
-
-        # Return our final move
-        if not self.__move(ntf.name, io_file):
-            # Attempt to restore things as they were
-
-            # Tidy our Named Temporary File
-            _ntf_tidy(ntf)
             return False
 
         # Resetour reference variables
@@ -672,97 +673,35 @@ class PersistentStore:
         # Content installed
         return True
 
-    def __move(self, src, dst):
-        """Moves the new file in place and handles the old if it exists already
-        If the transaction fails in any way, the old file is swapped back.
+    def __backup(self, path: str) -> str:
+        """Return where the file at ``path`` is kept when it is replaced."""
+        return path[: -len(self.__extension)] + self.__backup_extension
 
-        Function returns True if successful and False if not.
+    def __set_aside(self, path: str) -> bool:
+        """Move a damaged file into the temporary folder; never delete it.
+
+        - It is kept there for someone to look at, never counts towards the
+          storage size, and is pruned with the other temporary files.
+        - Returns False when it could not be moved; the reason is logged.
         """
-
-        # A temporary backup of the file we want to move in place
-        dst_backup = (
-            dst[: -len(self.__backup_extension)] + self.__backup_extension
+        aside = os.path.join(
+            self.__temp_path, os.path.basename(path) + ".damaged"
         )
-
-        #
-        # Backup the old file (if it exists) allowing us to have a restore
-        # point in the event of a failure
-        #
         try:
-            # make sure the file isn't already present; if it is; remove it
-            os.unlink(dst_backup)
-            logger.trace(
-                "Removed previous persistent backup file: %s", dst_backup
-            )
+            os.makedirs(self.__temp_path, mode=0o770, exist_ok=True)
+            os.replace(path, aside)
+            logger.warning("Damaged persistent content set aside: %s", aside)
 
         except FileNotFoundError:
-            # no worries; we were removing it anyway
+            # Already gone
             pass
 
         except OSError as e:
             # Permission error of some kind or disk problem...
-            # There is nothing we can do at this point
             logger.warning(
-                "Could not previous persistent data backup: %s", dst_backup
+                "Could not set aside damaged persistent content: %s", path
             )
             logger.debug("Persistent Storage Exception: %s", str(e))
-            return False
-
-        try:
-            # Back our file up so we have a fallback
-            os.rename(dst, dst_backup)
-            logger.trace(
-                "Persistent storage backup file created: %s", dst_backup
-            )
-
-        except FileNotFoundError:
-            # Not a problem; this is a brand new file we're writing
-            # There is nothing to backup
-            pass
-
-        except OSError as e:
-            # This isn't good... we couldn't put our new file in place
-            logger.warning(
-                "Could not install persistent content %s -> %s",
-                dst,
-                os.path.basename(dst_backup),
-            )
-            logger.debug("Persistent Storage Exception: %s", str(e))
-            return False
-
-        #
-        # Now place the new file
-        #
-        try:
-            os.rename(src, dst)
-            logger.trace("Persistent file installed: %s", dst)
-
-        except OSError as e:
-            # This isn't good... we couldn't put our new file in place
-            # Begin fall-back process before leaving the funtion
-            logger.warning(
-                "Could not install persistent content %s -> %s",
-                src,
-                os.path.basename(dst),
-            )
-            logger.debug("Persistent Storage Exception: %s", str(e))
-            try:
-                # Restore our old backup (if it exists)
-                os.rename(dst_backup, dst)
-                logger.trace("Restoring original persistent content: %s", dst)
-
-            except FileNotFoundError:
-                # Not a problem
-                pass
-
-            except OSError as e:
-                # Permission error of some kind or disk problem...
-                # There is nothing we can do at this point
-                logger.warning(
-                    "Failed to restore original persistent file: %s", dst
-                )
-                logger.debug("Persistent Storage Exception: %s", str(e))
-
             return False
 
         return True
@@ -885,6 +824,10 @@ class PersistentStore:
         # still be waiting to be written.
         self.__dirty = self.__dirty or persistent or replaced
 
+        if persistent or replaced:
+            # Track the key so the next save writes it
+            self.__changed.add(key)
+
         if self.__dirty and self.__mode == PersistentStoreMode.FLUSH:
             # Flush changes to disk
             return self.flush()
@@ -908,17 +851,25 @@ class PersistentStore:
                     # Set our dirty flag (if not set already)
                     self.__dirty = True
 
+                    # Track the key so the next save removes it from disk
+                    self.__changed.add(arg)
+
                 except KeyError:
                     pass
 
-        elif self._cache:
-            # Request to remove everything and there is something to remove
+        else:
+            # Remove everything, even if this store looks empty.  Other
+            # processes may have saved keys we never saw.
 
             # Set our dirty flag (if not set already)
             self.__dirty = True
 
             # Reset our object
             self._cache.clear()
+
+            # Have the next save wipe the whole file
+            self.__purged = True
+            self.__changed.clear()
 
         if self.__dirty and self.__mode == PersistentStoreMode.FLUSH:
             # Flush changes to disk
@@ -939,6 +890,10 @@ class PersistentStore:
 
                     # Set our dirty flag
                     self.__dirty = True
+
+                if self._cache[key].persistent:
+                    # Track the key so the next save removes it from disk
+                    self.__changed.add(key)
 
                 del self._cache[key]
 
@@ -968,7 +923,8 @@ class PersistentStore:
             with gzip.open(cache_file, "rb") as f:
                 # Read our ontent from disk
                 self._cache = {}
-                for k, v in json.loads(f.read().decode(self.encoding)).items():
+                content = self.__read_cache_bytes(f).decode(self.encoding)
+                for k, v in json.loads(content).items():
                     co = CacheObject.instantiate(v)
                     if co:
                         # Verify our object before assigning it
@@ -978,40 +934,14 @@ class PersistentStore:
                         # Track changes from our loadset
                         self.__dirty = True
 
-        except (
-            UnicodeDecodeError,
-            json.decoder.JSONDecodeError,
-            zlib.error,
-            TypeError,
-            AttributeError,
-            EOFError,
-        ):
+        except DAMAGED_CONTENT_ERRORS:
             # Let users known there was a problem
             logger.warning(
                 "Corrupted access persistent cache content: %s", cache_file
             )
 
-            if not _recovery:
-                try:
-                    os.unlink(cache_file)
-                    logger.trace(
-                        "Removed previous persistent cache content: %s",
-                        cache_file,
-                    )
-
-                except FileNotFoundError:
-                    # no worries; we were removing it anyway
-                    pass
-
-                except OSError as e:
-                    # Permission error of some kind or disk problem...
-                    # There is nothing we can do at this point
-                    logger.warning(
-                        "Could not remove persistent cache content: %s",
-                        cache_file,
-                    )
-                    logger.debug("Persistent Storage Exception: %s", str(e))
-                    return False
+            if not _recovery and self.__set_aside(cache_file):
+                # Start again without it
                 return self.__load_cache(_recovery=True)
 
             return False
@@ -1098,12 +1028,254 @@ class PersistentStore:
                         # Flush changes to disk
                         return self.flush(_recovery=True)
 
+    @contextlib.contextmanager
+    def lock(self, timeout: Optional[float] = None) -> Iterator[bool]:
+        """Hold this namespace while reading and changing values in it.
+
+        Use it when a new value depends on the current one, such as a
+        counter.  Other threads, other stores for the same namespace and
+        other processes sharing the storage path wait their turn::
+
+            with self.store.lock():
+                count = self.store.get("count", 0) + 1
+                self.store.set("count", count)
+
+        - On entry, values other processes saved are read in, so the block
+          starts from the newest data.  This store's unsaved changes stay.
+        - On exit, changes are saved straight away in every mode, even when
+          the block raised an error.
+        - Keep the block short and never make network requests inside it.
+          Others wait on it for up to ``timeout`` seconds
+          (``lock_timeout`` when not given).
+        - Yields True while everyone else is held off.  The block still
+          runs when that could not be done, and False is yielded:
+
+          - Another thread or process kept the lock past the time limit.
+          - The storage path does not support file locks (such as some
+            network shares), or the lock file can't be used.
+
+          Code that must never run alongside another copy of itself should
+          check this and back out.
+        - Calls may be nested in the same thread.
+        """
+        lock = self.__namespace_lock()
+
+        # How long we may wait for the lock
+        wait = self.lock_timeout if timeout is None else timeout
+
+        # Wait our turn (FileLock logs it if the lock stays busy)
+        held = lock.acquire(wait)
+
+        # Only the outermost lock() refreshes and saves.  If we didn't get
+        # the lock we can't track nesting, so every call does both.
+        outer = not held or self.__lock_depth == 0
+        if held:
+            self.__lock_depth += 1
+
+        try:
+            if outer:
+                # Start from the newest values other processes saved
+                self.__refresh()
+
+            # True only when no other thread or process can get in
+            yield held and lock.held
+
+        finally:
+            if held:
+                # Leaving one level of lock()
+                self.__lock_depth -= 1
+
+            try:
+                if outer:
+                    # Save right away so others see our changes.  If we
+                    # already waited out the timeout, don't wait again.
+                    self.__flush(wait if held else 0)
+
+            finally:
+                if held:
+                    # Always let others in, even if the save failed
+                    lock.release()
+
+    def __namespace_lock(self) -> FileLock:
+        """Return the lock shared by everything using this namespace."""
+        return (
+            self.__memory_lock
+            if self.__mode == PersistentStoreMode.MEMORY
+            else FileLock.get(os.path.join(self.__base_path, self.__lock_file))
+        )
+
+    def __refresh(self) -> None:
+        """Read in what other processes saved, keeping our own changes."""
+
+        if self.__mode == PersistentStoreMode.MEMORY:
+            # Nothing here is shared with anyone else
+            return
+
+        if self._cache is None:
+            # Nothing loaded yet, so a fresh load is all we need
+            self.__load_cache()
+            return
+
+        # Merge what's on disk with our own changes
+        self.__merge()
+
+    def __merge(self) -> None:
+        """Fold the copy saved on disk into our cache.
+
+        - Keys this store set or removed keep our version.
+        - Every other key takes the version on disk, so changes another
+          process saved are kept instead of being overwritten by our older
+          copy.
+        - Values kept in memory only (``persistent=False``) never reach the
+          disk, so ours carry over unchanged.
+        - If the disk copy can't be read, our cache is left as it is.
+        """
+        # Start from what's on disk, unless clear() wiped everything
+        saved = {} if self.__purged else self.__read_disk()
+        if saved is None:
+            # Can't read it, so keep our copy for the next save to replace
+            return
+
+        for key in self.__changed:
+            entry = self._cache.get(key)
+            if entry is not None and entry.persistent:
+                # Our newer value wins
+                saved[key] = entry
+
+            else:
+                # We removed it, or it's memory-only now
+                saved.pop(key, None)
+
+        for key, entry in self._cache.items():
+            if not entry.persistent:
+                # Memory-only values stay with this store
+                saved[key] = entry
+
+        # What's on disk, plus our own changes
+        self._cache = saved
+
+    def __read_cache_bytes(self, f: gzip.GzipFile) -> bytes:
+        """Return the unpacked cache content read from ``f``.
+
+        - Reads at most one byte past ``max_file_size``, so a small file
+          that unpacks into a huge one never fills the memory.
+        - Content over the limit raises ValueError, so it is handled like
+          any other damaged cache.  Saves never write that much.
+        """
+        if self.max_file_size <= 0:
+            # No limit was set
+            return f.read()
+
+        # Read one byte past the limit to see if it's too big
+        content = f.read(self.max_file_size + 1)
+        if len(content) > self.max_file_size:
+            logger.warning(
+                "Persistent cache content exceeds the %dKB limit: %s",
+                int(self.max_file_size / 1024),
+                self.cache_file,
+            )
+            raise ValueError("Persistent cache content is too large")
+
+        return content
+
+    def __read_disk(self) -> Optional[dict[str, CacheObject]]:
+        """Return the entries saved on disk right now.
+
+        Returns an empty dict when nothing is saved yet, and None when the
+        file can't be read.  A damaged file is set aside, so the next save
+        starts a new one.
+        """
+        try:
+            with gzip.open(self.cache_file, "rb") as f:
+                # Read our content from disk
+                content = json.loads(
+                    self.__read_cache_bytes(f).decode(self.encoding)
+                )
+
+            entries = {}
+            for k, v in content.items():
+                co = CacheObject.instantiate(v)
+                if co:
+                    # Keep only entries that are intact and not expired
+                    entries[k] = co
+
+            return entries
+
+        except FileNotFoundError:
+            # Nothing was saved yet, or it was cleaned up
+            return {}
+
+        except DAMAGED_CONTENT_ERRORS:
+            # Set it aside for someone to look at.  The caller keeps what
+            # it already has.
+            logger.warning(
+                "Corrupted access persistent cache content: %s",
+                self.cache_file,
+            )
+            self.__set_aside(self.cache_file)
+            return None
+
+        except OSError as e:
+            # Can't read it right now, so the caller keeps what it has
+            logger.debug(
+                "Could not read persistent cache content: %s", self.cache_file
+            )
+            logger.debug("Persistent Storage Exception: %s", str(e))
+            return None
+
     def flush(
         self,
         force: bool = False,
         _recovery: bool = False,
     ) -> bool:
-        """Save the cache to disk."""
+        """Save the cache to disk.
+
+        - Only keys this store changed are written.  Anything another
+          process saved since this store last read the disk is kept.
+        - The namespace lock is held while the disk is read and written, so
+          two saves never interleave.
+        """
+        return self.__flush(
+            self.lock_timeout, force=force, _recovery=_recovery
+        )
+
+    def __flush(
+        self,
+        timeout: float,
+        force: bool = False,
+        _recovery: bool = False,
+    ) -> bool:
+        """flush(), waiting up to ``timeout`` seconds for the lock."""
+
+        if (
+            self.__mode == PersistentStoreMode.MEMORY
+            or self._cache is None
+            or not (force or self.__dirty)
+        ):
+            # Nothing to write, though file timestamps may still be renewed
+            return self.__save(force=force, _recovery=_recovery)
+
+        # Keep other savers out while we read, merge and write.  If the
+        # lock stays busy we save anyway.
+        with self.__namespace_lock().hold(timeout):
+            # Pick up what other processes saved since our last read
+            self.__merge()
+
+            # Write the merged copy
+            if not self.__save(force=force, _recovery=_recovery):
+                return False
+
+            # Saved, so nothing is pending any more
+            self.__changed.clear()
+            self.__purged = False
+            return True
+
+    def __save(
+        self,
+        force: bool = False,
+        _recovery: bool = False,
+    ) -> bool:
+        """Write our cache to disk as it is; flush() prepares it first."""
 
         if self.__mode == PersistentStoreMode.MEMORY:
             # nothing to do
@@ -1151,10 +1323,7 @@ class PersistentStore:
             #
             # We're deleting the cache file s there are no entries left in it
             #
-            backup_file = (
-                cache_file[: -len(self.__backup_extension)]
-                + self.__backup_extension
-            )
+            backup_file = self.__backup(cache_file)
 
             try:
                 os.unlink(backup_file)
@@ -1193,101 +1362,66 @@ class PersistentStore:
                 )
                 logger.debug("Persistent Storage Exception: %s", str(e))
                 return False
+
+            # The disk now matches our empty cache
+            self.__dirty = False
             return True
 
         #
         # If we get here, we need to update our file based cache
         #
 
-        # ntf = NamedTemporaryFile
-        ntf = None
-
         try:
-            ntf = tempfile.NamedTemporaryFile(  # noqa: SIM115
-                mode="w+",
-                encoding=self.encoding,
-                dir=self.__temp_path,
-                delete=False,
-            )
+            # The cache as JSON, before it is compressed
+            raw = json.dumps(
+                {k: v for k, v in self._cache.items() if v and v.persistent},
+                separators=JSON_COMPACT_SEPARATORS,
+                cls=CacheJSONEncoder,
+            ).encode(self.encoding)
 
-            ntf.close()
+            if 0 < self.max_file_size < len(raw):
+                # Too big to ever load back, so do not write it
+                logger.error(
+                    "Persistent cache exceeds the %dKB limit and was not "
+                    "saved: %s",
+                    int(self.max_file_size / 1024),
+                    cache_file,
+                )
+                return False
+
+            # Compress it to save space
+            content = gzip.compress(raw)
+
+            # Readers only ever see the old or the new copy.  The old one is
+            # kept as a backup.
+            with atomic_write(
+                cache_file,
+                temp_dir=self.__temp_path,
+                backup=self.__backup(cache_file),
+            ) as f:
+                f.write(content)
 
         except FileNotFoundError:
             # This happens if the directory path is gone preventing the file
             # from being created...
             if not _recovery:
-                return self.flush(force=True, _recovery=True)
+                return self.__save(force=True, _recovery=True)
 
-            # We've already made our best effort to recover if we are here in
-            # our code base... we're going to have to exit
-
-            # Tidy our Named Temporary File
-            _ntf_tidy(ntf)
-
-            # Early Exit
+            # We've already made our best effort to recover; give up
             return False
-
-        except OSError as e:
-            logger.error(
-                "Persistent temporary directory inaccessible: %s",
-                self.__temp_path,
-            )
-            logger.debug("Persistent Storage Exception: %s", str(e))
-
-            # Tidy our Named Temporary File
-            _ntf_tidy(ntf)
-
-            # Early Exit
-            return False
-
-        try:
-            # write our content currently saved to disk to our temporary file
-            with gzip.open(ntf.name, "wb") as f:
-                # Write our content to disk
-                f.write(
-                    json.dumps(
-                        {
-                            k: v
-                            for k, v in self._cache.items()
-                            if v and v.persistent
-                        },
-                        separators=JSON_COMPACT_SEPARATORS,
-                        cls=CacheJSONEncoder,
-                    ).encode(self.encoding)
-                )
 
         except TypeError as e:
             # JSON object contains content that can not be encoded to disk
             logger.error(
-                "Persistent temporary file can not be written to "
-                "due to bad input data: %s",
-                ntf.name,
+                "Persistent cache can not be written; bad input data: %s",
+                cache_file,
             )
             logger.debug("Persistent Storage Exception: %s", str(e))
-
-            # Tidy our Named Temporary File
-            _ntf_tidy(ntf)
-
-            # Early Exit
             return False
 
-        except (OSError, EOFError, zlib.error) as e:
-            logger.error(
-                "Persistent temporary file inaccessible: %s", ntf.name
-            )
+        except (OSError, zlib.error) as e:
+            logger.error("Could not save persistent cache: %s", cache_file)
             logger.debug("Persistent Storage Exception: %s", str(e))
-
-            # Tidy our Named Temporary File
-            _ntf_tidy(ntf)
-
-            # Early Exit
-            return False
-
-        if not self.__move(ntf.name, cache_file):
-            # Attempt to restore things as they were
-
-            # Tidy our Named Temporary File
-            _ntf_tidy(ntf)
             return False
 
         # Ensure our dirty flag is set to False
@@ -1383,10 +1517,16 @@ class PersistentStore:
         logger.trace("Persistent path can of: %s", path)
 
         def is_namespace(x):
-            """Validate what was detected is a valid namespace."""
-            return os.path.isdir(
-                os.path.join(path, x)
-            ) and PersistentStore.__valid_key.fullmatch(x)
+            """Validate what was detected is a valid namespace.
+
+            A link is never one; it could lead a prune outside ``path``.
+            """
+            entry = os.path.join(path, x)
+            return (
+                os.path.isdir(entry)
+                and not os.path.islink(entry)
+                and PersistentStore.__valid_key.fullmatch(x)
+            )
 
         # Handle our namespace searching
         if namespace:
@@ -1520,85 +1660,135 @@ class PersistentStore:
                 )
             )
 
+            if any(os.path.islink(d) for d in (base_dir, data_dir, temp_dir)):
+                # A link could lead us outside the storage path.  Check again
+                # here in case one was swapped in after the scan.
+                logger.warning(
+                    "Disk Prune (ns=%s) skipped; a link sits in place of "
+                    "one of its folders",
+                    namespace,
+                )
+                continue
+
             # Track if we should do a directory sweep later on
             dir_sweep = True
 
-            # Scan our files
-            for file in files:
-                try:
-                    mtime = datetime.fromtimestamp(os.path.getmtime(file))
+            # A preview changes nothing, so it never takes the lock
+            lock = None
+            if action:
+                # Lock the namespace while we delete its files, so no store
+                # reads or saves at the same time.  We don't wait: a busy
+                # namespace is skipped and pruned next time.
+                lock = FileLock.get(
+                    os.path.join(base_dir, PersistentStore.__lock_file)
+                )
 
-                except FileNotFoundError:
-                    # no worries; we were removing it anyway
-                    continue
+                # Another thread in this process may be using it
+                in_use = not lock.acquire(0)
+                if not in_use and (lock.busy or lock.depth > 1):
+                    # Another process has it, or this thread is inside a
+                    # lock() on it right now
+                    lock.release()
+                    in_use = True
 
-                except OSError as e:
-                    # Permission error of some kind or disk problem...
-                    # There is nothing we can do at this point
-                    logger.error(
-                        "Disk Prune (ns=%s, clean=%s) detetcted inaccessible "
-                        "file: %s",
+                if in_use:
+                    # Leave this namespace alone for now
+                    logger.info(
+                        "Disk Prune (ns=%s, clean=yes) skipped; the "
+                        "namespace is in use",
                         namespace,
-                        "yes" if action else "no",
-                        file,
                     )
-                    logger.debug("Persistent Storage Exception: %s", str(e))
-
-                    # No longer worth doing a directory sweep
-                    dir_sweep = False
                     continue
 
-                if expires < mtime:
-                    continue
+                # We have it now.  If file locks don't work here we carry on
+                # anyway, or this storage would never get cleaned up.  Only
+                # expired files are removed.
 
-                #
-                # Handle Removing
-                #
-                record = {
-                    "path": file,
-                    "removed": False,
-                }
-
-                if action:
+            try:
+                # Scan our files
+                for file in files:
                     try:
-                        os.unlink(file)
-                        # Update our record
-                        record["removed"] = True
-                        logger.info(
-                            "Disk Prune (ns=%s, clean=%s) removed persistent "
-                            "file: %s",
-                            namespace,
-                            "yes" if action else "no",
-                            file,
-                        )
+                        mtime = datetime.fromtimestamp(os.path.getmtime(file))
 
                     except FileNotFoundError:
-                        # no longer worth doing a directory sweep
-                        dir_sweep = False
-
-                        # otherwise, no worries; we were removing the file
-                        # anyway
+                        # no worries; we were removing it anyway
+                        continue
 
                     except OSError as e:
                         # Permission error of some kind or disk problem...
                         # There is nothing we can do at this point
                         logger.error(
-                            "Disk Prune (ns=%s, clean=%s) failed to remove "
-                            "persistent file: %s",
+                            "Disk Prune (ns=%s, clean=%s) detetcted "
+                            "inaccessible file: %s",
                             namespace,
                             "yes" if action else "no",
                             file,
                         )
-
                         logger.debug(
                             "Persistent Storage Exception: %s", str(e)
                         )
 
                         # No longer worth doing a directory sweep
                         dir_sweep = False
+                        continue
 
-                # Store our record
-                map_[namespace].append(record)
+                    if expires < mtime:
+                        continue
+
+                    #
+                    # Handle Removing
+                    #
+                    record = {
+                        "path": file,
+                        "removed": False,
+                    }
+
+                    if action:
+                        try:
+                            os.unlink(file)
+                            # Update our record
+                            record["removed"] = True
+                            logger.info(
+                                "Disk Prune (ns=%s, clean=%s) removed "
+                                "persistent file: %s",
+                                namespace,
+                                "yes" if action else "no",
+                                file,
+                            )
+
+                        except FileNotFoundError:
+                            # no longer worth doing a directory sweep
+                            dir_sweep = False
+
+                            # otherwise, no worries; we were removing the file
+                            # anyway
+
+                        except OSError as e:
+                            # Permission error of some kind or disk problem...
+                            # There is nothing we can do at this point
+                            logger.error(
+                                "Disk Prune (ns=%s, clean=%s) failed to "
+                                "remove persistent file: %s",
+                                namespace,
+                                "yes" if action else "no",
+                                file,
+                            )
+
+                            logger.debug(
+                                "Persistent Storage Exception: %s", str(e)
+                            )
+
+                            # No longer worth doing a directory sweep
+                            dir_sweep = False
+
+                    # Store our record
+                    map_[namespace].append(record)
+
+            finally:
+                if lock is not None:
+                    # Always let go, even after an error.  We release before
+                    # the folder sweep below so an idle lock file can go.
+                    lock.release()
 
             # Memory tidy
             del files
@@ -1608,6 +1798,12 @@ class PersistentStore:
                 # fail; This just means there were files in the directory.
                 for dirpath in (temp_dir, data_dir, base_dir):
                     if action:
+                        if dirpath == base_dir:
+                            # The lock file may be all that's left.  Remove
+                            # it so the folder can go too, as long as nobody
+                            # is using it.
+                            PersistentStore.__remove_idle_lock(base_dir)
+
                         try:
                             os.rmdir(dirpath)
                             logger.info(
@@ -1621,6 +1817,28 @@ class PersistentStore:
                             # do nothing;
                             pass
         return map_
+
+    @staticmethod
+    def __remove_idle_lock(base_dir: str) -> bool:
+        """Remove a namespace's lock file once nothing else is left there.
+
+        - Leaves it alone while any other file or folder remains, since the
+          namespace may still be in use.
+        - Leaves it alone while any thread or process holds it.
+        - Returns True when the lock file is gone afterwards.
+        """
+        try:
+            if os.listdir(base_dir) != [PersistentStore.__lock_file]:
+                # Other content remains, or there is no lock file at all
+                return False
+
+        except OSError:
+            # The folder is gone or unreadable; nothing to do
+            return False
+
+        return FileLock.get(
+            os.path.join(base_dir, PersistentStore.__lock_file)
+        ).remove()
 
     def size(
         self,
@@ -1668,6 +1886,9 @@ class PersistentStore:
                 # Set our dirty flag in advance
                 self.__dirty = True
 
+                # Track the key so the next save removes it from disk
+                self.__changed.add(key)
+
             # Store our new cache
             del self._cache[key]
 
@@ -1704,6 +1925,9 @@ class PersistentStore:
             if self._cache[key].persistent:
                 # Set our dirty flag in advance
                 self.__dirty = True
+
+                # Track the key so the next save writes it
+                self.__changed.add(key)
 
         if self.__dirty and self.__mode == PersistentStoreMode.FLUSH:
             # Flush changes to disk
@@ -1764,11 +1988,16 @@ class PersistentStore:
         if cache is None:
             cache = bool(all)
 
-        if cache and self._cache:
-            # Reset our object
+        if cache and self._cache is not None:
+            # Reset our object.  Even an empty cache can have removals
+            # waiting to be saved.
             self._cache.clear()
             # Reset dirt flag
             self.__dirty = False
+
+            # The cache file is deleted below, so there's nothing to save
+            self.__changed.clear()
+            self.__purged = False
 
         for path in self.files(exclude=False):
             # Some information we use to validate the actions of our clean()
