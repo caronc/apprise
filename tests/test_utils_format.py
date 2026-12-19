@@ -221,6 +221,18 @@ def test_smart_split_html_entity_exact_boundary() -> None:
     assert "".join(chunks) == text
 
 
+def test_smart_split_before_markdown_link_closer() -> None:
+    """Keep the closing parenthesis with its link in the next chunk."""
+    prefix = "See:"
+    link = "[docs](https://example.com)"
+    text = prefix + link
+    limit = len(text) - 1
+
+    chunks = smart_split(text, limit, body_format=NotifyFormat.MARKDOWN)
+
+    assert chunks == [prefix, link]
+
+
 def test_smart_split_markdown_link_exact_boundary() -> None:
     """
     Splitting exactly after a Markdown link should not cause any adjustment.
