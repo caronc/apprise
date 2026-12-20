@@ -125,6 +125,13 @@ FLEET = (
         {},
     ),
     (
+        "unlimitedmessaging",
+        "umsg://ak_token/12125550001/12125559999/",
+        "12125550001",
+        "12125559999",
+        {"__http__": requests.codes.created},
+    ),
+    (
         "teltonika",
         "teltonikas://admin:pass@router.local/12125550001/12125559999/"
         "?modem=1-1",
