@@ -2180,6 +2180,18 @@ msgstr "Ad"
 msgid "Identifier"
 msgstr "Tanımlayıcı"
 
+#: apprise/plugins/supabird.py
+msgid "Social Set"
+msgstr "Sosyal set"
+
+#: apprise/plugins/supabird.py
+msgid "Networks"
+msgstr "Ağlar"
+
+#: apprise/plugins/supabird.py
+msgid "Schedule"
+msgstr "Zamanlama"
+
 #: apprise/plugins/synology.py:128
 msgid "Upload"
 msgstr "Yükleme"

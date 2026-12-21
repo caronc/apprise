@@ -2180,6 +2180,18 @@ msgstr "이름"
 msgid "Identifier"
 msgstr "식별자"
 
+#: apprise/plugins/supabird.py
+msgid "Social Set"
+msgstr "소셜 세트"
+
+#: apprise/plugins/supabird.py
+msgid "Networks"
+msgstr "네트워크"
+
+#: apprise/plugins/supabird.py
+msgid "Schedule"
+msgstr "예약"
+
 #: apprise/plugins/synology.py:128
 msgid "Upload"
 msgstr "업로드"

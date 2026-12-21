@@ -2180,6 +2180,18 @@ msgstr "Pangalan"
 msgid "Identifier"
 msgstr "Pantukoy"
 
+#: apprise/plugins/supabird.py
+msgid "Social Set"
+msgstr "Social Set"
+
+#: apprise/plugins/supabird.py
+msgid "Networks"
+msgstr "Mga Network"
+
+#: apprise/plugins/supabird.py
+msgid "Schedule"
+msgstr "Iskedyul"
+
 #: apprise/plugins/synology.py:128
 msgid "Upload"
 msgstr "Pag-upload"

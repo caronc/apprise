@@ -2180,6 +2180,18 @@ msgstr "Name"
 msgid "Identifier"
 msgstr "Kennung"
 
+#: apprise/plugins/supabird.py
+msgid "Social Set"
+msgstr "Social-Set"
+
+#: apprise/plugins/supabird.py
+msgid "Networks"
+msgstr "Netzwerke"
+
+#: apprise/plugins/supabird.py
+msgid "Schedule"
+msgstr "Zeitplanung"
+
 #: apprise/plugins/synology.py:128
 msgid "Upload"
 msgstr "Hochladen"

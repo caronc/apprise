@@ -2180,6 +2180,18 @@ msgstr "名称"
 msgid "Identifier"
 msgstr "标识符"
 
+#: apprise/plugins/supabird.py
+msgid "Social Set"
+msgstr "社交账号组"
+
+#: apprise/plugins/supabird.py
+msgid "Networks"
+msgstr "网络"
+
+#: apprise/plugins/supabird.py
+msgid "Schedule"
+msgstr "定时发布"
+
 #: apprise/plugins/synology.py:128
 msgid "Upload"
 msgstr "上传"

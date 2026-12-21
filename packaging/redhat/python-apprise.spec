@@ -103,7 +103,7 @@ notification services. It supports sending alerts to platforms such as: \
 `SMTP2Go`, \
 `Sparetext`, `SparkPost`, `Splunk`, `Spike`, `Spug Push`, `Squadcast`, \
 `Stackfield`, `Stoat`, `Super Toasty`, \
-`Streamlabs`, `Stride`, \
+`Streamlabs`, `Stride`, `SupaBird`, \
 `Synology Chat`, `Syslog`, `Taskade`, `Techulus Push`, `Telegram`, \
 `Telesign`, `Telnyx`, `Teltonika`, `textbee`, \
 `Threema Gateway`, `Todoist Comms`, `Trigv`, `Twilio`, `Twitter`, \
