@@ -127,23 +127,66 @@ def decode_escapes(content: str) -> str:
     return ESCAPE_SEQUENCE_RE.sub(_decode, content)
 
 
+# The threads each shared pool may use unless set_pool_size() asks for
+# more.  A send spends nearly all of its time waiting on the network, so
+# this does not follow the number of CPUs: a small machine still gets
+# enough, and a large one (or a container shown the host's CPUs) does not
+# get hundreds.  Threads are only started when there is work for them.
+POOL_SIZE_DEFAULT = 32
+
+# The threads each shared pool may use now
+pool_size = POOL_SIZE_DEFAULT
+
 # Shared pool for service calls. Coordinators use a separate pool so they
 # cannot occupy the workers needed by the service calls they await.
 _shared_executor: Optional[cf.ThreadPoolExecutor] = None
 _shared_executor_lock = threading.Lock()
 
 
+def set_pool_size(count: int) -> None:
+    """Let each shared pool run up to ``count`` calls at once.
+
+    - Use it when a program sends many notifications at the same time,
+      such as a scheduler with many send threads of its own.
+    - Never goes below POOL_SIZE_DEFAULT.
+    - A pool already in use is swapped for a new one.  The old one is never
+      shut down: calls already in it finish, and its threads end once
+      nothing uses it.  So a send starting meanwhile can never fail.
+    """
+    global pool_size, _shared_executor, _coordinator_executor
+
+    # Never fewer threads than the default
+    count = max(POOL_SIZE_DEFAULT, int(count))
+
+    with _shared_executor_lock, _coordinator_executor_lock:
+        if count == pool_size:
+            # Nothing to change
+            return
+
+        pool_size = count
+
+        # The next call makes each pool again at the new size
+        _shared_executor = None
+        _coordinator_executor = None
+
+
 def get_shared_executor() -> cf.ThreadPoolExecutor:
     """Return the shared service worker pool, creating it when first used."""
     global _shared_executor
+    # Read it once, so set_pool_size() clearing it meanwhile can never hand
+    # back None
+    executor = _shared_executor
     # Avoid taking the lock after the pool has already been created.
-    if _shared_executor is None:
+    if executor is None:
         with _shared_executor_lock:
             # Another thread may have created the pool while we waited.
             if _shared_executor is None:
-                _shared_executor = cf.ThreadPoolExecutor()
+                _shared_executor = cf.ThreadPoolExecutor(max_workers=pool_size)
+
+            executor = _shared_executor
+
     # Every notification call reuses this same bounded pool.
-    return _shared_executor
+    return executor
 
 
 # Coordinators dispatch tag chains and synchronous batches from this pool.
@@ -155,14 +198,22 @@ _coordinator_executor_lock = threading.Lock()
 def get_coordinator_executor() -> cf.ThreadPoolExecutor:
     """Return the shared coordinator thread pool, creating it on first use."""
     global _coordinator_executor
+    # Read it once, so set_pool_size() clearing it meanwhile can never hand
+    # back None
+    executor = _coordinator_executor
     # Avoid taking the lock after the pool has already been created.
-    if _coordinator_executor is None:
+    if executor is None:
         with _coordinator_executor_lock:
             # Another thread may have created the pool while we waited.
             if _coordinator_executor is None:
-                _coordinator_executor = cf.ThreadPoolExecutor()
+                _coordinator_executor = cf.ThreadPoolExecutor(
+                    max_workers=pool_size
+                )
+
+            executor = _coordinator_executor
+
     # Keep batch coordination separate from service calls it waits for.
-    return _coordinator_executor
+    return executor
 
 
 def submit_with_context(

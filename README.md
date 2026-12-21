@@ -33,14 +33,28 @@ Visit the [Official Documentation](https://appriseit.com/getting-started/) site 
 
 # How It Works
 
-Apprise provides one consistent URL format and notification interface for your apps, automation, and infrastructure. Use the CLI or core library directly, or relay through Apprise API, to deliver notifications to a very [large amount of supported services](https://appriseit.com/services/).
+Apprise provides one consistent URL format and notification interface for your apps, automation, and infrastructure. Use the CLI or core library directly, or relay through [Apprise Server](https://appriseit.com/server/), to deliver notifications to a very [large amount of supported services](https://appriseit.com/services/).
 
 <a href="https://appriseit.com/getting-started/#how-apprise-fits-together">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/caronc/apprise/master/Apprise-overview-dark.png">
-    <img alt="Apprise overview showing notification sources, entry points, and supported destinations" src="Apprise-overview.png">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/caronc/apprise/master/Apprise-overview-dark.svg">
+    <img alt="Apprise overview showing notification sources, entry points, and supported destinations" src="https://raw.githubusercontent.com/caronc/apprise/master/Apprise-overview.svg">
   </picture>
 </a>
+
+For example, one message to the `family` tag reaches everyone in the family, on the service each one already uses:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/caronc/apprise/master/Apprise-family-dark.svg">
+  <img alt="A person sends Dinner's ready! to the family tag. Apprise passes it on to the kids' Discord channel, a partner's email, the living room speaker in Home Assistant and Grandma's Signal" src="https://raw.githubusercontent.com/caronc/apprise/master/Apprise-family.svg">
+</picture>
+
+Many apps already use Apprise, such as Immich and Home Assistant, and so do the Apprise CLI and your own Python code. Point each one at your own [Apprise Server](https://github.com/caronc/apprise-api/) with one `apprise://` URL, and every password stays in one place:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/caronc/apprise/master/Apprise-apps-dark.svg">
+  <img alt="Immich, Home Assistant, the Apprise CLI and your own scripts each keep one apprise:// URL that points at a central Apprise Server, which delivers to Discord, email, ntfy and Telegram" src="https://raw.githubusercontent.com/caronc/apprise/master/Apprise-apps.svg">
+</picture>
 
 # Table of Contents
 <!--ts-->
@@ -76,7 +90,7 @@ The table below identifies the services this tool supports and some example serv
 | -------------------- | ---------- | ------------ | -------------- |
 | [AMQP](https://appriseit.com/services/amqp/) | amqp:// or amqps:// | (TCP) 5672 or 5671 | amqp://hostname/queue<br />amqp://user:pass@hostname/queue1/queue2<br />amqps://user:pass@hostname/?exchange=alerts<br />amqps://user:pass@hostname/?version=1.0&to=/queues/name
 | [anypush](https://appriseit.com/services/anypush/) | anypush:// | (TCP) 443 | anypush://Token
-| [Apprise API](https://appriseit.com/services/apprise_api/)  | apprise:// or apprises:// | (TCP) 80 or 443 | apprise://hostname/Token<br/>apprise://:password@hostname/Token<br/>apprise://user:password@hostname/Token
+| [Apprise Server](https://appriseit.com/services/apprise_api/) | apprise:// or apprises:// | (TCP) 80 or 443 | apprise://hostname/Token<br/>apprise://:password@hostname/Token<br/>apprise://user:password@hostname/Token
 | [AWS End User Messaging Social (WhatsApp)](https://appriseit.com/services/awswhatsapp/) | awswhatsapp:// | (TCP) 443 | awswhatsapp://AccessKeyID/AccessSecretKey/RegionName/FromPhoneID/ToPhoneNo<br/>awswhatsapp://AccessKeyID/AccessSecretKey/RegionName/FromPhoneID/ToPhoneNo1/ToPhoneNo2/ToPhoneNoN
 | [AWS SES](https://appriseit.com/services/ses/)  | ses://   | (TCP) 443   | ses://user@domain/AccessKeyID/AccessSecretKey/RegionName<br/>ses://user@domain/AccessKeyID/AccessSecretKey/RegionName/email1/email2/emailN
 | [Azure Communication Services](https://appriseit.com/services/acs/) | acs:// | (TCP) 443 | acs://FromEmail/AccessKey/Endpoint<br />acs://FromEmail/AccessKey/Endpoint/ToEmail<br />acs://FromEmail/AccessKey/Endpoint/ToEmail1/ToEmail2/ToEmailN
@@ -708,7 +722,7 @@ feature itself.
 
 ## API File Attachments
 
-Attachments are very easy to send using the Apprise API:
+Attachments are very easy to send from your own Python code:
 ```python
 import apprise
 
@@ -766,7 +780,7 @@ apobj.notify(
 
 ## API Loading Custom Notifications/Hooks
 
-By default, no custom plugins are loaded at all for those building from within the Apprise API.
+By default, no custom plugins are loaded at all for those using Apprise from their own Python code.
 It's at the developers discretion to load custom modules. But should you choose to do so, it's as easy
 as including the path reference in the `AppriseAsset()` object prior to the initialization of your `Apprise()`
 instance.
@@ -939,7 +953,7 @@ If you're interested in reading more about this and other methods on how to cust
 * 🛠️ [Development API](https://appriseit.com/library/)
 * ⚙️ [Configuration File Help](https://appriseit.com/getting-started/configuration/)
 * ⚡ [Create Your Own Custom Notifications](https://appriseit.com/library/extending/decorator/)
-* 🌎 [Apprise API/Web Interface](https://github.com/caronc/apprise-api/)
+* 🌎 [Apprise Server and Web Interface](https://github.com/caronc/apprise-api/)
 * 📖 [Apprise Documentation Source](https://github.com/caronc/apprise-docs/)
 * 🔧 [Troubleshooting](https://appriseit.com/qa/)
 * 🎉 [Showcase](https://appriseit.com/contributing/showcase/)
