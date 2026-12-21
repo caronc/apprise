@@ -2584,3 +2584,23 @@ msgstr "Điểm cuối"
 #: apprise/plugins/vapid/__init__.py:207
 msgid "VAPID Private Key"
 msgstr "Khóa riêng VAPID"
+
+#: apprise/plugins/swiftdialog.py:46
+msgid "swiftDialog"
+msgstr "swiftDialog"
+
+#: apprise/plugins/swiftdialog.py:56
+msgid "Requires macOS and swiftDialog at /usr/local/bin/dialog."
+msgstr "Cần có macOS và swiftDialog tại /usr/local/bin/dialog."
+
+#: apprise/plugins/swiftdialog.py:72
+msgid "Display Mode"
+msgstr "Chế độ hiển thị"
+
+#: apprise/plugins/swiftdialog.py:78
+msgid "Dialog Timer (seconds)"
+msgstr "Bộ hẹn giờ hộp thoại (giây)"
+
+#: apprise/plugins/swiftdialog.py:131
+msgid "OK"
+msgstr "OK"

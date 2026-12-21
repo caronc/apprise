@@ -2585,3 +2585,23 @@ msgstr "Titik akhir"
 #: apprise/plugins/vapid/__init__.py:207
 msgid "VAPID Private Key"
 msgstr "Kunci peribadi VAPID"
+
+#: apprise/plugins/swiftdialog.py:46
+msgid "swiftDialog"
+msgstr "swiftDialog"
+
+#: apprise/plugins/swiftdialog.py:56
+msgid "Requires macOS and swiftDialog at /usr/local/bin/dialog."
+msgstr "Memerlukan macOS dan swiftDialog di /usr/local/bin/dialog."
+
+#: apprise/plugins/swiftdialog.py:72
+msgid "Display Mode"
+msgstr "Mod paparan"
+
+#: apprise/plugins/swiftdialog.py:78
+msgid "Dialog Timer (seconds)"
+msgstr "Pemasa dialog (saat)"
+
+#: apprise/plugins/swiftdialog.py:131
+msgid "OK"
+msgstr "OK"
