@@ -82,6 +82,7 @@ The table below identifies the services this tool supports and some example serv
 | [Azure Communication Services](https://appriseit.com/services/acs/) | acs:// | (TCP) 443 | acs://FromEmail/AccessKey/Endpoint<br />acs://FromEmail/AccessKey/Endpoint/ToEmail<br />acs://FromEmail/AccessKey/Endpoint/ToEmail1/ToEmail2/ToEmailN
 | [Bale](https://appriseit.com/services/bale/)  | bale://   | (TCP) 443   | bale://bottoken/ChatID<br />bale://bottoken/ChatID1/ChatID2/ChatIDN<br />bale://bottoken/@ChannelName
 | [Bark](https://appriseit.com/services/bark/)  | bark://   | (TCP) 80 or 443   | bark://hostname<br />bark://hostname/device_key<br />bark://hostname/device_key1/device_key2/device_keyN<br/>barks://hostname<br />barks://hostname/device_key<br />barks://hostname/device_key1/device_key2/device_keyN
+| [Beepo](https://appriseit.com/services/beepo/) | beepo://   | (TCP) 443   | beepo://key<br />beepo://key?priority=high<br />beepo://key?click=https://example.com&group=backups
 | [Better Stack](https://appriseit.com/services/betterstack/) | betterstack:// | (TCP) 443 | betterstack://token/email<br />betterstack://token/email/team<br />betterstack://token/email/team1/team2/teamN<br />betterstack://source_token@ingesting_host
 | [Blink(1)](https://appriseit.com/services/blink1/) | blink1:// | USB | blink1://<br />blink1://serial/
 | [BlueSky](https://appriseit.com/services/bluesky/) | bluesky://  | (TCP) 443   | bluesky://Handle:AppPw<br />bluesky://Handle:AppPw/TargetHandle<br />bluesky://Handle:AppPw/TargetHandle1/TargetHandle2/TargetHandleN
