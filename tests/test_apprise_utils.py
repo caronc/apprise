@@ -1649,6 +1649,15 @@ def test_is_uuid():
     assert utils.parse.is_uuid("591ed387-fa65-4c97-9712-b9d2a15e42a9") is True
     assert utils.parse.is_uuid("32b0b447-fe84-4df1-8368-81925e729265") is True
 
+    # A valid UUID4 followed (or preceded) by anything else is not a UUID4;
+    # the whole string has to be the UUID, not just a prefix of it
+    valid = "591ed387-fa65-4c97-9712-b9d2a15e42a9"
+    assert utils.parse.is_uuid(valid + "EXTRA") is False
+    assert utils.parse.is_uuid(valid + "-1234") is False
+    assert utils.parse.is_uuid(valid + " ") is False
+    assert utils.parse.is_uuid(valid + "\n") is False
+    assert utils.parse.is_uuid(" " + valid) is False
+
 
 def test_is_hostname():
     """
