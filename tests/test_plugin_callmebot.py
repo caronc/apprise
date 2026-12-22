@@ -310,6 +310,12 @@ def test_plugin_callmebot_targets():
     assert obj.mode == CallMeBotMode.SIGNAL
     assert obj.targets == [uuid]
 
+    # A mistyped UUID is refused as written, never mined for a phone number
+    for bad in (uuid + "1234567890", uuid + "-1234", uuid + "EXTRA"):
+        obj = NotifyCallMeBot(apikey=APIKEY, targets=bad)
+        assert obj.targets == []
+        assert obj.invalid_targets == [bad]
+
     obj = NotifyCallMeBot(
         targets=["@johndoe12345678901", "john_12125551234 @janedoe"]
     )
