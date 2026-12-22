@@ -71,6 +71,34 @@ apprise_url_tests = (
             "instance": AppriseImproperlyConfigured,
         },
     ),
+    # Test incorrect donation amounts and alert durations
+    *(
+        (
+            f"strmlabs://IcIcArukDQtuC1is1X1UdKZjTg118Lag2vScOmso/?{value}",
+            {
+                "instance": AppriseImproperlyConfigured,
+            },
+        )
+        for value in (
+            "amount=abc",
+            "amount=-5",
+            "amount=nan",
+            "amount=inf",
+            "duration=abc",
+            "duration=-1",
+            "duration=1.5",
+        )
+    ),
+    # Donations take a decimal amount
+    (
+        (
+            "strmlabs://IcIcArukDQtuC1is1X1UdKZjTg118Lag2vScOmso/"
+            "?amount=4.99&call=donations"
+        ),
+        {
+            "instance": NotifyStreamlabs,
+        },
+    ),
     # Test complete params - donations
     (
         (
@@ -351,3 +379,30 @@ def test_plugin_streamlabs_call_case():
             access_token="IcIcArukDQtuC1is1X1UdKZjTg118Lag2vScOmso",
             call="bogus",
         )
+
+
+def test_plugin_streamlabs_amount_and_duration():
+    """NotifyStreamlabs() amount= and duration= values."""
+
+    url = "strmlabs://IcIcArukDQtuC1is1X1UdKZjTg118Lag2vScOmso/?call=donations"
+
+    # Defaults
+    obj = apprise.Apprise.instantiate(url)
+    assert obj.amount == 0
+    assert obj.duration == 1000
+
+    # Whole and decimal amounts, and a duration, are kept as numbers
+    obj = apprise.Apprise.instantiate(f"{url}&amount=20&duration=2500")
+    assert obj.amount == 20
+    assert isinstance(obj.amount, int)
+    assert obj.duration == 2500
+    assert "amount=20&" in obj.url()
+
+    obj = apprise.Apprise.instantiate(f"{url}&amount=4.99")
+    assert obj.amount == 4.99
+    assert "amount=4.99&" in obj.url()
+
+    # A copy built from url() reads the same values
+    obj = apprise.Apprise.instantiate(obj.url())
+    assert obj.amount == 4.99
+    assert obj.duration == 1000

@@ -35,6 +35,7 @@
 # API Documentation on Webhooks:
 #    - https://dev.streamlabs.com/
 #
+import math
 from typing import Any
 
 import requests
@@ -154,7 +155,7 @@ class NotifyStreamlabs(NotifyBase):
             },
             "amount": {
                 "name": _("Amount"),
-                "type": "int",
+                "type": "float",
                 "default": 0,
                 "min": 0,
             },
@@ -242,12 +243,41 @@ class NotifyStreamlabs(NotifyBase):
         # params only applicable when calling /alerts
         self.image_href = image_href
         self.sound_href = sound_href
-        self.duration = duration
+        # How long the alert shows, in milliseconds
+        try:
+            self.duration = int(duration)
+            if self.duration < self.template_args["duration"]["min"]:
+                raise ValueError
+
+        except (TypeError, ValueError):
+            msg = (
+                f"An invalid Streamlabs alert duration ({duration}) was "
+                "specified."
+            )
+            self.logger.warning(msg)
+            raise AppriseImproperlyConfigured(msg) from None
+
         self.special_text_color = special_text_color
 
         # only applicable when calling /donations
-        # The amount of this donation.
-        self.amount = amount
+        # The amount of this donation; Streamlabs takes decimals (4.99)
+        try:
+            amount_ = float(amount)
+            if not (
+                math.isfinite(amount_)
+                and amount_ >= self.template_args["amount"]["min"]
+            ):
+                raise ValueError
+
+        except (TypeError, ValueError):
+            msg = (
+                f"An invalid Streamlabs donation amount ({amount}) was "
+                "specified."
+            )
+            self.logger.warning(msg)
+            raise AppriseImproperlyConfigured(msg) from None
+
+        self.amount = int(amount_) if amount_.is_integer() else amount_
 
         # only applicable when calling /donations
         # The 3 letter currency code for this donation.
@@ -494,7 +524,7 @@ class NotifyStreamlabs(NotifyBase):
         # alert - duration
         if "duration" in results["qsd"] and results["qsd"]["duration"]:
             results["duration"] = NotifyStreamlabs.unquote(
-                results["qsd"]["duration"].strip().upper()
+                results["qsd"]["duration"].strip()
             )
         # alert - special_text_color
         if (
