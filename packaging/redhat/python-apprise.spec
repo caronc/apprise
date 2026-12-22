@@ -108,7 +108,7 @@ notification services. It supports sending alerts to platforms such as: \
 `Telesign`, `Telnyx`, `Teltonika`, `textbee`, \
 `Threema Gateway`, `Todoist Comms`, `Trigv`, `Twilio`, `Twitter`, \
 `Twist`, `Vapid`, \
-`Viber`, `VictorOps`, `Vikunja`, `VK`, `Voipms`, `Vonage`, `WAHA`, \
+`Viber`, `VictorOps`, `Vikunja`, `VK`, `Voipms`, `Vonage`, `WAHA`, `WAYVZ`, \
 `WebPush`, `WeChat (WeCom)`, `WeCom Bot`, `Whapi.Cloud`, \
 `WhatsApp`, `Webex Teams`, `WirePusher`, `Workflows`, `WPUSH`, \
 `WxPusher`, `XBMC`, `xMatters`, `XMPP`, `YouLMK`, `Zalo`, `Zoho Cliq`, \
