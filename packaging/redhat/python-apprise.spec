@@ -96,8 +96,8 @@ notification services. It supports sending alerts to platforms such as: \
 `Pushy`, `PushDeer`, \
 `QQ Push`, `Revolt`, `Reddit`, `Resend`, `RingCentral`, `Rocket.Chat`, \
 `RSyslog`, `SelfPing`, `SendGrid`, \
-`SendPulse`, `ServerChan`, `SerwerSMS`, `Session Open Group Server`, \
-`Seven`, `SFR`, \
+`SendPulse`, `Sequenzy`, `ServerChan`, `SerwerSMS`, \
+`Session Open Group Server`, `Seven`, `SFR`, \
 `Signal`, `Signalgrid`, `SIGNL4`, `Simplepush`, \
 `Sinch`, `Slack`, `SMPP`, `SMSC`, `SMSEagle`, `SMS Manager`, `SMSTunnel`, \
 `SMTP2Go`, \
