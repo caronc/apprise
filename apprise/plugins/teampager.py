@@ -125,6 +125,9 @@ class NotifyTeamPager(NotifyBase):
     # TeamPager shows the first 200 characters of a page title
     title_maxlen = 200
 
+    # TeamPager shows up to 600 characters of detail on a page
+    body_maxlen = 600
+
     # Define object URL templates
     templates = (
         "{schema}://{org_id}/{secret}",
@@ -147,7 +150,7 @@ class NotifyTeamPager(NotifyBase):
                 "type": "string",
                 "private": True,
                 "required": True,
-                "regex": (r"^tpwh_[A-Z0-9]+$", "i"),
+                "regex": (r"^tpwh_[A-Z0-9]{1,128}$", "i"),
             },
             "board": {
                 "name": _("Target Schedule"),
@@ -242,8 +245,10 @@ class NotifyTeamPager(NotifyBase):
             # Default to mapping our notification type
             self.action = self.template_args["action"]["default"]
 
-        # A fixed key lets several notifications share one page
-        self.dedup = dedup.strip() if dedup and dedup.strip() else None
+        # A fixed key lets several notifications share one page.  A YAML
+        # config can hand us a number here, so it is read as text.
+        dedup = str(dedup).strip() if dedup is not None else ""
+        self.dedup = dedup if dedup else None
 
     def send(
         self,

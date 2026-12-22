@@ -78,6 +78,13 @@ apprise_url_tests = (
         },
     ),
     (
+        "teampager://{}/tpwh_{}".format(ORG, "a" * 129),
+        {
+            # A webhook secret that is far too long
+            "instance": AppriseImproperlyConfigured,
+        },
+    ),
+    (
         "teampager://{}/{}/not-a-board".format(ORG, SECRET),
         {
             # An invalid board ID
@@ -315,6 +322,11 @@ def test_plugin_teampager_init():
     assert blank.action == TeamPagerAction.MAP
     assert blank.board is None
     assert blank.dedup is None
+
+    # A number, as an unquoted YAML value gives us, is kept as text
+    assert NotifyTeamPager(org_id=ORG, secret=SECRET, dedup=1234).dedup == (
+        "1234"
+    )
 
     # The URL survives a round trip
     result = NotifyTeamPager.parse_url(obj.url())
