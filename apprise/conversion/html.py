@@ -132,18 +132,23 @@ class HTMLConverter(HTMLParser):
     # the folowing tags ignore any internal text
     IGNORE_TAGS = (
         "form",
-        "input",
         "textarea",
         "select",
         "ul",
         "ol",
         "style",
-        "link",
-        "meta",
         "title",
         "html",
         "head",
         "script",
+    )
+
+    # These tags are dropped. They hold no text and have no closing tag, so
+    # they must not change whether the text that follows is kept.
+    VOID_TAGS = (
+        "input",
+        "link",
+        "meta",
     )
 
     # Condense Whitespace
@@ -237,6 +242,10 @@ class HTMLConverter(HTMLParser):
     def handle_starttag(self, tag, attrs):
         """Process our starting HTML Tag."""
 
+        # A void tag leaves the current container as it was.
+        if tag in self.VOID_TAGS:
+            return
+
         # Toggle storage according to the newly opened container.
         self._do_store = tag not in self.IGNORE_TAGS
 
@@ -270,6 +279,10 @@ class HTMLConverter(HTMLParser):
 
     def handle_endtag(self, tag):
         """Edge case handling of open/close tags."""
+
+        # Written as "<input />", a void tag is also reported as closed.
+        if tag in self.VOID_TAGS:
+            return
 
         # Resume storage after leaving an ignored container.
         self._do_store = True
