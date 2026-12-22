@@ -38,13 +38,17 @@
 # API Reference:
 #  - https://docs.sequenzy.com/api-reference/transactional/send
 
+from __future__ import annotations
+
 from html import escape
 from json import dumps, loads
 import logging
+from typing import Any, Optional, Union
 
 import requests
 
 from .. import exception
+from ..attachment.base import AttachBase
 from ..common import NotifyFormat, NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
@@ -52,14 +56,19 @@ from ..utils.parse import formataddr, is_email, parse_emails, validate_regex
 from ..utils.sanitize import sanitize_payload
 from .base import NotifyBase
 
+# Extend HTTP Error Messages
+# Based on: https://docs.sequenzy.com/api-reference/transactional/send
 SEQUENZY_HTTP_ERROR_MAP = {
     200: "Successful request.",
     400: "Check that the parameters were correct.",
     401: "The API key used was missing or invalid.",
     403: "The API key lacks permission for this action.",
     404: "The resource was not found.",
+    409: "The idempotency key was already used.",
+    413: "The request (or its attachments) was too large.",
     422: "The request payload failed validation.",
     429: "The rate limit was exceeded.",
+    503: "Sequenzy could not queue the email, try again later.",
 }
 
 
@@ -87,9 +96,9 @@ class NotifySequenzy(NotifyBase):
     # Support attachments
     attachment_support = True
 
-    # Allow 300 requests per minute.
-    # 60/300 = 0.2
-    request_rate_per_sec = 0.2
+    # Sends are limited to 5,000 requests a minute per API key.
+    # 60/5000 = 0.012
+    request_rate_per_sec = 0.012
 
     # The default subject to use if one isn't specified.
     default_empty_subject = "<no subject>"
@@ -109,7 +118,7 @@ class NotifySequenzy(NotifyBase):
                 "type": "string",
                 "private": True,
                 "required": True,
-                "regex": (r"^[A-Z0-9._-]+$", "i"),
+                "regex": (r"^[A-Z0-9._-]{1,255}$", "i"),
             },
             "from_addr": {
                 "name": _("Source Email"),
@@ -149,7 +158,7 @@ class NotifySequenzy(NotifyBase):
             },
             "reply": {
                 "name": _("Reply To"),
-                "type": "string",
+                "type": "list:string",
                 "map_to": "reply_to",
             },
             "to": {
@@ -168,23 +177,24 @@ class NotifySequenzy(NotifyBase):
 
     def __init__(
         self,
-        apikey,
-        from_addr,
-        targets=None,
-        cc=None,
-        bcc=None,
-        reply_to=None,
-        **kwargs,
-    ):
+        apikey: Optional[str],
+        from_addr: Optional[str],
+        targets: Optional[Union[str, list[str]]] = None,
+        cc: Optional[Union[str, list[str]]] = None,
+        bcc: Optional[Union[str, list[str]]] = None,
+        reply_to: Optional[Union[str, list[str]]] = None,
+        **kwargs: Any,
+    ) -> None:
         """Initialize Notify Sequenzy Object."""
         super().__init__(**kwargs)
 
-        # API Key (associated with workspace)
+        # API Key (associated with workspace).  The key itself is never
+        # logged, since a real key with a typo in it is still a secret.
         self.apikey = validate_regex(
             apikey, *self.template_tokens["apikey"]["regex"]
         )
         if not self.apikey:
-            msg = f"An invalid Sequenzy API Key ({apikey}) was specified."
+            msg = "An invalid Sequenzy API Key was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 
@@ -200,14 +210,15 @@ class NotifySequenzy(NotifyBase):
         # Acquire Blind Carbon Copies
         self.bcc = set()
 
-        # Sequenzy accepts a single Reply-To address
-        self.reply_to = None
+        # Acquire Reply To
+        self.reply_to = set()
 
         # For tracking our email -> name lookups
         self.names = {}
 
         result = is_email(from_addr)
         if not result:
+            # Invalid from
             msg = f"Invalid ~From~ email specified: {from_addr}"
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
@@ -226,6 +237,7 @@ class NotifySequenzy(NotifyBase):
         # Acquire our targets
         targets = parse_emails(targets)
         if targets:
+            # Validate recipients (to:) and drop bad ones
             for recipient in targets:
                 result = is_email(recipient)
                 if result:
@@ -246,13 +258,16 @@ class NotifySequenzy(NotifyBase):
             result = is_email(recipient)
             if result:
                 self.cc.add(result["full_email"])
+
+                # Index our name (if one exists)
                 self.names[result["full_email"]] = (
                     result["name"] if result["name"] else False
                 )
                 continue
 
             self.logger.warning(
-                f"Dropped invalid Carbon Copy email ({recipient}) specified.",
+                "Dropped invalid Carbon Copy email (%s) specified.",
+                recipient,
             )
 
         # Validate recipients (bcc:) and drop bad ones
@@ -263,32 +278,28 @@ class NotifySequenzy(NotifyBase):
                 continue
 
             self.logger.warning(
-                "Dropped invalid Blind Carbon Copy email "
-                f"({recipient}) specified.",
+                "Dropped invalid Blind Carbon Copy email (%s) specified.",
+                recipient,
             )
 
-        # Validate reply-to (single address supported by Sequenzy API)
+        # Validate recipients (reply-to:) and drop bad ones
         for recipient in parse_emails(reply_to):
             result = is_email(recipient)
             if result:
-                if self.reply_to is None:
-                    self.reply_to = result["full_email"]
-                    self.names[result["full_email"]] = (
-                        result["name"] if result["name"] else False
-                    )
-                else:
-                    self.logger.warning(
-                        "Sequenzy supports one Reply-To address; "
-                        f"ignoring extra address ({recipient})."
-                    )
+                self.reply_to.add(result["full_email"])
+
+                # Index our name (if one exists)
+                self.names[result["full_email"]] = (
+                    result["name"] if result["name"] else False
+                )
                 continue
 
             self.logger.warning(
-                f"Dropped invalid Reply To email ({recipient}) specified."
+                "Dropped invalid Reply To email (%s) specified.", recipient
             )
 
     @property
-    def url_identifier(self):
+    def url_identifier(self) -> tuple[Any, ...]:
         """Returns all of the identifiers that make this URL unique from
         another similar one.
 
@@ -296,13 +307,14 @@ class NotifySequenzy(NotifyBase):
         """
         return (self.secure_protocol, self.apikey, self.from_addr)
 
-    def url(self, privacy=False, *args, **kwargs):
+    def url(self, privacy: bool = False, *args: Any, **kwargs: Any) -> str:
         """Returns the URL built dynamically based on specified arguments."""
 
         # Our URL parameters
         params = self.url_parameters(privacy=privacy, *args, **kwargs)
 
         if self.cc:
+            # Handle our Carbon Copy Addresses
             params["cc"] = ",".join(
                 [
                     formataddr(
@@ -314,12 +326,19 @@ class NotifySequenzy(NotifyBase):
             )
 
         if self.bcc:
+            # Handle our Blind Carbon Copy Addresses
             params["bcc"] = ",".join(self.bcc)
 
         if self.reply_to:
-            params["reply"] = formataddr(
-                (self.names.get(self.reply_to, False), self.reply_to),
-                charset="utf-8",
+            # Handle our Reply-To Addresses
+            params["reply"] = ",".join(
+                [
+                    formataddr(
+                        (self.names.get(e, False), e),
+                        charset="utf-8",
+                    )
+                    for e in self.reply_to
+                ]
             )
 
         # Whether to display target emails in the URL path
@@ -328,17 +347,22 @@ class NotifySequenzy(NotifyBase):
         )
 
         if self.from_addr[0] and self.from_addr[0] != self.app_id:
+            # A custom name was provided
             params["name"] = self.from_addr[0]
 
         return "{schema}://{apikey}:{from_addr}/{targets}?{params}".format(
             schema=self.secure_protocol,
             apikey=self.pprint(self.apikey, privacy, safe=""),
+            # never encode email since it plays a huge role in our hostname
             from_addr=self.from_addr[1],
             targets=(
                 ""
                 if not has_targets
                 else "/".join(
                     [NotifySequenzy.quote(x, safe="@") for x in self.targets]
+                    # Recipients that were dropped are written back too, so
+                    # the URL still reads as having recipients rather than
+                    # falling back to the sender's own address
                     + [
                         NotifySequenzy.quote(x, safe="")
                         for x in self.invalid_targets
@@ -348,21 +372,31 @@ class NotifySequenzy(NotifyBase):
             params=NotifySequenzy.urlencode(params),
         )
 
-    def __len__(self):
+    def __len__(self) -> int:
         """Returns the number of targets associated with this notification."""
+        # Always at least one, so a loaded plugin never reads as empty
         targets = len(self.targets)
         return targets if targets > 0 else 1
 
     def send(
         self,
-        body,
-        title="",
-        notify_type=NotifyType.INFO,
-        attach=None,
-        **kwargs,
-    ):
+        body: str,
+        title: str = "",
+        notify_type: NotifyType = NotifyType.INFO,
+        attach: Optional[list[AttachBase]] = None,
+        **kwargs: Any,
+    ) -> bool:
         """Perform Sequenzy Notification."""
 
+        if not self.targets:
+            # Every recipient given was refused, so there is nobody to
+            # send to (the sender is only used when none were given)
+            self.logger.warning(
+                "There are no valid Sequenzy recipients to notify."
+            )
+            return False
+
+        # Prepare our headers
         headers = {
             "User-Agent": self.app_id,
             "Accept": "application/json",
@@ -370,8 +404,11 @@ class NotifySequenzy(NotifyBase):
             "Authorization": f"Bearer {self.apikey}",
         }
 
+        # error tracking (used for function return)
         has_error = False
 
+        # Sequenzy only accepts an HTML body, so plain text is escaped and
+        # kept preformatted to hold its spacing and line breaks
         html_body = (
             f"<pre>{escape(body)}</pre>"
             if self.notify_format == NotifyFormat.TEXT
@@ -380,6 +417,9 @@ class NotifySequenzy(NotifyBase):
 
         payload_ = {
             "from": formataddr(self.from_addr, charset="utf-8"),
+            # A subject is a requirement, so if none is specified we must
+            # set a default with at least 1 character or Sequenzy will deny
+            # our request
             "subject": title if title else self.default_empty_subject,
             "body": html_body,
         }
@@ -387,11 +427,14 @@ class NotifySequenzy(NotifyBase):
         if attach and self.attachment_support:
             attachments = []
 
+            # Send our attachments
             for no, attachment in enumerate(attach, start=1):
+                # Perform some simple error checking
                 if not attachment:
+                    # We could not access the attachment
                     self.logger.error(
-                        "Could not access Sequenzy attachment"
-                        f" {attachment.url(privacy=True)}."
+                        "Could not access Sequenzy attachment %s.",
+                        attachment.url(privacy=True),
                     )
                     return False
 
@@ -409,17 +452,19 @@ class NotifySequenzy(NotifyBase):
                     )
 
                 except exception.AppriseException:
+                    # We could not access the attachment
                     self.logger.error(
-                        "Could not access Sequenzy attachment"
-                        f" {attachment.url(privacy=True)}."
+                        "Could not access Sequenzy attachment %s.",
+                        attachment.url(privacy=True),
                     )
                     return False
 
                 self.logger.debug(
-                    "Appending Sequenzy attachment"
-                    f" {attachment.url(privacy=True)}"
+                    "Appending Sequenzy attachment %s",
+                    attachment.url(privacy=True),
                 )
 
+            # Append our attachments to the payload
             payload_["attachments"] = attachments
 
         targets = list(self.targets)
@@ -431,11 +476,17 @@ class NotifySequenzy(NotifyBase):
             if self.is_delivered(target):
                 continue
 
+            # Create a copy of our template
             payload = payload_.copy()
 
+            # unique cc/bcc list management
             cc = self.cc - self.bcc - {target}
             bcc = self.bcc - {target}
 
+            # handle our reply to
+            reply_to = self.reply_to - {target}
+
+            # Format our cc addresses to support the Name field
             cc_list = [
                 formataddr(
                     (self.names.get(addr, False), addr), charset="utf-8"
@@ -443,6 +494,15 @@ class NotifySequenzy(NotifyBase):
                 for addr in cc
             ]
 
+            # Format our reply-to addresses to support the Name field
+            reply_list = [
+                formataddr(
+                    (self.names.get(addr, False), addr), charset="utf-8"
+                )
+                for addr in reply_to
+            ]
+
+            # Set our target
             payload["to"] = target
 
             if cc_list:
@@ -451,17 +511,17 @@ class NotifySequenzy(NotifyBase):
             if bcc:
                 payload["bcc"] = list(bcc)
 
-            if self.reply_to and self.reply_to != target:
-                payload["replyTo"] = formataddr(
-                    (self.names.get(self.reply_to, False), self.reply_to),
-                    charset="utf-8",
-                )
+            if reply_list:
+                payload["replyTo"] = reply_list
 
+            # Some Debug Logging
             if self.logger.isEnabledFor(logging.DEBUG):
+                # Due to attachments; output can be quite heavy and io
+                # intensive, so the payload is only built when needed
                 self.logger.debug(
-                    "Sequenzy POST URL:"
-                    f" {self.notify_url} "
-                    f"(cert_verify={self.verify_certificate!r})"
+                    "Sequenzy POST URL: %s (cert_verify=%r)",
+                    self.notify_url,
+                    self.verify_certificate,
                 )
                 self.logger.debug(
                     "Sequenzy Payload: %s", sanitize_payload(payload)
@@ -482,54 +542,59 @@ class NotifySequenzy(NotifyBase):
                     requests.codes.ok,
                     requests.codes.accepted,
                 ):
+                    # We had a problem
                     status_str = NotifySequenzy.http_response_code_lookup(
                         r.status_code, SEQUENZY_HTTP_ERROR_MAP
                     )
 
                     self.logger.warning(
-                        "Failed to send Sequenzy notification to {}: "
-                        "{}{}error={}.".format(
-                            target,
-                            status_str,
-                            ", " if status_str else "",
-                            r.status_code,
-                        )
+                        "Failed to send Sequenzy notification to %s: "
+                        "%s%serror=%d.",
+                        target,
+                        status_str,
+                        ", " if status_str else "",
+                        r.status_code,
                     )
 
-                    self.logger.debug(
-                        "Response Details:\r\n%r", (r.content or b"")[:2000]
-                    )
+                    self.logger.debug("Response Details:\r\n%r", r.content)
 
+                    # Mark our failure
                     has_error = True
                     continue
 
-                if isinstance(r.content, (bytes, bytearray)) and r.content:
-                    try:
-                        response = loads(r.content.decode("utf-8"))
-                    except (UnicodeDecodeError, ValueError):
-                        response = None
+                try:
+                    # Sequenzy reports the outcome in a "success" field
+                    response = loads(r.content)
 
-                    if (
-                        isinstance(response, dict)
-                        and response.get("success") is False
-                    ):
-                        self.logger.warning(
-                            "Sequenzy rejected notification to %s: %s",
-                            target,
-                            response.get("error", "unknown error"),
-                        )
-                        has_error = True
-                        continue
+                except (AttributeError, TypeError, ValueError):
+                    # An unreadable body still came with a success code
+                    response = {}
 
-                self.logger.info(f"Sent Sequenzy notification to {target}.")
+                if (
+                    isinstance(response, dict)
+                    and response.get("success") is False
+                ):
+                    self.logger.warning(
+                        "Sequenzy rejected notification to %s: %s",
+                        target,
+                        response.get("error", "unknown error"),
+                    )
+
+                    # Mark our failure
+                    has_error = True
+                    continue
+
+                self.logger.info("Sent Sequenzy notification to %s.", target)
 
             except requests.RequestException as e:
                 self.logger.warning(
                     "A Connection error occurred sending Sequenzy "
-                    f"notification to {target}."
+                    "notification to %s.",
+                    target,
                 )
-                self.logger.debug(f"Socket Exception: {e!s}")
+                self.logger.debug("Socket Exception: %s", str(e))
 
+                # Mark our failure
                 has_error = True
                 continue
 
@@ -539,12 +604,13 @@ class NotifySequenzy(NotifyBase):
         return not has_error
 
     @staticmethod
-    def parse_url(url):
+    def parse_url(url: str) -> Optional[dict[str, Any]]:
         """Parses the URL and returns enough arguments that can allow us to re-
         instantiate this object."""
 
         results = NotifyBase.parse_url(url, verify_host=False)
         if not results:
+            # We're done early as we couldn't load the results
             return results
 
         # Our URL looks like this:

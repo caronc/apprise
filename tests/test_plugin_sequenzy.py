@@ -237,7 +237,46 @@ def test_plugin_sequenzy_edge_cases(mock_post):
         reply_to=("first@example.com", "second@example.com"),
     )
     assert isinstance(obj, NotifySequenzy)
-    assert obj.reply_to == "first@example.com"
+    assert obj.reply_to == {"first@example.com", "second@example.com"}
+
+    # Every Reply-To address reaches the API, minus the recipient itself
+    mock_post.return_value = mock.Mock(
+        status_code=requests.codes.ok, content=b"{}"
+    )
+    assert obj.notify(body="body", title="title") is True
+    payload = loads(mock_post.call_args[1]["data"])
+    assert sorted(payload["replyTo"]) == [
+        "first@example.com",
+        "second@example.com",
+    ]
+
+    obj2 = Apprise.instantiate(obj.url())
+    assert obj2.reply_to == obj.reply_to
+
+    # Keys must be one unbroken token
+    for key in ("sq_live_abc def", "x" * 256):
+        with pytest.raises(AppriseImproperlyConfigured):
+            NotifySequenzy(apikey=key, from_addr="user@example.com")
+
+
+def test_plugin_sequenzy_key_not_logged(caplog):
+    """NotifySequenzy() never logs a refused API key."""
+
+    logging.disable(logging.NOTSET)
+    try:
+        with (
+            caplog.at_level(logging.DEBUG),
+            pytest.raises(AppriseImproperlyConfigured) as exc,
+        ):
+            NotifySequenzy(
+                apikey="sq_live_secret+value", from_addr="user@example.com"
+            )
+
+    finally:
+        logging.disable(logging.CRITICAL)
+
+    assert "secret" not in caplog.text
+    assert "secret" not in str(exc.value)
 
 
 @mock.patch("requests.post")
@@ -369,7 +408,7 @@ def test_plugin_sequenzy_cc_names_with_spaces(mock_post, caplog):
     assert isinstance(obj, NotifySequenzy)
     assert obj.cc == {"cc@example.com", "cc2@example.com"}
     assert obj.bcc == {"bcc@example.com"}
-    assert obj.reply_to == "reply@example.com"
+    assert obj.reply_to == {"reply@example.com"}
     assert obj.names["cc@example.com"] == "Chris Smith"
     assert obj.names["cc2@example.com"] == "Smith, Chris"
     assert obj.names["reply@example.com"] == "Support, Team"
@@ -378,7 +417,7 @@ def test_plugin_sequenzy_cc_names_with_spaces(mock_post, caplog):
     assert isinstance(obj2, NotifySequenzy)
     assert obj2.cc == obj.cc
     assert obj2.bcc == {"bcc@example.com"}
-    assert obj2.reply_to == "reply@example.com"
+    assert obj2.reply_to == {"reply@example.com"}
 
     assert obj2.notify(body="body", title="title") is True
     assert mock_post.call_count == 1
@@ -388,7 +427,7 @@ def test_plugin_sequenzy_cc_names_with_spaces(mock_post, caplog):
         '"Smith, Chris" <cc2@example.com>',
     }
     assert payload["bcc"] == ["bcc@example.com"]
-    assert payload["replyTo"] == '"Support, Team" <reply@example.com>'
+    assert payload["replyTo"] == ['"Support, Team" <reply@example.com>']
     assert not any("Dropped invalid" in message for message in caplog.messages)
 
 
@@ -413,3 +452,8 @@ def test_plugin_sequenzy_invalid_recipients_kept():
     assert isinstance(obj, NotifySequenzy)
     assert obj.targets == []
     assert sorted(obj.invalid_targets) == ["bad@", "invalid"]
+
+    # Nothing is sent, and the send is not reported as a success
+    with mock.patch("requests.post") as mock_post:
+        assert obj.notify(body="body", title="title") is False
+        assert mock_post.call_count == 0
