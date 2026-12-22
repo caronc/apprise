@@ -2152,6 +2152,19 @@ def test_is_domain_service_target():
     assert utils.parse.is_domain_service_target("+()") is False
     assert utils.parse.is_domain_service_target("+") is False
 
+    # Trailing characters after an otherwise valid entry are not
+    # silently dropped; the whole entry must conform
+    assert (
+        utils.parse.is_domain_service_target("notify.mobile_app:phone!!!")
+        is False
+    )
+    assert utils.parse.is_domain_service_target("a.b.c") is False
+    assert (
+        utils.parse.is_domain_service_target("service:target:extra") is False
+    )
+    assert utils.parse.is_domain_service_target("service:") is False
+    assert utils.parse.is_domain_service_target("service!") is False
+
     # Valid entries
     result = utils.parse.is_domain_service_target("service")
     assert isinstance(result, dict)

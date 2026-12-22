@@ -149,7 +149,7 @@ PHONE_NO_DETECTION_RE = re.compile(
 
 IS_DOMAIN_SERVICE_TARGET = re.compile(
     r"\s*((?P<domain>[a-z0-9_-]+)\.)?(?P<service>[a-z0-9_-]+)"
-    r"(:(?P<targets>[a-z0-9_,-]+))?",
+    r"(:(?P<targets>[a-z0-9_,-]+))?\s*\Z",
     re.I,
 )
 
