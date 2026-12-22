@@ -1821,6 +1821,14 @@ def test_conversion_headings_to_bold():
     )
 
 
+def test_conversion_headings_to_bold_trailing_backslash():
+    """A trailing backslash must not escape the closing bold marker."""
+
+    assert commonmark_headings_to_bold("# C:\\Temp\\") == "**C:\\Temp\\\\**"
+    assert commonmark_headings_to_bold("# a\\ #") == "**a\\\\**"
+    assert commonmark_headings_to_bold("# a\\\\") == "**a\\\\**"
+
+
 def test_conversion_headings_type7_regex_performance():
     """Keep malformed type-7 tags with long whitespace runs near linear."""
     times = []

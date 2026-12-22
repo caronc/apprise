@@ -1040,6 +1040,8 @@ def commonmark_headings_to_bold(body):
                     # trimming ordinary whitespace, so "## Alert ##"
                     # becomes "Alert", not "Alert ##".
                     heading = _ATX_CLOSING_SEQUENCE_RE.sub("", heading).strip()
+                    if (len(heading) - len(heading.rstrip("\\"))) % 2:
+                        heading += "\\"
                     prefix = line[:slack_end_pos]
                     replacement = (
                         f"{prefix}**{heading}**" if heading else prefix
