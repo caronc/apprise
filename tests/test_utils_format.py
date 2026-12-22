@@ -233,6 +233,18 @@ def test_smart_split_before_markdown_link_closer() -> None:
     assert chunks == [prefix, link]
 
 
+def test_smart_split_keeps_image_bang() -> None:
+    """Keep an image's leading ``!`` in the same chunk as its label."""
+    prefix = "See:"
+    image = "![logo](https://example.com/a.png)"
+    text = prefix + image
+
+    # Split inside the address, and right before the closing parenthesis
+    for limit in (len(image), len(text) - 1):
+        chunks = smart_split(text, limit, body_format=NotifyFormat.MARKDOWN)
+        assert chunks == [prefix, image]
+
+
 def test_smart_split_markdown_link_exact_boundary() -> None:
     """
     Splitting exactly after a Markdown link should not cause any adjustment.

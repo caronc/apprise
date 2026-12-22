@@ -177,7 +177,11 @@ def markdown_adjust(
 
     # Find a possible CommonMark link or image opener.
     link_start_idx = text.rfind("[", search_start, split_at)
-    if link_start_idx == -1:
+    if link_start_idx > search_start and text[link_start_idx - 1] == "!":
+        # Keep an image's "!" together with its label.
+        link_start_idx -= 1
+
+    elif link_start_idx == -1:
         # Accept ``!`` only when it begins an image label.
         bang = text.rfind("!", search_start, split_at)
         if bang != -1 and bang + 1 < len(text) and text[bang + 1] == "[":
