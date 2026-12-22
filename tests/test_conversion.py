@@ -1821,6 +1821,15 @@ def test_conversion_headings_to_bold():
     )
 
 
+def test_conversion_headings_to_bold_closing_sequence_only():
+    """A heading made only of a closing sequence is empty."""
+
+    assert commonmark_headings_to_bold("# #") == ""
+    assert commonmark_headings_to_bold("### ###") == ""
+    assert commonmark_headings_to_bold("> ## ##   ") == "> "
+    assert commonmark_headings_to_bold("# \\#") == "**\\#**"
+
+
 def test_conversion_headings_type7_regex_performance():
     """Keep malformed type-7 tags with long whitespace runs near linear."""
     times = []

@@ -138,7 +138,7 @@ _ATX_HEADING_SHAPE_RE = re.compile(r"#{1,6}(?:[ \t]+(?P<content>.*))?[ \t]*$")
 
 # Match closing hashes preceded by whitespace at the end of a heading.
 # Start at the first space so long runs are scanned only once.
-_ATX_CLOSING_SEQUENCE_RE = re.compile(r"(?<![ \t])[ \t]+#+[ \t]*$")
+_ATX_CLOSING_SEQUENCE_RE = re.compile(r"(?:^|(?<![ \t])[ \t]+)#+[ \t]*$")
 
 # Allow several full-body destination scans while keeping total work linear.
 SCAN_BUDGET_MULTIPLIER = 4
