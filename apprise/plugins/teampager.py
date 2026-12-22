@@ -290,10 +290,14 @@ class NotifyTeamPager(NotifyBase):
         # Prepare our payload
         payload = {
             "summary": summary,
-            "message": body,
             "dedupKey": dedup,
             "status": "resolved" if resolve else "firing",
         }
+
+        # The description is the detail shown under the title; skip it when
+        # it would only repeat the title.
+        if body != summary:
+            payload["description"] = body
 
         # Prepare our headers; the secret travels in its own header
         headers = {

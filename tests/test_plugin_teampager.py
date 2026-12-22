@@ -207,7 +207,7 @@ def test_plugin_teampager_payload(mock_post):
     payload = json.loads(mock_post.call_args[1]["data"])
     assert payload == {
         "summary": "Disk & <db01>",
-        "message": "Usage at 95% on db01.",
+        "description": "Usage at 95% on db01.",
         "dedupKey": "disk-full",
         "status": "resolved",
     }
@@ -219,15 +219,16 @@ def test_plugin_teampager_payload(mock_post):
     assert mock_post.call_args[1]["params"] is None
     payload = json.loads(mock_post.call_args[1]["data"])
     assert payload["summary"] == "Server_1 is *down*"
-    assert payload["message"] == "Server_1 is *down*"
+    # The description would only repeat the title
+    assert "description" not in payload
     assert payload["status"] == "firing"
 
-    # A long body is capped in the summary but sent whole as the message
+    # A long body is capped in the summary but sent whole as the description
     mock_post.reset_mock()
     assert obj.notify(body="x" * 300)
     payload = json.loads(mock_post.call_args[1]["data"])
     assert payload["summary"] == "x" * obj.title_maxlen
-    assert payload["message"] == "x" * 300
+    assert payload["description"] == "x" * 300
 
 
 @mock.patch("requests.post")
