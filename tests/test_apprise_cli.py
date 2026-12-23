@@ -2016,11 +2016,7 @@ def test_apprise_cli_storage_env_invalid():
 
 
 def test_apprise_cli_storage_path_env_priority(tmpdir):
-    """
-    CLI: --storage-path trumps APPRISE_STORAGE_PATH, and a blank
-    APPRISE_STORAGE_PATH falls back to the default location
-
-    """
+    """CLI: --storage-path beats APPRISE_STORAGE_PATH, and blank is unset."""
     env_path = str(tmpdir.mkdir("env"))
     cli_path = str(tmpdir.mkdir("cli"))
 
