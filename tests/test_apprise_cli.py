@@ -1100,12 +1100,24 @@ def test_apprise_cli_plugin_path_env_empty_entries(tmpdir, monkeypatch):
 
         # A blank variable falls back to the default plugin paths
         for value in ("", "   "):
-            with environ(APPRISE_PLUGIN_PATH=value):
+            with (
+                environ(APPRISE_PLUGIN_PATH=value),
+                mock.patch.object(
+                    cli, "DEFAULT_PLUGIN_PATHS", (str(plugin_dir),)
+                ),
+                mock.patch.object(
+                    cli, "AppriseAsset", side_effect=AppriseAsset
+                ) as mock_asset,
+            ):
                 result = runner.invoke(
                     cli.main, ["-b", "body", "--dry-run", "json://localhost"]
                 )
                 assert result.exit_code == 0
 
+            # Only the default plugin path was handed to Apprise
+            assert mock_asset.call_args.kwargs["plugin_paths"] == [
+                str(plugin_dir)
+            ]
             assert "cwdhook" not in N_MGR
 
     finally:
