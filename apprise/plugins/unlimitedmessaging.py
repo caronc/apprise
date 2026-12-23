@@ -35,11 +35,17 @@
 # linked, or the one given with ?account=), an email address goes out by
 # email from the user's own mailbox.
 #     https://docs.unlimitedmessaging.app
-import json
+
+from __future__ import annotations
+
+from json import dumps, loads
+from typing import Any, Optional, Union
 
 import requests
 
-from ..common import NotifyType
+from ..attachment.base import AttachBase
+from ..common import NotifyFormat, NotifyType, PersistentStoreMode
+from ..conversion import convert_between
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
 from ..utils.parse import (
@@ -49,6 +55,13 @@ from ..utils.parse import (
     validate_regex,
 )
 from .base import NotifyBase
+
+# The API answers 403 with this code (in context.code) when the plan does
+# not include a feature, such as sending files
+UM_PLAN_REQUIRED = "PLAN_REQUIRED"
+
+# The persistent store key that remembers the plan refused our files
+UM_MEDIA_BLOCKED_KEY = "media_blocked"
 
 
 class NotifyUnlimitedMessaging(NotifyBase):
@@ -69,12 +82,39 @@ class NotifyUnlimitedMessaging(NotifyBase):
     # Unlimited Messaging uses the http protocol with JSON requests
     notify_url = "https://api.unlimitedmessaging.app/message"
 
-    # The maximum length of the body
-    body_maxlen = 4096
+    # Files are uploaded here first; each returns a link that a message
+    # then lists in its attachments
+    media_url = "https://api.unlimitedmessaging.app/media"
+
+    # Files go out by WhatsApp (one per message) and by email
+    attachment_support = True
+
+    # Plain text by default; HTML is sent to email targets as is
+    notify_format = (NotifyFormat.TEXT, NotifyFormat.HTML)
+
+    # Remember between runs whether the plan allows files, when a storage
+    # path is set, so a plan without them is not asked again every time
+    storage_mode = PersistentStoreMode.AUTO
+
+    # How long to trust a "no files on this plan" answer before trying
+    # again, so a plan upgrade is picked up within a day
+    media_blocked_expiry_sec = 60 * 60 * 24
+
+    # WhatsApp sends from a linked device, and WhatsApp watches for bursts
+    # from one; throttle a wee-bit
+    request_rate_per_sec = 0.5
+
+    # The maximum length of the body.  The API documents 1600 characters
+    # for WhatsApp text, the tightest of its channels.
+    body_maxlen = 1600
 
     # The title becomes the subject of an email; for a phone number it is
     # placed at the top of the message body.
     title_maxlen = 250
+
+    # A phone number gets the title and body in one text, so the title
+    # counts against body_maxlen
+    overflow_amalgamate_title = True
 
     # Define object templates
     templates = (
@@ -91,6 +131,7 @@ class NotifyUnlimitedMessaging(NotifyBase):
                 "type": "string",
                 "private": True,
                 "required": True,
+                "regex": (r"^[^\s/]{1,512}$", "i"),
             },
             "account": {
                 "name": _("Source"),
@@ -132,13 +173,23 @@ class NotifyUnlimitedMessaging(NotifyBase):
         },
     )
 
-    def __init__(self, token=None, account=None, targets=None, **kwargs):
+    def __init__(
+        self,
+        token: Optional[str] = None,
+        account: Optional[str] = None,
+        targets: Optional[Union[str, list[str]]] = None,
+        **kwargs: Any,
+    ) -> None:
         """Initialize Unlimited Messaging Object."""
         super().__init__(**kwargs)
 
-        self.token = validate_regex(token)
+        # The token is never echoed back, since even a mistyped one may
+        # still be a real secret
+        self.token = validate_regex(
+            token, *self.template_tokens["token"]["regex"]
+        )
         if not self.token:
-            msg = f"An invalid token ({token}) was specified."
+            msg = "An invalid Unlimited Messaging token was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 
@@ -165,7 +216,8 @@ class NotifyUnlimitedMessaging(NotifyBase):
 
             self.invalid_targets.append(target)
             self.logger.warning(
-                f"Dropped invalid phone # or email ({target}) specified.",
+                "Dropped invalid phone # or email (%s) specified.",
+                target,
             )
 
         if not self.targets and not self.invalid_targets:
@@ -175,7 +227,15 @@ class NotifyUnlimitedMessaging(NotifyBase):
 
         return
 
-    def send(self, body, title="", notify_type=NotifyType.INFO, **kwargs):
+    def send(
+        self,
+        body: str,
+        title: str = "",
+        notify_type: NotifyType = NotifyType.INFO,
+        attach: Optional[list[AttachBase]] = None,
+        body_format: Optional[NotifyFormat] = None,
+        **kwargs: Any,
+    ) -> bool:
         """Perform Unlimited Messaging Notification."""
 
         if not self.targets:
@@ -188,110 +248,364 @@ class NotifyUnlimitedMessaging(NotifyBase):
         # error tracking (used for function return)
         has_error = False
 
-        # Prepare our headers
+        # Work out the format this body is in for this send
+        body_format = self.resolve_format(body_format)
+
+        # Phone numbers always take plain text, so derive it from HTML
+        text_body = (
+            convert_between(NotifyFormat.HTML, NotifyFormat.TEXT, body)
+            if body_format == NotifyFormat.HTML
+            else body
+        )
+
+        # The number of files to send; WhatsApp takes one per message
+        attach_count = len(attach) if attach and self.attachment_support else 0
+
+        # Plan every message first, as (key, target, payload, files), so
+        # files are only uploaded when a message still needs them.  The
+        # files entry picks which of the uploaded files the message lists.
+        messages = []
+
+        # Pick the linked account that sends, when one was given
+        sender = {"accountId": self.account} if self.account else {}
+
+        for kind, target in self.targets:
+            if kind == "email":
+                # An email needs a subject, and carries every file
+                payload = {
+                    "recipient": target,
+                    "subject": title if title else self.app_id,
+                    **sender,
+                }
+
+                # The API refuses an empty text, as when only files are
+                # sent.  HTML goes as is next to its plain text version.
+                if text_body:
+                    payload["text"] = text_body
+
+                    if body_format == NotifyFormat.HTML:
+                        payload["html"] = body
+
+                messages.append((target, target, payload, slice(None)))
+                continue
+
+            # A phone number is sent in E.164 form, with the title placed
+            # at the top of the text and the first file alongside it
+            recipient = "+" + target
+            payload = {"recipient": recipient, **sender}
+
+            # The API refuses an empty text, as when only files are sent
+            text = f"{title}\r\n{text_body}" if title else text_body
+            if text:
+                payload["text"] = text
+
+            messages.append((target, target, payload, slice(0, 1)))
+
+            # Every other file follows in a message of its own
+            for index in range(1, attach_count):
+                messages.append(
+                    (
+                        (target, index),
+                        target,
+                        {"recipient": recipient, **sender},
+                        slice(index, index + 1),
+                    )
+                )
+
+        # Skip a message that already went out so a retry does not
+        # deliver it twice.
+        messages = [m for m in messages if not self.is_delivered(m[0])]
+
+        # The details of each uploaded file, ready to list in a message
+        uploads = []
+        if attach_count and messages:
+            if self.store.get(UM_MEDIA_BLOCKED_KEY):
+                # An earlier answer said the plan does not include files
+                self.logger.warning(
+                    "Unlimited Messaging files skipped; the plan does not"
+                    " include them."
+                )
+
+            else:
+                # Upload only the files a message still waiting to go out
+                # lists, once for every message to share
+                needed = sorted(
+                    {i for m in messages for i in range(attach_count)[m[3]]}
+                )
+                uploads = self._upload(attach, needed)
+                if uploads is None:
+                    # A file could not be sent
+                    return False
+
+        # Targets whose earlier message failed.  Their later files wait for
+        # a retry, so none arrives without its text or out of order.
+        failed = set()
+
+        for key, target, payload, which in messages:
+            if target in failed:
+                continue
+
+            # The files this message lists, if any are left to send
+            files = uploads[which]
+            if files:
+                # Send our message along with its files
+                sent, blocked, _ = self._post(
+                    self.notify_url,
+                    payload=dict(payload, attachments=files),
+                    name=f"notification to {target}",
+                )
+
+                if blocked:
+                    # The plan refused the files; remember that, and send
+                    # the text on its own instead of failing
+                    self._media_blocked()
+                    uploads = files = []
+
+            if not files:
+                if "text" not in payload:
+                    # Only files were meant for this message and none are
+                    # left.  A later file is simply dropped, but a target's
+                    # first message carrying nothing means it got nothing.
+                    if not isinstance(key, tuple):
+                        self.logger.warning(
+                            "Unlimited Messaging has nothing left to send"
+                            " to %s.",
+                            target,
+                        )
+                        has_error = True
+
+                    continue
+
+                # Send our message as text alone
+                sent, _, _ = self._post(
+                    self.notify_url,
+                    payload=payload,
+                    name=f"notification to {target}",
+                )
+
+            if not sent:
+                # Mark our failure, and hold back this target's later files
+                has_error = True
+                failed.add(target)
+                continue
+
+            self.logger.info(
+                "Sent Unlimited Messaging notification to %s.", target
+            )
+
+            # Delivered; a retry can safely skip this message.
+            self.mark_delivered(key)
+
+        return not has_error
+
+    def _upload(
+        self, attach: list[AttachBase], needed: list[int]
+    ) -> Optional[list[Optional[dict[str, str]]]]:
+        """Upload the files at ``needed`` positions, or None on a failure."""
+
+        # Files that are not needed stay None so every position lines up
+        uploads: list[Optional[dict[str, str]]] = [None] * len(attach)
+        for index in needed:
+            # The file at this position
+            attachment = attach[index]
+
+            # Verify the file can be read before trying to open it
+            if not attachment:
+                self.logger.warning(
+                    "Could not access Unlimited Messaging attachment %s.",
+                    attachment.url(privacy=True),
+                )
+                return None
+
+            # Upload the file on its own
+            sent, blocked, content = self._post(
+                self.media_url,
+                attachment=attachment,
+                name=f"attachment {attachment.name}",
+            )
+
+            if blocked:
+                # The plan does not include files.  Drop any uploaded
+                # already too, so every message goes out as text only.
+                self._media_blocked()
+                return []
+
+            if not sent:
+                # The upload failed
+                return None
+
+            if not content.get("url"):
+                # The upload gave us no link to list in the message
+                self.logger.warning(
+                    "Unlimited Messaging returned no link for attachment %s.",
+                    attachment.name,
+                )
+                return None
+
+            # Keep what a message needs to list this file
+            uploads[index] = {
+                "url": content["url"],
+                "filename": content.get("filename")
+                or attachment.name
+                or "file.dat",
+                "mimeType": content.get("mimeType") or attachment.mimetype,
+            }
+
+        return uploads
+
+    def _media_blocked(self) -> None:
+        """Remember that the plan refused our files."""
+
+        # Tell the user why their files did not go out
+        self.logger.warning(
+            "The Unlimited Messaging plan does not include files; sending"
+            " text only."
+        )
+
+        # Skip uploads for a while so each send does not ask again
+        self.store.set(
+            UM_MEDIA_BLOCKED_KEY,
+            True,
+            expires=self.media_blocked_expiry_sec,
+        )
+
+    def _post(
+        self,
+        url: str,
+        payload: Optional[dict[str, Any]] = None,
+        attachment: Optional[AttachBase] = None,
+        name: str = "notification",
+    ) -> tuple[bool, bool, dict[str, Any]]:
+        """POST a message or a file; returns (sent, plan_refused, reply)."""
+
+        # Prepare our headers.  X-UM-Language is the API's documented way
+        # to name the calling code's language.  X-UM-Client names Apprise
+        # for the service; it is not in the public docs, and both are
+        # ignored when not recognised, so neither changes the response.
         headers = {
             "User-Agent": self.app_id,
             "Authorization": f"Bearer {self.token}",
-            "Content-Type": "application/json",
             "X-UM-Client": "apprise",
+            "X-UM-Language": "python",
         }
 
-        for kind, target in self.targets:
-            # Skip a target that already accepted this message so
-            # a retry does not deliver it twice.
-            if self.is_delivered(target):
-                continue
+        # A message is sent as JSON; a file as multipart form data, where
+        # requests sets the Content-Type (and its boundary) itself
+        if attachment is None:
+            headers["Content-Type"] = "application/json"
 
-            payload = {"recipient": target}
-            if kind == "email":
-                payload["text"] = body
-                if title:
-                    payload["subject"] = title
-            else:
-                payload["recipient"] = "+" + target
-                payload["text"] = f"{title}\r\n{body}" if title else body
+        # Some Debug Logging
+        self.logger.debug(
+            "Unlimited Messaging POST URL: %s (cert_verify=%s)",
+            url,
+            self.verify_certificate,
+        )
+        self.logger.debug("Unlimited Messaging Payload: %s", payload)
 
-            if self.account:
-                payload["accountId"] = self.account
+        # Always call throttle before any remote server i/o is made
+        self.throttle()
 
-            # Some Debug Logging
-            self.logger.debug(
-                "Unlimited Messaging POST URL:"
-                f" {self.notify_url} (cert_verify={self.verify_certificate})"
+        files = None
+        try:
+            if attachment is not None:
+                # Open the file; an OSError is caught below
+                files = {
+                    "file": (
+                        attachment.name or "file.dat",
+                        attachment.open(),
+                        attachment.mimetype,
+                    ),
+                }
+
+            r = requests.post(
+                url,
+                data=None if payload is None else dumps(payload),
+                headers=headers,
+                files=files,
+                verify=self.verify_certificate,
+                timeout=self.request_timeout,
+                allow_redirects=self.redirects,
             )
-            self.logger.debug(f"Unlimited Messaging Payload: {payload}")
 
-            # Always call throttle before any remote server i/o is made
-            self.throttle()
             try:
-                r = requests.post(
-                    self.notify_url,
-                    data=json.dumps(payload),
-                    headers=headers,
-                    verify=self.verify_certificate,
-                    timeout=self.request_timeout,
-                    allow_redirects=self.redirects,
+                content = loads(r.content)
+
+            except (AttributeError, TypeError, ValueError):
+                # The reply was not JSON
+                content = None
+
+            if not isinstance(content, dict):
+                # A reply such as null or a list carries nothing we use
+                content = {}
+
+            if r.status_code not in (
+                requests.codes.ok,
+                requests.codes.created,
+                requests.codes.accepted,
+            ):
+                # A 403 whose context.code is PLAN_REQUIRED means the plan
+                # lacks a feature, which the caller handles on its own.
+                # The code is matched exactly, never searched for in the
+                # wording, so an unrelated 403 is never mistaken for it.
+                context = content.get("context")
+                blocked = (
+                    r.status_code == requests.codes.forbidden
+                    and isinstance(context, dict)
+                    and context.get("code") == UM_PLAN_REQUIRED
                 )
 
-                if r.status_code not in (
-                    requests.codes.ok,
-                    requests.codes.created,
-                    requests.codes.accepted,
-                ):
+                if not blocked:
                     # We had a problem
                     status_str = NotifyBase.http_response_code_lookup(
                         r.status_code
                     )
 
                     self.logger.warning(
-                        "Failed to send Unlimited Messaging notification to "
-                        "{}: {}{}error={}.".format(
-                            target,
-                            status_str,
-                            ", " if status_str else "",
-                            r.status_code,
-                        )
+                        "Failed to send Unlimited Messaging %s: %s%serror=%s.",
+                        name,
+                        status_str,
+                        ", " if status_str else "",
+                        r.status_code,
                     )
 
-                    self.logger.debug(
-                        "Response Details:\r\n%r", (r.content or b"")[:2000]
-                    )
+                self.logger.debug("Response Details:\r\n%r", r.content[:2000])
+                return (False, blocked, content)
 
-                    # Mark our failure
-                    has_error = True
-                    continue
+            # We were successful
+            return (True, False, content)
 
-                self.logger.info(
-                    f"Sent Unlimited Messaging notification to {target}."
-                )
+        except requests.RequestException as e:
+            self.logger.warning(
+                "A Connection error occurred sending Unlimited Messaging %s.",
+                name,
+            )
+            self.logger.debug("Socket Exception: %s", str(e))
 
-            except requests.RequestException as e:
-                self.logger.warning(
-                    "A Connection error occurred sending Unlimited "
-                    "Messaging notification to %s",
-                    target,
-                )
-                self.logger.debug(f"Socket Exception: {e!s}")
+        except OSError as e:
+            self.logger.warning(
+                "An I/O error occurred while reading %s.",
+                attachment.name if attachment else "attachment",
+            )
+            self.logger.debug("I/O Exception: %s", str(e))
 
-                # Mark our failure
-                has_error = True
-                continue
+        finally:
+            # Close the file whether we succeeded or failed
+            if files:
+                files["file"][1].close()
 
-            # Delivered; a retry can safely skip this target.
-            self.mark_delivered(target)
-
-        return not has_error
+        return (False, False, {})
 
     @property
-    def url_identifier(self):
+    def url_identifier(self) -> tuple[str, str, Optional[str]]:
         """Returns all of the identifiers that make this URL unique from
         another simliar one.
 
         Targets or end points should never be identified here.
         """
+        # The sending account is part of the connection, like a source
         return (self.secure_protocol[0], self.token, self.account)
 
-    def url(self, privacy=False, *args, **kwargs):
+    def url(self, privacy: bool = False, *args: Any, **kwargs: Any) -> str:
         """Returns the URL built dynamically based on specified arguments."""
 
         # Prepare our parameters
@@ -321,13 +635,14 @@ class NotifyUnlimitedMessaging(NotifyBase):
             params=NotifyUnlimitedMessaging.urlencode(params),
         )
 
-    def __len__(self):
+    def __len__(self) -> int:
         """Returns the number of targets associated with this notification."""
 
+        # Always return at least 1 so the framework counts this instance
         return len(self.targets) if self.targets else 1
 
     @staticmethod
-    def parse_url(url):
+    def parse_url(url: str) -> Optional[dict[str, Any]]:
         """Parses the URL and returns enough arguments that can allow us to re-
         instantiate this object."""
 
