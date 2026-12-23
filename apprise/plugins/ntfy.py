@@ -168,8 +168,10 @@ class NotifyNtfy(NotifyBase):
     # Maximum title length
     title_maxlen = 200
 
-    # Maximum body length
-    body_maxlen = 7800
+    # Maximum body length; ntfy turns a longer message into an attachment, or
+    # refuses it when the server does not accept attachments
+    # See: https://docs.ntfy.sh/config/#message-limits
+    body_maxlen = 4096
 
     # Message size calculates title and body together
     overflow_amalgamate_title = True
