@@ -642,6 +642,15 @@ FLEET = (
         "team9999",
         {"__http__": requests.codes.created},
     ),
+    (
+        # Simple Push carries 10 SPTs per request, so 20 make two batches
+        "wxpusher",
+        "wxpusher://"
+        + "/".join(f"SPT_{p}{n:02d}" for p in "ab" for n in range(10)),
+        "SPT_a00",
+        "SPT_b00",
+        {"code": 1000, "data": [{"code": 1000}] * 10},
+    ),
 )
 
 # Names only, for readable test ids

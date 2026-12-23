@@ -44,6 +44,9 @@ logging.disable(logging.CRITICAL)
 WXPUSHER_GOOD_RESPONSE = dumps({"code": 1000})
 WXPUSHER_BAD_RESPONSE = dumps({"code": 99})
 
+# Simple Push answers with one row per SPT it accepted
+WXPUSHER_SPT_RESPONSE = dumps({"code": 1000, "data": [{"code": 1000}]})
+
 
 # Attachment Directory
 TEST_VAR_DIR = os.path.join(os.path.dirname(__file__), "var")
@@ -256,6 +259,72 @@ apprise_url_tests = (
             "test_requests_exceptions": True,
         },
     ),
+    (
+        "wxpusher://SPT_abc123",
+        {
+            # A Simple Push Token needs no other target
+            "instance": NotifyWxPusher,
+            # Our expected url(privacy=True) startswith() response:
+            "privacy_url": "wxpusher://****/",
+            # Our response expected server response
+            "requests_response_text": WXPUSHER_SPT_RESPONSE,
+        },
+    ),
+    (
+        "wxpusher://?token=SPT_abc123",
+        {
+            # The token can also be given as an argument
+            "instance": NotifyWxPusher,
+            "privacy_url": "wxpusher://****/",
+            "requests_response_text": WXPUSHER_SPT_RESPONSE,
+        },
+    ),
+    (
+        "wxpusher://SPT_abc123/SPT_def456",
+        {
+            # More SPTs can follow in the path
+            "instance": NotifyWxPusher,
+            "privacy_url": "wxpusher://****/****/",
+            # One row only came back for two SPTs
+            "requests_response_text": WXPUSHER_SPT_RESPONSE,
+            "response": False,
+        },
+    ),
+    (
+        "wxpusher://SPT_abc123/UID_abc/123",
+        {
+            # Users and topics need an App Token, so they are dropped
+            "instance": NotifyWxPusher,
+            "privacy_url": "wxpusher://****/****/****/",
+            "requests_response_text": WXPUSHER_SPT_RESPONSE,
+        },
+    ),
+    (
+        "wxpusher://AT_demo@SPT_abc123",
+        {
+            # A Simple Push Token has no use for a user
+            "instance": AppriseImproperlyConfigured,
+        },
+    ),
+    (
+        "wxpusher://SPT_abc123",
+        {
+            "instance": NotifyWxPusher,
+            # throw a bizarre code forcing us to fail to look it up
+            "response": False,
+            "requests_response_code": 999,
+            "requests_response_text": WXPUSHER_SPT_RESPONSE,
+        },
+    ),
+    (
+        "wxpusher://SPT_abc123",
+        {
+            "instance": NotifyWxPusher,
+            # Throws a series of i/o exceptions with this flag
+            # is set and tests that we gracefully handle them
+            "test_requests_exceptions": True,
+        },
+    ),
 )
 
 
@@ -398,3 +467,148 @@ def test_notify_wxpusher_plugin_result_list(mock_post):
 
     # We should now fail
     assert bool(obj.notify("test")) is False
+
+
+@mock.patch("requests.post")
+def test_plugin_wxpusher_simple_push(mock_post):
+    """An SPT is private and needs no additional target."""
+    token = "SPT_MixedCaseExample"
+    url = f"wxpusher://{token}"
+    obj = Apprise.instantiate(url)
+    assert isinstance(obj, NotifyWxPusher)
+    assert len(obj) == 1
+    assert obj.url(privacy=True).startswith("wxpusher://****/")
+    assert token not in obj.url(privacy=True)
+    assert Apprise.instantiate(obj.url()).token == token
+    assert Apprise.instantiate(f"wxpusher://?token={token}").token == token
+
+    response = mock_post.return_value
+    response.status_code = 200
+    response.content = WXPUSHER_SPT_RESPONSE
+    assert obj.notify(body="备份完成", title="NAS")
+    mock_post.assert_called_once()
+    assert mock_post.call_args.args == (
+        "https://wxpusher.zjiecode.com/api/send/message/simple-push",
+    )
+    assert loads(mock_post.call_args.kwargs["data"]) == {
+        "sptList": [token],
+        "content": "备份完成",
+        "summary": "NAS",
+        "contentType": 1,
+    }
+    assert mock_post.call_args.kwargs["timeout"] == obj.request_timeout
+
+
+@mock.patch("requests.post")
+def test_plugin_wxpusher_spt_batches(mock_post):
+    """Many SPTs are sent 10 per request and survive a round trip."""
+
+    # One host SPT, eleven more, a repeat and a user that needs an App Token
+    spts = [f"SPT_{n:02d}" for n in range(12)]
+    url = "wxpusher://{}/SPT_00/UID_abc".format("/".join(spts))
+    obj = Apprise.instantiate(url)
+    assert isinstance(obj, NotifyWxPusher)
+    assert obj._spts == spts
+    assert obj._invalid_targets == ["UID_abc"]
+    assert len(obj) == 2
+
+    # The round trip keeps every SPT and the refused user
+    obj2 = Apprise.instantiate(obj.url())
+    assert obj2._spts == spts
+    assert obj2._invalid_targets == ["UID_abc"]
+    assert obj2.url_identifier == obj.url_identifier
+
+    # Nothing secret shows in the private URL
+    assert "SPT_" not in obj.url(privacy=True)
+
+    def _mk_resp(rows):
+        response = requests.Request()
+        response.status_code = requests.codes.ok
+        response.content = dumps(
+            {"code": 1000, "data": [{"code": 1000}] * rows}
+        )
+        return response
+
+    mock_post.side_effect = [_mk_resp(10), _mk_resp(2)]
+    assert obj.notify(body="body")
+    assert mock_post.call_count == 2
+    assert (
+        loads(mock_post.call_args_list[0][1]["data"])["sptList"] == (spts[:10])
+    )
+    assert (
+        loads(mock_post.call_args_list[1][1]["data"])["sptList"] == (spts[10:])
+    )
+
+    # A second batch that is only partly accepted fails the notification
+    mock_post.reset_mock()
+    mock_post.side_effect = [_mk_resp(10), _mk_resp(1)]
+    assert not obj.notify(body="body")
+    assert mock_post.call_count == 2
+
+
+@mock.patch("requests.post")
+def test_plugin_wxpusher_spt_errors(mock_post):
+    """Reject bad SPTs and fail closed on incomplete responses."""
+    for suffix in (
+        "SPT_",
+        "AT_demo@SPT_other",
+        "SPT_bad%2Ftoken",
+    ):
+        assert not Apprise().add(f"wxpusher://{suffix}")
+    mock_post.assert_not_called()
+
+    obj = Apprise.instantiate("wxpusher://SPT_demo")
+    response = mock_post.return_value
+    response.status_code = 200
+    for content in (
+        [],
+        {"code": 1001, "data": [{"code": 1000}]},
+        {"code": [1001], "data": [{"code": 1000}]},
+        {"code": 1000, "success": False, "data": [{"code": 1000}]},
+        {"code": 1000},
+        {"code": 1000, "data": {}},
+        {"code": 1000, "data": []},
+        {"code": 1000, "data": [None]},
+        {"code": 1000, "data": [{"code": 1000}, {"code": 1000}]},
+        {"code": 1000, "data": [{"code": 1001}]},
+    ):
+        response.content = dumps(content)
+        assert not obj.send("test")
+
+    response.status_code = 503
+    response.content = WXPUSHER_SPT_RESPONSE
+    assert not obj.send("test")
+    mock_post.side_effect = requests.Timeout()
+    assert not obj.send("test")
+
+
+@mock.patch("requests.post")
+def test_plugin_wxpusher_spt_not_logged(mock_post, caplog):
+    """SPTs never reach the log, even mistyped or echoed by the service."""
+
+    # Let our log messages through for this test only
+    logging.disable(logging.NOTSET)
+    try:
+        response = mock_post.return_value
+        response.status_code = 200
+        response.content = dumps(
+            {"code": 1002, "msg": "SPT_secret01 is not valid"}
+        )
+
+        with caplog.at_level(logging.DEBUG, logger="apprise"):
+            obj = Apprise.instantiate(
+                "wxpusher://SPT_secret01/SPT_bad!secret02"
+            )
+            assert isinstance(obj, NotifyWxPusher)
+            assert not obj.notify(body="body")
+
+    finally:
+        logging.disable(logging.CRITICAL)
+
+    # The mistyped SPT was dropped without being repeated
+    assert "Dropped invalid WxPusher target (****)" in caplog.text
+
+    # The service's own message is shown with the token hidden
+    assert "**** is not valid" in caplog.text
+    assert "SPT_secret01" not in caplog.text
+    assert "secret02" not in caplog.text
