@@ -131,12 +131,27 @@ EMAIL_TEMPLATES = (
         "GMX Mail",
         re.compile(
             r"^((?P<label>[^+]+)\+)?(?P<id>[^@]+)@"
-            r"(?P<domain>gmx\.(com|net|de|at|ch|fr))$",
+            r"(?P<domain>gmx\.(com|fr))$",
             re.I,
         ),
         {
             "port": 587,
             "smtp_host": "mail.gmx.com",
+            "secure": True,
+            "secure_mode": SecureMailMode.STARTTLS,
+            "login_type": (WebBaseLogin.EMAIL,),
+        },
+    ),
+    (
+        "GMX Mail (GMX.net)",
+        re.compile(
+            r"^((?P<label>[^+]+)\+)?(?P<id>[^@]+)@"
+            r"(?P<domain>gmx\.(net|de|at|ch))$",
+            re.I,
+        ),
+        {
+            "port": 587,
+            "smtp_host": "mail.gmx.net",
             "secure": True,
             "secure_mode": SecureMailMode.STARTTLS,
             "login_type": (WebBaseLogin.EMAIL,),
