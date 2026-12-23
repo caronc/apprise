@@ -816,7 +816,11 @@ class NotifyJira(NotifyBase):
 
         return "{schema}://{user}{apikey}/{targets}/?{params}".format(
             schema=self.secure_protocol,
-            user="{}@".format(self.user) if self.user else "",
+            user=(
+                "{}@".format(NotifyJira.quote(self.user, safe=""))
+                if self.user
+                else ""
+            ),
             apikey=self.pprint(self.apikey, privacy, safe=""),
             targets="/".join(
                 [
