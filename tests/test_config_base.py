@@ -53,6 +53,7 @@ from apprise import (
 from apprise.config import ConfigBase
 from apprise.exception import AppriseImproperlyConfigured
 from apprise.plugins.email import NotifyEmail
+from apprise.plugins.slack import NotifySlack
 from apprise.utils.time import zoneinfo
 
 logging.disable(logging.CRITICAL)
@@ -2768,6 +2769,46 @@ urls:
     # The sibling branch ran (no exception), but no plugin loaded
     assert isinstance(result, list)
     assert len(result) == 0
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        # Settings nested below the URL
+        """
+      to: "#general"
+      image: no
+      footer: no""",
+        # Settings beside the URL
+        """
+    to: "#general"
+    image: no
+    footer: no""",
+        # Settings in a list
+        """
+      - to: "#general"
+        image: no
+        footer: no""",
+    ],
+)
+def test_yaml_settings_below_native_url(settings):
+    """
+    API: ConfigBase - YAML settings are applied to a native URL.
+
+    The https:// of a native URL is not a registered schema, so the
+    settings have to be mapped using the schema of the plugin that
+    accepted the URL.
+    """
+    result, _ = ConfigBase.config_parse_yaml(f"""
+urls:
+  - https://hooks.slack.com/services/T1JJ3T3L2/A1BRTD4JD/TIiajkdnl:{settings}
+""")
+
+    assert len(result) == 1
+    assert isinstance(result[0], NotifySlack)
+    assert result[0].channels == ["#general"]
+    assert result[0].include_image is False
+    assert result[0].include_footer is False
 
 
 def test_yaml_child_dict_schema_key_ignored():
