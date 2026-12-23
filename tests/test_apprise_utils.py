@@ -586,6 +586,39 @@ def test_parse_url_general():
     assert result["qsd+"] == {}
     assert result["qsd:"] == {}
 
+    # A password containing "@" is kept intact; the host is split on
+    # the last "@"
+    result = utils.parse.parse_url("http://user:p@ss@example.com/path")
+    assert result["schema"] == "http"
+    assert result["host"] == "example.com"
+    assert result["port"] is None
+    assert result["user"] == "user"
+    assert result["password"] == "p@ss"
+    assert result["fullpath"] == "/path"
+    assert result["url"] == "http://user:p@ss@example.com/path"
+
+    # A password containing ":" is kept intact; the user is split on
+    # the first ":"
+    result = utils.parse.parse_url("http://user:p:ss@example.com/path")
+    assert result["schema"] == "http"
+    assert result["host"] == "example.com"
+    assert result["port"] is None
+    assert result["user"] == "user"
+    assert result["password"] == "p:ss"
+    assert result["fullpath"] == "/path"
+    assert result["url"] == "http://user:p:ss@example.com/path"
+
+    # An unencoded email address as the username
+    result = utils.parse.parse_url(
+        "mailtos://user@gmail.com:pass@smtp.gmail.com"
+    )
+    assert result["schema"] == "mailtos"
+    assert result["host"] == "smtp.gmail.com"
+    assert result["port"] is None
+    assert result["user"] == "user@gmail.com"
+    assert result["password"] == "pass"
+    assert result["url"] == "mailtos://user@gmail.com:pass@smtp.gmail.com"
+
     result = utils.parse.parse_url(
         "HTTPS://hostname/a/path/ending/with/slash/?key=value",
     )

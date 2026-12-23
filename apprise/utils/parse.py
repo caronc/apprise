@@ -26,7 +26,6 @@
 # POSSIBILITY OF SUCH DAMAGE.
 from bisect import bisect_left, bisect_right
 from collections.abc import Iterable
-import contextlib
 from email.utils import formataddr as _formataddr
 from functools import reduce
 import os
@@ -907,16 +906,22 @@ def parse_url(
             else:
                 del result["query"]
 
-    with contextlib.suppress(ValueError):
-        (result["user"], result["host"]) = re.split(r"[@]+", result["host"])[
-            :2
-        ]
+    # Split the userinfo from the host on the last run of "@" so that a
+    # password (or an unencoded email username) containing "@" is kept
+    # intact, matching urllib.parse.urlparse().  A run of "@" characters
+    # is still treated as a single separator (user@@@hostname).
+    match = re.match(r"^(.*[^@]|)[@]+([^@]*)$", result["host"])
+    if match:
+        result["user"], result["host"] = match.groups()
 
     if result.get("user") is not None:
-        with contextlib.suppress(ValueError):
-            (result["user"], result["password"]) = re.split(
-                r"[:]+", result["user"]
-            )[:2]
+        # Split the user from the password on the first run of ":" so
+        # that a password containing ":" is kept intact.  A run of ":"
+        # characters is still treated as a single separator
+        # (user::password).
+        match = re.match(r"^([^:]*):+(.*)$", result["user"])
+        if match:
+            result["user"], result["password"] = match.groups()
 
     # Port Parsing. An IPv6 address keeps its square brackets; whatever is
     # inside them (any case, an embedded IPv4 address) is checked by
