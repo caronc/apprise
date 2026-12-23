@@ -147,6 +147,7 @@ class NotifyPushDeer(NotifyBase):
             r = requests.post(
                 notify_url,
                 data=payload,
+                verify=self.verify_certificate,
                 timeout=self.request_timeout,
                 allow_redirects=self.redirects,
             )
@@ -196,19 +197,23 @@ class NotifyPushDeer(NotifyBase):
             self.port,
         )
 
-    def url(self, privacy=False):
+    def url(self, privacy=False, *args, **kwargs):
         """Returns the URL built dynamically based on specified arguments."""
 
+        # Prepare our parameters
+        params = self.url_parameters(privacy=privacy, *args, **kwargs)
+
         if self.host:
-            url = "{schema}://{host}{port}/{pushkey}"
+            url = "{schema}://{host}{port}/{pushkey}/?{params}"
         else:
-            url = "{schema}://{pushkey}"
+            url = "{schema}://{pushkey}/?{params}"
 
         return url.format(
             schema=self.secure_protocol if self.secure else self.protocol,
             host=self.host,
             port="" if not self.port else f":{self.port}",
             pushkey=self.pprint(self.push_key, privacy, safe=""),
+            params=self.urlencode(params),
         )
 
     @staticmethod
