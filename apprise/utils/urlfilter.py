@@ -713,9 +713,12 @@ class AppriseURLFilter:
 
         # An address such as http://a@b@example.com/ is read differently
         # by different parsers.  Refuse it rather than check one host and
-        # connect to another.
-        if raw_host is not None and (
-            raw_host.rstrip(".") != host.strip("[]") or raw_port != port
+        # connect to another.  parse_url() now splits on the last "@"
+        # like urlsplit(), so also refuse an authority holding more than
+        # one "@" outright: other parsers may still split on the first.
+        if raw_url.netloc.count("@") > 1 or (
+            raw_host is not None
+            and (raw_host.rstrip(".") != host.strip("[]") or raw_port != port)
         ):
             logger.debug("URL refused: not a valid web address")
             return False
