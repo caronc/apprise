@@ -1063,11 +1063,11 @@ msgstr "เคอร์เนลการเกลี่ยสี"
 msgid "Task Key"
 msgstr "คีย์ของงาน"
 
-#: apprise/plugins/echonotify.py:39
+#: apprise/plugins/echonotify.py:113
 msgid "Push ID"
 msgstr "รหัสการแจ้งเตือนแบบพุช"
 
-#: apprise/plugins/echonotify.py:49
+#: apprise/plugins/echonotify.py:127
 msgid "Signing Key"
 msgstr "คีย์สำหรับลงนาม"
 

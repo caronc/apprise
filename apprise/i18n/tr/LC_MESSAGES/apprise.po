@@ -1063,11 +1063,11 @@ msgstr "Karıştırma çekirdeği"
 msgid "Task Key"
 msgstr "Görev anahtarı"
 
-#: apprise/plugins/echonotify.py:39
+#: apprise/plugins/echonotify.py:113
 msgid "Push ID"
 msgstr "Anlık bildirim kimliği"
 
-#: apprise/plugins/echonotify.py:49
+#: apprise/plugins/echonotify.py:127
 msgid "Signing Key"
 msgstr "İmzalama anahtarı"
 

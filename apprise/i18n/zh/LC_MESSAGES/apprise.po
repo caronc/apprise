@@ -1063,11 +1063,11 @@ msgstr "抖动核"
 msgid "Task Key"
 msgstr "任务密钥"
 
-#: apprise/plugins/echonotify.py:39
+#: apprise/plugins/echonotify.py:113
 msgid "Push ID"
 msgstr "推送 ID"
 
-#: apprise/plugins/echonotify.py:49
+#: apprise/plugins/echonotify.py:127
 msgid "Signing Key"
 msgstr "签名密钥"
 

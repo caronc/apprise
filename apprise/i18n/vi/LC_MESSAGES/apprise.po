@@ -1063,11 +1063,11 @@ msgstr "Lõi tạo hạt"
 msgid "Task Key"
 msgstr "Khóa công việc"
 
-#: apprise/plugins/echonotify.py:39
+#: apprise/plugins/echonotify.py:113
 msgid "Push ID"
 msgstr "ID thông báo đẩy"
 
-#: apprise/plugins/echonotify.py:49
+#: apprise/plugins/echonotify.py:127
 msgid "Signing Key"
 msgstr "Khóa ký"
 

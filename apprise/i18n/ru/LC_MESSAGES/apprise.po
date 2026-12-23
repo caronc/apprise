@@ -1064,11 +1064,11 @@ msgstr "Ядро сглаживания"
 msgid "Task Key"
 msgstr "Ключ задачи"
 
-#: apprise/plugins/echonotify.py:39
+#: apprise/plugins/echonotify.py:113
 msgid "Push ID"
 msgstr "Идентификатор push-уведомлений"
 
-#: apprise/plugins/echonotify.py:49
+#: apprise/plugins/echonotify.py:127
 msgid "Signing Key"
 msgstr "Ключ подписи"
 

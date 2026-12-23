@@ -1063,11 +1063,11 @@ msgstr "Dithering-Kern"
 msgid "Task Key"
 msgstr "Aufgabenschlüssel"
 
-#: apprise/plugins/echonotify.py:39
+#: apprise/plugins/echonotify.py:113
 msgid "Push ID"
 msgstr "Push-ID"
 
-#: apprise/plugins/echonotify.py:49
+#: apprise/plugins/echonotify.py:127
 msgid "Signing Key"
 msgstr "Signaturschlüssel"
 
