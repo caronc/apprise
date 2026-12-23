@@ -31,6 +31,7 @@
 #   - https://dashboard.nexmo.com/getting-started-guide
 #
 import contextlib
+from json import loads
 
 import requests
 
@@ -308,8 +309,28 @@ class NotifyVonage(NotifyBase):
                     has_error = True
                     continue
 
-                else:
-                    self.logger.info(f"Sent Vonage notification to {target}.")
+                # Vonage answers a refused message with HTTP 200 as well, so
+                # the status of each message needs inspecting too.
+                refused = self.refused_message(r)
+                if refused:
+                    self.logger.warning(
+                        "Vonage refused the notification to {}: "
+                        "status={} {}".format(
+                            target,
+                            refused.get("status"),
+                            refused.get("error-text", ""),
+                        )
+                    )
+
+                    self.logger.debug(
+                        "Response Details:\r\n%r", (r.content or b"")[:2000]
+                    )
+
+                    # Mark our failure
+                    has_error = True
+                    continue
+
+                self.logger.info(f"Sent Vonage notification to {target}.")
 
             except requests.RequestException as e:
                 self.logger.warning(
@@ -326,6 +347,42 @@ class NotifyVonage(NotifyBase):
             self.mark_delivered(target)
 
         return not has_error
+
+    @staticmethod
+    def refused_message(response):
+        """Returns the first message Vonage refused, otherwise None.
+
+        A long body is sent in several parts, and each of them has a status of
+        its own. Only "0" means that it was accepted:
+        {
+          "message-count": "2",
+          "messages": [
+            {"to": "15551234567", "message-id": "abc", "status": "0"},
+            {"status": "9", "error-text": "Quota Exceeded - rejected"}
+          ]
+        }
+
+        See: https://developer.vonage.com/en/api-errors/sms
+        """
+        try:
+            messages = loads(response.content)["messages"]
+
+        except (AttributeError, KeyError, TypeError, ValueError):
+            # Not a response we know; the HTTP status is all we have to go on
+            return None
+
+        if not isinstance(messages, list):
+            return None
+
+        return next(
+            (
+                message
+                for message in messages
+                if isinstance(message, dict)
+                and str(message.get("status", "0")) != "0"
+            ),
+            None,
+        )
 
     @property
     def url_identifier(self):
