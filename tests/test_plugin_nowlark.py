@@ -98,9 +98,16 @@ apprise_url_tests = (
         },
     ),
     (
-        f"nowlark://{KEY}/Backups?url=ftp://example.com",
+        f"nowlark://{KEY}/Backups?url=slack://open",
         {
-            # Nowlark accepts only http and https links
+            # A link may open another app
+            "instance": NotifyNowlark,
+        },
+    ),
+    (
+        f"nowlark://{KEY}/Backups?url=https://example.com/{'a' * 512}",
+        {
+            # Nowlark's link is at most 512 characters
             "instance": AppriseImproperlyConfigured,
         },
     ),
@@ -229,3 +236,31 @@ def test_plugin_nowlark_title_only(mock_post):
         "priority": 0,
         "title": "Build passed",
     }
+
+
+@pytest.mark.parametrize(
+    "link",
+    [
+        "slack://channel?team=T1&id=C1",
+        "things:///show?id=today",
+        "mailto:ops@example.com",
+        "tel:+15551234567",
+    ],
+)
+def test_plugin_nowlark_app_links(link):
+    """Links that open another app are passed on to Nowlark."""
+    obj = NotifyNowlark(apikey=KEY, click=link)
+    assert obj.click == link
+
+    # The link survives a round trip
+    obj = Apprise.instantiate(obj.url())
+    assert obj.click == link
+
+
+def test_plugin_nowlark_bad_key_hidden():
+    """A rejected key never appears in the error message."""
+    secret = "nlk_realsecretkey1234567890 typo"
+    with pytest.raises(AppriseImproperlyConfigured) as exc:
+        NotifyNowlark(apikey=secret)
+
+    assert "realsecretkey" not in str(exc.value)

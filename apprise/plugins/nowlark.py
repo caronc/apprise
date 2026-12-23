@@ -45,7 +45,6 @@
 # API reference: https://nowlark.com/api
 
 from json import dumps
-import re
 from typing import Any, Optional, Union
 
 import requests
@@ -123,6 +122,10 @@ class NotifyNowlark(NotifyBase):
     # A URL that takes you to the setup/help of the specific protocol
     setup_url = "https://appriseit.com/services/nowlark/"
 
+    # Nowlark allows 1000 sends an hour per key, so a short pause keeps
+    # bursts polite without slowing a single notification
+    request_rate_per_sec = 0.2
+
     # Nowlark's own limits
     title_maxlen = 1024
     body_maxlen = 10000
@@ -146,7 +149,7 @@ class NotifyNowlark(NotifyBase):
                 "type": "string",
                 "private": True,
                 "required": True,
-                "regex": (r"^nlk_[A-Za-z0-9_-]{20,}$", ""),
+                "regex": (r"^nlk_[A-Za-z0-9_-]{20,128}$", ""),
             },
             "source": {
                 "name": _("Source"),
@@ -195,7 +198,8 @@ class NotifyNowlark(NotifyBase):
             apikey, *self.template_tokens["apikey"]["regex"]
         )
         if not self.apikey:
-            msg = f"An invalid Nowlark API Key ({apikey}) was specified."
+            # Never echo the key, since a mistyped key is still a secret
+            msg = "An invalid Nowlark API Key was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 
@@ -223,16 +227,15 @@ class NotifyNowlark(NotifyBase):
             )
         )
 
-        # The link the notification opens: http or https only
+        # The link the notification opens. Nowlark takes web pages and
+        # other apps' links (slack://, mailto:, tel:) and refuses unsafe
+        # ones itself, so only its length is checked here.
         self.click = None
         if click:
-            if (
-                not re.match(r"^https?://", click, re.I)
-                or len(click) > self.url_maxlen
-            ):
+            if len(click) > self.url_maxlen:
                 msg = (
-                    f"The Nowlark url ({click}) must be http or https and "
-                    f"at most {self.url_maxlen} characters."
+                    f"The Nowlark url ({click}) is longer than "
+                    f"{self.url_maxlen} characters."
                 )
                 self.logger.warning(msg)
                 raise AppriseImproperlyConfigured(msg)
