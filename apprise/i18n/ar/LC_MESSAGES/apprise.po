@@ -1064,6 +1064,14 @@ msgstr "نواة التنقيط"
 msgid "Task Key"
 msgstr "مفتاح المهمة"
 
+#: apprise/plugins/echonotify.py:113
+msgid "Push ID"
+msgstr "معرّف الدفع"
+
+#: apprise/plugins/echonotify.py:127
+msgid "Signing Key"
+msgstr "مفتاح التوقيع"
+
 #: apprise/plugins/emby.py:113
 msgid "Modal"
 msgstr "نافذة منبثقة"

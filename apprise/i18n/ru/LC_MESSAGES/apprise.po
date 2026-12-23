@@ -1064,6 +1064,14 @@ msgstr "Ядро сглаживания"
 msgid "Task Key"
 msgstr "Ключ задачи"
 
+#: apprise/plugins/echonotify.py:113
+msgid "Push ID"
+msgstr "Идентификатор push-уведомлений"
+
+#: apprise/plugins/echonotify.py:127
+msgid "Signing Key"
+msgstr "Ключ подписи"
+
 #: apprise/plugins/emby.py:113
 msgid "Modal"
 msgstr "Модальное окно"

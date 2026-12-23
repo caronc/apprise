@@ -1063,6 +1063,14 @@ msgstr "Dither Kernel"
 msgid "Task Key"
 msgstr "Task Key"
 
+#: apprise/plugins/echonotify.py:113
+msgid "Push ID"
+msgstr "Push ID"
+
+#: apprise/plugins/echonotify.py:127
+msgid "Signing Key"
+msgstr "Signing Key"
+
 #: apprise/plugins/emby.py:113
 msgid "Modal"
 msgstr "Modal"

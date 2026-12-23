@@ -1063,6 +1063,14 @@ msgstr "Kernel ng dithering"
 msgid "Task Key"
 msgstr "Susi ng gawain"
 
+#: apprise/plugins/echonotify.py:113
+msgid "Push ID"
+msgstr "Push ID"
+
+#: apprise/plugins/echonotify.py:127
+msgid "Signing Key"
+msgstr "Susi sa paglagda"
+
 #: apprise/plugins/emby.py:113
 msgid "Modal"
 msgstr "Modal"

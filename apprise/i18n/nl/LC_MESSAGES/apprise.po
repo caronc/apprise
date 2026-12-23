@@ -1063,6 +1063,14 @@ msgstr "Kern voor rasteren"
 msgid "Task Key"
 msgstr "Taaksleutel"
 
+#: apprise/plugins/echonotify.py:113
+msgid "Push ID"
+msgstr "Push-ID"
+
+#: apprise/plugins/echonotify.py:127
+msgid "Signing Key"
+msgstr "Ondertekeningssleutel"
+
 #: apprise/plugins/emby.py:113
 msgid "Modal"
 msgstr "Modaal"
