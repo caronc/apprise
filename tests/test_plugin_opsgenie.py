@@ -597,3 +597,20 @@ def test_plugin_opsgenie_priority_levels(mock_post):
         # The level survives a url() round trip
         obj2 = apprise.Apprise.instantiate(obj.url())
         assert obj2.priority == obj.priority
+
+
+def test_plugin_opsgenie_user_round_trip():
+    """NotifyOpsgenie() keeps an email address as the user in its URL."""
+    obj = apprise.Apprise.instantiate(
+        "opsgenie://joe%40example.com@apikey/@user"
+    )
+    assert isinstance(obj, NotifyOpsgenie)
+    assert obj.user == "joe@example.com"
+    assert obj.apikey == "apikey"
+
+    # The @ in the user must not be taken as the end of the credentials
+    obj2 = apprise.Apprise.instantiate(obj.url())
+    assert isinstance(obj2, NotifyOpsgenie)
+    assert obj2.user == "joe@example.com"
+    assert obj2.apikey == "apikey"
+    assert obj2.url_identifier == obj.url_identifier
