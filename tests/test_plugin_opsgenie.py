@@ -559,6 +559,20 @@ def test_plugin_opsgenie_mapping_case():
     assert obj2.mapping == obj.mapping
 
 
+def test_plugin_opsgenie_target_slash_round_trip():
+    """NotifyOpsgenie() keeps a slash inside of a target name in its URL."""
+    obj = apprise.Apprise.instantiate(
+        "opsgenie://apikey/%23Ops%2FInfra/%2ANights%2FWeekends/%5ETier1%2F2"
+    )
+    assert isinstance(obj, NotifyOpsgenie)
+    assert len(obj.targets) == 3
+
+    # The slash must not split a target into two when the URL is loaded again
+    obj2 = apprise.Apprise.instantiate(obj.url())
+    assert isinstance(obj2, NotifyOpsgenie)
+    assert obj2.targets == obj.targets
+
+
 @mock.patch("requests.post")
 def test_plugin_opsgenie_priority_levels(mock_post):
     """NotifyOpsgenie() sends Opsgenie's P1 (critical) to P5 levels."""

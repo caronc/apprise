@@ -824,7 +824,8 @@ class NotifyJira(NotifyBase):
                         "{}{}".format(
                             __map[x["type"]],
                             x.get("id", x.get("name", x.get("username"))),
-                        )
+                        ),
+                        safe="",
                     )
                     for x in self.targets
                 ]

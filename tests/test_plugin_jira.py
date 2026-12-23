@@ -601,6 +601,20 @@ def test_plugin_jira_action_case():
     assert obj2.mapping == obj.mapping
 
 
+def test_plugin_jira_target_slash_round_trip():
+    """NotifyJira() keeps a slash inside of a target name in its URL."""
+    obj = apprise.Apprise.instantiate(
+        "jira://apikey/%23Ops%2FInfra/%2ANights%2FWeekends/%5ETier1%2F2"
+    )
+    assert isinstance(obj, NotifyJira)
+    assert len(obj.targets) == 3
+
+    # The slash must not split a target into two when the URL is loaded again
+    obj2 = apprise.Apprise.instantiate(obj.url())
+    assert isinstance(obj2, NotifyJira)
+    assert obj2.targets == obj.targets
+
+
 @mock.patch("requests.post")
 def test_plugin_jira_priority_levels(mock_post):
     """NotifyJira() sends the P1 (critical) to P5 alert levels."""
