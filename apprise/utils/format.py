@@ -177,16 +177,20 @@ def markdown_adjust(
 
     # Find a possible CommonMark link or image opener.
     link_start_idx = text.rfind("[", search_start, split_at)
-    if link_start_idx == -1:
+    if link_start_idx > search_start and text[link_start_idx - 1] == "!":
+        # Keep an image's "!" together with its label.
+        link_start_idx -= 1
+
+    elif link_start_idx == -1:
         # Accept ``!`` only when it begins an image label.
         bang = text.rfind("!", search_start, split_at)
         if bang != -1 and bang + 1 < len(text) and text[bang + 1] == "[":
             link_start_idx = bang
 
     if link_start_idx != -1:
-        # Confirm that the split lands before the closing parenthesis.
+        # A split at the closing parenthesis leaves it in the next chunk.
         link_end_idx = text.find(")", link_start_idx, forward_end)
-        if link_end_idx != -1 and link_start_idx < split_at < link_end_idx:
+        if link_end_idx != -1 and link_start_idx < split_at <= link_end_idx:
             # Move the split back to before the opening "[" or "!".
             return link_start_idx
 

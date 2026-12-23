@@ -125,6 +125,13 @@ FLEET = (
         {},
     ),
     (
+        "unlimitedmessaging",
+        "umsg://ak_token/12125550001/12125559999/",
+        "12125550001",
+        "12125559999",
+        {"__http__": requests.codes.created},
+    ),
+    (
         "teltonika",
         "teltonikas://admin:pass@router.local/12125550001/12125559999/"
         "?modem=1-1",
@@ -266,6 +273,13 @@ FLEET = (
     (
         "resend",
         f"resend://{TOKEN}:user@example.com/one@example.ca/nine@example.ca",
+        "one@example.ca",
+        "nine@example.ca",
+        {},
+    ),
+    (
+        "sequenzy",
+        f"sequenzy://{TOKEN}:user@example.com/one@example.ca/nine@example.ca",
         "one@example.ca",
         "nine@example.ca",
         {},
@@ -634,6 +648,15 @@ FLEET = (
         "team0001",
         "team9999",
         {"__http__": requests.codes.created},
+    ),
+    (
+        # Simple Push carries 10 SPTs per request, so 20 make two batches
+        "wxpusher",
+        "wxpusher://"
+        + "/".join(f"SPT_{p}{n:02d}" for p in "ab" for n in range(10)),
+        "SPT_a00",
+        "SPT_b00",
+        {"code": 1000, "data": [{"code": 1000}] * 10},
     ),
 )
 
