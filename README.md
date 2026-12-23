@@ -205,6 +205,7 @@ The table below identifies the services this tool supports and some example serv
 | [Synology Chat](https://appriseit.com/services/synology_chat/) | synology:// or synologys:// |  (TCP) 80 or 443 | synology://hostname/token<br />synology://hostname:port/token
 | [Syslog](https://appriseit.com/services/syslog/) | syslog://  | n/a | syslog://<br />syslog://Facility
 | [Taskade](https://appriseit.com/services/taskade/) | taskade:// | (TCP) 443 | taskade://AccessToken/ProjectID<br/>taskade://AccessToken/ProjectID1/ProjectID2/ProjectIDN
+| [TeamPager](https://appriseit.com/services/teampager/) | teampager:// | (TCP) 443 | teampager://OrgID/WebhookSecret<br />teampager://OrgID/WebhookSecret/BoardID<br />teampager://OrgID/WebhookSecret?action=resolve&dedup=key
 | [Telegram](https://appriseit.com/services/telegram/) | tgram:// or telegram:// | (TCP) 443   | tgram://bottoken/ChatID<br />tgram://bottoken/ChatID1/ChatID2/ChatIDN
 | [Todoist Comms](https://appriseit.com/services/tdcomms/) | tdcomms:// | (TCP) 443 | tdcomms://APIToken/#ChannelID<br/>tdcomms://APIToken/+ThreadID<br/>tdcomms://APIToken/#ChannelID1/#ChannelID2/+ThreadIDN
 | [Twitter](https://appriseit.com/services/twitter/) | twitter://  | (TCP) 443   | twitter://CKey/CSecret/AKey/ASecret<br/>twitter://user@CKey/CSecret/AKey/ASecret<br/>twitter://CKey/CSecret/AKey/ASecret/User1/User2/User2<br/>twitter://CKey/CSecret/AKey/ASecret?mode=tweet
