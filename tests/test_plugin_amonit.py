@@ -311,3 +311,26 @@ def test_plugin_amonit_native_url():
         NotifyAmonit.parse_native_url("https://acme.amonit.dev/integrations")
         is None
     )
+
+
+def test_plugin_amonit_invalid_token_not_logged(caplog):
+    """NotifyAmonit() keeps a refused token out of logs and errors."""
+
+    # A real token with a stray character is still a secret
+    secret = "{}!".format(TOKEN)
+
+    logging.disable(logging.NOTSET)
+    try:
+        with (
+            caplog.at_level(logging.DEBUG),
+            pytest.raises(AppriseImproperlyConfigured) as exc,
+        ):
+            NotifyAmonit(token=secret, instance="acme")
+
+    finally:
+        logging.disable(logging.CRITICAL)
+
+    # Neither the log nor the exception repeats the token
+    assert TOKEN not in str(exc.value)
+    assert TOKEN not in caplog.text
+    assert "invalid Amonit token" in caplog.text

@@ -91,6 +91,9 @@ class NotifyAmonit(NotifyBase):
     # top of the body
     title_maxlen = 0
 
+    # Amonit allows 60 requests a minute for each integration token
+    request_rate_per_sec = 1.0
+
     # Amonit refuses messages that are longer than this
     body_maxlen = 1000
 
@@ -155,7 +158,7 @@ class NotifyAmonit(NotifyBase):
             token, *self.template_tokens["token"]["regex"]
         )
         if not self.token:
-            msg = "An invalid Amonit token ({}) was specified.".format(token)
+            msg = "An invalid Amonit token was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 
