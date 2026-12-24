@@ -406,3 +406,67 @@ def test_plugin_streamlabs_amount_and_duration():
     obj = apprise.Apprise.instantiate(obj.url())
     assert obj.amount == 4.99
     assert obj.duration == 1000
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    (
+        {"duration": float("inf")},
+        {"duration": None},
+        {"amount": 10**400},
+        {"amount": None},
+    ),
+)
+def test_plugin_streamlabs_number_errors(kwargs):
+    """Numbers from YAML or Python that cannot be used are refused."""
+    with pytest.raises(AppriseImproperlyConfigured):
+        NotifyStreamlabs(
+            access_token="IcIcArukDQtuC1is1X1UdKZjTg118Lag2vScOmso",
+            **kwargs,
+        )
+
+
+@pytest.mark.parametrize("call", ("alerts", "donations"))
+@mock.patch("requests.post")
+def test_plugin_streamlabs_throttle(mock_post, call):
+    """Alerts and donations both wait their turn before being sent."""
+
+    mock_post.return_value = mock.Mock()
+    mock_post.return_value.status_code = requests.codes.ok
+
+    obj = apprise.Apprise.instantiate(
+        f"strmlabs://IcIcArukDQtuC1is1X1UdKZjTg118Lag2vScOmso/?call={call}"
+    )
+
+    # Nothing may be posted until throttle() has been called
+    with mock.patch.object(
+        obj, "throttle", side_effect=lambda: mock_post.assert_not_called()
+    ) as mock_throttle:
+        assert obj.send(body="the body") is True
+
+    assert mock_throttle.call_count == 1
+    assert mock_post.call_count == 1
+
+
+@mock.patch("requests.post")
+def test_plugin_streamlabs_number_payload(mock_post):
+    """The amount and duration are sent to Streamlabs as given."""
+
+    mock_post.return_value = mock.Mock()
+    mock_post.return_value.status_code = requests.codes.ok
+
+    url = (
+        "strmlabs://IcIcArukDQtuC1is1X1UdKZjTg118Lag2vScOmso/"
+        "?amount=4.99&duration=2500"
+    )
+
+    # Donations carry the amount
+    obj = apprise.Apprise.instantiate(f"{url}&call=donations")
+    assert obj.notify(body="the body") is True
+    assert mock_post.call_args[1]["data"]["amount"] == 4.99
+
+    # Alerts carry the duration
+    mock_post.reset_mock()
+    obj = apprise.Apprise.instantiate(f"{url}&call=alerts")
+    assert obj.notify(body="the body") is True
+    assert mock_post.call_args[1]["data"]["duration"] == 2500
