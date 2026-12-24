@@ -127,7 +127,7 @@ class NotifyWeComBot(NotifyBase):
         # Assign our bot webhook
         self.key = validate_regex(key, *self.template_tokens["key"]["regex"])
         if not self.key:
-            msg = f"An invalid WeCom Bot Webhook Key ({key}) was specified."
+            msg = "An invalid WeCom Bot Webhook Key was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

@@ -239,7 +239,7 @@ class NotifyWAHA(NotifyBase):
         if apikey:
             self.apikey = validate_regex(apikey)
             if not self.apikey:
-                msg = f"An invalid WAHA API Key ({apikey}) was specified."
+                msg = "An invalid WAHA API Key was specified."
                 self.logger.warning(msg)
                 raise AppriseImproperlyConfigured(msg)
 

@@ -232,7 +232,7 @@ class NotifySplunk(NotifyBase):
             apikey, *self.template_tokens["apikey"]["regex"]
         )
         if not self.apikey:
-            msg = f"The Splunk API Key specified ({apikey}) is invalid."
+            msg = "An invalid Splunk API Key was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

@@ -165,7 +165,7 @@ class NotifyNotica(NotifyBase):
         # Token (associated with project)
         self.token = validate_regex(token)
         if not self.token:
-            msg = f"An invalid Notica Token ({token}) was specified."
+            msg = "An invalid Notica Token was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

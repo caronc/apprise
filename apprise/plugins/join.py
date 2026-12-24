@@ -213,7 +213,7 @@ class NotifyJoin(NotifyBase):
             apikey, *self.template_tokens["apikey"]["regex"]
         )
         if not self.apikey:
-            msg = f"An invalid Join API Key ({apikey}) was specified."
+            msg = "An invalid Join API Key was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

@@ -261,7 +261,7 @@ class NotifySimplePush(NotifyBase):
         # API Token (personal) or organization integration token
         self.token = validate_regex(token)
         if not self.token:
-            msg = f"An invalid Simplepush API Token ({token}) was specified."
+            msg = "An invalid Simplepush API Token was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

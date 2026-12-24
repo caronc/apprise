@@ -690,7 +690,7 @@ class NotifySlack(NotifyBase):
                     msg = (
                         f"A Slack {self.mode!r} URL requires exactly"
                         f" {expected} path segments"
-                        f" ({workflow_path!r} has {seg_count})."
+                        f" ({seg_count} specified)."
                     )
                     self.logger.warning(msg)
                     raise AppriseImproperlyConfigured(msg)
@@ -703,8 +703,7 @@ class NotifySlack(NotifyBase):
                 else:
                     msg = (
                         "A Slack Workflow URL requires exactly 3 or 4"
-                        f" path segments ({workflow_path!r} has"
-                        f" {seg_count})."
+                        f" path segments ({seg_count} specified)."
                     )
                     self.logger.warning(msg)
                     raise AppriseImproperlyConfigured(msg)
@@ -716,10 +715,7 @@ class NotifySlack(NotifyBase):
                 token_a, *self.template_tokens["token_a"]["regex"]
             )
             if not self.token_a:
-                msg = (
-                    "An invalid Slack (first) Token "
-                    f"({token_a}) was specified."
-                )
+                msg = "An invalid Slack (first) Token was specified."
                 self.logger.warning(msg)
                 raise AppriseImproperlyConfigured(msg)
 
@@ -727,10 +723,7 @@ class NotifySlack(NotifyBase):
                 token_b, *self.template_tokens["token_b"]["regex"]
             )
             if not self.token_b:
-                msg = (
-                    "An invalid Slack (second) Token "
-                    f"({token_b}) was specified."
-                )
+                msg = "An invalid Slack (second) Token was specified."
                 self.logger.warning(msg)
                 raise AppriseImproperlyConfigured(msg)
 
@@ -738,10 +731,7 @@ class NotifySlack(NotifyBase):
                 token_c, *self.template_tokens["token_c"]["regex"]
             )
             if not self.token_c:
-                msg = (
-                    "An invalid Slack (third) Token "
-                    f"({token_c}) was specified."
-                )
+                msg = "An invalid Slack (third) Token was specified."
                 self.logger.warning(msg)
                 raise AppriseImproperlyConfigured(msg)
         else:
@@ -753,10 +743,7 @@ class NotifySlack(NotifyBase):
                 access_token, *self.template_tokens["access_token"]["regex"]
             )
             if not self.access_token:
-                msg = (
-                    "An invalid Slack OAuth Access Token "
-                    f"({access_token}) was specified."
-                )
+                msg = "An invalid Slack OAuth Access Token was specified."
                 self.logger.warning(msg)
                 raise AppriseImproperlyConfigured(msg)
 
@@ -823,7 +810,7 @@ class NotifySlack(NotifyBase):
             self.template.add(template)
             if not len(self.template):
                 # add() failed (unsupported schema, unparseable URL, etc.)
-                msg = f"The Slack template ({template!r}) could not be loaded."
+                msg = "The Slack template could not be loaded."
                 self.logger.warning(msg)
                 raise AppriseImproperlyConfigured(msg)
             # Enforce maximum file size

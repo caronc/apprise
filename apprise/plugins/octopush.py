@@ -214,18 +214,14 @@ class NotifyOctopush(NotifyBase):
         # Store our API Login
         self.api_login = validate_regex(api_login)
         if not self.api_login or not is_email(self.api_login):
-            msg = "An invalid Octopush API Login ({}) was specified.".format(
-                api_login
-            )
+            msg = "An invalid Octopush API Login was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 
         # Store our API Key
         self.api_key = validate_regex(api_key)
         if not self.api_key:
-            msg = "An invalid Octopush API Key ({}) was specified.".format(
-                api_key
-            )
+            msg = "An invalid Octopush API Key was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

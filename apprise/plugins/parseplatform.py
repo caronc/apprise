@@ -147,20 +147,14 @@ class NotifyParsePlatform(NotifyBase):
         # Application ID
         self.application_id = validate_regex(app_id)
         if not self.application_id:
-            msg = (
-                "An invalid Parse Platform Application ID "
-                f"({app_id}) was specified."
-            )
+            msg = "An invalid Parse Platform Application ID was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 
         # Master Key
         self.master_key = validate_regex(master_key)
         if not self.master_key:
-            msg = (
-                "An invalid Parse Platform Master Key "
-                f"({master_key}) was specified."
-            )
+            msg = "An invalid Parse Platform Master Key was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

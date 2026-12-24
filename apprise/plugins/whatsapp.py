@@ -224,7 +224,7 @@ class NotifyWhatsApp(NotifyBase):
             token, *self.template_tokens["token"]["regex"]
         )
         if not self.token:
-            msg = f"An invalid WhatsApp Access Token ({token}) was specified."
+            msg = "An invalid WhatsApp Access Token was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 
@@ -233,10 +233,7 @@ class NotifyWhatsApp(NotifyBase):
             from_phone_id, *self.template_tokens["from_phone_id"]["regex"]
         )
         if not self.from_phone_id:
-            msg = (
-                "An invalid WhatsApp From Phone ID "
-                f"({from_phone_id}) was specified."
-            )
+            msg = "An invalid WhatsApp From Phone ID was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

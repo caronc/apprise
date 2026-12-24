@@ -251,10 +251,7 @@ class NotifyWebexTeams(NotifyBase):
                 _tok, *self.template_tokens["token"]["regex"]
             )
             if not self.token:
-                msg = (
-                    "The Webex Teams webhook token"
-                    f" specified ({_tok}) is invalid."
-                )
+                msg = "An invalid Webex Teams webhook token was specified."
                 self.logger.warning(msg)
                 raise AppriseImproperlyConfigured(msg)
 

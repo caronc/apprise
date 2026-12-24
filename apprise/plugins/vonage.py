@@ -154,7 +154,7 @@ class NotifyVonage(NotifyBase):
             apikey, *self.template_tokens["apikey"]["regex"]
         )
         if not self.apikey:
-            msg = f"An invalid Vonage API Key ({apikey}) was specified."
+            msg = "An invalid Vonage API Key was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 
@@ -163,7 +163,7 @@ class NotifyVonage(NotifyBase):
             secret, *self.template_tokens["secret"]["regex"]
         )
         if not self.secret:
-            msg = f"An invalid Vonage API Secret ({secret}) was specified."
+            msg = "An invalid Vonage API Secret was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

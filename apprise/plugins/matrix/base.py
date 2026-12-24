@@ -551,10 +551,7 @@ class NotifyMatrix(NotifyBase):
                 self.password, r"^[a-z0-9]{64}$", "i"
             )
             if not self.access_token:
-                msg = (
-                    "An invalid T2Bot/Matrix Webhook ID "
-                    f"({self.password}) was specified."
-                )
+                msg = "An invalid T2Bot/Matrix Webhook ID was specified."
                 self.logger.warning(msg)
                 raise AppriseImproperlyConfigured(msg)
 

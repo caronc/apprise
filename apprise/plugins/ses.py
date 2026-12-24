@@ -270,10 +270,7 @@ class NotifySES(NotifyBase):
         # Store our AWS API Secret Access key
         self.aws_secret_access_key = validate_regex(secret_access_key)
         if not self.aws_secret_access_key:
-            msg = (
-                "An invalid AWS Secret Access Key "
-                f"({secret_access_key}) was specified."
-            )
+            msg = "An invalid AWS Secret Access Key was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

@@ -113,7 +113,7 @@ class NotifyTechulusPush(NotifyBase):
             apikey, *self.template_tokens["apikey"]["regex"]
         )
         if not self.apikey:
-            msg = f"An invalid Techulus Push API key ({apikey}) was specified."
+            msg = "An invalid Techulus Push API key was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

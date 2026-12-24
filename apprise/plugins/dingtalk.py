@@ -151,7 +151,7 @@ class NotifyDingTalk(NotifyBase):
             token, *self.template_tokens["token"]["regex"]
         )
         if not self.token:
-            msg = f"An invalid DingTalk API Token ({token}) was specified."
+            msg = "An invalid DingTalk API Token was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 
@@ -161,7 +161,7 @@ class NotifyDingTalk(NotifyBase):
                 secret, *self.template_tokens["secret"]["regex"]
             )
             if not self.secret:
-                msg = f"An invalid DingTalk Secret ({token}) was specified."
+                msg = "An invalid DingTalk Secret was specified."
                 self.logger.warning(msg)
                 raise AppriseImproperlyConfigured(msg)
 
