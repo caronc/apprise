@@ -291,9 +291,7 @@ class NotifyPingram(NotifyBase):
             apikey, *self.template_tokens["apikey"]["regex"]
         )
         if not self.apikey:
-            msg = "An invalid Pingram API Key ({}) was specified.".format(
-                apikey
-            )
+            msg = "An invalid Pingram API Key was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

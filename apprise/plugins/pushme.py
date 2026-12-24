@@ -93,7 +93,7 @@ class NotifyPushMe(NotifyBase):
         # Token (associated with project)
         self.token = validate_regex(token)
         if not self.token:
-            msg = f"An invalid PushMe Token ({token}) was specified."
+            msg = "An invalid PushMe Token was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

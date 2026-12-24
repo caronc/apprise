@@ -246,9 +246,7 @@ class NotifyNotifico(NotifyBase):
             *self.template_tokens["project_id"]["regex"],
         )
         if not self.project_id:
-            msg = (
-                f"An invalid Notifico Project ID ({project_id}) was specified."
-            )
+            msg = "An invalid Notifico Project ID was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 
@@ -258,9 +256,7 @@ class NotifyNotifico(NotifyBase):
             *self.template_tokens["msghook"]["regex"],
         )
         if not self.msghook:
-            msg = (
-                f"An invalid Notifico Message Token ({msghook}) was specified."
-            )
+            msg = "An invalid Notifico Message Token was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

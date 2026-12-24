@@ -29,7 +29,7 @@ import asyncio
 from collections.abc import Generator
 import contextlib
 import contextvars
-from datetime import tzinfo
+from datetime import timezone, tzinfo
 from functools import partial
 import math
 import re
@@ -1618,6 +1618,11 @@ class NotifyBase(URLBase):
         # Timezone Information (if ZoneInfo)
         if self.__tzinfo and isinstance(self.__tzinfo, ZoneInfo):
             params["tz"] = self.__tzinfo.key
+
+        elif self.__tzinfo is timezone.utc:
+            # zoneinfo() maps the UTC family (UTC, Z, GMT, ...) to
+            # timezone.utc, which has no key to write back
+            params["tz"] = "UTC"
 
         # Persistent Storage Setting
         if self.persistent_storage != NotifyBase.persistent_storage:

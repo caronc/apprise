@@ -232,7 +232,7 @@ class NotifyWPush(NotifyBase):
             apikey, *self.template_tokens["apikey"]["regex"]
         )
         if not self.apikey:
-            msg = "The WPUSH API Key ({}) is invalid.".format(apikey)
+            msg = "An invalid WPUSH API Key was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

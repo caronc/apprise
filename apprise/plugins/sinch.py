@@ -186,10 +186,7 @@ class NotifySinch(NotifyBase):
             service_plan_id, *self.template_tokens["service_plan_id"]["regex"]
         )
         if not self.service_plan_id:
-            msg = (
-                "An invalid Sinch Account SID "
-                f"({service_plan_id}) was specified."
-            )
+            msg = "An invalid Sinch Account SID was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 
@@ -198,10 +195,7 @@ class NotifySinch(NotifyBase):
             api_token, *self.template_tokens["api_token"]["regex"]
         )
         if not self.api_token:
-            msg = (
-                "An invalid Sinch Authentication Token "
-                f"({api_token}) was specified."
-            )
+            msg = "An invalid Sinch Authentication Token was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

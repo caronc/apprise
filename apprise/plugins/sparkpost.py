@@ -245,7 +245,7 @@ class NotifySparkPost(NotifyBase):
         # API Key (associated with project)
         self.apikey = validate_regex(apikey)
         if not self.apikey:
-            msg = f"An invalid SparkPost API Key ({apikey}) was specified."
+            msg = "An invalid SparkPost API Key was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

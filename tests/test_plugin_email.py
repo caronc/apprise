@@ -25,7 +25,7 @@
 # ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 # POSSIBILITY OF SUCH DAMAGE.
 
-from datetime import datetime
+from datetime import datetime, timezone
 from email import message_from_string
 from email.header import decode_header
 from inspect import cleandoc
@@ -1064,6 +1064,18 @@ def test_plugin_email_timezone(mock_smtp):
     # Verify our URL has defined our timezone
     # %2F = escaped '/'
     assert "tz=America%2FMontreal" in obj.url()
+
+    # The UTC family has no ZoneInfo key, but is still written back
+    for value in ("UTC", "utc", "Z", "GMT"):
+        obj = Apprise.instantiate(
+            f"mailtos://user:pass123@hotmail.com:321?tz={value}"
+        )
+        assert isinstance(obj, email.NotifyEmail)
+        assert obj.tzinfo == timezone.utc
+        assert "tz=UTC" in obj.url()
+
+        # A copy built from url() keeps UTC
+        assert Apprise.instantiate(obj.url()).tzinfo == timezone.utc
 
 
 @mock.patch("smtplib.SMTP")

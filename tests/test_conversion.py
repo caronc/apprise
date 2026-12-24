@@ -273,6 +273,65 @@ def test_conversion_html_to_text():
         assert to_html(object)
 
 
+@pytest.mark.parametrize(
+    "to_format", (NotifyFormat.TEXT, NotifyFormat.MARKDOWN)
+)
+def test_conversion_html_void_tags(to_format):
+    """conversion: Text after <input>, <link> and <meta> is kept"""
+
+    def convert(body):
+        """Convert our HTML to the format being tested."""
+        return convert_between(NotifyFormat.HTML, to_format, body)
+
+    # A task list; the check boxes are dropped but not their labels
+    for end in (">", " />"):
+        assert [
+            " ".join(line.split())
+            for line in convert(
+                f'<ul><li><input type="checkbox" checked{end} Buy milk</li>'
+                f'<li><input type="checkbox"{end} Call Bob</li></ul>'
+                "<p>See you</p>"
+            ).split("\n")
+            if line
+        ] == ["- Buy milk", "- Call Bob", "See you"]
+
+        # Tags that belong in <head> but are found in front of the message
+        assert convert(f'<meta charset="utf-8"{end}Hello') == "Hello"
+        assert (
+            convert(f'<link rel="stylesheet" href="x.css"{end}<p>Hello</p>')
+            == "Hello"
+        )
+
+        # A container that hides its text still does after a void tag
+        assert convert(f"<form>Name <input{end} hidden</form>ok") == "ok"
+        assert (
+            convert(f"<head><meta{end} hidden</head><body>ok</body>") == "ok"
+        )
+
+
+def test_conversion_html_task_list():
+    """conversion: HTML task lists stay nested in Markdown"""
+
+    def to_md(body):
+        """Convert our HTML to Markdown."""
+        return convert_between(NotifyFormat.HTML, NotifyFormat.MARKDOWN, body)
+
+    # The space after a check box is not added to the list marker
+    assert (
+        to_md(
+            '<ul><li><input type="checkbox"> Shop'
+            '<ul><li><input type="checkbox" checked> Milk</li></ul></li></ul>'
+        )
+        == "- Shop\n  - Milk"
+    )
+
+    # Numbered items and items without a check box line up the same way
+    assert to_md("<ol><li> One</li><li>\n Two</li></ol>") == "1. One\n2. Two"
+
+    # Spaces further along in the item are kept
+    assert to_md("<ul><li> a <b>b</b> c</li></ul>") == "- a **b** c"
+
+
 def test_conversion_html_to_text_pre():
     """conversion: Test HTML to plain text keeps <pre> formatting"""
 
@@ -1821,6 +1880,23 @@ def test_conversion_headings_to_bold():
     )
 
 
+def test_conversion_headings_to_bold_closing_sequence_only():
+    """A heading made only of a closing sequence is empty."""
+
+    # Closing hashes alone leave no heading text behind.
+    assert commonmark_headings_to_bold("# #") == ""
+    assert commonmark_headings_to_bold("### ###") == ""
+
+    # The quote prefix is kept when the heading is empty.
+    assert commonmark_headings_to_bold("> ## ##   ") == "> "
+
+    # Only the last run of hashes closes a heading.
+    assert commonmark_headings_to_bold("# # #") == "**#**"
+
+    # An escaped hash is heading text.
+    assert commonmark_headings_to_bold("# \\#") == "**\\#**"
+
+
 def test_conversion_headings_type7_regex_performance():
     """Keep malformed type-7 tags with long whitespace runs near linear."""
     times = []
@@ -1839,6 +1915,20 @@ def test_conversion_headings_type7_regex_performance():
 
     # A 4x input must stay well below the roughly 16x cost of quadratic work.
     assert times[1] < times[0] * 8 + 0.2
+
+
+def test_conversion_headings_to_bold_trailing_backslash():
+    """A trailing backslash must not escape the closing bold marker."""
+
+    # A lone backslash is doubled so it stays part of the text.
+    assert commonmark_headings_to_bold("# C:\\Temp\\") == "**C:\\Temp\\\\**"
+    assert commonmark_headings_to_bold("# a\\\\\\") == "**a\\\\\\\\**"
+
+    # The same applies once the closing hashes are removed.
+    assert commonmark_headings_to_bold("# a\\ #") == "**a\\\\**"
+
+    # An already escaped backslash needs no change.
+    assert commonmark_headings_to_bold("# a\\\\") == "**a\\\\**"
 
 
 def test_conversion_headings_nested_quotes_performance():
@@ -3863,10 +3953,10 @@ def test_conversion_split_dialect_chunk():
 
     # A repaired prefix may fit just above the result found by bisection.
     # Checking upward catches it without crossing the entire failed range.
-    body = "*)\\\\`<*(>([*] \\>_]`\\>(]*`))_`_ \\]`[.<*_*<*<]>.>\\a)], _ <a"
+    body = "*)\\\\`<*(>([*]] \\>_]`\\>(]*`))_`_ \\]`[.<*_*<*<]>.>\\a)], _ <a"
     pieces = split_dialect_chunk(body, 29, NotifySlack._commonmark_to_slack)
     assert len(pieces[0]) <= 29
-    reconstructed_len = 19  # confirmed via exhaustive brute-force search
+    reconstructed_len = 20  # confirmed via exhaustive brute-force search
     repaired, _ = commonmark_repair_chunk(
         body[:reconstructed_len], {}, next_chunk=body[reconstructed_len:]
     )

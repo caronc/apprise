@@ -301,7 +301,7 @@ class NotifyFCM(NotifyBase):
             # The apikey associated with the account
             self.apikey = validate_regex(apikey)
             if not self.apikey:
-                msg = f"An invalid FCM API key ({apikey}) was specified."
+                msg = "An invalid FCM API key was specified."
                 self.logger.warning(msg)
                 raise AppriseImproperlyConfigured(msg)
 

@@ -152,7 +152,7 @@ class NotifySynology(NotifyBase):
 
         self.token = token
         if not self.token:
-            msg = f"An invalid Synology Token ({token}) was specified."
+            msg = "An invalid Synology Token was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

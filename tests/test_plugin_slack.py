@@ -2856,7 +2856,7 @@ def test_plugin_slack_html_to_markdown_hardening(mock_request):
         NotifySlack._commonmark_to_slack(
             "a\\>b\\(c\\)d\\[e\\]f\\!g\\#h\\*i\\_j\\~k\\\\l"
         )
-        == "a&gt;b(c)d[e]f!g#h\\*i\\_j\\~k\\\\l"
+        == "a&gt;b(c)d[e]f!g#h\\*i\\_j\\~k\\l"
     )
 
     # A '[' with no matching "](<url>)" close at all by the time the scan ends
@@ -2865,6 +2865,30 @@ def test_plugin_slack_html_to_markdown_hardening(mock_request):
         NotifySlack._commonmark_to_slack("[text](<https://incomplete")
         == "[text](<https://incomplete"
     )
+
+
+def test_plugin_slack_literal_backslash():
+    """An escaped backslash is sent to Slack as a single backslash."""
+    f = NotifySlack._commonmark_to_slack
+
+    # One, two and three backslashes at the end of a heading
+    assert f("# C:\\Temp\\") == "*C:\\Temp\\*"
+    assert f("# C:\\Temp\\\\") == "*C:\\Temp\\*"
+    assert f("# C:\\Temp\\\\\\") == "*C:\\Temp\\\\*"
+
+    # Ordinary text, with and without the backslash escaped
+    assert f("C:\\Temp") == "C:\\Temp"
+    assert f("C:\\\\Temp") == "C:\\Temp"
+
+    # A backslash before bold text, and inside a link label
+    assert f("\\\\**x**") == "\\*x*"
+    assert f("[a\\\\](https://e.com)") == "<https://e.com|a\\>"
+
+    # Code is literal, so both backslashes stay
+    assert f("`a\\\\b`") == "`a\\\\b`"
+
+    # An escaped ampersand still becomes an entity
+    assert f("\\&lt;") == "&amp;lt;"
 
 
 @mock.patch("requests.request")

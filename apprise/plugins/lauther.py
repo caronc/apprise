@@ -188,7 +188,7 @@ class NotifyLauther(NotifyBase):
             token, *self.template_tokens["token"]["regex"]
         )
         if not self.token:
-            msg = f"The Lauther token specified ({token}) is invalid."
+            msg = "An invalid Lauther token was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

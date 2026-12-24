@@ -405,6 +405,12 @@ def test_plugin_cliq_dialect():
     # Escapes are removed
     assert f("5 \\* 3 \\_") == "5 * 3 _"
 
+    # A backslash that escapes nothing is kept
+    assert f("C:\\Temp\\\\*x*\\") == "C:\\Temp\\_x_\\"
+
+    # A backslash at the end of a line only marks a line break
+    assert f("a\\\nb") == "a\nb"
+
     # Other formats are not converted
     obj = NotifyCliq(token=TOKEN)
     assert obj.dialect_convert("**x**", NotifyFormat.TEXT) == "**x**"

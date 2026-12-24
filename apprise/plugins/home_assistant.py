@@ -243,8 +243,8 @@ class NotifyHomeAssistant(NotifyBase):
             # The token is left out, since a real one with a stray space in
             # front of it also ends up here
             msg = (
-                "An invalid Home Assistant Long-Lived Access Token "
-                "was specified."
+                "An invalid Home Assistant Long-Lived Access Token was "
+                "specified."
             )
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
