@@ -836,6 +836,10 @@ msgstr "超时"
 msgid "Number"
 msgstr "编号"
 
+#: apprise/plugins/farazsms.py:183
+msgid "Number Format"
+msgstr "数字格式"
+
 #: apprise/plugins/chanify.py:48
 msgid "Chanify"
 msgstr "Chanify"

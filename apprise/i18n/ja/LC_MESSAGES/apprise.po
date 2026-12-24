@@ -836,6 +836,10 @@ msgstr "タイムアウト"
 msgid "Number"
 msgstr "番号"
 
+#: apprise/plugins/farazsms.py:183
+msgid "Number Format"
+msgstr "数字の形式"
+
 #: apprise/plugins/chanify.py:48
 msgid "Chanify"
 msgstr "Chanify"

@@ -34,7 +34,12 @@
 # panel under "Web Service" -> "Access Keys" and use one of your assigned
 # sender line numbers (e.g., 90008361 or 3000505).
 
+from __future__ import annotations
+
 from json import dumps, loads
+import re
+from typing import Any, Optional, Union
+from uuid import uuid4
 
 import requests
 
@@ -44,6 +49,7 @@ from ..locale import gettext_lazy as _
 from ..utils.parse import (
     is_phone_no,
     parse_bool,
+    parse_choice,
     parse_phone_no,
     validate_regex,
 )
@@ -53,13 +59,29 @@ from .base import NotifyBase
 class FarazSMSNumberFormat:
     """Defines the supported digit formatting options for Faraz SMS."""
 
+    # Digits are shown as 0123456789
     ENGLISH = "english"
+
+    # Digits are shown in Persian script
     PERSIAN = "persian"
 
 
+# Define our supported number formats
 FARAZSMS_NUMBER_FORMATS = (
     FarazSMSNumberFormat.ENGLISH,
     FarazSMSNumberFormat.PERSIAN,
+)
+
+# An Iranian mobile number, with or without its country code or leading zero.
+# A number starting with + or 00 must carry Iran's country code (98).
+IS_IRAN_MOBILE = re.compile(r"^(?:(?:\+|00)?98)?0?(?P<line>9[0-9]{9})$")
+
+# A request can be accepted and still never be sent. These are the states
+# found in the response that identify this.
+FARAZSMS_FAILED_STATES = (
+    "insufficient-balance",
+    "cancelled",
+    "rejected",
 )
 
 # Extend HTTP Error Messages
@@ -91,7 +113,11 @@ class NotifyFarazSMS(NotifyBase):
     # Faraz SMS simple SMS REST endpoint
     notify_url = "https://api.iranpayamak.com/ws/v1/sms/simple"
 
-    # The maximum number of recipients allowed in a single batch request
+    # Faraz SMS does not publish a rate limit for sending; keep a small gap
+    # between requests
+    request_rate_per_sec = 0.20
+
+    # The maximum number of recipients placed in a single batch request
     default_batch_size = 100
 
     # The maximum length of the body
@@ -113,19 +139,20 @@ class NotifyFarazSMS(NotifyBase):
                 "type": "string",
                 "required": True,
                 "private": True,
+                "regex": (r"^[^\s]{1,128}$", None),
             },
             "from_phone": {
                 "name": _("From Phone No"),
                 "type": "string",
                 "required": True,
-                "regex": (r"^+?[0-9s)(+-]+$", "i"),
+                "regex": (r"^\+?[0-9\s)(+-]+$", "i"),
                 "map_to": "source",
             },
             "target_phone": {
                 "name": _("Target Phone No"),
                 "type": "string",
                 "prefix": "+",
-                "regex": (r"^[0-9s)(+-]+$", "i"),
+                "regex": (r"^[0-9\s)(+-]+$", "i"),
                 "map_to": "targets",
             },
             "targets": {
@@ -165,20 +192,23 @@ class NotifyFarazSMS(NotifyBase):
 
     def __init__(
         self,
-        apikey=None,
-        source=None,
-        targets=None,
-        batch=None,
-        number_format=None,
-        **kwargs,
-    ):
+        apikey: Optional[str] = None,
+        source: Optional[str] = None,
+        targets: Optional[Union[str, list[str]]] = None,
+        batch: Optional[bool] = None,
+        number_format: Optional[str] = None,
+        **kwargs: Any,
+    ) -> None:
         """Initialize Faraz SMS Object."""
         super().__init__(**kwargs)
 
         # API Key (required for the case-sensitive Api-Key HTTP header)
-        self.apikey = validate_regex(apikey)
+        self.apikey = validate_regex(
+            apikey, *self.template_tokens["apikey"]["regex"]
+        )
         if not self.apikey:
-            msg = f"An invalid Faraz SMS API Key ({apikey}) was specified."
+            # The key itself is left out so it never reaches a log
+            msg = "An invalid Faraz SMS API Key was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 
@@ -202,25 +232,12 @@ class NotifyFarazSMS(NotifyBase):
         )
 
         # Setup our number_format (english or persian)
-        if number_format is None:
-            self.number_format = self.template_args["number_format"]["default"]
-        elif isinstance(number_format, str):
-            self.number_format = next(
-                (
-                    f
-                    for f in FARAZSMS_NUMBER_FORMATS
-                    if f.startswith(number_format.strip().lower())
-                ),
-                None,
-            )
-            if not self.number_format:
-                msg = (
-                    "The Faraz SMS number_format specified "
-                    f"({number_format}) is invalid."
-                )
-                self.logger.warning(msg)
-                raise AppriseImproperlyConfigured(msg)
-        else:
+        self.number_format = (
+            self.template_args["number_format"]["default"]
+            if number_format is None
+            else parse_choice(number_format, FARAZSMS_NUMBER_FORMATS)
+        )
+        if not self.number_format:
             msg = (
                 "The Faraz SMS number_format specified "
                 f"({number_format}) is invalid."
@@ -230,19 +247,40 @@ class NotifyFarazSMS(NotifyBase):
 
         # Parse our targets
         self.targets = []
+
+        # Phone numbers that are not valid, kept so url() writes them back
+        self.invalid_targets = []
+
         for target in parse_phone_no(targets):
-            result = is_phone_no(target)
-            if not result:
+            # Faraz SMS only accepts Iranian mobiles. Any other number is
+            # dropped so it can not fail the batch it would be sent in.
+            # The + is kept for this check, as it tells a foreign number apart
+            # from a local one holding the same digits.
+            mobile = (
+                IS_IRAN_MOBILE.match(re.sub(r"[^0-9+]+", "", target))
+                if is_phone_no(target)
+                else None
+            )
+            if not mobile:
                 self.logger.warning(
-                    f"Dropped invalid phone # ({target}) specified."
+                    "Dropped invalid Iranian mobile # (%s) specified.", target
                 )
+                self.invalid_targets.append(target)
                 continue
 
-            self.targets.append(result["full"])
+            # Mobiles must be written as 09XXXXXXXXX
+            self.targets.append(f"0{mobile.group('line')}")
 
-        return
+        # The same mobile can be written several ways; only notify it once
+        self.targets = list(dict.fromkeys(self.targets))
 
-    def send(self, body, title="", notify_type=NotifyType.INFO, **kwargs):
+    def send(
+        self,
+        body: str,
+        title: str = "",
+        notify_type: NotifyType = NotifyType.INFO,
+        **kwargs: Any,
+    ) -> bool:
         """Perform Faraz SMS Notification."""
 
         if not self.targets:
@@ -289,12 +327,24 @@ class NotifyFarazSMS(NotifyBase):
             payload["recipients"] = pending
             p_targets = ", ".join(pending)
 
+            # The Idempotency-Key is kept across retries of this
+            # notification. Faraz SMS uses it to avoid sending (and charging
+            # for) a batch twice when a retry follows a lost response.
+            key = ("idempotency", tuple(pending))
+            idempotency_key = self.recall(key)
+            if idempotency_key is None:
+                idempotency_key = str(uuid4())
+                self.remember(key, idempotency_key)
+
+            headers["Idempotency-Key"] = idempotency_key
+
             # Some Debug Logging
             self.logger.debug(
-                "Faraz SMS POST URL:"
-                f" {self.notify_url} (cert_verify={self.verify_certificate})"
+                "Faraz SMS POST URL: %s (cert_verify=%s)",
+                self.notify_url,
+                self.verify_certificate,
             )
-            self.logger.debug(f"Faraz SMS Payload: {payload}")
+            self.logger.debug("Faraz SMS Payload: %s", payload)
 
             # Always call throttle before any remote server i/o is made
             self.throttle()
@@ -309,18 +359,28 @@ class NotifyFarazSMS(NotifyBase):
                 )
 
                 # Attempt to parse JSON response for error reporting
-                json_response = None
                 try:
-                    json_response = loads(r.content) if r.content else None
-                except (AttributeError, TypeError, ValueError):
-                    self.logger.debug(
-                        "Failed to parse Faraz SMS JSON response; body: %r",
-                        (r.content or b"")[:2000],
-                    )
+                    json_response = loads(r.content)
 
-                api_error = isinstance(json_response, dict) and str(
-                    json_response.get("status", "")
-                ).lower() in ("error", "false", "failed")
+                except (AttributeError, TypeError, ValueError):
+                    # Without a readable answer, this is handled as a
+                    # failure below
+                    json_response = {}
+
+                if not isinstance(json_response, dict):
+                    # Anything but an object holds nothing we can use
+                    json_response = {}
+
+                # The state of our request once it was accepted
+                data = json_response.get("data")
+                state = data.get("status") if isinstance(data, dict) else None
+
+                # A good HTTP code is not enough; the service must also confirm
+                # that it accepted our message
+                api_error = (
+                    json_response.get("status") != "success"
+                    or state in FARAZSMS_FAILED_STATES
+                )
 
                 if (
                     r.status_code
@@ -330,23 +390,22 @@ class NotifyFarazSMS(NotifyBase):
                     )
                     or api_error
                 ):
-                    status_str = NotifyBase.http_response_code_lookup(
-                        r.status_code, FARAZSMS_HTTP_ERROR_MAP
+                    # Prefer the reason given to us by the service
+                    status_str = (
+                        json_response.get("message")
+                        or state
+                        or NotifyBase.http_response_code_lookup(
+                            r.status_code, FARAZSMS_HTTP_ERROR_MAP
+                        )
                     )
 
-                    if isinstance(json_response, dict) and json_response.get(
-                        "message"
-                    ):
-                        status_str = json_response["message"]
-
                     self.logger.warning(
-                        "Failed to send Faraz SMS notification to {}: "
-                        "{}{}error={}.".format(
-                            p_targets,
-                            status_str,
-                            ", " if status_str else "",
-                            r.status_code,
-                        )
+                        "Failed to send Faraz SMS notification to %s: "
+                        "%s%serror=%s.",
+                        p_targets,
+                        status_str,
+                        ", " if status_str else "",
+                        r.status_code,
                     )
 
                     self.logger.debug(
@@ -359,16 +418,19 @@ class NotifyFarazSMS(NotifyBase):
 
                 # If we reach here; the message was sent
                 self.logger.info(
-                    f"Sent Faraz SMS notification to {p_targets}."
+                    "Sent Faraz SMS notification to %s.", p_targets
                 )
-                self.logger.debug(f"Response Details:\r\n{r.content}")
+                self.logger.debug(
+                    "Response Details:\r\n%r", (r.content or b"")[:2000]
+                )
 
             except requests.RequestException as e:
                 self.logger.warning(
-                    "A Connection error occurred sending Faraz SMS:"
-                    f"{p_targets} notification."
+                    "A Connection error occurred sending Faraz SMS "
+                    "notification to %s.",
+                    p_targets,
                 )
-                self.logger.debug(f"Socket Exception: {e!s}")
+                self.logger.debug("Socket Exception: %s", str(e))
 
                 # Mark our failure
                 has_error = True
@@ -381,7 +443,7 @@ class NotifyFarazSMS(NotifyBase):
         return not has_error
 
     @property
-    def url_identifier(self):
+    def url_identifier(self) -> tuple[str, str, str]:
         """Returns all of the identifiers that make this URL unique from
         another similar one.
 
@@ -389,7 +451,7 @@ class NotifyFarazSMS(NotifyBase):
         """
         return (self.secure_protocol, self.source, self.apikey)
 
-    def url(self, privacy=False, *args, **kwargs):
+    def url(self, privacy: bool = False, *args: Any, **kwargs: Any) -> str:
         """Returns the URL built dynamically based on specified arguments."""
 
         # Define any URL parameters
@@ -405,13 +467,15 @@ class NotifyFarazSMS(NotifyBase):
             schema=self.secure_protocol,
             apikey=self.pprint(self.apikey, privacy, safe=""),
             source=NotifyFarazSMS.quote(self.source, safe="+"),
+            # Refused phone numbers are written back after the valid ones
             targets="/".join(
-                [NotifyFarazSMS.quote(x, safe="+") for x in self.targets]
+                NotifyFarazSMS.quote(x, safe="")
+                for x in self.targets + self.invalid_targets
             ),
             params=NotifyFarazSMS.urlencode(params),
         )
 
-    def __len__(self):
+    def __len__(self) -> int:
         """Returns the number of targets associated with this notification."""
         batch_size = 1 if not self.batch else self.default_batch_size
         targets = len(self.targets)
@@ -422,7 +486,7 @@ class NotifyFarazSMS(NotifyBase):
         return targets if targets > 0 else 1
 
     @staticmethod
-    def parse_url(url):
+    def parse_url(url: str) -> Optional[dict[str, Any]]:
         """Parses the URL and returns enough arguments that can allow us to
         re-instantiate this object."""
         results = NotifyBase.parse_url(url, verify_host=False)

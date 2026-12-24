@@ -837,6 +837,10 @@ msgstr "Limit czasu"
 msgid "Number"
 msgstr "Numer"
 
+#: apprise/plugins/farazsms.py:183
+msgid "Number Format"
+msgstr "Format liczb"
+
 #: apprise/plugins/chanify.py:48
 msgid "Chanify"
 msgstr "Chanify"
