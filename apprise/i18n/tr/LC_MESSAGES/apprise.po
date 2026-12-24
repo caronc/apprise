@@ -836,6 +836,10 @@ msgstr "Zaman aşımı"
 msgid "Number"
 msgstr "Numara"
 
+#: apprise/plugins/farazsms.py:183
+msgid "Number Format"
+msgstr "Sayı biçimi"
+
 #: apprise/plugins/chanify.py:48
 msgid "Chanify"
 msgstr "Chanify"

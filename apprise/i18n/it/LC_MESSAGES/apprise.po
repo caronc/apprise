@@ -836,6 +836,10 @@ msgstr "Tempo di attesa"
 msgid "Number"
 msgstr "Numero"
 
+#: apprise/plugins/farazsms.py:183
+msgid "Number Format"
+msgstr "Formato dei numeri"
+
 #: apprise/plugins/chanify.py:48
 msgid "Chanify"
 msgstr "Chanify"

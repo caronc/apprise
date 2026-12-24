@@ -71,7 +71,7 @@ notification services. It supports sending alerts to platforms such as: \
 `Chanify`, `ClawdCall`, `Clickatell`, `ClickSend`, `CM.com`, `CUPS`, \
 `DAPNET`, `Delta Chat`, `DingTalk`, `Discord`, \
 `Dot. (Quote/0)`, `E-Mail`, `EchoNotify`, `Emby`, `Evolution API`, `Exotel`, \
-`FCM`, `Feishu`, `FireHydrant`, `Flock`, `Flowtriq`, `Fluxer`, \
+`Faraz SMS`, `FCM`, `Feishu`, `FireHydrant`, `Flock`, `Flowtriq`, `Fluxer`, \
 `Free Mobile`, `GitHub`, `GoAlert`, `Google Chat`, `Gorush`, `Gotify`, \
 `Groundmail`, `GroupMe`, \
 `Growl`, `Guilded`, `Gupshup`, `Home Assistant`, `hook2push`, \

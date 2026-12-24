@@ -836,6 +836,10 @@ msgstr "Had masa"
 msgid "Number"
 msgstr "Nombor"
 
+#: apprise/plugins/farazsms.py:183
+msgid "Number Format"
+msgstr "Format nombor"
+
 #: apprise/plugins/chanify.py:48
 msgid "Chanify"
 msgstr "Chanify"
