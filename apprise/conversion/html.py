@@ -1150,6 +1150,11 @@ class HTMLMarkdownConverter(HTMLConverter):
         ):
             return
 
+        # A second space after a list marker would move the item's text over,
+        # and a nested list would no longer line up beneath it.
+        if self._result and isinstance(self._result[-1], _ListMarker):
+            content = content.lstrip(self._ASCII_WHITESPACE)
+
         # Detect text that begins a fresh Markdown source line.
         is_line_start = (
             not self._result

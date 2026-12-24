@@ -309,6 +309,29 @@ def test_conversion_html_void_tags(to_format):
         )
 
 
+def test_conversion_html_task_list():
+    """conversion: HTML task lists stay nested in Markdown"""
+
+    def to_md(body):
+        """Convert our HTML to Markdown."""
+        return convert_between(NotifyFormat.HTML, NotifyFormat.MARKDOWN, body)
+
+    # The space after a check box is not added to the list marker
+    assert (
+        to_md(
+            '<ul><li><input type="checkbox"> Shop'
+            '<ul><li><input type="checkbox" checked> Milk</li></ul></li></ul>'
+        )
+        == "- Shop\n  - Milk"
+    )
+
+    # Numbered items and items without a check box line up the same way
+    assert to_md("<ol><li> One</li><li>\n Two</li></ol>") == "1. One\n2. Two"
+
+    # Spaces further along in the item are kept
+    assert to_md("<ul><li> a <b>b</b> c</li></ul>") == "- a **b** c"
+
+
 def test_conversion_html_to_text_pre():
     """conversion: Test HTML to plain text keeps <pre> formatting"""
 
