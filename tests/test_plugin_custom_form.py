@@ -31,6 +31,7 @@ import os
 from unittest import mock
 
 from helpers import AppriseURLTester
+import pytest
 import requests
 
 from apprise import Apprise, AppriseAttachment, NotifyFormat, NotifyType
@@ -494,6 +495,48 @@ def test_plugin_custom_form_attachments(mock_request):
     # Test invalid attach-as input
     obj = Apprise.instantiate("form://user@localhost.localdomain/?attach-as={")
     assert obj is None
+
+
+@pytest.mark.parametrize(
+    ("attach_as", "expected"),
+    [
+        # Default
+        ("file*", ["file01", "file02"]),
+        # Numbered fields
+        ("document*", ["document01", "document02"]),
+        ("*file", ["01file", "02file"]),
+        ("my?file", ["my01file", "my02file"]),
+        ("upload+", ["upload01", "upload02"]),
+        # One field for everything
+        ("document", ["document", "document"]),
+    ],
+)
+@mock.patch("requests.request")
+def test_plugin_custom_form_attach_as_url(mock_request, attach_as, expected):
+    """NotifyForm() attach-as= survives url()"""
+
+    mock_request.return_value = mock.Mock(
+        status_code=requests.codes.ok, content=b""
+    )
+    attach = AppriseAttachment(
+        [
+            os.path.join(TEST_VAR_DIR, "apprise-test.gif"),
+            os.path.join(TEST_VAR_DIR, "apprise-test.png"),
+        ]
+    )
+
+    obj = Apprise.instantiate(
+        f"form://localhost/?attach-as={NotifyForm.quote(attach_as)}"
+    )
+    assert isinstance(obj, NotifyForm)
+    rebuilt = Apprise.instantiate(obj.url())
+    assert isinstance(rebuilt, NotifyForm)
+
+    for form in (obj, rebuilt):
+        mock_request.reset_mock()
+        assert bool(form.notify(body="body", attach=attach)) is True
+        files = mock_request.call_args.kwargs["files"]
+        assert [name for name, _ in files] == expected
 
 
 @mock.patch("requests.request")
