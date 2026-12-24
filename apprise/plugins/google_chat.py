@@ -60,6 +60,7 @@ import requests
 
 from ..common import NotifyFormat, NotifyType
 from ..conversion import (
+    COMMONMARK_ESCAPABLE,
     commonmark_emphasis_run,
     commonmark_escape_link_url,
     commonmark_find_backtick_run,
@@ -264,7 +265,12 @@ class NotifyGoogleChat(NotifyBase):
             ch = body[i]
 
             # Decode CommonMark escapes and protect Chat anchor delimiters.
-            if ch == "\\" and i + 1 < n:
+            # Any other backslash (such as in a Windows path) is kept.
+            if (
+                ch == "\\"
+                and i + 1 < n
+                and body[i + 1] in COMMONMARK_ESCAPABLE
+            ):
                 nxt = body[i + 1]
                 if nxt == "<":
                     # "<" starts a Chat anchor; escape it to prevent that.

@@ -1151,8 +1151,8 @@ def test_plugin_telegram_formatting(mock_post):
     # The merged ``# #`` heading renders its literal hash as bold.
     assert payload["text"] == (
         "*#*\n"
-        r"\_\[Apprise Body Title\](http://localhost)\_"
-        r" had \[a change\](http://127.0.0.2)"
+        r"\_\[Apprise Body Title](http://localhost)\_"
+        r" had \[a change](http://127.0.0.2)"
     )
 
     # Reset our values
@@ -1226,8 +1226,8 @@ def test_plugin_telegram_formatting(mock_post):
     # "# # A Great Title" line is itself a heading, so it renders as bold.
     assert payload["text"] == (
         "*# A Great Title*\n"
-        r"\_\[Apprise Body Title\](http://localhost)\_"
-        r" had \[a change\](http://127.0.0.2)"
+        r"\_\[Apprise Body Title](http://localhost)\_"
+        r" had \[a change](http://127.0.0.2)"
     )
 
     # Reset our values
@@ -1931,14 +1931,14 @@ def test_plugin_telegram_html_to_markdown_hardening(mock_post):
     assert notify("<i><b>x</b></i>", mdv="1") == "_x_"
 
     # Legacy Markdown only recognizes a backslash escape in front of
-    # '`'/'*'/'_'/'['.
+    # '`'/'*'/'_'/'['. A "]" would keep its backslash on screen.
     assert (
         notify("<p>#tag (test)! &lt;x&gt; ~wave~</p>", mdv="1")
         == "#tag (test)! <x> ~wave~"
     )
     assert (
         notify("<p>a[b]c *lit* _lit_ `lit`</p>", mdv="1")
-        == "a\\[b\\]c \\*lit\\* \\_lit\\_ \\`lit\\`"
+        == "a\\[b]c \\*lit\\* \\_lit\\_ \\`lit\\`"
     )
 
     # Non-adjacent nesting and sibling spans are unaffected.
@@ -2112,7 +2112,7 @@ def test_plugin_telegram_html_to_markdown_hardening(mock_post):
         NotifyTelegram._commonmark_to_telegram(
             "[label](https://example.com/a_(b))", strict=False
         )
-        == "[label](https://example.com/a_\\(b\\))"
+        == "[label](https://example.com/a_(b%29)"
     )
 
     # Keep an opener with no closer as literal (escaped) text.
@@ -2240,9 +2240,10 @@ def test_plugin_telegram_html_to_markdown_hardening(mock_post):
 
     # A link destination containing a backslash-escaped '>' in V1 mode:
     # the scan skips escaped characters and still finds the '>)' terminator.
+    # The address itself is sent without the backslash.
     assert (
         notify('<a href="https://example.com/x>y">click</a>', mdv="1")
-        == r"[click](https://example.com/x\\>y)"
+        == "[click](https://example.com/x>y)"
     )
 
     # Telegram v1 renders the merged title heading as bold.
@@ -2825,15 +2826,109 @@ def test_plugin_telegram_markdown_v2(mock_post):
         mock_post.reset_mock()
 
 
+def test_plugin_telegram_literal_backslash():
+    """A backslash that escapes nothing is shown in both modes."""
+    f = NotifyTelegram._commonmark_to_telegram
+
+    # Legacy Markdown shows a backslash before a letter as it is
+    assert f("C:\\Temp") == "C:\\Temp"
+    assert f("5 \\* 3 \\#") == "5 \\* 3 #"
+
+    # MarkdownV2 hides a single backslash, so a literal one is doubled
+    assert f("C:\\Temp", strict=True) == "C:\\\\Temp"
+    assert f("a\\", strict=True) == "a\\\\"
+    assert f("5 \\* 3 \\#", strict=True) == "5 \\* 3 \\#"
+
+    # A backslash at the end of a line only marks a line break
+    assert f("a\\\nb") == "a\nb"
+    assert f("a\\\nb", strict=True) == "a\\\nb"
+
+
+def test_plugin_telegram_v1_escapes_in_spans():
+    """Legacy Markdown closes a span around a character it must escape."""
+
+    def f(body):
+        return NotifyTelegram._commonmark_to_telegram(body, strict=False)
+
+    # Text inside bold or italic is taken literally, so no escape is needed
+    assert f("**snake\\_case \\`x C:\\Temp\\\\**") == (
+        "*snake_case `x C:\\Temp\\*"
+    )
+
+    # The span's own marker is escaped between two spans
+    assert f("**2\\*2**") == "*2*\\**2*"
+    assert f("*a\\_b*") == "_a_\\__b_"
+
+    # Code is taken literally too
+    assert f("`C:\\Temp`") == "`C:\\Temp`"
+    assert f("``a`b``") == "`a`\\``b`"
+    assert f("`` `a ``") == "` `\\``a `"
+    assert f("```\nC:\\a`b\n```") == "```\nC:\\a`b\n```"
+
+    # Backticks that would end a code block early are kept apart
+    assert f("````\na```b\n````") == ("```\na`\u200b`\u200b`\u200bb\n```")
+
+    # Code inside bold has no markup of its own
+    assert f("**a `b*c` d**") == "*a `b*\\**c` d*"
+
+
+def test_plugin_telegram_v1_backslash_before_markup():
+    """A legacy backslash is kept apart from the markup that follows it."""
+
+    def f(body):
+        return NotifyTelegram._commonmark_to_telegram(body, strict=False)
+
+    # Without the invisible character, v1 reads an escaped marker
+    assert f("C:\\\\**x**") == "C:\\\u200b*x*"
+    assert f("C:\\\\`x`") == "C:\\\u200b`x`"
+    assert f("C:\\\\[x](https://e/)") == "C:\\\u200b[x](https://e/)"
+
+    # Nothing is added when no markup follows
+    assert f("C:\\\\Temp\\\\\\*") == "C:\\Temp\\\\*"
+
+
+def test_plugin_telegram_v1_link_text():
+    """Legacy Markdown link text and addresses hold no escapes."""
+
+    def f(body):
+        return NotifyTelegram._commonmark_to_telegram(body, strict=False)
+
+    # The label is taken literally and its styling is dropped
+    assert f("[a\\_b **c** `d`](https://e/)") == "[a_b c `d`](https://e/)"
+
+    # A ")" would end the address early
+    assert f("[x](<https://e/a(b)>)") == "[x](https://e/a(b%29)"
+    assert f("[x](https://e/a_(b))") == "[x](https://e/a_(b%29)"
+
+    # A "]" ends the label early, so the link is closed and reopened
+    assert f("[a\\]b](https://e/)") == "[a](https://e/)][b](https://e/)"
+    assert f("[\\]](https://e/)") == "]"
+
+    # Only the inner link counts when they are nested
+    assert f("[a [b](https://e/) c](https://f/)") == (
+        "\\[a [b](https://e/) c](https://f/)"
+    )
+
+    # A link inside bold is plain text, address included
+    assert f("**[a](https://e/x*y)**") == "*[a](https://e/x*\\**y)*"
+
+    # A long label does not repeat a long address without limit
+    url = "https://e/" + "a" * 4096
+    result = f("[" + "\\]" * 5000 + f"x]({url})")
+    assert result.count(url) == 1
+    assert len(result) < 20000
+
+
 def test_plugin_telegram_standalone_autolink_dialect():
     """A complete standalone autolink converts safely in both modes."""
 
-    # Telegram auto-links the URL after its brackets are removed.
+    # Telegram auto-links the URL after its brackets are removed. The "*"
+    # is escaped, or v1 rejects it as bold text that never ends.
     assert (
         NotifyTelegram._commonmark_to_telegram(
             "see <https://a*b> now", strict=False
         )
-        == "see https://a*b now"
+        == "see https://a\\*b now"
     )
 
     # Escape reserved markup characters inside a MarkdownV2 autolink.

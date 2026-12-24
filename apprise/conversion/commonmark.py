@@ -40,6 +40,10 @@ from ..utils.format import smart_split
 # CommonMark ASCII punctuation; Unicode categories cover other characters.
 _CM_ASCII_PUNCTUATION = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
 
+# Characters a backslash acts on. Before a line ending it marks a hard line
+# break, and before anything else (such as a letter) it is ordinary text.
+COMMONMARK_ESCAPABLE = _CM_ASCII_PUNCTUATION + "\r\n"
+
 # CommonMark expands tabs to the next four-column stop in block indentation.
 _TAB_SIZE = 4
 
@@ -1041,6 +1045,12 @@ def commonmark_headings_to_bold(body):
                     # trimming ordinary whitespace, so "## Alert ##"
                     # becomes "Alert", not "Alert ##".
                     heading = _ATX_CLOSING_SEQUENCE_RE.sub("", heading).strip()
+
+                    # An odd number of trailing backslashes would escape the
+                    # closing "**", so add one more to keep it literal.
+                    if (len(heading) - len(heading.rstrip("\\"))) % 2:
+                        heading += "\\"
+
                     prefix = line[:slack_end_pos]
                     replacement = (
                         f"{prefix}**{heading}**" if heading else prefix
