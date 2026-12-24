@@ -1345,14 +1345,14 @@ def test_plugin_ntfy_login_destination(mocker, url, hostname, auth, bearer):
 @pytest.mark.parametrize(
     "overflow,size,sizes",
     [
-        # Exactly what ntfy accepts as a message
-        ("split", 4096, [4096]),
-        ("truncate", 4096, [4096]),
+        # The longest message every ntfy server accepts
+        ("split", 4095, [4095]),
+        ("truncate", 4095, [4095]),
         # One more would be turned into an attachment, or refused
-        ("split", 4097, [4096, 1]),
-        ("truncate", 4097, [4096]),
-        ("split", 7800, [4096, 3704]),
-        ("truncate", 7800, [4096]),
+        ("split", 4096, [4095, 1]),
+        ("truncate", 4096, [4095]),
+        ("split", 7800, [4095, 3705]),
+        ("truncate", 7800, [4095]),
     ],
 )
 def test_plugin_ntfy_message_limit(mocker, overflow, size, sizes):
