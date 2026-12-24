@@ -452,8 +452,8 @@ class NotifySlack(NotifyBase):
         [label](<url>)      <url|label>
         &, <, >             HTML entities
 
-        Slack retains supported backslash escapes and uses its native anchor
-        syntax for labeled links.
+        An escaped backslash is sent as a single one. Other escapes, such as an
+        escaped ``*``, are kept. Labeled links use Slack's native anchors.
         """
         # Slack represents headings as bold text.
         body = commonmark_headings_to_bold(body)
@@ -489,6 +489,13 @@ class NotifySlack(NotifyBase):
                 elif nxt == ">":
                     # Symmetric: ">" closes Slack anchors and must be escaped.
                     out.append("&gt;")
+                elif nxt == "&":
+                    # An escaped ampersand is still escaped for Slack.
+                    out.append("&amp;")
+                elif nxt == "\\":
+                    # Slack shows every backslash it is given, so an escaped
+                    # backslash is sent as just one.
+                    out.append(nxt)
                 elif nxt in "()[]!#":
                     # CommonMark escapes these for Markdown disambiguation;
                     # Slack treats them as plain characters -- emit as-is.

@@ -1821,14 +1821,6 @@ def test_conversion_headings_to_bold():
     )
 
 
-def test_conversion_headings_to_bold_trailing_backslash():
-    """A trailing backslash must not escape the closing bold marker."""
-
-    assert commonmark_headings_to_bold("# C:\\Temp\\") == "**C:\\Temp\\\\**"
-    assert commonmark_headings_to_bold("# a\\ #") == "**a\\\\**"
-    assert commonmark_headings_to_bold("# a\\\\") == "**a\\\\**"
-
-
 def test_conversion_headings_type7_regex_performance():
     """Keep malformed type-7 tags with long whitespace runs near linear."""
     times = []
@@ -1847,6 +1839,20 @@ def test_conversion_headings_type7_regex_performance():
 
     # A 4x input must stay well below the roughly 16x cost of quadratic work.
     assert times[1] < times[0] * 8 + 0.2
+
+
+def test_conversion_headings_to_bold_trailing_backslash():
+    """A trailing backslash must not escape the closing bold marker."""
+
+    # A lone backslash is doubled so it stays part of the text.
+    assert commonmark_headings_to_bold("# C:\\Temp\\") == "**C:\\Temp\\\\**"
+    assert commonmark_headings_to_bold("# a\\\\\\") == "**a\\\\\\\\**"
+
+    # The same applies once the closing hashes are removed.
+    assert commonmark_headings_to_bold("# a\\ #") == "**a\\\\**"
+
+    # An already escaped backslash needs no change.
+    assert commonmark_headings_to_bold("# a\\\\") == "**a\\\\**"
 
 
 def test_conversion_headings_nested_quotes_performance():
@@ -3871,10 +3877,10 @@ def test_conversion_split_dialect_chunk():
 
     # A repaired prefix may fit just above the result found by bisection.
     # Checking upward catches it without crossing the entire failed range.
-    body = "*)\\\\`<*(>([*] \\>_]`\\>(]*`))_`_ \\]`[.<*_*<*<]>.>\\a)], _ <a"
+    body = "*)\\\\`<*(>([*]] \\>_]`\\>(]*`))_`_ \\]`[.<*_*<*<]>.>\\a)], _ <a"
     pieces = split_dialect_chunk(body, 29, NotifySlack._commonmark_to_slack)
     assert len(pieces[0]) <= 29
-    reconstructed_len = 19  # confirmed via exhaustive brute-force search
+    reconstructed_len = 20  # confirmed via exhaustive brute-force search
     repaired, _ = commonmark_repair_chunk(
         body[:reconstructed_len], {}, next_chunk=body[reconstructed_len:]
     )

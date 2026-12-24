@@ -59,6 +59,7 @@ import requests
 
 from ..common import NotifyFormat, NotifyImageSize, NotifyType
 from ..conversion import (
+    COMMONMARK_ESCAPABLE,
     commonmark_emphasis_run,
     commonmark_find_backtick_run,
     commonmark_index_backtick_runs,
@@ -367,7 +368,12 @@ class NotifyCliq(NotifyBase):
             ch = body[i]
 
             # Drop CommonMark escapes because Cliq shows them literally.
-            if ch == "\\" and i + 1 < n:
+            # Any other backslash (such as in a Windows path) is kept.
+            if (
+                ch == "\\"
+                and i + 1 < n
+                and body[i + 1] in COMMONMARK_ESCAPABLE
+            ):
                 out.append(body[i + 1])
                 i += 2
                 continue
