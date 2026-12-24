@@ -1604,6 +1604,7 @@ class NotifyMatrix(NotifyBase):
                 expires=self.default_cache_expiry_sec,
             )
 
+        self.store.flush()
         return True
 
     def _whoami(self):
@@ -2476,6 +2477,7 @@ class NotifyMatrix(NotifyBase):
             self._e2ee_binding_key(),
             expires=self.default_cache_expiry_sec,
         )
+        self.store.flush()
 
         self.logger.debug(
             "Matrix E2EE: device keys uploaded for %s / %s.",

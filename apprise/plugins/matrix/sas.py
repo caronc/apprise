@@ -108,10 +108,13 @@ def store_verified_binding(plugin):
 
     # Use the normal cache lifetime so related identity records expire
     # together.
-    return plugin.store.set(
-        "e2ee_verified_binding",
-        binding,
-        expires=plugin.default_cache_expiry_sec,
+    return bool(
+        plugin.store.set(
+            "e2ee_verified_binding",
+            binding,
+            expires=plugin.default_cache_expiry_sec,
+        )
+        and plugin.store.flush()
     )
 
 
@@ -192,6 +195,7 @@ def refresh_verified_state(plugin):
             time(),
             expires=plugin.default_cache_expiry_sec,
         )
+        plugin.store.flush()
         return True
     finally:
         plugin._autoverify_lock.release()

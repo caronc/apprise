@@ -37,7 +37,6 @@ from uuid import uuid4
 
 from .common import (
     ContentLocation,
-    NotifyFormat,
     NotifyImageSize,
     NotifyType,
     PersistentStoreMode,
@@ -374,7 +373,7 @@ class AppriseAsset:
             try:
                 self.__storage_mode = (
                     storage_mode
-                    if isinstance(storage_mode, NotifyFormat)
+                    if isinstance(storage_mode, PersistentStoreMode)
                     else PersistentStoreMode(storage_mode.lower())
                 )
 

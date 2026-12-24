@@ -10222,3 +10222,103 @@ def test_plugin_matrix_target_with_slash_kept_whole():
     again = Apprise.instantiate(url)
     assert again.rooms == ["#team/red"]
     assert again.users == ["@ops/bot:localhost"]
+
+
+@mock.patch("requests.put")
+@mock.patch("requests.get")
+@mock.patch("requests.post")
+@pytest.mark.skipif(not CRYPTOGRAPHY_AVAILABLE, reason="Requires cryptography")
+def test_plugin_matrix_e2ee_session_persisted_across_instances(
+    mock_post, mock_get, mock_put, tmpdir
+):
+    """Matrix login, device_id, and E2EE keys persist immediately in AUTO mode.
+
+    Long-running services (e.g. Apprise API workers) create a fresh Apprise
+    instance per notification while keeping the worker process alive. Session
+    and E2EE device identity must flush to disk without waiting for atexit.
+    """
+    from apprise.plugins.matrix.e2ee import MatrixOlmAccount
+    from apprise.plugins.matrix.sas import store_verified_binding
+
+    recipient = MatrixOlmAccount()
+    signed_dev = recipient.device_keys_payload("@other:localhost", "OTHERDEV")
+    signed_otk = _make_signed_otk(recipient, "@other:localhost", "OTHERDEV")
+
+    def _mk_resp(d):
+        r = _Response()
+        r.status_code = requests.codes.ok
+        r.content = dumps(d).encode()
+        return r
+
+    login_resp = {
+        "access_token": "tok_persist_1",
+        "user_id": "@sender:localhost",
+        "home_server": "localhost",
+        "device_id": "QdaGQVEmuf",
+    }
+    members_resp = {"joined": {"@other:localhost": {}}}
+    query_resp = {
+        "device_keys": {"@other:localhost": {"OTHERDEV": signed_dev}}
+    }
+    claim_resp = {
+        "one_time_keys": {
+            "@other:localhost": {
+                "OTHERDEV": {"signed_curve25519:KEYID": signed_otk}
+            }
+        }
+    }
+
+    mock_post.side_effect = [
+        _mk_resp(login_resp),  # 1st instance: /login
+        _mk_resp({}),  # 1st instance: /keys/upload
+        _mk_resp({"room_id": "!room:localhost"}),  # 1st instance: /join
+        _mk_resp(query_resp),  # 1st instance: /keys/query
+        _mk_resp(claim_resp),  # 1st instance: /keys/claim
+        # 2nd instance must NOT call /login or /keys/upload!
+        _mk_resp({"room_id": "!room:localhost"}),  # 2nd instance: /join
+        _mk_resp(query_resp),  # 2nd instance: /keys/query
+    ]
+    mock_get.return_value = _mk_resp(members_resp)
+    mock_put.return_value = _mk_resp({})
+
+    storage_dir = str(tmpdir.mkdir("matrix_store"))
+    asset1 = AppriseAsset(
+        storage_path=storage_dir,
+        storage_mode=PersistentStoreMode.AUTO,
+    )
+    ap1 = Apprise(asset=asset1)
+    assert ap1.add("matrixs://sender:pass@localhost/#room?discovery=no")
+    assert ap1.notify(body="first encrypted alert")
+
+    svc1 = ap1[0]
+    assert svc1.device_id == "QdaGQVEmuf"
+    assert store_verified_binding(svc1) is True
+
+    # Keep ap1 alive in memory (simulating an active worker) while a second
+    # independent Apprise instance loads from the same persistent store path.
+    asset2 = AppriseAsset(
+        storage_path=storage_dir,
+        storage_mode=PersistentStoreMode.AUTO,
+    )
+    ap2 = Apprise(asset=asset2)
+    assert ap2.add("matrixs://sender:pass@localhost/#room?discovery=no")
+    svc2 = ap2[0]
+
+    assert svc2.access_token == "tok_persist_1"
+    assert svc2.device_id == "QdaGQVEmuf"
+    assert svc2._e2ee_account.identity_key == svc1._e2ee_account.identity_key
+    assert svc2.store.get("e2ee_verified_binding") == svc1.store.get(
+        "e2ee_device_binding"
+    )
+    assert ap2.notify(body="second encrypted alert")
+
+    login_calls = [
+        c for c in mock_post.call_args_list if c.args[0].endswith("/login")
+    ]
+    upload_calls = [
+        c
+        for c in mock_post.call_args_list
+        if c.args[0].endswith("/keys/upload")
+    ]
+    assert len(login_calls) == 1
+    assert len(upload_calls) == 1
