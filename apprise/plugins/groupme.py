@@ -158,7 +158,7 @@ class NotifyGroupMe(NotifyBase):
         # Validate the Bot ID
         self.bot_id = validate_regex(bot_id, r"^[a-z0-9]+$", "i")
         if not self.bot_id:
-            msg = "A GroupMe bot_id must be specified ({}).".format(bot_id)
+            msg = "A GroupMe bot_id must be specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

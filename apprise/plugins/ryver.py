@@ -146,7 +146,7 @@ class NotifyRyver(NotifyBase):
             token, *self.template_tokens["token"]["regex"]
         )
         if not self.token:
-            msg = f"An invalid Ryver API Token ({token}) was specified."
+            msg = "An invalid Ryver API Token was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

@@ -159,7 +159,7 @@ class NotifyThreema(NotifyBase):
         # Verify our secret
         self.secret = validate_regex(secret)
         if not self.secret:
-            msg = f"An invalid Threema API Secret ({secret}) was specified"
+            msg = "An invalid Threema API Secret was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

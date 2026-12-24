@@ -161,7 +161,7 @@ class NotifyNotifiarr(NotifyBase):
 
         self.apikey = apikey
         if not self.apikey:
-            msg = f"An invalid Notifiarr APIKey ({apikey}) was specified."
+            msg = "An invalid Notifiarr APIKey was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

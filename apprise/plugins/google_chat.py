@@ -173,40 +173,28 @@ class NotifyGoogleChat(NotifyBase):
         # Workspace (associated with project)
         self.workspace = validate_regex(workspace)
         if not self.workspace:
-            msg = (
-                "An invalid Google Chat Workspace "
-                f"({workspace}) was specified."
-            )
+            msg = "An invalid Google Chat Workspace was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 
         # Webhook Key (associated with project)
         self.webhook_key = validate_regex(webhook_key)
         if not self.webhook_key:
-            msg = (
-                "An invalid Google Chat Webhook Key "
-                f"({webhook_key}) was specified."
-            )
+            msg = "An invalid Google Chat Webhook Key was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 
         # Webhook Token (associated with project)
         self.webhook_token = validate_regex(webhook_token)
         if not self.webhook_token:
-            msg = (
-                "An invalid Google Chat Webhook Token "
-                f"({webhook_token}) was specified."
-            )
+            msg = "An invalid Google Chat Webhook Token was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 
         if thread_key:
             self.thread_key = validate_regex(thread_key)
             if not self.thread_key:
-                msg = (
-                    "An invalid Google Chat Thread Key "
-                    f"({thread_key}) was specified."
-                )
+                msg = "An invalid Google Chat Thread Key was specified."
                 self.logger.warning(msg)
                 raise AppriseImproperlyConfigured(msg)
         else:

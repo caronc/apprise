@@ -136,7 +136,7 @@ class NotifySeven(NotifyBase):
         # API Key (associated with project)
         self.apikey = apikey
         if not self.apikey:
-            msg = f"An invalid seven API Key ({apikey}) was specified."
+            msg = "An invalid seven API Key was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

@@ -356,7 +356,7 @@ class NotifyJira(NotifyBase):
         # API Key (associated with project)
         self.apikey = validate_regex(apikey)
         if not self.apikey:
-            msg = "An invalid Jira API Key ({}) was specified.".format(apikey)
+            msg = "An invalid Jira API Key was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

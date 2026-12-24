@@ -313,7 +313,7 @@ class NotifySparetext(NotifyBase):
             apikey, *self.template_tokens["apikey"]["regex"]
         )
         if not self.apikey:
-            msg = f"An invalid Sparetext API Key ({apikey}) was specified."
+            msg = "An invalid Sparetext API Key was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

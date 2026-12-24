@@ -188,7 +188,7 @@ class NotifySendGrid(NotifyBase):
             apikey, *self.template_tokens["apikey"]["regex"]
         )
         if not self.apikey:
-            msg = f"An invalid SendGrid API Key ({apikey}) was specified."
+            msg = "An invalid SendGrid API Key was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

@@ -209,8 +209,8 @@ class NotifyHomeAssistant(NotifyBase):
         self.accesstoken = validate_regex(accesstoken)
         if not self.accesstoken:
             msg = (
-                "An invalid Home Assistant Long-Lived Access Token "
-                f"({accesstoken}) was specified."
+                "An invalid Home Assistant Long-Lived Access Token was "
+                "specified."
             )
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)

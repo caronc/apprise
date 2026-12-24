@@ -156,7 +156,7 @@ class NotifyZalo(NotifyBase):
             token, *self.template_tokens["token"]["regex"]
         )
         if not self.token:
-            msg = f"An invalid Zalo Bot Token ({token}) was specified."
+            msg = "An invalid Zalo Bot Token was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

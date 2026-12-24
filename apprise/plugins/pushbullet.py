@@ -126,10 +126,7 @@ class NotifyPushBullet(NotifyBase):
         # Access Token (associated with project)
         self.accesstoken = validate_regex(accesstoken)
         if not self.accesstoken:
-            msg = (
-                "An invalid PushBullet Access Token "
-                f"({accesstoken}) was specified."
-            )
+            msg = "An invalid PushBullet Access Token was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

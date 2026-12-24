@@ -352,7 +352,7 @@ class NotifyOpsgenie(NotifyBase):
         # API Key (associated with project)
         self.apikey = validate_regex(apikey)
         if not self.apikey:
-            msg = f"An invalid Opsgenie API Key ({apikey}) was specified."
+            msg = "An invalid Opsgenie API Key was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

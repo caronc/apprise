@@ -285,8 +285,8 @@ class NotifySessionOGS(NotifyBase):
         _seed = (seed or "").strip().lower()
         if not IS_SEED.match(_seed):
             msg = (
-                "The SOGS bot seed must be exactly 64 hex "
-                f"characters ({_seed!r} is invalid)."
+                "An invalid SOGS bot seed was specified; it must be exactly "
+                "64 hex characters."
             )
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)

@@ -219,7 +219,7 @@ class NotifyWhapi(NotifyBase):
             token, *self.template_tokens["token"]["regex"]
         )
         if not self.token:
-            msg = f"An invalid Whapi.Cloud Token ({token}) was specified."
+            msg = "An invalid Whapi.Cloud Token was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

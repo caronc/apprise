@@ -193,6 +193,7 @@ class NotifyMastodon(NotifyBase):
             "token": {
                 "name": _("Access Token"),
                 "type": "string",
+                "private": True,
                 "required": True,
             },
             "port": {

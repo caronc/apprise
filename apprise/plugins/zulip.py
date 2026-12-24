@@ -232,7 +232,7 @@ class NotifyZulip(NotifyBase):
             token, *self.template_tokens["token"]["regex"]
         )
         if not self.token:
-            msg = f"The Zulip token specified ({token}) is invalid."
+            msg = "An invalid Zulip token was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

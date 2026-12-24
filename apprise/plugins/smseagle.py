@@ -147,6 +147,7 @@ class NotifySMSEagle(NotifyBase):
             "token": {
                 "name": _("Access Token"),
                 "type": "string",
+                "private": True,
                 "required": True,
             },
             "target_phone": {
@@ -254,10 +255,7 @@ class NotifySMSEagle(NotifyBase):
         # We always use a token if provided
         self.token = validate_regex(token if token else self.user)
         if not self.token:
-            msg = (
-                "An invalid SMSEagle Access Token"
-                f" ({token if token else self.user}) was specified."
-            )
+            msg = "An invalid SMSEagle Access Token was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

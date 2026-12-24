@@ -706,7 +706,7 @@ class NotifyTelegram(NotifyBase):
             bot_token, *self.template_tokens["bot_token"]["regex"], fmt="{key}"
         )
         if not self.bot_token:
-            err = f"The Telegram Bot Token specified ({bot_token}) is invalid."
+            err = "An invalid Telegram Bot Token was specified."
             self.logger.warning(err)
             raise AppriseImproperlyConfigured(err)
 
@@ -824,10 +824,7 @@ class NotifyTelegram(NotifyBase):
                 # We could not add our template; this occurs if the
                 # AppriseAttachment object could not load/parse the entry
                 # we just provided it.
-                msg = (
-                    f"The Telegram Rich Message template ({template!r})"
-                    " could not be loaded."
-                )
+                msg = "The Telegram Rich Message template could not be loaded."
                 self.logger.warning(msg)
                 raise AppriseImproperlyConfigured(msg)
 

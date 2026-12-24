@@ -125,9 +125,7 @@ class NotifyStackfield(NotifyBase):
             token, *self.template_tokens["token"]["regex"]
         )
         if not self.token:
-            msg = (
-                f"An invalid Stackfield webhook token ({token}) was specified."
-            )
+            msg = "An invalid Stackfield webhook token was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

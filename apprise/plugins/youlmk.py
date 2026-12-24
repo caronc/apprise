@@ -246,7 +246,7 @@ class NotifyYouLMK(NotifyBase):
             token, *self.template_tokens["token"]["regex"]
         )
         if not self.token:
-            msg = f"An invalid YouLMK token or key ({token}) was specified."
+            msg = "An invalid YouLMK token or key was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 
