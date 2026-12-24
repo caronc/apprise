@@ -26,6 +26,7 @@
 # POSSIBILITY OF SUCH DAMAGE.
 
 import json
+import signal
 import subprocess
 
 import pytest
@@ -40,9 +41,15 @@ def dialog(mocker):
     """Exercise the real plugin on any platform without opening a window."""
     mocker.patch.object(NotifySwiftDialog, "enabled", True)
     mocker.patch("apprise.plugins.swiftdialog.os.access", return_value=True)
-    run = mocker.patch("apprise.plugins.swiftdialog.subprocess.run")
-    run.return_value.returncode = 0
-    return run
+    popen = mocker.patch("apprise.plugins.swiftdialog.subprocess.Popen")
+    popen.return_value.communicate.return_value = (b"", b"")
+    popen.return_value.returncode = 0
+    return popen
+
+
+def waited(dialog):
+    """Return how long the plugin waited for swiftDialog."""
+    return dialog.return_value.communicate.call_args[1]["timeout"]
 
 
 def test_swiftdialog_default(dialog):
@@ -61,7 +68,7 @@ def test_swiftdialog_default(dialog):
     # The short URL posts to Notification Center without waiting
     assert cmd[3:] == ["--notification"]
     assert not kwargs.get("shell")
-    assert kwargs["timeout"] == 30
+    assert waited(dialog) == 30
 
     # A dialog has to be asked for
     obj = Apprise.instantiate(
@@ -79,7 +86,7 @@ def test_swiftdialog_default(dialog):
     # swiftDialog already labels its button in the Mac's own language
     assert "--button1text" not in cmd
     assert not kwargs.get("shell")
-    assert kwargs["timeout"] == 45
+    assert waited(dialog) == 45
 
 
 @pytest.mark.parametrize("mode", ["dialog", "notification"])
@@ -102,7 +109,7 @@ def test_swiftdialog_roundtrip(dialog, mode, timer):
         assert obj.send(body="hello")
     else:
         assert cmd[cmd.index("--timer") + 1] == str(timer)
-        assert dialog.call_args[1]["timeout"] == timer + 30
+        assert waited(dialog) == timer + 30
 
 
 @pytest.mark.parametrize(
@@ -145,7 +152,7 @@ def test_swiftdialog_read_timeout(dialog):
         "swiftdialog://?mode=notification&rto=5", suppress_exceptions=False
     )
     assert obj.notify(body="test")
-    assert dialog.call_args[1]["timeout"] == 5
+    assert waited(dialog) == 5
 
     # A dialog adds its own timer to the wait
     obj = Apprise.instantiate(
@@ -153,7 +160,7 @@ def test_swiftdialog_read_timeout(dialog):
         suppress_exceptions=False,
     )
     assert obj.notify(body="test")
-    assert dialog.call_args[1]["timeout"] == 15
+    assert waited(dialog) == 15
 
     # The setting survives a round trip through url()
     assert Apprise.instantiate(obj.url()).socket_read_timeout == 5
@@ -171,13 +178,36 @@ def test_swiftdialog_unavailable(dialog, mocker):
 
 
 def test_swiftdialog_errors(dialog):
-    """Report an unsuccessful exit, a missing executable or a hung process."""
+    """Report an unsuccessful exit or a missing executable."""
     obj = NotifySwiftDialog()
     dialog.return_value.returncode = 1
     assert not obj.send(body="test")
-    dialog.side_effect = [OSError(), subprocess.TimeoutExpired("dialog", 30)]
+    dialog.side_effect = OSError()
     assert not obj.send(body="test")
+
+
+def test_swiftdialog_hung_window_is_closed(dialog):
+    """A hung swiftDialog is asked to close its window before any kill.
+
+    - SIGINT makes swiftDialog close its window and exit
+    - a kill only follows if it ignores that request
+    """
+    obj = NotifySwiftDialog()
+    process = dialog.return_value
+    hung = subprocess.TimeoutExpired("dialog", 30)
+
+    # swiftDialog closes its window when asked
+    process.communicate.side_effect = [hung, (b"", b"")]
     assert not obj.send(body="test")
+    process.send_signal.assert_called_once_with(signal.SIGINT)
+    process.kill.assert_not_called()
+
+    # swiftDialog ignores the request, so it is stopped by force
+    process.send_signal.reset_mock()
+    process.communicate.side_effect = [hung, hung, (b"", b"")]
+    assert not obj.send(body="test")
+    process.send_signal.assert_called_once_with(signal.SIGINT)
+    process.kill.assert_called_once_with()
 
 
 @pytest.mark.parametrize("target", ["remote", "_/path", "user@_", "_:1234"])

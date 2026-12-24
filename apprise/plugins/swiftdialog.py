@@ -48,6 +48,7 @@ from __future__ import annotations
 import json
 import os
 import platform
+import signal
 import subprocess
 from typing import Any, Optional, Union
 
@@ -56,6 +57,9 @@ from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
 from ..utils.parse import parse_choice
 from .base import NotifyBase
+
+# How long swiftDialog gets to close its window once asked to stop
+NOTIFY_SWIFTDIALOG_STOP_TIMEOUT = 5.0
 
 
 class NotifySwiftDialog(NotifyBase):
@@ -221,31 +225,53 @@ class NotifySwiftDialog(NotifyBase):
         self.throttle()
 
         try:
-            # Wait for the alert to post, or for the dialog to close
-            result = subprocess.run(
-                cmd, capture_output=True, timeout=timeout, check=False
+            # swiftDialog opens its window as a second program and
+            # waits for it to close
+            process = subprocess.Popen(
+                cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE
             )
 
         except (OSError, subprocess.SubprocessError) as e:
-            # The program can still vanish or hang after our access check
+            # The program can still vanish after our access check
             self.logger.warning("Failed to run swiftDialog.")
             self.logger.debug("swiftDialog Exception: %s", str(e))
             return False
 
+        try:
+            # Wait for the alert to post, or for the dialog to close
+            _, stderr = process.communicate(timeout=timeout)
+
+        except subprocess.TimeoutExpired:
+            # Ask swiftDialog to close its window as it exits.
+            # A plain kill would stop it but leave the window open.
+            process.send_signal(signal.SIGINT)
+            try:
+                process.communicate(timeout=NOTIFY_SWIFTDIALOG_STOP_TIMEOUT)
+
+            except subprocess.TimeoutExpired:
+                # Force it to stop if it ignores the request
+                process.kill()
+                process.communicate()
+
+            self.logger.warning(
+                "swiftDialog did not finish within %.1f seconds.", timeout
+            )
+            return False
+
         # A dialog that closed on its own timer was displayed successfully.
-        if result.returncode == 0 or (
-            self.mode == "dialog" and result.returncode == 4
+        if process.returncode == 0 or (
+            self.mode == "dialog" and process.returncode == 4
         ):
             self.logger.info("Sent swiftDialog notification.")
             return True
 
         # Anything else means the message was not shown
         self.logger.warning(
-            "swiftDialog exited with code %d.", result.returncode
+            "swiftDialog exited with code %d.", process.returncode
         )
         self.logger.debug(
             "swiftDialog Response: %s",
-            result.stderr.decode("utf-8", errors="ignore").strip(),
+            stderr.decode("utf-8", errors="ignore").strip(),
         )
         return False
 
