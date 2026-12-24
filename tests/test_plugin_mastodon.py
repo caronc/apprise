@@ -1359,8 +1359,15 @@ def test_plugin_mastodon_heading_title():
     # A closing "#" run needs a space before it to be removed
     assert convert("# C#\nx") == "C#\nx"
     assert convert("# C #\nx") == "C\nx"
-    assert convert("# #") == "#"
-    assert convert("#\t#\t") == "#"
+    assert convert("# # #") == "#"
+
+    # A heading made only of a closing "#" run has no title
+    assert convert("# #") == ""
+    assert convert("#\t#\t") == ""
+    assert convert("### ###\nx") == "\nx"
+
+    # An escaped "#" is part of the title
+    assert convert("# \\#") == "#"
 
     # A carriage return only stays when a new line follows it
     assert convert("# a \r") == "a \r"
