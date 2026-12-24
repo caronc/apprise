@@ -641,7 +641,7 @@ class NotifyLametric(NotifyBase):
             self.template_args["cycles"]["default"]
             if not (
                 isinstance(cycles, int)
-                and cycles > self.template_args["cycles"]["min"]
+                and cycles >= self.template_args["cycles"]["min"]
             )
             else cycles
         )
