@@ -2687,6 +2687,10 @@ def test_apprise_details_plugin_verification():
                     # The alias_of object has no value here
                     assert section != "tokens"
 
+                    # Privacy is always set, and follows what it stands for
+                    alias_keys = set(arg) - {"private"}
+                    assert isinstance(arg["private"], bool)
+
                     # must be a string
                     assert isinstance(arg["alias_of"], (str, list, tuple, set))
 
@@ -2718,6 +2722,13 @@ def test_apprise_details_plugin_verification():
                             alias_of in entry["details"]["tokens"]
                             or alias_of in entry["details"]["args"]
                         )
+
+                        # A private target makes its alias private too
+                        target = entry["details"]["tokens"].get(
+                            alias_of, entry["details"]["args"].get(alias_of)
+                        )
+                        if target["private"]:
+                            assert arg["private"] is True
 
                         # Find a list directive in our tokens
                         t_match = (
@@ -2753,9 +2764,9 @@ def test_apprise_details_plugin_verification():
                             #    },
                             # }
                             if isinstance(arg["alias_of"], str):
-                                assert len(entry["details"][section][key]) == 1
+                                assert alias_keys == {"alias_of"}
                             else:  # is tuple,list, or set
-                                assert len(entry["details"][section][key]) == 2
+                                assert alias_keys == {"alias_of", "name"}
                                 # Must have a name defined to define grouping
                                 assert "name" in entry["details"][section][key]
 
@@ -2764,8 +2775,8 @@ def test_apprise_details_plugin_verification():
                             # Obviously we have the alias_of entry; that's why
                             # were at this part of the code.  But we can
                             # additionally provide a 'delim' over-ride.
-                            assert len(entry["details"][section][key]) <= 2
-                            if len(entry["details"][section][key]) == 2:
+                            assert alias_keys <= {"alias_of", "delim"}
+                            if "delim" in alias_keys:
                                 # Verify that it is in fact the 'delim' tag
                                 assert (
                                     "delim" in entry["details"][section][key]
