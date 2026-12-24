@@ -27,6 +27,19 @@
 
 # You must generate a "Long-Lived Access Token". This can be done from your
 # Home Assistant Profile page.
+#
+# A notify service accepts only these fields in the JSON sent to it, and
+# refuses the whole message (error 400) if it holds any other:
+#  - message: the message body
+#  - title: the message title
+#  - target: who to notify; one name, or a list of them
+#  - data: extra options for the service
+#
+# Resources:
+# - https://developers.home-assistant.io/docs/api/rest/
+# - https://www.home-assistant.io/integrations/notify/
+# - https://github.com/home-assistant/core
+#     - See NOTIFY_SERVICE_SCHEMA in homeassistant/components/notify/const.py
 from itertools import chain
 from json import dumps
 import math
@@ -63,8 +76,27 @@ RE_IS_LONG_LIVED_TOKEN = re.compile(
 # - domain.service
 # - domain.service:target
 # - domain.service:target1,target2,target3
-# -   - targets can be comma/space separated if more hten one
+#     - only a comma separates targets; a space starts another service
 # - service:target1,target2,target3
+# - notify:service
+#     - same as notify.service
+# - service:domain.service
+#     - same as domain.service
+# - service:my_phone:target
+#     - same as notify.my_phone:target; what follows the word "service" is
+#       always read as an entry of its own
+#
+# Only the [domain.]service part is checked, since it becomes part of the web
+# address.  Targets are passed along as typed, and Home Assistant decides if
+# they are valid.
+
+# Words that may sit in front of a service without being one themselves.  Home
+# Assistant uses "service:" and "action:" in its own configuration
+SERVICE_LABELS = ("notify", "service", "action")
+
+# These are written by the user and accept any field.  They are given our
+# targets as "targets" too, so that those already reading it keep working
+CUSTOM_DOMAINS = ("script", "python_script", "rest_command", "shell_command")
 
 # Define a persistent entry (used for handling message delivery
 PERSISTENT_ENTRY = (None, None, [])
@@ -208,9 +240,11 @@ class NotifyHomeAssistant(NotifyBase):
         # Long-Lived Access token (generated from User Profile)
         self.accesstoken = validate_regex(accesstoken)
         if not self.accesstoken:
+            # The token is left out, since a real one with a stray space in
+            # front of it also ends up here
             msg = (
                 "An invalid Home Assistant Long-Lived Access Token "
-                f"({accesstoken}) was specified."
+                "was specified."
             )
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
@@ -238,11 +272,28 @@ class NotifyHomeAssistant(NotifyBase):
         # Track our invalid targets
         self._invalid_targets = []
 
+        # Text holding only separators (such as a comma) names nobody, and
+        # counts the same as giving no targets at all
+        targets = parse_domain_service_targets(targets)
         if targets:
-            for target in parse_domain_service_targets(targets):
+            for target in targets:
                 result = is_domain_service_target(
                     target, domain=self.default_domain
                 )
+                label, _, entry = target.partition(":")
+                if result and label.lower() in SERVICE_LABELS:
+                    # The service is what follows the label, so notify:my_phone
+                    # and service:notify.my_phone both mean notify.my_phone.
+                    # Anything else, such as a list of names, is kept as
+                    # targets.  Use notify.notify:name to reach a service
+                    # named notify
+                    result = (
+                        is_domain_service_target(
+                            entry, domain=self.default_domain
+                        )
+                        or result
+                    )
+
                 if result:
                     self.targets.append(
                         (
@@ -341,9 +392,14 @@ class NotifyHomeAssistant(NotifyBase):
                         if self.is_delivered(batch_key):
                             continue
 
-                        _payload["targets"] = target[2][
+                        # Home Assistant names this field "target", even
+                        # when it holds a list
+                        _payload["target"] = target[2][
                             index : index + batch_size
                         ]
+                        if domain.lower() in CUSTOM_DOMAINS:
+                            _payload["targets"] = _payload["target"]
+
                         if not self._ha_post(
                             base_url, _payload, headers, auth
                         ):
@@ -467,6 +523,25 @@ class NotifyHomeAssistant(NotifyBase):
         if self.nid:
             params["nid"] = self.nid
 
+        # Determine if we're doing it the old way (using persistent notices)
+        # or the new (supporting device targets)
+        has_targets = bool(
+            not self.targets or self.targets[0] is not PERSISTENT_ENTRY
+        )
+
+        # parse_url() finds a token among our targets by how it looks.  One
+        # that looks different is set with ?token= so it is not mixed up
+        token_in_path = bool(
+            not has_targets or RE_IS_LONG_LIVED_TOKEN.match(self.accesstoken)
+        )
+        if not token_in_path:
+            params["token"] = self.pprint(
+                self.accesstoken, privacy, quote=False
+            )
+
+        # A path holding our token is read from last to first
+        step = -1 if token_in_path else 1
+
         # Extend our parameters
         params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
 
@@ -477,13 +552,7 @@ class NotifyHomeAssistant(NotifyBase):
 
         url = (
             "{schema}://{auth}{hostname}{port}{fullpath}"
-            "{accesstoken}/{targets}?{params}"
-        )
-
-        # Determine if we're doing it the old way (using persistent notices)
-        # or the new (supporting device targets)
-        has_targets = bool(
-            not self.targets or self.targets[0] is not PERSISTENT_ENTRY
+            "{accesstoken}{targets}?{params}"
         )
 
         return url.format(
@@ -506,7 +575,11 @@ class NotifyHomeAssistant(NotifyBase):
                     )
                 )
             ),
-            accesstoken=self.pprint(self.accesstoken, privacy, safe=""),
+            accesstoken=(
+                self.pprint(self.accesstoken, privacy, safe="") + "/"
+                if token_in_path
+                else ""
+            ),
             targets=""
             if not has_targets
             else "/".join(
@@ -520,11 +593,11 @@ class NotifyHomeAssistant(NotifyBase):
                             ),
                             safe="",
                         )
-                        for x in self.targets
+                        for x in self.targets[::step]
                     ],
                     [
                         NotifyHomeAssistant.quote(x, safe="")
-                        for x in self._invalid_targets
+                        for x in self._invalid_targets[::step]
                     ],
                 )
             ),
@@ -624,9 +697,12 @@ class NotifyHomeAssistant(NotifyBase):
 
         # Support ?to= for additional targets
         if "to" in results["qsd"] and results["qsd"]["to"]:
-            results["targets"] += NotifyHomeAssistant.split_path(
-                NotifyHomeAssistant.unquote(results["qsd"]["to"])
-            )
+            # Only a slash is split on here.  A comma may belong to the targets
+            # of a service, which is sorted out when our object is created
+            results["targets"] += [
+                NotifyHomeAssistant.unquote(entry)
+                for entry in results["qsd"]["to"].split("/")
+            ]
 
         # Support ?prefix= path-prefix override
         if "prefix" in results["qsd"] and results["qsd"]["prefix"]:
