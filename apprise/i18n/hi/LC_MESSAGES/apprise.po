@@ -2592,3 +2592,19 @@ msgstr "एंडपॉइंट"
 #: apprise/plugins/vapid/__init__.py:207
 msgid "VAPID Private Key"
 msgstr "VAPID निजी कुंजी"
+
+#: apprise/plugins/swiftdialog.py:64
+msgid "swiftDialog"
+msgstr "swiftDialog"
+
+#: apprise/plugins/swiftdialog.py:90
+msgid "Requires macOS and swiftDialog at /usr/local/bin/dialog."
+msgstr "macOS और /usr/local/bin/dialog पर swiftDialog आवश्यक हैं।"
+
+#: apprise/plugins/swiftdialog.py:116
+msgid "Display Mode"
+msgstr "प्रदर्शन मोड"
+
+#: apprise/plugins/swiftdialog.py:122
+msgid "Dialog Timer (seconds)"
+msgstr "संवाद टाइमर (सेकंड)"

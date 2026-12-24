@@ -2592,3 +2592,19 @@ msgstr "端点"
 #: apprise/plugins/vapid/__init__.py:207
 msgid "VAPID Private Key"
 msgstr "VAPID 私钥"
+
+#: apprise/plugins/swiftdialog.py:64
+msgid "swiftDialog"
+msgstr "swiftDialog"
+
+#: apprise/plugins/swiftdialog.py:90
+msgid "Requires macOS and swiftDialog at /usr/local/bin/dialog."
+msgstr "需要 macOS，并在 /usr/local/bin/dialog 安装 swiftDialog。"
+
+#: apprise/plugins/swiftdialog.py:116
+msgid "Display Mode"
+msgstr "显示模式"
+
+#: apprise/plugins/swiftdialog.py:122
+msgid "Dialog Timer (seconds)"
+msgstr "对话框计时器（秒）"

@@ -2592,3 +2592,19 @@ msgstr "เอนด์พอยต์"
 #: apprise/plugins/vapid/__init__.py:207
 msgid "VAPID Private Key"
 msgstr "คีย์ส่วนตัว VAPID"
+
+#: apprise/plugins/swiftdialog.py:64
+msgid "swiftDialog"
+msgstr "swiftDialog"
+
+#: apprise/plugins/swiftdialog.py:90
+msgid "Requires macOS and swiftDialog at /usr/local/bin/dialog."
+msgstr "ต้องใช้ macOS และ swiftDialog ที่ /usr/local/bin/dialog"
+
+#: apprise/plugins/swiftdialog.py:116
+msgid "Display Mode"
+msgstr "โหมดการแสดงผล"
+
+#: apprise/plugins/swiftdialog.py:122
+msgid "Dialog Timer (seconds)"
+msgstr "ตัวจับเวลากล่องโต้ตอบ (วินาที)"

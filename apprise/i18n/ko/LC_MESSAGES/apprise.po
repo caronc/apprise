@@ -2593,3 +2593,19 @@ msgstr "엔드포인트"
 #: apprise/plugins/vapid/__init__.py:207
 msgid "VAPID Private Key"
 msgstr "VAPID 개인 키"
+
+#: apprise/plugins/swiftdialog.py:64
+msgid "swiftDialog"
+msgstr "swiftDialog"
+
+#: apprise/plugins/swiftdialog.py:90
+msgid "Requires macOS and swiftDialog at /usr/local/bin/dialog."
+msgstr "macOS와 /usr/local/bin/dialog 경로에 설치된 swiftDialog가 필요합니다."
+
+#: apprise/plugins/swiftdialog.py:116
+msgid "Display Mode"
+msgstr "표시 모드"
+
+#: apprise/plugins/swiftdialog.py:122
+msgid "Dialog Timer (seconds)"
+msgstr "대화 상자 타이머(초)"

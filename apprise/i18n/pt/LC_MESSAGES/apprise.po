@@ -2592,3 +2592,19 @@ msgstr "Endpoint"
 #: apprise/plugins/vapid/__init__.py:207
 msgid "VAPID Private Key"
 msgstr "Chave privada VAPID"
+
+#: apprise/plugins/swiftdialog.py:64
+msgid "swiftDialog"
+msgstr "swiftDialog"
+
+#: apprise/plugins/swiftdialog.py:90
+msgid "Requires macOS and swiftDialog at /usr/local/bin/dialog."
+msgstr "Requer macOS e swiftDialog em /usr/local/bin/dialog."
+
+#: apprise/plugins/swiftdialog.py:116
+msgid "Display Mode"
+msgstr "Modo de exibição"
+
+#: apprise/plugins/swiftdialog.py:122
+msgid "Dialog Timer (seconds)"
+msgstr "Temporizador da caixa de diálogo (segundos)"

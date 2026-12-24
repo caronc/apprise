@@ -420,7 +420,7 @@ def test_fields_refused(fields):
 
 
 @pytest.mark.parametrize(
-    "schema", ("dbus", "glib", "gnome", "macosx", "windows")
+    "schema", ("dbus", "glib", "gnome", "macosx", "swiftdialog", "windows")
 )
 def test_desktop_unreadable_url(schema):
     """A URL a desktop service cannot read gives nothing back.
