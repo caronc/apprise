@@ -123,7 +123,6 @@ class HTMLConverter(HTMLParser):
         "div",
         "td",
         "th",
-        "code",
         "pre",
         "label",
         "li",
