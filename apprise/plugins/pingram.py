@@ -38,6 +38,7 @@
 #
 # Resources:
 # - https://www.pingram.io/docs/api-reference
+# - https://www.pingram.io/docs/api-reference/operations/email_send
 # - https://www.pingram.io/docs/api-reference/operations/keys_createapikey
 
 from __future__ import annotations
@@ -789,6 +790,11 @@ class NotifyPingram(NotifyBase):
 
             # Create a copy of our template
             payload = payload_.copy()
+            if "options" in payload_:
+                # CC and BCC exclusions are specific to this recipient.
+                payload["options"] = {
+                    "email": payload_["options"]["email"].copy()
+                }
 
             # the cc, bcc, to field must be unique or the send will fail,
             # the below code prepares this by ensuring the target isn't in
@@ -836,7 +842,7 @@ class NotifyPingram(NotifyBase):
             return False
 
         # Prepare our URL
-        url = f"{PINGRAM_API_LOOKUP[self.region]}/send"
+        base_url = PINGRAM_API_LOOKUP[self.region]
 
         headers = {
             "User-Agent": self.app_id,
@@ -863,6 +869,24 @@ class NotifyPingram(NotifyBase):
             # retry does not deliver it twice.
             if self.is_delivered(target_desc):
                 continue
+
+            # Pingram requires a flat /email request for direct email.
+            # Keep templates, composite targets and multi-channel sends intact.
+            if (
+                self.mode == PingramMode.MESSAGE
+                and self.channels == {PingramChannel.EMAIL}
+                and set(payload["to"]) == {"email"}
+            ):
+                url = f"{base_url}/email"
+                payload = {
+                    "type": payload["type"],
+                    "to": payload["to"]["email"],
+                    "subject": payload["email"]["subject"],
+                    "html": payload["email"]["html"],
+                    **payload.get("options", {}).get("email", {}),
+                }
+            else:
+                url = f"{base_url}/send"
 
             # Perform our post
             self.logger.debug(
