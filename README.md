@@ -296,7 +296,7 @@ SMS Notifications for the most part do not have a both a `title` and `body`.  Th
 | [Linux DBus Notifications](https://appriseit.com/services/dbus/)  | dbus://<br />qt://<br />glib://<br />kde://  | n/a  | dbus://<br />qt://<br />glib://<br />kde://
 | [Linux Gnome Notifications](https://appriseit.com/services/gnome/) | gnome://    |        n/a          | gnome://
 | [MacOS X Notifications](https://appriseit.com/services/macosx/) | macosx://    |        n/a          | macosx://
-| [swiftDialog](https://appriseit.com/services/swiftdialog/) | swiftdialog:// | n/a | swiftdialog://<br />swiftdialog://_/?timer=10<br />swiftdialog://_/?mode=notification
+| [swiftDialog](https://appriseit.com/services/swiftdialog/) | swiftdialog:// | n/a | swiftdialog://<br />swiftdialog://?mode=dialog&timer=10
 | [Windows Notifications](https://appriseit.com/services/windows/) | windows://    |        n/a          | windows://
 
 ## Email Notifications

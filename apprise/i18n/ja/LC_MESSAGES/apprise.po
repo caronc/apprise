@@ -2587,22 +2587,18 @@ msgstr "エンドポイント"
 msgid "VAPID Private Key"
 msgstr "VAPID 秘密鍵"
 
-#: apprise/plugins/swiftdialog.py:46
+#: apprise/plugins/swiftdialog.py:64
 msgid "swiftDialog"
 msgstr "swiftDialog"
 
-#: apprise/plugins/swiftdialog.py:56
+#: apprise/plugins/swiftdialog.py:90
 msgid "Requires macOS and swiftDialog at /usr/local/bin/dialog."
 msgstr "macOS と /usr/local/bin/dialog にインストールされた swiftDialog が必要です。"
 
-#: apprise/plugins/swiftdialog.py:72
+#: apprise/plugins/swiftdialog.py:116
 msgid "Display Mode"
 msgstr "表示モード"
 
-#: apprise/plugins/swiftdialog.py:78
+#: apprise/plugins/swiftdialog.py:122
 msgid "Dialog Timer (seconds)"
 msgstr "ダイアログのタイマー（秒）"
-
-#: apprise/plugins/swiftdialog.py:131
-msgid "OK"
-msgstr "OK"
