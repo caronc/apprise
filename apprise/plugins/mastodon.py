@@ -513,10 +513,11 @@ class NotifyMastodon(NotifyBase):
                 title, cr = title[:-1], "\r"
 
             # Drop trailing spaces, then a closing "#" run, but only
-            # when a space separates that run from the title
+            # when a space separates that run from the title or the run
+            # is all there is
             title = title.rstrip(" \t")
             text = title.rstrip("#")
-            if text != title and text.endswith((" ", "\t")):
+            if text != title and (not text or text.endswith((" ", "\t"))):
                 title = text.rstrip(" \t")
 
             return title + cr

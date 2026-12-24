@@ -136,7 +136,8 @@ def _match_html_block_start(line):
 # Optional closing hashes are handled separately.
 _ATX_HEADING_SHAPE_RE = re.compile(r"#{1,6}(?:[ \t]+(?P<content>.*))?[ \t]*$")
 
-# Match closing hashes preceded by whitespace at the end of a heading.
+# Match closing hashes at the end of a heading.
+# They must follow whitespace or be the only text in the heading.
 # Start at the first space so long runs are scanned only once.
 _ATX_CLOSING_SEQUENCE_RE = re.compile(r"(?:^|(?<![ \t])[ \t]+)#+[ \t]*$")
 
