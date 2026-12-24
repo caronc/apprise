@@ -316,6 +316,29 @@ def test_conversion_html_to_text_pre():
     assert html_to_markdown("<pre>a\n  b</pre>") == "```\na\n  b\n```"
 
 
+def test_conversion_html_to_text_inline_code():
+    """conversion: Test HTML to plain text keeps <code> in its sentence"""
+
+    def to_text(body):
+        """Convert our HTML to plain text."""
+        return convert_between(NotifyFormat.HTML, NotifyFormat.TEXT, body)
+
+    assert to_text("<p>Run <code>df -h</code>, then reply.</p>") == (
+        "Run df -h, then reply."
+    )
+    assert to_text("<ul><li><code>a</code> or <code>b</code></li></ul>") == (
+        "- a or b"
+    )
+
+    # Block elements around <code> still start and end a line
+    assert to_text("<p>one</p><code>two</code><p>three</p>") == (
+        "one\ntwo\nthree"
+    )
+    assert to_text("one<pre><code>two\n  three</code></pre>four") == (
+        "one\ntwo\n  three\nfour"
+    )
+
+
 def test_conversion_html_to_markdown():
     """Test basic HTML-to-Markdown conversion."""
 
