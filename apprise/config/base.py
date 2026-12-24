@@ -387,6 +387,8 @@ class ConfigBase(URLBase):
         - Groups may list each other in a loop (a=b and b=a).
         - Only plain tags count; a service tagged with a group's name does
           not join the groups that list that group.
+        - A tag with a priority (``2:x``) also belongs to the groups that
+          list its name (``x``).
         - It returns None once all services together have been added to
           more than ``max_group_memberships`` groups.
 
@@ -427,7 +429,12 @@ class ConfigBase(URLBase):
         def groups_for(tags):
             # The groups these tags reach, or None once over budget
             nonlocal remaining
-            found = reach(tags)
+            names = {
+                tag.split(":", 1)[1]
+                for tag in tags
+                if AppriseTag.parse(tag).has_priority
+            }
+            found = reach(tags | names)
             remaining -= len(found)
             if remaining < 0:
                 ConfigBase.logger.error(
