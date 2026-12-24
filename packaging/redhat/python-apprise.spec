@@ -69,8 +69,8 @@ notification services. It supports sending alerts to platforms such as: \
 `Brevo`, `Burst SMS`, `BulkSMS`, `BulkVS`, `CallMeBot`, \
 `CallMeMCP`, \
 `Chanify`, `ClawdCall`, `Clickatell`, `ClickSend`, `CM.com`, `CUPS`, \
-`DAPNET`, `Delta Chat`, `DingTalk`, `Discord`, \
-`Dot. (Quote/0)`, `E-Mail`, `EchoNotify`, `Emby`, `Evolution API`, `Exotel`, \
+`DAPNET`, `Delta Chat`, `DingTalk`, `Discord`, `Dot. (Quote/0)`, `Dutify`, \
+`E-Mail`, `EchoNotify`, `Emby`, `Evolution API`, `Exotel`, \
 `Faraz SMS`, `FCM`, `Feishu`, `FireHydrant`, `Flock`, `Flowtriq`, `Fluxer`, \
 `Free Mobile`, `GitHub`, `GoAlert`, `Google Chat`, `Gorush`, `Gotify`, \
 `Groundmail`, `GroupMe`, \
