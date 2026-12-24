@@ -485,13 +485,23 @@ def test_lock_waits_only_once_for_a_busy_thread(tmpdir):
     holder.start()
     try:
         assert entered.wait(10)
-        started = time.monotonic()
-        with store.lock(timeout=1.0) as held:
+
+        # Record how long each try for the lock may wait, rather than timing
+        # it, so a slow test machine can't fail this.
+        with (
+            mock.patch.object(
+                flock.FileLock,
+                "acquire",
+                autospec=True,
+                side_effect=flock.FileLock.acquire,
+            ) as acquire,
+            store.lock(timeout=1.0) as held,
+        ):
             assert held is False
             store.set("count", 1)
 
-        # One wait of about a second, not two
-        assert time.monotonic() - started < 1.8
+        # One wait of the full timeout, then a save that does not wait
+        assert [c.args[1] for c in acquire.call_args_list] == [1.0, 0]
 
     finally:
         leave.set()
@@ -934,16 +944,27 @@ def test_a_stuck_lock_is_waited_on_once(tmpdir):
 
             assert time.monotonic() - started >= 0.5
 
-            # Later ones don't wait on it again, and still save
-            started = time.monotonic()
-            with store.lock() as held:
-                assert held is False
-                store.set("count", 2)
+            # Later ones don't wait on it again, and still save.  Each try
+            # for the lock is recorded rather than timed, so a slow test
+            # machine can't fail this.
+            with mock.patch.object(
+                flock.FileLock,
+                "acquire",
+                autospec=True,
+                side_effect=flock.FileLock.acquire,
+            ) as acquire:
+                with store.lock() as held:
+                    assert held is False
+                    store.set("count", 2)
 
-            assert store.write(b"data", key="k") is True
-            assert store.set("count", 3)
-            assert store.flush() is True
-            assert time.monotonic() - started < 0.4
+                assert store.write(b"data", key="k") is True
+                assert store.set("count", 3)
+                assert store.flush() is True
+
+            # Every try was made without waiting
+            waits = [c.args[1] for c in acquire.call_args_list]
+            assert waits
+            assert all(wait == 0 for wait in waits)
 
     finally:
         let_go(fd)
