@@ -32,7 +32,7 @@ from unittest import mock
 from helpers import AppriseURLTester
 import requests
 
-from apprise import Apprise
+from apprise import Apprise, NotifyFormat
 from apprise.exception import AppriseImproperlyConfigured
 from apprise.plugins.pushdeer import NotifyPushDeer
 
@@ -140,3 +140,40 @@ def test_plugin_pushdeer_general(mock_post):
         mock_post.call_args_list[0][0][0]
         == "http://localhost:80/message/push?pushkey=pushKey"
     )
+
+
+@mock.patch("requests.post")
+def test_plugin_pushdeer_verify(mock_post):
+    """NotifyPushDeer() verify= is applied to the request."""
+
+    mock_post.return_value = mock.Mock(
+        content="", status_code=requests.codes.ok
+    )
+
+    for value, expected in (("no", False), ("yes", True)):
+        obj = Apprise.instantiate(
+            f"pushdeers://localhost/pushKey?verify={value}"
+        )
+        assert isinstance(obj, NotifyPushDeer)
+        assert obj.send(body="test") is True
+        assert mock_post.call_args[1]["verify"] is expected
+
+
+def test_plugin_pushdeer_url_options():
+    """NotifyPushDeer() shared options survive a URL round trip."""
+
+    options = "verify=no&redirect=no&cto=8&rto=9&format=markdown"
+    for url in (
+        f"pushdeer://pushKey?{options}",
+        f"pushdeers://localhost:8080/pushKey?{options}",
+    ):
+        obj = Apprise.instantiate(url)
+        assert isinstance(obj, NotifyPushDeer)
+
+        obj2 = Apprise.instantiate(obj.url())
+        assert isinstance(obj2, NotifyPushDeer)
+        assert obj2.url_identifier == obj.url_identifier
+        assert obj2.verify_certificate is False
+        assert obj2.redirects is False
+        assert obj2.request_timeout == (8.0, 9.0)
+        assert obj2.notify_format is NotifyFormat.MARKDOWN

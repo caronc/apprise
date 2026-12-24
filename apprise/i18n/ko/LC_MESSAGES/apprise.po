@@ -836,6 +836,10 @@ msgstr "제한 시간"
 msgid "Number"
 msgstr "번호"
 
+#: apprise/plugins/farazsms.py:183
+msgid "Number Format"
+msgstr "숫자 형식"
+
 #: apprise/plugins/chanify.py:48
 msgid "Chanify"
 msgstr "Chanify"
@@ -1062,6 +1066,14 @@ msgstr "디더링 커널"
 #: apprise/plugins/dot.py:203
 msgid "Task Key"
 msgstr "작업 키"
+
+#: apprise/plugins/echonotify.py:113
+msgid "Push ID"
+msgstr "푸시 ID"
+
+#: apprise/plugins/echonotify.py:127
+msgid "Signing Key"
+msgstr "서명 키"
 
 #: apprise/plugins/emby.py:113
 msgid "Modal"
@@ -2585,3 +2597,19 @@ msgstr "엔드포인트"
 #: apprise/plugins/vapid/__init__.py:207
 msgid "VAPID Private Key"
 msgstr "VAPID 개인 키"
+
+#: apprise/plugins/swiftdialog.py:64
+msgid "swiftDialog"
+msgstr "swiftDialog"
+
+#: apprise/plugins/swiftdialog.py:90
+msgid "Requires macOS and swiftDialog at /usr/local/bin/dialog."
+msgstr "macOS와 /usr/local/bin/dialog 경로에 설치된 swiftDialog가 필요합니다."
+
+#: apprise/plugins/swiftdialog.py:116
+msgid "Display Mode"
+msgstr "표시 모드"
+
+#: apprise/plugins/swiftdialog.py:122
+msgid "Dialog Timer (seconds)"
+msgstr "대화 상자 타이머(초)"

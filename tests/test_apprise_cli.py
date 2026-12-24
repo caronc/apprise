@@ -61,6 +61,7 @@ from apprise.locale import gettext_lazy as _
 from apprise.plugins.base import RequirementsSpec
 from apprise.result import AppriseResult, NotifyAttempt, NotifyResult
 from apprise.utils import email as email_utils
+from apprise.utils.disk import path_decode
 
 logging.disable(logging.CRITICAL)
 
@@ -2082,6 +2083,45 @@ def test_apprise_cli_storage_env_invalid():
             assert "APPRISE_STORAGE_PRUNE_DAYS" in result.output
     finally:
         reload(cli)
+
+
+def test_apprise_cli_storage_path_env_priority(tmpdir):
+    """CLI: --storage-path beats APPRISE_STORAGE_PATH, and blank is unset."""
+    env_path = str(tmpdir.mkdir("env"))
+    cli_path = str(tmpdir.mkdir("cli"))
+
+    def storage_path_used(*args, **env):
+        """Returns the storage path the CLI handed to AppriseAsset."""
+        with (
+            environ(**env),
+            mock.patch.object(
+                cli, "AppriseAsset", wraps=AppriseAsset
+            ) as mock_asset,
+        ):
+            result = CliRunner().invoke(
+                cli.main,
+                [*args, "-b", "body", "--dry-run", "json://localhost"],
+            )
+            assert result.exit_code == 0
+            assert mock_asset.call_count == 1
+            return mock_asset.call_args.kwargs["storage_path"]
+
+    # The environment variable is used when no --storage-path is given
+    assert storage_path_used(APPRISE_STORAGE_PATH=env_path) == path_decode(
+        env_path
+    )
+
+    # An explicit --storage-path always wins over the environment variable
+    assert storage_path_used(
+        "--storage-path", cli_path, APPRISE_STORAGE_PATH=env_path
+    ) == path_decode(cli_path)
+
+    # A blank environment variable is ignored instead of pointing the
+    # storage at the current working directory
+    for value in ("", "   "):
+        assert storage_path_used(APPRISE_STORAGE_PATH=value) == path_decode(
+            cli.DEFAULT_STORAGE_PATH
+        )
 
 
 def test_apprise_cli_details(tmpdir):

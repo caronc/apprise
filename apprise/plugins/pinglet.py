@@ -26,7 +26,7 @@
 # POSSIBILITY OF SUCH DAMAGE.
 
 # Pinglet - Push notifications with topic feeds
-# Website: https://pinglet.co.uk
+# Website: https://pinglet.dev
 #
 # Notifications are published to a topic within a namespace:
 #   POST https://{host}/{namespace}/{topic}
@@ -35,8 +35,8 @@
 #    "level": "success", "badges": {...}, "data": {...}}
 #
 # Apprise URL examples:
-#   pinglets://{apikey}@app.pinglet.co.uk/{namespace}/{topic}
-#   pinglets://{apikey}@app.pinglet.co.uk/acme/deploys?priority=urgent
+#   pinglets://{apikey}@pinglet.dev/{namespace}/{topic}
+#   pinglets://{apikey}@pinglet.dev/acme/deploys?priority=urgent
 #   pinglets://{apikey}@my.host/acme/deploys?:CPU=95%25&+region=eu-west
 
 from __future__ import annotations
@@ -92,7 +92,7 @@ class NotifyPinglet(NotifyBase):
     service_name = "Pinglet"
 
     # The services URL
-    service_url = "https://pinglet.co.uk/"
+    service_url = "https://pinglet.dev/"
 
     # The default protocol
     protocol = "pinglet"

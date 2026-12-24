@@ -70,8 +70,8 @@ notification services. It supports sending alerts to platforms such as: \
 `CallMeMCP`, \
 `Chanify`, `ClawdCall`, `Clickatell`, `ClickSend`, `CM.com`, `CUPS`, \
 `DAPNET`, `Delta Chat`, `DingTalk`, `Discord`, \
-`Dot. (Quote/0)`, `easysendsms`, `E-Mail`, `Emby`, `Evolution API`, `Exotel`, \
-`FCM`, `Feishu`, `FireHydrant`, `Flock`, `Flowtriq`, `Fluxer`, \
+`Dot. (Quote/0)`, `easysendsms`, `E-Mail`, `EchoNotify`, `Emby`, `Evolution API`, `Exotel`, \
+`Faraz SMS`, `FCM`, `Feishu`, `FireHydrant`, `Flock`, `Flowtriq`, `Fluxer`, \
 `Free Mobile`, `GitHub`, `GoAlert`, `Google Chat`, `Gorush`, `Gotify`, \
 `Groundmail`, `GroupMe`, \
 `Growl`, `Guilded`, `Gupshup`, `Home Assistant`, `hook2push`, \
@@ -103,7 +103,7 @@ notification services. It supports sending alerts to platforms such as: \
 `SMTP2Go`, \
 `Sparetext`, `SparkPost`, `Splunk`, `Spike`, `Spug Push`, `Squadcast`, \
 `Stackfield`, `Stoat`, `Super Toasty`, \
-`Streamlabs`, `Stride`, \
+`Streamlabs`, `Stride`, `swiftDialog`, \
 `Synology Chat`, `Syslog`, `Taskade`, `TeamPager`, `Techulus Push`, \
 `Telegram`, \
 `Telesign`, `Telnyx`, `Teltonika`, `textbee`, \
