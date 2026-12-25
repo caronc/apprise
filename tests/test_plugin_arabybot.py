@@ -248,6 +248,8 @@ apprise_url_tests = (
             # A failure has been returned by the server
             "response": False,
             "requests_response_code": requests.codes.internal_server_error,
+            # An error page instead of JSON
+            "requests_response_text": "<html>Server Error</html>",
         },
     ),
     (
@@ -364,6 +366,34 @@ def test_plugin_arabybot_template(mock_post):
     payload = loads(mock_post.call_args[1]["data"])
     del payload["reference"]
     assert payload == {"to": f"+{PHONE}", "template": "hello"}
+
+
+@mock.patch("requests.post")
+def test_plugin_arabybot_template_one_line(mock_post):
+    """NotifyArabyBot() places the message on one line in a template."""
+
+    mock_post.return_value = response()
+    body = "db01 is at 95%\nCheck\tit      now"
+
+    # The title is joined to the message with a line break, which ArabyBot
+    # refuses inside of a template value
+    obj = NotifyArabyBot(
+        apikey=APIKEY,
+        targets=PHONE,
+        template="server_alert",
+        template_mapping={"body": "1"},
+    )
+    assert obj.notify(title="Disk full", body=body)
+    payload = loads(mock_post.call_args[1]["data"])
+    assert payload["variables"] == {
+        "1": "Disk full db01 is at 95% Check it now"
+    }
+
+    # Free text keeps its layout
+    obj = NotifyArabyBot(apikey=APIKEY, targets=PHONE)
+    assert obj.notify(title="Disk full", body=body)
+    payload = loads(mock_post.call_args[1]["data"])
+    assert payload["text"] == f"Disk full\r\n{body}"
 
 
 @mock.patch("requests.post")

@@ -343,7 +343,10 @@ class NotifyArabyBot(NotifyBase):
 
             variables = dict(self.variables)
             if self.body_variable:
-                variables[self.body_variable] = body
+                # A template value can not hold line breaks, tabs or long
+                # runs of spaces, so place the title and the message on
+                # one line.
+                variables[self.body_variable] = " ".join(body.split())
 
             if self.type_variable:
                 variables[self.type_variable] = notify_type.value

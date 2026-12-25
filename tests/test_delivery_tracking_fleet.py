@@ -651,6 +651,13 @@ FLEET = (
         "SPT_b00",
         {"code": 1000, "data": [{"code": 1000}] * 10},
     ),
+    (
+        "arabybot",
+        "arabybot://abk_" + "a" * 48 + "/12125550001/12125559999/",
+        "12125550001",
+        "12125559999",
+        {},
+    ),
 )
 
 # Names only, for readable test ids
