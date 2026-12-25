@@ -54,7 +54,7 @@
 # This plugin also supports taking the URL (as identified above) directly
 # as well.
 
-from json import dumps
+from json import dumps, loads
 import re
 
 import requests
@@ -214,6 +214,26 @@ class NotifyWeComBot(NotifyBase):
                 return False
 
             else:
+                # WeCom answers a refused message with HTTP 200 and a
+                # non-zero errcode, so the response body needs inspecting.
+                try:
+                    content = loads(r.content)
+
+                except (AttributeError, TypeError, ValueError):
+                    # Not JSON; the HTTP status is all we have to go on
+                    content = {}
+
+                if isinstance(content, dict) and content.get("errcode"):
+                    self.logger.warning(
+                        "WeCom Bot rejected our notification: "
+                        "errcode=%s errmsg=%s",
+                        content.get("errcode"),
+                        content.get("errmsg"),
+                    )
+
+                    # Return; we're done
+                    return False
+
                 self.logger.info("Sent WeCom Bot notification.")
 
         except requests.RequestException as e:

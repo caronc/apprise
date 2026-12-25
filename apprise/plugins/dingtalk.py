@@ -28,7 +28,7 @@
 import base64
 import hashlib
 import hmac
-from json import dumps
+from json import dumps, loads
 import re
 import time
 from typing import Any, Optional
@@ -301,6 +301,27 @@ class NotifyDingTalk(NotifyBase):
                 return False
 
             else:
+                # DingTalk answers a refused message with HTTP 200 and a
+                # non-zero errcode, so the response body needs inspecting.
+                try:
+                    content = loads(r.content)
+
+                except (AttributeError, TypeError, ValueError):
+                    # Not JSON; the HTTP status is all we have to go on
+                    content = {}
+
+                # DingTalk's documentation shows the code as a string
+                if isinstance(content, dict) and content.get(
+                    "errcode"
+                ) not in (None, 0, "0"):
+                    self.logger.warning(
+                        "DingTalk rejected our notification: "
+                        "errcode=%s errmsg=%s",
+                        content.get("errcode"),
+                        content.get("errmsg"),
+                    )
+                    return False
+
                 self.logger.info("Sent DingTalk notification.")
 
         except requests.RequestException as e:

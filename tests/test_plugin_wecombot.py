@@ -26,11 +26,15 @@
 # POSSIBILITY OF SUCH DAMAGE.
 
 # Disable logging for a cleaner testing output
+from json import dumps
 import logging
+from unittest import mock
 
 from helpers import AppriseURLTester
+import pytest
 import requests
 
+from apprise import Apprise
 from apprise.exception import AppriseImproperlyConfigured
 from apprise.plugins.wecombot import NotifyWeComBot
 
@@ -113,3 +117,31 @@ def test_plugin_wecombot_urls():
 
     # Run our general tests
     AppriseURLTester(tests=apprise_url_tests).run_all()
+
+
+@pytest.mark.parametrize(
+    "content,expected",
+    [
+        (
+            dumps({"errcode": 93000, "errmsg": "invalid webhook url"}).encode(
+                "utf-8"
+            ),
+            False,
+        ),
+        (dumps({"errcode": 0, "errmsg": "ok"}).encode("utf-8"), True),
+        (b"[]", True),
+        (b"not json", True),
+        (None, True),
+    ],
+)
+@mock.patch("requests.post")
+def test_plugin_wecombot_response_code(mock_post, content, expected):
+    """NotifyWeComBot(): a non-zero errcode in an HTTP 200 is a failure."""
+
+    response = requests.Response()
+    response.status_code = requests.codes.ok
+    response._content = content
+    mock_post.return_value = response
+
+    obj = Apprise.instantiate("wecombot://botkey")
+    assert obj.notify(body="body") is expected

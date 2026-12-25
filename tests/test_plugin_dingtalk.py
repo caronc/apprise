@@ -26,11 +26,12 @@
 # POSSIBILITY OF SUCH DAMAGE.
 
 # Disable logging for a cleaner testing output
-from json import loads
+from json import dumps, loads
 import logging
 from unittest import mock
 
 from helpers import AppriseURLTester
+import pytest
 import requests
 
 from apprise import Apprise, NotifyFormat
@@ -372,3 +373,33 @@ def test_plugin_dingtalk_url_format_round_trip():
     obj2 = Apprise.instantiate(obj.url())
     assert obj2.url_identifier == obj.url_identifier
     assert obj2.title_maxlen == obj.title_maxlen
+
+
+@pytest.mark.parametrize(
+    "content,expected",
+    [
+        (
+            dumps(
+                {"errcode": 310000, "errmsg": "keywords not in content"}
+            ).encode("utf-8"),
+            False,
+        ),
+        (dumps({"errcode": 0, "errmsg": "ok"}).encode("utf-8"), True),
+        # DingTalk's documentation shows the code as a string
+        (dumps({"errcode": "0", "errmsg": "ok"}).encode("utf-8"), True),
+        (b"[]", True),
+        (b"not json", True),
+        (None, True),
+    ],
+)
+@mock.patch("requests.post")
+def test_plugin_dingtalk_response_code(mock_post, content, expected):
+    """NotifyDingTalk(): a non-zero errcode in an HTTP 200 is a failure."""
+
+    response = requests.Response()
+    response.status_code = requests.codes.ok
+    response._content = content
+    mock_post.return_value = response
+
+    obj = Apprise.instantiate("dingtalk://{}".format("a" * 8))
+    assert obj.notify(body="body") is expected
