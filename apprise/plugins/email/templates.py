@@ -126,7 +126,7 @@ EMAIL_TEMPLATES = (
             "login_type": (WebBaseLogin.EMAIL,),
         },
     ),
-    # GMX Mail
+    # GMX Mail (GMX.com)
     (
         "GMX Mail",
         re.compile(
@@ -142,6 +142,8 @@ EMAIL_TEMPLATES = (
             "login_type": (WebBaseLogin.EMAIL,),
         },
     ),
+    # GMX Mail (GMX.net)
+    # GMX.net, GMX.de, GMX.at and GMX.ch accounts have their own mail server
     (
         "GMX Mail (GMX.net)",
         re.compile(
