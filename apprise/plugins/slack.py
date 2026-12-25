@@ -2049,7 +2049,7 @@ class NotifySlack(NotifyBase):
 
             if result.group("gov"):
                 # provide gov parameters
-                params = (
+                params += (
                     "?" if not params else "&"
                 ) + f"mode={SlackMode.WEBHOOK_GOV}"
 
