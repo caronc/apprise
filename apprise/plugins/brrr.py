@@ -72,7 +72,7 @@ class NotifyBrrr(NotifyBase):
     template_tokens = {
         **NotifyBase.template_tokens,
         "token": {
-            "name": _("Webhook Secret"),
+            "name": _("Webhook Token"),
             "type": "string",
             "private": True,
             "required": True,
@@ -88,12 +88,12 @@ class NotifyBrrr(NotifyBase):
         },
         "thread_id": {"name": _("Thread ID"), "type": "string"},
         "interruption_level": {
-            "name": _("Interruption Level"),
+            "name": _("Level"),
             "type": "choice:string",
             "values": LEVELS,
         },
         "volume": {
-            "name": _("Critical Alert Volume"),
+            "name": _("Volume"),
             "type": "float",
             "min": 0,
             "max": 1,
