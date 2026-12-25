@@ -399,6 +399,13 @@ FLEET = (
         {"status": "success"},
     ),
     (
+        "easysendsms",
+        f"easysendsms://{TOKEN}/Alert/12125550001/12125559999",
+        "12125550001",
+        "12125559999",
+        {"status": "OK", "messageIds": ["OK: 0001"]},
+    ),
+    (
         "kavenegar",
         "kavenegar://12125550000/12125550001/12125559999",
         "12125550001",
