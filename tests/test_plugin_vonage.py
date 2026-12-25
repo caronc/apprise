@@ -422,6 +422,8 @@ def test_plugin_vonage_refused(mock_post, messages):
         dumps({"messages": {"status": "9"}}),
         dumps({"messages": []}),
         dumps({"messages": [None, "9", {}]}),
+        # Nested too deeply to be read
+        pytest.param("[" * 200000, id="deep"),
     ],
 )
 @mock.patch("requests.post")
@@ -472,3 +474,38 @@ def test_plugin_vonage_refused_target(mock_post):
     assert aobj.add(f"{url}?retry=1&wait=0")
     assert bool(aobj.notify("body")) is True
     assert called == [*targets, "15551232002"]
+
+
+@pytest.mark.parametrize(
+    "status, expected",
+    [
+        # A documented code is explained
+        ("9", "The account does not have enough credit, error=9."),
+        # A code we do not know is still shown
+        ("99", "Unknown reason, error=99."),
+        # Anything else is not repeated
+        ("private", "Unknown reason, error=None."),
+        (["private"], "Unknown reason, error=None."),
+        (float("inf"), "Unknown reason, error=None."),
+    ],
+)
+@mock.patch("requests.post")
+def test_plugin_vonage_refused_warning(mock_post, status, expected):
+    """The warning explains the refusal without repeating Vonage's text."""
+
+    mock_post.return_value = _vonage_response(
+        {"status": status, "error-text": "private"}
+    )
+
+    obj = Apprise.instantiate(
+        f"vonage://AC{'a' * 8}:{'b' * 16}@15551232000/15551232001"
+    )
+    with mock.patch.object(obj.logger, "warning") as warning:
+        assert obj.send("body") is False
+
+    # Build the text the way the logger would
+    assert warning.call_count == 1
+    template, *args = warning.call_args[0]
+    message = template % tuple(args)
+    assert message.endswith(expected)
+    assert "private" not in message
