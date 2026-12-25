@@ -400,7 +400,7 @@ class NotifyPushplus(NotifyBase):
             *self.template_tokens["token"]["regex"],
         )
         if not self.token:
-            msg = "The Pushplus token ({}) is invalid.".format(token)
+            msg = "An invalid Pushplus token was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

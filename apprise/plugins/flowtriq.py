@@ -142,9 +142,7 @@ class NotifyFlowtriq(NotifyBase):
         # API Key
         self.apikey = validate_regex(apikey)
         if not self.apikey:
-            msg = "An invalid Flowtriq API Key ({}) was specified.".format(
-                apikey
-            )
+            msg = "An invalid Flowtriq API Key was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

@@ -220,7 +220,7 @@ class NotifyGroundmail(NotifyBase):
             apikey, *self.template_tokens["apikey"]["regex"]
         )
         if not self.apikey:
-            msg = f"An invalid Groundmail API Key ({apikey}) was specified."
+            msg = "An invalid Groundmail API Key was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

@@ -26,6 +26,7 @@
 # POSSIBILITY OF SUCH DAMAGE.
 
 # Disable logging for a cleaner testing output
+from json import loads
 import logging
 from unittest import mock
 
@@ -437,3 +438,22 @@ def test_plugin_lametric_default_user_identifier():
 
     assert bare.url_identifier == named.url_identifier
     assert bare.url_identifier != other.url_identifier
+
+
+@mock.patch("requests.post")
+def test_plugin_lametric_cycles_zero(mock_post):
+    """cycles=0 keeps the message on the screen until it is dismissed."""
+    response = requests.Request()
+    response.status_code = requests.codes.ok
+    mock_post.return_value = response
+
+    obj = Apprise.instantiate(f"lametric://{UUID4}@192.168.1.2/?cycles=0")
+    assert isinstance(obj, NotifyLametric)
+    assert obj.notify(body="body")
+
+    payload = loads(mock_post.call_args[1]["data"])
+    assert payload["model"]["cycles"] == 0
+
+    # The setting is kept when the URL is rebuilt
+    assert "cycles=0" in obj.url()
+    assert Apprise.instantiate(obj.url()).cycles == 0

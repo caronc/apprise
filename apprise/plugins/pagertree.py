@@ -187,10 +187,7 @@ class NotifyPagerTree(NotifyBase):
             integration, r"^int_[a-zA-Z0-9\-_]{7,14}$"
         )
         if not self.integration:
-            msg = (
-                "An invalid PagerTree Integration ID "
-                f"({integration}) was specified."
-            )
+            msg = "An invalid PagerTree Integration ID was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

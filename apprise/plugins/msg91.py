@@ -168,10 +168,7 @@ class NotifyMSG91(NotifyBase):
             authkey, *self.template_tokens["authkey"]["regex"]
         )
         if not self.authkey:
-            msg = (
-                "An invalid MSG91 Authentication Key "
-                f"({authkey}) was specified."
-            )
+            msg = "An invalid MSG91 Authentication Key was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 
@@ -180,7 +177,7 @@ class NotifyMSG91(NotifyBase):
             template, *self.template_tokens["template"]["regex"]
         )
         if not self.template:
-            msg = f"An invalid MSG91 Template ID ({template}) was specified."
+            msg = "An invalid MSG91 Template ID was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

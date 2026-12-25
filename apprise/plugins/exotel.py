@@ -268,16 +268,14 @@ class NotifyExotel(NotifyBase):
         # Account SID
         self.sid = validate_regex(sid)
         if not self.sid:
-            msg = "An invalid Exotel SID ({}) was specified.".format(sid)
+            msg = "An invalid Exotel SID was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 
         # API Token (associated with account)
         self.token = validate_regex(token)
         if not self.token:
-            msg = "An invalid Exotel API Token ({}) was specified.".format(
-                token
-            )
+            msg = "An invalid Exotel API Token was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 
@@ -285,9 +283,7 @@ class NotifyExotel(NotifyBase):
         # carry this separately, so default it to the account SID.
         self.apikey = validate_regex(apikey if apikey else sid)
         if not self.apikey:
-            msg = "An invalid Exotel API Key ({}) was specified.".format(
-                apikey
-            )
+            msg = "An invalid Exotel API Key was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

@@ -1510,6 +1510,11 @@ class ConfigBase(URLBase):
                         )
                         continue
 
+                    # A native URL (https://hooks.slack.com/...) only reveals
+                    # its service once parsed. Use that schema below so its
+                    # settings are mapped like those of an Apprise URL.
+                    schema = results_["schema"]
+
                 if isinstance(tokens, (list, tuple, set)):
                     # Keep YAML names before aliases are mapped (smtp to
                     # smtp_host). Name and from can both feed from_addr,

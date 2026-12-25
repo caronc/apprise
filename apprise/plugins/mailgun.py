@@ -228,7 +228,7 @@ class NotifyMailgun(NotifyBase):
         # API Key (associated with project)
         self.apikey = validate_regex(apikey)
         if not self.apikey:
-            msg = f"An invalid Mailgun API Key ({apikey}) was specified."
+            msg = "An invalid Mailgun API Key was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

@@ -1340,3 +1340,34 @@ def test_plugin_ntfy_login_destination(mocker, url, hostname, auth, bearer):
     assert obj.notify(body="test") is True
     assert urlparse(mock_post.call_args.args[0]).hostname == hostname
     assert mock_post.call_args.kwargs["auth"] == auth
+
+
+@pytest.mark.parametrize(
+    "overflow,size,sizes",
+    [
+        # The longest message every ntfy server accepts
+        ("split", 4095, [4095]),
+        ("truncate", 4095, [4095]),
+        # One more would be turned into an attachment, or refused
+        ("split", 4096, [4095, 1]),
+        ("truncate", 4096, [4095]),
+        ("split", 7800, [4095, 3705]),
+        ("truncate", 7800, [4095]),
+    ],
+)
+def test_plugin_ntfy_message_limit(mocker, overflow, size, sizes):
+    """No message is longer than what ntfy accepts by default."""
+    response = mock.Mock()
+    response.content = b""
+    response.status_code = requests.codes.ok
+    mock_post = mocker.patch("requests.post", return_value=response)
+
+    obj = Apprise.instantiate(f"ntfy://localhost/topic?overflow={overflow}")
+    assert isinstance(obj, NotifyNtfy)
+    assert obj.notify(body="a" * size) is True
+
+    messages = [
+        json.loads(call.kwargs["data"])["message"]
+        for call in mock_post.call_args_list
+    ]
+    assert [len(message) for message in messages] == sizes

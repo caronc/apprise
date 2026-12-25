@@ -168,7 +168,7 @@ The Apprise options are as follows:
 
 ## PERSISTENT STORAGE
 
-Persistent storage by default writes to the following location unless the environment variable `APPRISE_STORAGE_PATH` overrides it and/or `--storage-path` (`-SP`) is specified to override it:
+Persistent storage by default writes to the following location unless the environment variable `APPRISE_STORAGE_PATH` overrides it and/or `--storage-path` (`-S`) is specified to override it:
 
     ~/.local/share/apprise/cache
 

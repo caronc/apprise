@@ -196,7 +196,7 @@ class NotifyBurstSMS(NotifyBase):
             apikey, *self.template_tokens["apikey"]["regex"]
         )
         if not self.apikey:
-            msg = f"An invalid Burst SMS API Key ({apikey}) was specified."
+            msg = "An invalid Burst SMS API Key was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 
@@ -205,7 +205,7 @@ class NotifyBurstSMS(NotifyBase):
             secret, *self.template_tokens["secret"]["regex"]
         )
         if not self.secret:
-            msg = f"An invalid Burst SMS API Secret ({secret}) was specified."
+            msg = "An invalid Burst SMS API Secret was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

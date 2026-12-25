@@ -2152,6 +2152,39 @@ def test_is_domain_service_target():
     assert utils.parse.is_domain_service_target("+()") is False
     assert utils.parse.is_domain_service_target("+") is False
 
+    # The whole name must conform; its ending is not silently dropped
+    assert utils.parse.is_domain_service_target("a.b.c") is False
+    assert utils.parse.is_domain_service_target("service!") is False
+    assert utils.parse.is_domain_service_target("service!:target") is False
+
+    # Look-alike letters are not a-z (Kelvin sign, long s, dotted/dotless i)
+    for letter in ("\u212a", "\u017f", "\u0130", "\u0131"):
+        for entry in (f"notify.{letter}ey", f"{letter}ey.service"):
+            assert utils.parse.is_domain_service_target(entry) is False
+
+    # They are still fine in a target, which is passed along as typed
+    assert utils.parse.is_domain_service_target("service:\u212aey")[
+        "targets"
+    ] == ["\u212aey"]
+
+    # Targets are passed along exactly as they were typed
+    for target in (
+        "phone!!!",
+        "target:extra",
+        "+15551234567",
+        "user@example.com",
+        "#room:example.com",
+    ):
+        result = utils.parse.is_domain_service_target(
+            f"domain.service:{target}"
+        )
+        assert result["domain"] == "domain"
+        assert result["service"] == "service"
+        assert result["targets"] == [target]
+
+    # A colon with nothing after it is the same as having no targets
+    assert utils.parse.is_domain_service_target("service:")["targets"] == []
+
     # Valid entries
     result = utils.parse.is_domain_service_target("service")
     assert isinstance(result, dict)
@@ -2475,6 +2508,33 @@ def test_parse_domain_service_targets():
     assert len(results) == 1
     assert "service:target1,target2" in results
 
+    # One target, or more than two, all stay with their service
+    for entry in ("service:t1", "domain.service:t1", "service:t1,t2,t3"):
+        assert utils.parse.parse_domain_service_targets(entry) == [entry]
+
+    # Several entries in one string are still told apart
+    assert utils.parse.parse_domain_service_targets(
+        "service1:t1 domain.service2:t2,t3,t4, service3"
+    ) == ["service1:t1", "domain.service2:t2,t3,t4", "service3"]
+
+    # Entries are kept whole, whatever they hold
+    for entry in (
+        "a.b.c",
+        "service:target:extra",
+        "service:my.device",
+        "service:a@example.com,b@example.com",
+    ):
+        assert utils.parse.parse_domain_service_targets(entry) == [entry]
+
+    # A bad entry is kept for reporting, or left out if asked
+    assert utils.parse.parse_domain_service_targets("a.b.c service") == [
+        "a.b.c",
+        "service",
+    ]
+    assert utils.parse.parse_domain_service_targets(
+        "a.b.c service", store_unparseable=False
+    ) == ["service"]
+
     # Handle unparseables
     results = utils.parse.parse_domain_service_targets(
         ": %invalid ^entries%", store_unparseable=False
@@ -2485,6 +2545,7 @@ def test_parse_domain_service_targets():
     # Verify many separators complete in reasonable time.
     t0 = time.monotonic()
     utils.parse.parse_domain_service_targets("ha.smtp" + " , " * 30)
+    utils.parse.parse_domain_service_targets(" " * 20000 + "!")
     assert time.monotonic() - t0 < 5.0
 
 

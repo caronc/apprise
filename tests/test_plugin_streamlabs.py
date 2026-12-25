@@ -71,6 +71,34 @@ apprise_url_tests = (
             "instance": AppriseImproperlyConfigured,
         },
     ),
+    # Test incorrect donation amounts and alert durations
+    *(
+        (
+            f"strmlabs://IcIcArukDQtuC1is1X1UdKZjTg118Lag2vScOmso/?{value}",
+            {
+                "instance": AppriseImproperlyConfigured,
+            },
+        )
+        for value in (
+            "amount=abc",
+            "amount=-5",
+            "amount=nan",
+            "amount=inf",
+            "duration=abc",
+            "duration=-1",
+            "duration=1.5",
+        )
+    ),
+    # Donations take a decimal amount
+    (
+        (
+            "strmlabs://IcIcArukDQtuC1is1X1UdKZjTg118Lag2vScOmso/"
+            "?amount=4.99&call=donations"
+        ),
+        {
+            "instance": NotifyStreamlabs,
+        },
+    ),
     # Test complete params - donations
     (
         (
@@ -351,3 +379,94 @@ def test_plugin_streamlabs_call_case():
             access_token="IcIcArukDQtuC1is1X1UdKZjTg118Lag2vScOmso",
             call="bogus",
         )
+
+
+def test_plugin_streamlabs_amount_and_duration():
+    """NotifyStreamlabs() amount= and duration= values."""
+
+    url = "strmlabs://IcIcArukDQtuC1is1X1UdKZjTg118Lag2vScOmso/?call=donations"
+
+    # Defaults
+    obj = apprise.Apprise.instantiate(url)
+    assert obj.amount == 0
+    assert obj.duration == 1000
+
+    # Whole and decimal amounts, and a duration, are kept as numbers
+    obj = apprise.Apprise.instantiate(f"{url}&amount=20&duration=2500")
+    assert obj.amount == 20
+    assert isinstance(obj.amount, int)
+    assert obj.duration == 2500
+    assert "amount=20&" in obj.url()
+
+    obj = apprise.Apprise.instantiate(f"{url}&amount=4.99")
+    assert obj.amount == 4.99
+    assert "amount=4.99&" in obj.url()
+
+    # A copy built from url() reads the same values
+    obj = apprise.Apprise.instantiate(obj.url())
+    assert obj.amount == 4.99
+    assert obj.duration == 1000
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    (
+        {"duration": float("inf")},
+        {"duration": None},
+        {"amount": 10**400},
+        {"amount": None},
+    ),
+)
+def test_plugin_streamlabs_number_errors(kwargs):
+    """Numbers from YAML or Python that cannot be used are refused."""
+    with pytest.raises(AppriseImproperlyConfigured):
+        NotifyStreamlabs(
+            access_token="IcIcArukDQtuC1is1X1UdKZjTg118Lag2vScOmso",
+            **kwargs,
+        )
+
+
+@pytest.mark.parametrize("call", ("alerts", "donations"))
+@mock.patch("requests.post")
+def test_plugin_streamlabs_throttle(mock_post, call):
+    """Alerts and donations both wait their turn before being sent."""
+
+    mock_post.return_value = mock.Mock()
+    mock_post.return_value.status_code = requests.codes.ok
+
+    obj = apprise.Apprise.instantiate(
+        f"strmlabs://IcIcArukDQtuC1is1X1UdKZjTg118Lag2vScOmso/?call={call}"
+    )
+
+    # Nothing may be posted until throttle() has been called
+    with mock.patch.object(
+        obj, "throttle", side_effect=lambda: mock_post.assert_not_called()
+    ) as mock_throttle:
+        assert obj.send(body="the body") is True
+
+    assert mock_throttle.call_count == 1
+    assert mock_post.call_count == 1
+
+
+@mock.patch("requests.post")
+def test_plugin_streamlabs_number_payload(mock_post):
+    """The amount and duration are sent to Streamlabs as given."""
+
+    mock_post.return_value = mock.Mock()
+    mock_post.return_value.status_code = requests.codes.ok
+
+    url = (
+        "strmlabs://IcIcArukDQtuC1is1X1UdKZjTg118Lag2vScOmso/"
+        "?amount=4.99&duration=2500"
+    )
+
+    # Donations carry the amount
+    obj = apprise.Apprise.instantiate(f"{url}&call=donations")
+    assert obj.notify(body="the body") is True
+    assert mock_post.call_args[1]["data"]["amount"] == 4.99
+
+    # Alerts carry the duration
+    mock_post.reset_mock()
+    obj = apprise.Apprise.instantiate(f"{url}&call=alerts")
+    assert obj.notify(body="the body") is True
+    assert mock_post.call_args[1]["data"]["duration"] == 2500

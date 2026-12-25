@@ -113,9 +113,7 @@ class NotifyPushjet(NotifyBase):
         # Secret Key (associated with project)
         self.secret_key = validate_regex(secret_key)
         if not self.secret_key:
-            msg = (
-                f"An invalid Pushjet Secret Key ({secret_key}) was specified."
-            )
+            msg = "An invalid Pushjet Secret Key was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

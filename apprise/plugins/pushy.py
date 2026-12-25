@@ -132,7 +132,7 @@ class NotifyPushy(NotifyBase):
         # Access Token (associated with project)
         self.apikey = validate_regex(apikey)
         if not self.apikey:
-            msg = f"An invalid Pushy Secret API Key ({apikey}) was specified."
+            msg = "An invalid Pushy Secret API Key was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 
