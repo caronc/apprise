@@ -3909,7 +3909,7 @@ def test_notify_markdown_general():
     assert chunks[0].get("title") == ""
 
     # Repair a bold span left open by Markdown truncation.
-    obj.body_maxlen = 6
+    obj.body_maxlen = 8
     chunks = obj._apply_overflow(
         body="**bold text**",
         title="",
@@ -3920,7 +3920,7 @@ def test_notify_markdown_general():
     assert chunks[0].get("body") == "**bold**"
 
     # Escape an unmatched opener when the discarded tail has no closer.
-    obj.body_maxlen = 4
+    obj.body_maxlen = 5
     chunks = obj._apply_overflow(
         body="*_a_ and a literal * elsewhere",
         title="",
@@ -4310,6 +4310,79 @@ def test_markdown_overflow_keeps_escape_with_its_character():
     # A complete escaped backslash pair is kept when truncating.
     ap_obj.notify(body="x" * 18 + "\\" + "y" * 5, body_format="text")
     assert obj.sent[-1]["body"] == "x" * 18 + "\\\\"
+
+
+@pytest.mark.parametrize(
+    "title_once, overflow, expected",
+    [
+        # The first line fits as it is, as do the last two together, but not
+        # once the unpaired asterisks are escaped
+        (
+            False,
+            OverflowMode.SPLIT,
+            [
+                ("Files [1/3]", "use (\\*a) or"),
+                ("Files [2/3]", "(\\*b)\nin \\*.py1"),
+                ("Files [3/3]", "in \\*.py2"),
+            ],
+        ),
+        (
+            True,
+            OverflowMode.SPLIT,
+            [
+                ("Files", "use (\\*a) or"),
+                ("", "(\\*b)\nin \\*.py1"),
+                ("", "in \\*.py2"),
+            ],
+        ),
+        # Truncating cuts the message a little earlier instead
+        (
+            False,
+            OverflowMode.TRUNCATE,
+            [("Files", "use (\\*a) or (\\*b")],
+        ),
+    ],
+)
+def test_markdown_overflow_counts_repairs(title_once, overflow, expected):
+    """Characters added by the Markdown repair count towards the limit."""
+
+    obj = _format_recorder(
+        NotifyFormat.MARKDOWN, body_maxlen=17, overflow=overflow
+    )
+    obj.overflow_display_title_once = title_once
+    ap_obj = Apprise()
+    ap_obj.add(obj)
+    assert ap_obj.notify(
+        title="Files",
+        body="use (*a) or (*b)\nin *.py1\nin *.py2",
+        body_format=NotifyFormat.MARKDOWN,
+    )
+    assert [(s["title"], s["body"]) for s in obj.sent] == expected
+
+
+@pytest.mark.parametrize("title_once", [True, False])
+def test_markdown_overflow_repair_single_character(title_once):
+    """An escaped character that can never fit is still delivered."""
+
+    obj = _format_recorder(
+        NotifyFormat.MARKDOWN, body_maxlen=1, overflow=OverflowMode.SPLIT
+    )
+    obj.overflow_display_title_once = title_once
+    ap_obj = Apprise()
+    ap_obj.add(obj)
+    assert ap_obj.notify(body="*ab", body_format=NotifyFormat.MARKDOWN)
+    assert [s["body"] for s in obj.sent] == ["\\*", "a", "b"]
+
+    # Truncating has nothing left to send but the title
+    obj = _format_recorder(
+        NotifyFormat.MARKDOWN, body_maxlen=1, overflow=OverflowMode.TRUNCATE
+    )
+    ap_obj = Apprise()
+    ap_obj.add(obj)
+    assert ap_obj.notify(
+        title="Title", body="*ab", body_format=NotifyFormat.MARKDOWN
+    )
+    assert [(s["title"], s["body"]) for s in obj.sent] == [("Title", "")]
 
 
 def test_overflow_split_leading_whitespace():

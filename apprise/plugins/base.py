@@ -1322,10 +1322,22 @@ class NotifyBase(URLBase):
             response.append({"body": body, "title": title})
             return response
 
+        # Repairing Markdown can add characters to a chunk. Services with their
+        # own dialect are measured again after they convert it; all others have
+        # to fit once repaired.
+        enforce_repaired_size = (
+            body_format == NotifyFormat.MARKDOWN
+            and not body_passthrough
+            and type(self).dialect_convert is NotifyBase.dialect_convert
+        )
+
         # TRUNCATE mode: hard truncation (no smart-splitting)
         if overflow == OverflowMode.TRUNCATE:
-            truncated = body[:body_maxlen].lstrip("\r\n\x0b\x0c").rstrip()
-            if body_format == NotifyFormat.MARKDOWN and not body_passthrough:
+            cut = body_maxlen
+            truncated = body[:cut].lstrip("\r\n\x0b\x0c").rstrip()
+            while (
+                body_format == NotifyFormat.MARKDOWN and not body_passthrough
+            ):
                 # An odd run of trailing backslashes means the last one
                 # lost the character it escaped; drop it so it does not
                 # dangle at the end of the message.
@@ -1334,8 +1346,8 @@ class NotifyBase(URLBase):
 
                 # Repair truncated constructs before dialect conversion.
                 # Bounded discarded text can identify a possible closer.
-                lookahead_end = body_maxlen + body_maxlen * 8
-                lookahead = body[body_maxlen:lookahead_end]
+                lookahead_end = cut + body_maxlen * 8
+                lookahead = body[cut:lookahead_end]
                 boundary_next_ch = (
                     body[lookahead_end : lookahead_end + 1] or None
                 )
@@ -1345,6 +1357,13 @@ class NotifyBase(URLBase):
                     next_chunk=lookahead or None,
                     next_chunk_boundary_ch=boundary_next_ch,
                 )
+                excess = len(truncated) - body_maxlen
+                if not enforce_repaired_size or excess <= 0 or cut <= 0:
+                    break
+
+                # The repair pushed us over the limit; keep less of the body
+                cut = max(0, cut - excess)
+                truncated = body[:cut].lstrip("\r\n\x0b\x0c").rstrip()
             response.append({"body": truncated, "title": title})
             return response
 
@@ -1397,10 +1416,11 @@ class NotifyBase(URLBase):
                 effective_body_maxlen -= overflow_buffer
 
             # Use smart splitting instead of naive slicing
-            chunks = smart_split(
+            chunks = self._split_body(
                 body,
                 effective_body_maxlen,
                 body_format,
+                repaired=enforce_repaired_size,
             )
             count = len(chunks)
 
@@ -1428,7 +1448,7 @@ class NotifyBase(URLBase):
                 suffix = template.format(idx, count) if show_counter else ""
                 response.append(
                     {
-                        "body": chunk_body.lstrip("\r\n\x0b\x0c").rstrip(),
+                        "body": chunk_body,
                         "title": f"{title}{suffix}",
                         # Preserve this repeated title if dialect conversion
                         # splits the chunk again.
@@ -1442,55 +1462,36 @@ class NotifyBase(URLBase):
             # (this covers both overflow_display_title_once=True
             #  and the edge case body_maxlen <= 0 with amalgamated title)
             #
-            response = []
-            consumed = 0
-            remainder = body
-
             if body_maxlen > 0 and body:
-                # First chunk uses body_maxlen (which already accounts for
-                # the title)
-                first_chunks = smart_split(
+                # The first chunk uses body_maxlen (which already accounts for
+                # the title); the rest use the full body_maxlen of the service
+                first_body, *chunks = self._split_body(
                     body,
-                    body_maxlen,
+                    self.body_maxlen,
                     body_format,
-                )
-                first_body = first_chunks[0] if first_chunks else ""
-                consumed = len(first_body)
-                remainder = body[consumed:]
-
-                response.append(
-                    {
-                        "body": first_body.lstrip("\r\n\x0b\x0c").rstrip(),
-                        "title": title,
-                    }
+                    first_limit=body_maxlen,
+                    repaired=enforce_repaired_size,
                 )
 
             else:
                 # body_maxlen <= 0 or no body; send title only, still honouring
                 # body
-                response.append(
-                    {
-                        "body": "",
-                        "title": title,
-                    }
-                )
-                # remainder stays as full body; will be split below
-
-            # Remaining chunks: no title, use the full body_maxlen of the
-            # service
-            if remainder:
-                more_chunks = smart_split(
-                    remainder,
-                    self.body_maxlen,
-                    body_format,
-                )
-                for chunk_body in more_chunks:
-                    response.append(
-                        {
-                            "body": chunk_body.lstrip("\r\n\x0b\x0c").rstrip(),
-                            "title": "",
-                        }
+                first_body = ""
+                chunks = (
+                    self._split_body(
+                        body,
+                        self.body_maxlen,
+                        body_format,
+                        repaired=enforce_repaired_size,
                     )
+                    if body
+                    else []
+                )
+
+            response = [{"body": first_body, "title": title}]
+            response.extend(
+                {"body": chunk_body, "title": ""} for chunk_body in chunks
+            )
 
         if body_format == NotifyFormat.MARKDOWN and not body_passthrough:
             # Repair chunks before dialect conversion. Raw lookahead classifies
@@ -1507,6 +1508,64 @@ class NotifyBase(URLBase):
                 )
 
         return response
+
+    @staticmethod
+    def _split_body(
+        body: str,
+        limit: int,
+        body_format: Optional[NotifyFormat] = None,
+        first_limit: Optional[int] = None,
+        repaired: bool = False,
+    ) -> list[str]:
+        """Split a body into chunks of up to ``limit`` characters.
+
+        ``first_limit`` sets a different limit for the first chunk. Set
+        ``repaired`` when the chunks must still be within their limit after
+        ``commonmark_repair_chunk()`` adds its escapes and closing markers.
+        The chunks themselves are returned unrepaired.
+        """
+        size = limit
+        first_size = first_limit
+        while True:
+            if first_size is None:
+                chunks = smart_split(body, size, body_format)
+            else:
+                chunks = smart_split(body, first_size, body_format)[:1]
+                chunks += smart_split(
+                    body[len(chunks[0]) :], size, body_format
+                )
+
+            chunks = [c.lstrip("\r\n\x0b\x0c").rstrip() for c in chunks]
+            if not repaired:
+                return chunks
+
+            # Find out how far the repaired chunks are over their limit
+            pending = {}
+            excess = first_excess = 0
+            for idx, chunk in enumerate(chunks):
+                text, pending = commonmark_repair_chunk(
+                    chunk,
+                    pending,
+                    next_chunk=(
+                        chunks[idx + 1] if idx + 1 < len(chunks) else None
+                    ),
+                )
+                if idx == 0 and first_limit is not None:
+                    first_excess = max(0, len(text) - first_limit)
+                else:
+                    excess = max(excess, len(text) - limit)
+
+            # Split again with that much room set aside; a chunk of a single
+            # character can not be made any smaller
+            retry = False
+            if excess and size > 1:
+                size = max(1, size - excess)
+                retry = True
+            if first_excess and first_size > 1:
+                first_size = max(1, first_size - first_excess)
+                retry = True
+            if not retry:
+                return chunks
 
     def _apply_dialect_overflow(
         self,
