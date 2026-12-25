@@ -1371,3 +1371,106 @@ def test_plugin_ntfy_message_limit(mocker, overflow, size, sizes):
         for call in mock_post.call_args_list
     ]
     assert [len(message) for message in messages] == sizes
+
+
+@pytest.mark.parametrize("overflow,count", [("split", 3), ("truncate", 1)])
+def test_plugin_ntfy_message_limit_in_bytes(mocker, overflow, count):
+    """ntfy counts bytes; a Cyrillic letter takes two of them."""
+    response = mock.Mock()
+    response.content = b""
+    response.status_code = requests.codes.ok
+    mock_post = mocker.patch("requests.post", return_value=response)
+
+    obj = Apprise.instantiate(f"ntfy://localhost/topic?overflow={overflow}")
+    assert isinstance(obj, NotifyNtfy)
+    body = "Резервное копирование завершено. " * 150
+    assert obj.notify(body=body) is True
+
+    # A message that is too long for ntfy's JSON would become an attachment
+    messages = [
+        json.loads(call.kwargs["data"])["message"]
+        for call in mock_post.call_args_list
+    ]
+    assert len(messages) == count
+    assert all(len(message.encode("utf-8")) <= 4095 for message in messages)
+    # The room is used, and the text is complete up to where it ends
+    assert len(messages[0].encode("utf-8")) > 4000
+    assert body.startswith(" ".join(messages))
+    if overflow == "split":
+        assert " ".join(messages) == body.rstrip()
+
+
+@pytest.mark.parametrize("letters,attached", [(2047, False), (2500, True)])
+def test_plugin_ntfy_upstream_in_bytes(mocker, letters, attached):
+    """Text that fits stays a message; longer text is uploaded as a file."""
+    response = mock.Mock()
+    response.content = b""
+    response.status_code = requests.codes.ok
+    mock_post = mocker.patch("requests.post", return_value=response)
+
+    obj = Apprise.instantiate("ntfy://localhost/topic")
+    assert isinstance(obj, NotifyNtfy)
+
+    # Every letter takes two bytes
+    body = "я" * letters
+    assert obj.notify(body=body) is True
+    assert mock_post.call_count == 1
+
+    kwargs = mock_post.call_args.kwargs
+    if attached:
+        # An upload has a file name and carries only the text
+        assert kwargs["params"]["filename"]
+        assert kwargs["data"].decode("utf-8") == body
+
+    else:
+        assert kwargs["params"] is None
+        assert json.loads(kwargs["data"])["message"] == body
+
+
+@pytest.mark.parametrize("overflow", ["split", "truncate"])
+def test_plugin_ntfy_title_in_bytes(mocker, overflow):
+    """The title is cut in bytes and counts towards the message limit."""
+    response = mock.Mock()
+    response.content = b""
+    response.status_code = requests.codes.ok
+    mock_post = mocker.patch("requests.post", return_value=response)
+
+    obj = Apprise.instantiate(f"ntfy://localhost/topic?overflow={overflow}")
+    assert obj.notify(title="т" * 1500, body="я" * 9000) is True
+
+    for call in mock_post.call_args_list:
+        payload = json.loads(call.kwargs["data"])
+        title = payload["title"].encode("utf-8")
+        assert 180 < len(title) <= 200
+        assert len(title + payload["message"].encode("utf-8")) <= 4095
+
+
+@pytest.mark.parametrize("overflow,count", [("split", 2), ("truncate", 1)])
+def test_plugin_ntfy_markdown_limit(mocker, overflow, count):
+    """Long bold text stays a message instead of becoming an upload."""
+    response = mock.Mock()
+    response.content = b""
+    response.status_code = requests.codes.ok
+    mock_post = mocker.patch("requests.post", return_value=response)
+
+    aobj = Apprise()
+    aobj.add(f"ntfy://localhost/topic?format=markdown&overflow={overflow}")
+    assert aobj.notify(
+        body="**" + "я" * 3000 + "**", body_format=NotifyFormat.MARKDOWN
+    )
+    assert mock_post.call_count == count
+
+    # An upload would have a file name in its parameters
+    assert all(
+        call.kwargs["params"] is None for call in mock_post.call_args_list
+    )
+    messages = [
+        json.loads(call.kwargs["data"])["message"]
+        for call in mock_post.call_args_list
+    ]
+    assert all(len(message.encode("utf-8")) <= 4095 for message in messages)
+
+    # Bold is closed where the first piece ends
+    assert messages[0].startswith("**я") and messages[0].endswith("я**")
+    if overflow == "split":
+        assert "".join(messages).replace("*", "") == "я" * 3000
