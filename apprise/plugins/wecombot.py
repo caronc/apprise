@@ -86,7 +86,9 @@ class NotifyWeComBot(NotifyBase):
 
     # WeCom Bot text messages are limited to 2048 bytes
     body_maxlen = 2048
-    body_maxlen_in_bytes = True
+
+    # WeCom counts the message in bytes
+    maxlen_in_bytes = True
 
     # Define object templates
     templates = ("{schema}://{key}",)

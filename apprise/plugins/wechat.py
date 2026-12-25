@@ -143,7 +143,9 @@ class NotifyWeChat(NotifyBase):
 
     # WeCom text and markdown bodies are limited to 2048 bytes
     body_maxlen = 2048
-    body_maxlen_in_bytes = True
+
+    # WeCom counts the message in bytes
+    maxlen_in_bytes = True
 
     # WeCom application messages have no native separate title field
     title_maxlen = 0

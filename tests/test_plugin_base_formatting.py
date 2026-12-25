@@ -4383,3 +4383,88 @@ def test_direct_notify_accepts_plain_string_format():
 
     # No format at all falls back to send().
     assert obj._timed_send(body="x", title="", body_format=None) is False
+
+
+@pytest.mark.parametrize("amalgamate", [True, False])
+@pytest.mark.parametrize(
+    "overflow", [OverflowMode.SPLIT, OverflowMode.TRUNCATE]
+)
+def test_maxlen_in_bytes(overflow, amalgamate):
+    """Titles, counters and bodies are all sized in bytes when asked to."""
+
+    class ByteNotification(NotifyBase):
+        title_maxlen = 200
+        body_maxlen = 1000
+        maxlen_in_bytes = True
+        overflow_amalgamate_title = amalgamate
+
+    # Every letter takes two bytes
+    obj = ByteNotification()
+    chunks = obj._apply_overflow(
+        "я" * 1500, title="т" * 150, overflow=overflow
+    )
+
+    for chunk in chunks:
+        title = len(chunk["title"].encode("utf-8"))
+        body = len(chunk["body"].encode("utf-8"))
+        assert title <= 200
+        assert body + (title if amalgamate else 0) <= 1000
+
+    if overflow == OverflowMode.SPLIT:
+        # Nothing is lost, and the counter still fits in the title
+        assert "".join(chunk["body"] for chunk in chunks) == "я" * 1500
+        assert chunks[0]["title"].endswith(f"[1/{len(chunks)}]")
+
+
+@pytest.mark.parametrize(
+    "fmt", [NotifyFormat.TEXT, NotifyFormat.HTML, NotifyFormat.MARKDOWN]
+)
+@pytest.mark.parametrize(
+    "overflow", [OverflowMode.SPLIT, OverflowMode.TRUNCATE]
+)
+def test_maxlen_in_bytes_dialect(overflow, fmt):
+    """Text that grows in dialect_convert() is sized in bytes again."""
+    sent = []
+
+    class ByteDialectNotification(NotifyBase):
+        title_maxlen = 0
+        body_maxlen = 100
+        maxlen_in_bytes = True
+        notify_format = fmt
+
+        def dialect_convert(self, body, body_format=None, *args, **kwargs):
+            # Every letter becomes two
+            return body.replace("я", "яю")
+
+        def send(self, body, **kwargs):
+            sent.append(body)
+            return True
+
+    obj = ByteDialectNotification()
+    assert obj.notify(body="я" * 200, body_format=fmt, overflow=overflow)
+    assert all(len(body.encode("utf-8")) <= 100 for body in sent)
+
+    if overflow == OverflowMode.SPLIT:
+        assert "".join(sent) == "яю" * 200
+
+
+@pytest.mark.parametrize("amalgamate", [True, False])
+@pytest.mark.parametrize("overflow", list(OverflowMode))
+def test_maxlen_in_bytes_same_rules(overflow, amalgamate):
+    """Text of one byte per letter is handled the same either way."""
+
+    class CharNotification(NotifyBase):
+        title_maxlen = 200
+        body_maxlen = 1000
+        overflow_amalgamate_title = amalgamate
+
+    class ByteNotification(CharNotification):
+        maxlen_in_bytes = True
+
+    body = "The backup is done. " * 200
+    for title in ("", "Backup", "Backup " * 50):
+        assert ByteNotification()._apply_overflow(
+            body, title=title, overflow=overflow
+        ) == CharNotification()._apply_overflow(
+            body, title=title, overflow=overflow
+        )

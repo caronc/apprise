@@ -1398,3 +1398,48 @@ def test_plugin_ntfy_message_limit_in_bytes(mocker, overflow, count):
     assert body.startswith(" ".join(messages))
     if overflow == "split":
         assert " ".join(messages) == body.rstrip()
+
+
+@pytest.mark.parametrize("letters,attached", [(2047, False), (2500, True)])
+def test_plugin_ntfy_upstream_in_bytes(mocker, letters, attached):
+    """Text that fits stays a message; longer text is uploaded as a file."""
+    response = mock.Mock()
+    response.content = b""
+    response.status_code = requests.codes.ok
+    mock_post = mocker.patch("requests.post", return_value=response)
+
+    obj = Apprise.instantiate("ntfy://localhost/topic")
+    assert isinstance(obj, NotifyNtfy)
+
+    # Every letter takes two bytes
+    body = "я" * letters
+    assert obj.notify(body=body) is True
+    assert mock_post.call_count == 1
+
+    kwargs = mock_post.call_args.kwargs
+    if attached:
+        # An upload has a file name and carries only the text
+        assert kwargs["params"]["filename"]
+        assert kwargs["data"].decode("utf-8") == body
+
+    else:
+        assert kwargs["params"] is None
+        assert json.loads(kwargs["data"])["message"] == body
+
+
+@pytest.mark.parametrize("overflow", ["split", "truncate"])
+def test_plugin_ntfy_title_in_bytes(mocker, overflow):
+    """The title is cut in bytes and counts towards the message limit."""
+    response = mock.Mock()
+    response.content = b""
+    response.status_code = requests.codes.ok
+    mock_post = mocker.patch("requests.post", return_value=response)
+
+    obj = Apprise.instantiate(f"ntfy://localhost/topic?overflow={overflow}")
+    assert obj.notify(title="т" * 1500, body="я" * 9000) is True
+
+    for call in mock_post.call_args_list:
+        payload = json.loads(call.kwargs["data"])
+        title = payload["title"].encode("utf-8")
+        assert 180 < len(title) <= 200
+        assert len(title + payload["message"].encode("utf-8")) <= 4095
