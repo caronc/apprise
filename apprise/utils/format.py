@@ -211,12 +211,44 @@ def markdown_adjust(
     return split_at
 
 
+def text_size(text: str, in_bytes: bool = False) -> int:
+    """Return the length of ``text`` in characters or in UTF-8 bytes."""
+    if not in_bytes or text.isascii():
+        return len(text)
+    return len(text.encode("utf-8", "surrogatepass"))
+
+
+def fit_end(text: str, start: int, limit: int, in_bytes: bool = False) -> int:
+    """Return where the text that begins at ``start`` reaches ``limit``.
+
+    ``in_bytes`` counts UTF-8 bytes instead of characters. A character is
+    never cut in half, and at least one is always taken.
+    """
+    window = text[start : start + limit]
+    if not in_bytes or window.isascii():
+        return start + len(window)
+
+    raw = window.encode("utf-8", "surrogatepass")
+    if len(raw) <= limit:
+        return start + len(window)
+
+    # Step back to the first byte of the character that no longer fits
+    end = limit
+    while raw[end] & 0xC0 == 0x80:
+        end -= 1
+
+    return start + max(1, len(raw[:end].decode("utf-8", "surrogatepass")))
+
+
 def smart_split(
     text: str,
     limit: int,
     body_format: NotifyFormat,
+    in_bytes: bool = False,
 ) -> list[str]:
     """Split text within ``limit``, preferring natural boundaries.
+
+    ``limit`` counts characters, or UTF-8 bytes if ``in_bytes`` is set.
 
     Priority             Boundary
     -------------------  ---------------------------------------
@@ -237,12 +269,10 @@ def smart_split(
     length = len(text)
 
     while start < length:  # pragma: no branch
-        remaining = length - start
-        if remaining <= limit:
+        window_end = fit_end(text, start, limit, in_bytes)
+        if window_end >= length:
             result.append(text[start:])
             break
-
-        window_end = min(start + limit, length)
 
         # Each chunk is trimmed before it is sent, so a boundary inside the
         # whitespace that opens this window would produce an empty message.

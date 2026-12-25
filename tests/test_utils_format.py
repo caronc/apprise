@@ -638,3 +638,24 @@ def test_smart_split_keeps_long_html_entity() -> None:
         chunks = smart_split(text, limit, NotifyFormat.HTML)
         assert any(entity in chunk for chunk in chunks)
         assert "".join(chunks) == text
+
+
+def test_smart_split_in_bytes():
+    """A limit in bytes never cuts a character in half."""
+    # Letters of 1, 2, 3 and 4 bytes
+    text = "aя备🎉" * 20
+    for limit in range(1, 30):
+        chunks = smart_split(text, limit, NotifyFormat.TEXT, in_bytes=True)
+        assert "".join(chunks) == text
+        # A limit below 4 still has to let one emoji through
+        assert all(len(c.encode("utf-8")) <= max(limit, 4) for c in chunks)
+
+    # Natural boundaries are still preferred
+    assert smart_split(
+        "один два три", 15, NotifyFormat.TEXT, in_bytes=True
+    ) == ["один ", "два три"]
+    # Plain ASCII is split as before
+    assert smart_split("a" * 7, 5, NotifyFormat.TEXT, in_bytes=True) == [
+        "a" * 5,
+        "aa",
+    ]

@@ -59,7 +59,7 @@ from ..exception import AppriseImproperlyConfigured
 from ..locale import Translatable, gettext_lazy as _
 from ..persistent_store import PersistentStore
 from ..url import URLBase
-from ..utils.format import smart_split
+from ..utils.format import fit_end, smart_split, text_size
 from ..utils.parse import parse_bool, parse_list
 from ..utils.time import zoneinfo
 
@@ -230,6 +230,11 @@ class NotifyBase(URLBase):
 
     # The maximum allowable characters allowed in the body per message
     body_maxlen = 32768
+
+    # Set this to True if the service counts body_maxlen in UTF-8 bytes. A
+    # Cyrillic letter then counts as 2, a Chinese character as 3 and an emoji
+    # as 4 when a message is split or truncated.
+    body_maxlen_in_bytes = False
 
     # Defines the maximum allowable characters in the title; set this to zero
     # if a title can't be used. Titles that are not used but are defined are
@@ -1318,13 +1323,19 @@ class NotifyBase(URLBase):
             )
 
         # If the body fits, we are done
-        if body_maxlen > 0 and len(body) <= body_maxlen:
+        body_size = text_size(body, self.body_maxlen_in_bytes)
+        if body_maxlen > 0 and body_size <= body_maxlen:
             response.append({"body": body, "title": title})
             return response
 
         # TRUNCATE mode: hard truncation (no smart-splitting)
         if overflow == OverflowMode.TRUNCATE:
-            truncated = body[:body_maxlen].lstrip("\r\n\x0b\x0c").rstrip()
+            cut_at = (
+                fit_end(body, 0, body_maxlen, True)
+                if self.body_maxlen_in_bytes and body_maxlen > 0
+                else body_maxlen
+            )
+            truncated = body[:cut_at].lstrip("\r\n\x0b\x0c").rstrip()
             if body_format == NotifyFormat.MARKDOWN and not body_passthrough:
                 # An odd run of trailing backslashes means the last one
                 # lost the character it escaped; drop it so it does not
@@ -1334,8 +1345,8 @@ class NotifyBase(URLBase):
 
                 # Repair truncated constructs before dialect conversion.
                 # Bounded discarded text can identify a possible closer.
-                lookahead_end = body_maxlen + body_maxlen * 8
-                lookahead = body[body_maxlen:lookahead_end]
+                lookahead_end = cut_at + body_maxlen * 8
+                lookahead = body[cut_at:lookahead_end]
                 boundary_next_ch = (
                     body[lookahead_end : lookahead_end + 1] or None
                 )
@@ -1370,7 +1381,7 @@ class NotifyBase(URLBase):
             # Decide whether to show a counter (legacy condition)
             show_counter = (
                 title
-                and len(body) > body_maxlen
+                and body_size > body_maxlen
                 and (
                     (
                         self.overflow_amalgamate_title
@@ -1401,6 +1412,7 @@ class NotifyBase(URLBase):
                 body,
                 effective_body_maxlen,
                 body_format,
+                self.body_maxlen_in_bytes,
             )
             count = len(chunks)
 
@@ -1453,6 +1465,7 @@ class NotifyBase(URLBase):
                     body,
                     body_maxlen,
                     body_format,
+                    self.body_maxlen_in_bytes,
                 )
                 first_body = first_chunks[0] if first_chunks else ""
                 consumed = len(first_body)
@@ -1483,6 +1496,7 @@ class NotifyBase(URLBase):
                     remainder,
                     self.body_maxlen,
                     body_format,
+                    self.body_maxlen_in_bytes,
                 )
                 for chunk_body in more_chunks:
                     response.append(

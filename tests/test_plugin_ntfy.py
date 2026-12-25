@@ -1371,3 +1371,30 @@ def test_plugin_ntfy_message_limit(mocker, overflow, size, sizes):
         for call in mock_post.call_args_list
     ]
     assert [len(message) for message in messages] == sizes
+
+
+@pytest.mark.parametrize("overflow,count", [("split", 3), ("truncate", 1)])
+def test_plugin_ntfy_message_limit_in_bytes(mocker, overflow, count):
+    """ntfy counts bytes; a Cyrillic letter takes two of them."""
+    response = mock.Mock()
+    response.content = b""
+    response.status_code = requests.codes.ok
+    mock_post = mocker.patch("requests.post", return_value=response)
+
+    obj = Apprise.instantiate(f"ntfy://localhost/topic?overflow={overflow}")
+    assert isinstance(obj, NotifyNtfy)
+    body = "Резервное копирование завершено. " * 150
+    assert obj.notify(body=body) is True
+
+    # A message that is too long for ntfy's JSON would become an attachment
+    messages = [
+        json.loads(call.kwargs["data"])["message"]
+        for call in mock_post.call_args_list
+    ]
+    assert len(messages) == count
+    assert all(len(message.encode("utf-8")) <= 4095 for message in messages)
+    # The room is used, and the text is complete up to where it ends
+    assert len(messages[0].encode("utf-8")) > 4000
+    assert body.startswith(" ".join(messages))
+    if overflow == "split":
+        assert " ".join(messages) == body.rstrip()

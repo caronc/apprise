@@ -175,6 +175,7 @@ class NotifyNtfy(NotifyBase):
     # The documented limit is 4096, but ntfy servers older than v2.39.0 treat
     # a message of exactly 4096 as too long, so we stay one below it
     body_maxlen = 4095
+    body_maxlen_in_bytes = True
 
     # Message size calculates title and body together
     overflow_amalgamate_title = True
@@ -662,7 +663,9 @@ class NotifyNtfy(NotifyBase):
         response = None
 
         if not attach:
-            data = dumps(data)
+            # Escaped as \uXXXX, non-ASCII text takes up to three times the
+            # room and exceeds the server's limit for nothing
+            data = dumps(data, ensure_ascii=False).encode("utf-8", "replace")
             if len(data) > self.ntfy_json_upstream_size_limit:
                 # Convert to an attachment
 
