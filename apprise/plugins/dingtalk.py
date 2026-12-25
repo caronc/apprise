@@ -28,7 +28,7 @@
 import base64
 import hashlib
 import hmac
-from json import dumps
+from json import dumps, loads
 import re
 import time
 from typing import Any, Optional
@@ -190,7 +190,7 @@ class NotifyDingTalk(NotifyBase):
 
         return
 
-    def get_signature(self):
+    def get_signature(self) -> tuple[str, str]:
         """Calculates time-based signature so that we can send arbitrary
         messages."""
         timestamp = str(round(time.time() * 1000))
@@ -199,8 +199,10 @@ class NotifyDingTalk(NotifyBase):
         hmac_code = hmac.new(
             secret_enc, str_to_sign_enc, digestmod=hashlib.sha256
         ).digest()
-        signature = NotifyDingTalk.quote(base64.b64encode(hmac_code), safe="")
-        return timestamp, signature
+
+        # The signature is not URL encoded here.  requests does that when it
+        # builds the address, and DingTalk expects it to be done only once.
+        return timestamp, base64.b64encode(hmac_code).decode("ascii")
 
     def send(
         self,
@@ -262,10 +264,11 @@ class NotifyDingTalk(NotifyBase):
 
         # Some Debug Logging
         self.logger.debug(
-            "DingTalk URL:"
-            f" {notify_url} (cert_verify={self.verify_certificate})"
+            "DingTalk URL: %s (cert_verify=%s)",
+            notify_url,
+            self.verify_certificate,
         )
-        self.logger.debug(f"DingTalk Payload: {payload}")
+        self.logger.debug("DingTalk Payload: %s", payload)
 
         # Always call throttle before any remote server i/o is made
         self.throttle()
@@ -295,19 +298,50 @@ class NotifyDingTalk(NotifyBase):
                 )
 
                 self.logger.debug(
-                    "Response Details:\r\n%r", (r.content or b"")[:2000]
+                    "Response Details:\r\n%r",
+                    (r.content or b"")[:2000],
                 )
 
                 return False
 
             else:
+                # DingTalk answers a refused message with HTTP 200 and a
+                # non-zero errcode, so the response body needs inspecting.
+                try:
+                    content = loads(r.content)
+
+                except (AttributeError, RecursionError, TypeError, ValueError):
+                    # Not JSON (or nested too deeply to read); the HTTP
+                    # status is all we have to go on
+                    content = {}
+
+                # Anything other than a JSON object has no code to check
+                errcode = (
+                    content.get("errcode")
+                    if isinstance(content, dict)
+                    else None
+                )
+
+                # A code of 0 is a success; DingTalk's documentation shows
+                # it as both a number and a string
+                if errcode not in (None, 0, "0"):
+                    self.logger.warning(
+                        "DingTalk rejected our notification: "
+                        "errcode=%s errmsg=%s",
+                        errcode,
+                        content.get("errmsg"),
+                    )
+
+                    # Return; we're done
+                    return False
+
                 self.logger.info("Sent DingTalk notification.")
 
         except requests.RequestException as e:
             self.logger.warning(
                 "A Connection error occured sending DingTalk notification."
             )
-            self.logger.debug(f"Socket Exception: {e!s}")
+            self.logger.debug("Socket Exception: %s", str(e))
             return False
 
         return True
