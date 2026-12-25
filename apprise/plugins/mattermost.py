@@ -749,7 +749,7 @@ class NotifyMattermost(NotifyBase):
 
         params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
 
-        if self.targets:
+        if self.targets or self._invalid_targets:
             # historically the value only accepted one channel and is
             # therefore identified as 'channel'. Channels have always been
             # optional, so that is why this setting is nested in an if block

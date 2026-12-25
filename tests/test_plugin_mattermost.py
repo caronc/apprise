@@ -713,6 +713,22 @@ def test_plugin_mattermost_bot_team_in_url(request_post_mock):
     assert "mode=bot" in url
 
 
+def test_plugin_mattermost_url_keeps_invalid_targets():
+    """url() keeps a dropped target even when no valid one remains."""
+    for url in (
+        "mmost://localhost/token?to=bad!name",
+        # Bot mode without a team drops a channel name
+        "mmost://localhost/token?mode=bot&to=%23general",
+    ):
+        obj = Apprise.instantiate(url)
+        assert isinstance(obj, NotifyMattermost)
+        assert obj.targets == []
+
+        clone = Apprise.instantiate(obj.url())
+        assert isinstance(clone, NotifyMattermost)
+        assert clone._invalid_targets == obj._invalid_targets
+
+
 def test_plugin_mattermost_bot_attachments(request_post_mock):
     """Bot mode uploads attachments and includes file_ids in the post."""
     bearer = "bearerToken"
