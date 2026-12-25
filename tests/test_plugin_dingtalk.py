@@ -26,9 +26,13 @@
 # POSSIBILITY OF SUCH DAMAGE.
 
 # Disable logging for a cleaner testing output
+import base64
+import hashlib
+import hmac
 from json import dumps, loads
 import logging
 from unittest import mock
+from urllib.parse import parse_qs, urlparse
 
 from helpers import AppriseURLTester
 import pytest
@@ -389,6 +393,8 @@ def test_plugin_dingtalk_url_format_round_trip():
         (dumps({"errcode": "0", "errmsg": "ok"}).encode("utf-8"), True),
         (b"[]", True),
         (b"not json", True),
+        # Nested too deeply to be read
+        pytest.param(b"[" * 200000, True, id="deep"),
         (None, True),
     ],
 )
@@ -403,3 +409,28 @@ def test_plugin_dingtalk_response_code(mock_post, content, expected):
 
     obj = Apprise.instantiate("dingtalk://{}".format("a" * 8))
     assert obj.notify(body="body") is expected
+
+
+@mock.patch("requests.Session.send")
+def test_plugin_dingtalk_signature(mock_send):
+    """NotifyDingTalk(): the signature is URL encoded only once."""
+
+    response = requests.Response()
+    response.status_code = requests.codes.ok
+    response._content = b'{"errcode": 0, "errmsg": "ok"}'
+    mock_send.return_value = response
+
+    secret = "SECabcd1234"
+    obj = Apprise.instantiate("dingtalk://{}@{}".format(secret, "a" * 8))
+    assert obj.notify(body="body") is True
+
+    # Read the address the way DingTalk does
+    params = parse_qs(urlparse(mock_send.call_args[0][0].url).query)
+
+    # Work out the signature DingTalk expects for the same timestamp
+    expected = hmac.new(
+        secret.encode("utf-8"),
+        "{}\n{}".format(params["timestamp"][0], secret).encode("utf-8"),
+        digestmod=hashlib.sha256,
+    ).digest()
+    assert params["sign"] == [base64.b64encode(expected).decode("ascii")]

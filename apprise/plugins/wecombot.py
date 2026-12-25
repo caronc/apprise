@@ -56,6 +56,7 @@
 
 from json import dumps, loads
 import re
+from typing import Any
 
 import requests
 
@@ -158,8 +159,14 @@ class NotifyWeComBot(NotifyBase):
             params=NotifyWeComBot.urlencode(params),
         )
 
-    def send(self, body, title="", notify_type=NotifyType.INFO, **kwargs):
-        """Wrapper to _send since we can alert more then one channel."""
+    def send(
+        self,
+        body: str,
+        title: str = "",
+        notify_type: NotifyType = NotifyType.INFO,
+        **kwargs: Any,
+    ) -> bool:
+        """Perform WeCom Bot Notification."""
 
         # prepare our headers
         headers = {
@@ -175,11 +182,13 @@ class NotifyWeComBot(NotifyBase):
             },
         }
 
+        # Some Debug Logging
         self.logger.debug(
-            "WeCom Bot GET URL:"
-            f" {self.api_url} (cert_verify={self.verify_certificate!r})"
+            "WeCom Bot POST URL: %s (cert_verify=%r)",
+            self.api_url,
+            self.verify_certificate,
         )
-        self.logger.debug(f"WeCom Bot Payload: {payload!s}")
+        self.logger.debug("WeCom Bot Payload: %s", payload)
 
         # Always call throttle before any remote server i/o is made
         self.throttle()
@@ -207,7 +216,8 @@ class NotifyWeComBot(NotifyBase):
                 )
 
                 self.logger.debug(
-                    "Response Details:\r\n%r", (r.content or b"")[:2000]
+                    "Response Details:\r\n%r",
+                    (r.content or b"")[:2000],
                 )
 
                 # Return; we're done
@@ -219,15 +229,24 @@ class NotifyWeComBot(NotifyBase):
                 try:
                     content = loads(r.content)
 
-                except (AttributeError, TypeError, ValueError):
-                    # Not JSON; the HTTP status is all we have to go on
+                except (AttributeError, RecursionError, TypeError, ValueError):
+                    # Not JSON (or nested too deeply to read); the HTTP
+                    # status is all we have to go on
                     content = {}
 
-                if isinstance(content, dict) and content.get("errcode"):
+                # Anything other than a JSON object has no code to check
+                errcode = (
+                    content.get("errcode")
+                    if isinstance(content, dict)
+                    else None
+                )
+
+                # A code of 0 is a success
+                if errcode:
                     self.logger.warning(
                         "WeCom Bot rejected our notification: "
                         "errcode=%s errmsg=%s",
-                        content.get("errcode"),
+                        errcode,
                         content.get("errmsg"),
                     )
 
@@ -240,7 +259,7 @@ class NotifyWeComBot(NotifyBase):
             self.logger.warning(
                 "A Connection error occurred sending WeCom Bot notification."
             )
-            self.logger.debug(f"Socket Exception: {e!s}")
+            self.logger.debug("Socket Exception: %s", str(e))
 
             # Return; we're done
             return False

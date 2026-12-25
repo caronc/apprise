@@ -131,6 +131,8 @@ def test_plugin_wecombot_urls():
         (dumps({"errcode": 0, "errmsg": "ok"}).encode("utf-8"), True),
         (b"[]", True),
         (b"not json", True),
+        # Nested too deeply to be read
+        pytest.param(b"[" * 200000, True, id="deep"),
         (None, True),
     ],
 )
