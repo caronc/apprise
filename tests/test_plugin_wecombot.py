@@ -26,7 +26,7 @@
 # POSSIBILITY OF SUCH DAMAGE.
 
 # Disable logging for a cleaner testing output
-import json
+from json import dumps, loads
 import logging
 from unittest import mock
 
@@ -133,7 +133,7 @@ def test_plugin_wecombot_message_limit_in_bytes(mocker, overflow, count):
     assert obj.notify(body=body) is True
 
     messages = [
-        json.loads(call.kwargs["data"])["text"]["content"]
+        loads(call.kwargs["data"])["text"]["content"]
         for call in mock_post.call_args_list
     ]
     assert len(messages) == count
@@ -142,3 +142,33 @@ def test_plugin_wecombot_message_limit_in_bytes(mocker, overflow, count):
     assert messages[0] == body[:682]
     if overflow == "split":
         assert "".join(messages) == body
+
+
+@pytest.mark.parametrize(
+    "content,expected",
+    [
+        (
+            dumps({"errcode": 93000, "errmsg": "invalid webhook url"}).encode(
+                "utf-8"
+            ),
+            False,
+        ),
+        (dumps({"errcode": 0, "errmsg": "ok"}).encode("utf-8"), True),
+        (b"[]", True),
+        (b"not json", True),
+        # Nested too deeply to be read
+        pytest.param(b"[" * 200000, True, id="deep"),
+        (None, True),
+    ],
+)
+@mock.patch("requests.post")
+def test_plugin_wecombot_response_code(mock_post, content, expected):
+    """NotifyWeComBot(): a non-zero errcode in an HTTP 200 is a failure."""
+
+    response = requests.Response()
+    response.status_code = requests.codes.ok
+    response._content = content
+    mock_post.return_value = response
+
+    obj = Apprise.instantiate("wecombot://botkey")
+    assert obj.notify(body="body") is expected
