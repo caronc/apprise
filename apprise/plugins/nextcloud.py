@@ -549,7 +549,7 @@ class NotifyNextcloud(NotifyBase):
         """Returns the URL built dynamically based on specified arguments."""
 
         # Create URL parameters from our headers
-        params = {f"+{k}": v for k, v in self.headers.items()}
+        params = self.url_kwargs("+", self.headers, privacy)
 
         # Set our version
         params["version"] = str(self.version)

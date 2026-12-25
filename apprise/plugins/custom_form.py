@@ -500,13 +500,13 @@ class NotifyForm(NotifyBase):
         params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
 
         # Append our headers into our parameters
-        params.update({f"+{k}": v for k, v in self.headers.items()})
+        params.update(self.url_kwargs("+", self.headers, privacy))
 
         # Append our GET params into our parameters
-        params.update({f"-{k}": v for k, v in self.params.items()})
+        params.update(self.url_kwargs("-", self.params, privacy))
 
         # Append our payload extra's into our parameters
-        params.update({f":{k}": v for k, v in self.payload_extras.items()})
+        params.update(self.url_kwargs(":", self.payload_extras, privacy))
         params.update({f":{k}": v for k, v in self.payload_overrides.items()})
 
         if self.attach_as != self.attach_as_default:
