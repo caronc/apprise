@@ -203,6 +203,8 @@ def test_webhook_settings_masked(schema):
         "X-Pass",
         "X-Password",
         "X-Pin",
+        "Cookie",
+        "Set-Cookie",
     ],
 )
 def test_common_secret_headers_masked(name):

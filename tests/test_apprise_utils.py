@@ -4266,6 +4266,7 @@ def test_cwe312_url():
         *("api_key", "api-key", "master_key", "app_id", "bot-id"),
         *("x-apikey", "myapikey", "x-password", "x-auth", "smtp_auth"),
         *("x-pin", "sim_pin", "x-pass", "smtp_pass"),
+        *("cookie", "set-cookie", "session_cookies"),
     ],
 )
 def test_cwe312_url_secret_options(name):

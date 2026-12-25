@@ -56,12 +56,12 @@ SECRET_OPTIONS = frozenset(
 )
 
 # Parts of a name that also mean it holds a secret:
-#  - token, secret, password, apikey and authorization are matched anywhere
-#    (bot_token, X-APIKey)
+#  - token, secret, password, apikey, authorization and cookie are matched
+#    anywhere (bot_token, X-APIKey)
 #  - key, id, auth, pin and pass must end the name, after a separator
 #    (api_key, bot-id)
 SECRET_OPTION_RE = re.compile(
-    r"token|secret|password|apikey|authorization|"
+    r"token|secret|password|apikey|authorization|cookie|"
     r"[_-](key|id|auth|pin|pass)$",
     re.IGNORECASE,
 )
