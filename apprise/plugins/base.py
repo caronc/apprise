@@ -59,7 +59,7 @@ from ..exception import AppriseImproperlyConfigured
 from ..locale import Translatable, gettext_lazy as _
 from ..persistent_store import PersistentStore
 from ..url import URLBase
-from ..utils.format import fit_end, smart_split, text_size
+from ..utils.format import smart_split, text_chunk_end, text_size
 from ..utils.parse import parse_bool, parse_list
 from ..utils.time import zoneinfo
 
@@ -231,15 +231,16 @@ class NotifyBase(URLBase):
     # The maximum allowable characters allowed in the body per message
     body_maxlen = 32768
 
-    # Set this to True if the service counts body_maxlen in UTF-8 bytes. A
-    # Cyrillic letter then counts as 2, a Chinese character as 3 and an emoji
-    # as 4 when a message is split or truncated.
-    body_maxlen_in_bytes = False
-
     # Defines the maximum allowable characters in the title; set this to zero
     # if a title can't be used. Titles that are not used but are defined are
     # automatically placed into the body
     title_maxlen = 250
+
+    # Set this to True if the service counts body_maxlen and title_maxlen in
+    # UTF-8 bytes instead of characters. A Cyrillic letter then counts as 2,
+    # a Chinese character as 3 and an emoji as 4 when Apprise splits or
+    # truncates a message.
+    maxlen_in_bytes = False
 
     # Set the maximum line count; if this is set to anything larger then zero
     # the message (prior to it being sent) will be truncated to this number
@@ -1288,20 +1289,25 @@ class NotifyBase(URLBase):
         # TRUNCATE and SPLIT require sizing logic
         #
 
+        # Every size below is in the unit the service counts in
+        in_bytes = self.maxlen_in_bytes
+
         # Handle situations where body and title are amalgamated
         title_maxlen = (
             self.title_maxlen
             if not self.overflow_amalgamate_title
             else min(
-                len(title) + self.overflow_max_display_count_width,
+                text_size(title, in_bytes)
+                + self.overflow_max_display_count_width,
                 self.title_maxlen,
                 self.body_maxlen,
             )
         )
 
-        if len(title) > title_maxlen:
+        if text_size(title, in_bytes) > title_maxlen:
             # Truncate our title
-            title = title[:title_maxlen].rstrip()
+            end = text_chunk_end(title, 0, title_maxlen, in_bytes)
+            title = title[:end].rstrip()
 
         # Compute body_maxlen as per legacy logic
         if (
@@ -1323,16 +1329,17 @@ class NotifyBase(URLBase):
             )
 
         # If the body fits, we are done
-        body_size = text_size(body, self.body_maxlen_in_bytes)
+        body_size = text_size(body, in_bytes)
         if body_maxlen > 0 and body_size <= body_maxlen:
             response.append({"body": body, "title": title})
             return response
 
         # TRUNCATE mode: hard truncation (no smart-splitting)
         if overflow == OverflowMode.TRUNCATE:
+            # Find where to cut without dividing a character
             cut_at = (
-                fit_end(body, 0, body_maxlen, True)
-                if self.body_maxlen_in_bytes and body_maxlen > 0
+                text_chunk_end(body, 0, body_maxlen, in_bytes)
+                if body_maxlen > 0
                 else body_maxlen
             )
             truncated = body[:cut_at].lstrip("\r\n\x0b\x0c").rstrip()
@@ -1412,7 +1419,7 @@ class NotifyBase(URLBase):
                 body,
                 effective_body_maxlen,
                 body_format,
-                self.body_maxlen_in_bytes,
+                in_bytes,
             )
             count = len(chunks)
 
@@ -1427,8 +1434,9 @@ class NotifyBase(URLBase):
                 ):
                     # Truncate title further if needed to make room for counter
                     t_max = title_maxlen - overflow_display_count_width
-                    if len(title) > t_max:
-                        title = title[:t_max]
+                    if text_size(title, in_bytes) > t_max:
+                        end = text_chunk_end(title, 0, t_max, in_bytes)
+                        title = title[:end]
                     template = f" [{{:0{digits}d}}/{{:0{digits}d}}]"
                 else:
                     # Too many messages; fall back to repeated title without
@@ -1465,7 +1473,7 @@ class NotifyBase(URLBase):
                     body,
                     body_maxlen,
                     body_format,
-                    self.body_maxlen_in_bytes,
+                    in_bytes,
                 )
                 first_body = first_chunks[0] if first_chunks else ""
                 consumed = len(first_body)
@@ -1496,7 +1504,7 @@ class NotifyBase(URLBase):
                     remainder,
                     self.body_maxlen,
                     body_format,
-                    self.body_maxlen_in_bytes,
+                    in_bytes,
                 )
                 for chunk_body in more_chunks:
                     response.append(
@@ -1546,12 +1554,20 @@ class NotifyBase(URLBase):
 
         if overflow == OverflowMode.SPLIT:
             bodies = split_dialect_chunk(
-                chunk["body"], self.body_maxlen, convert_fn, body_format
+                chunk["body"],
+                self.body_maxlen,
+                convert_fn,
+                body_format,
+                self.maxlen_in_bytes,
             )
         elif overflow == OverflowMode.TRUNCATE:
             bodies = [
                 truncate_dialect_chunk(
-                    chunk["body"], self.body_maxlen, convert_fn, body_format
+                    chunk["body"],
+                    self.body_maxlen,
+                    convert_fn,
+                    body_format,
+                    self.maxlen_in_bytes,
                 )
             ]
         else:

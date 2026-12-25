@@ -46,6 +46,7 @@ from ..attachment.memory import AttachMemory
 from ..common import NotifyFormat, NotifyImageSize, NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..utils.format import text_size
 from ..utils.parse import (
     is_hostname,
     parse_bool,
@@ -175,7 +176,9 @@ class NotifyNtfy(NotifyBase):
     # The documented limit is 4096, but ntfy servers older than v2.39.0 treat
     # a message of exactly 4096 as too long, so we stay one below it
     body_maxlen = 4095
-    body_maxlen_in_bytes = True
+
+    # ntfy counts the title and message in bytes
+    maxlen_in_bytes = True
 
     # Message size calculates title and body together
     overflow_amalgamate_title = True
@@ -663,9 +666,17 @@ class NotifyNtfy(NotifyBase):
         response = None
 
         if not attach:
-            # Escaped as \uXXXX, non-ASCII text takes up to three times the
-            # room and exceeds the server's limit for nothing
-            data = dumps(data, ensure_ascii=False).encode("utf-8", "replace")
+            data = dumps(virt_payload)
+            if (
+                len(data) > self.ntfy_json_upstream_size_limit
+                and text_size(body or "", True) <= self.body_maxlen
+            ):
+                # The message fits, but writing its letters as \uXXXX made
+                # the JSON too big. Send the letters as they are instead.
+                data = dumps(virt_payload, ensure_ascii=False).encode(
+                    "utf-8", "replace"
+                )
+
             if len(data) > self.ntfy_json_upstream_size_limit:
                 # Convert to an attachment
 
