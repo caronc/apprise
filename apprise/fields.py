@@ -37,6 +37,7 @@ from enum import Enum
 import inspect
 import re
 from typing import Any, Optional
+from urllib.parse import parse_qsl
 
 from .asset import AppriseAsset
 from .exception import AppriseImproperlyConfigured
@@ -270,16 +271,21 @@ def hide_fields(plugin: Any, fields: dict[str, Any]) -> dict[str, Any]:
     info = details(type(plugin))
     tokens = info["tokens"]
     shown = plugin.url(privacy=True)
+
+    # The options the privacy URL shows.  A header is written as +name=value
+    pairs = {
+        (name, value)
+        for name, value in parse_qsl(
+            shown.partition("?")[2], keep_blank_values=True
+        )
+    }
     shown = (shown, URLBase.unquote(shown))
 
     def hide(value: Any) -> Any:
         """Return a value masked wherever the privacy URL hides it."""
-        # Each entry of a list or key/value map is checked on its own
+        # Each entry of a list is checked on its own
         if isinstance(value, list):
             return [hide(entry) for entry in value]
-
-        if isinstance(value, dict):
-            return {key: hide(entry) for key, entry in value.items()}
 
         # Text the privacy URL shows (as is or quoted) is kept
         if not isinstance(value, str) or any(
@@ -307,6 +313,17 @@ def hide_fields(plugin: Any, fields: dict[str, Any]) -> dict[str, Any]:
 
         elif meta.get("private") or meta.get("map_to") in secret:
             hidden[name] = _hidden(value)
+
+        elif isinstance(value, dict):
+            # A value is only kept when it is shown under its own name; the
+            # same text elsewhere in the URL does not count
+            prefix = info["kwargs"].get(name, {}).get("prefix", "+")
+            hidden[name] = {
+                key: entry
+                if (f"{prefix}{key}", entry) in pairs
+                else _hidden(entry)
+                for key, entry in value.items()
+            }
 
         else:
             hidden[name] = hide(value)

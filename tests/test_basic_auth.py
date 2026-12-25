@@ -133,3 +133,105 @@ def test_basic_auth_attach_http(auth, credentials):
     # empty password is simply left out
     prefix = "http://" + auth.replace(":@", "@") + "localhost/"
     assert obj.url().startswith(prefix)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "amqp://localhost/queue?{}",
+        "apprise://localhost/token?{}",
+        "enigma2://localhost?{}",
+        "form://localhost?{}",
+        "json://localhost?{}",
+        "mailgun://user@localhost.localdomain/" + "a" * 32 + "-bbbbbbbb-c?{}",
+        "mailto://user:pass@example.com?{}",
+        "ncloud://localhost/admin?{}",
+        "nctalk://user:pass@localhost/roomid?{}",
+        "notica://localhost/abcdef?{}",
+        "pagertree://int_" + "a" * 10 + "?{}",
+        "smtp2go://user@localhost.localdomain/" + "a" * 32 + "?{}",
+        "sparkpost://user@localhost.localdomain/" + "a" * 32 + "?{}",
+        "synology://localhost/token?{}",
+        "xml://localhost?{}",
+    ],
+)
+def test_headers_masked(url):
+    """A header is hidden in a private URL when it looks like a secret."""
+    obj = Apprise.instantiate(
+        url.format("%2BX-Key=hunter2&%2BX-Mode=fast&%2BX-Odd=aB3dE5fG7hJ9kL1m")
+    )
+    if obj is None and url.startswith("amqp"):
+        pytest.skip("Requires an AMQP library")
+
+    # The name is still shown, so it is clear which header was set
+    private = obj.url(privacy=True)
+    assert "X-Key=" in private
+    assert "hunter2" not in private
+
+    # A random value is hidden under any name; a simple one is readable
+    assert "aB3dE5fG7hJ9kL1m" not in private
+    assert "X-Mode=fast" in private
+
+    # Nothing is lost from the real URL
+    assert obj.headers["X-Key"] == "hunter2"
+    assert Apprise.instantiate(obj.url()).headers == obj.headers
+
+
+@pytest.mark.parametrize("schema", ["form", "json", "xml"])
+def test_webhook_settings_masked(schema):
+    """Values added to a webhook's address or payload are hidden too."""
+    obj = Apprise.instantiate(
+        f"{schema}://localhost?-key=hunter2&:token=hunter3"
+    )
+    private = obj.url(privacy=True)
+    assert "-key=" in private and "%3Atoken=" in private
+    assert "hunter" not in private
+
+    # Nothing is lost from the real URL
+    again = Apprise.instantiate(obj.url())
+    assert again.params == obj.params == {"key": "hunter2"}
+    assert again.payload_extras == obj.payload_extras == {"token": "hunter3"}
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "X-APIKey",
+        "X-Api-Key",
+        "apiKey",
+        "X-Auth",
+        "X-Pass",
+        "X-Password",
+        "X-Pin",
+    ],
+)
+def test_common_secret_headers_masked(name):
+    """Common spellings of a secret header are hidden, however short."""
+    obj = Apprise.instantiate(f"json://localhost?%2B{name}=abcd")
+    assert "abcd" not in obj.url(privacy=True)
+    assert obj.url_fields(privacy=True)["headers"] == {name: "****"}
+
+
+@pytest.mark.parametrize("cls", [AttachHTTP, ConfigHTTP])
+def test_source_headers_masked(cls):
+    """Headers sent to download a file or configuration are hidden too."""
+    obj = cls(**cls.parse_url("http://localhost/a.txt?%2BX-Key=hunter2"))
+    private = obj.url(privacy=True)
+    assert "X-Key=" in private
+    assert "hunter2" not in private
+
+    # Nothing is lost from the real URL
+    again = cls(**cls.parse_url(obj.url()))
+    assert again.headers == obj.headers == {"X-Key": "hunter2"}
+
+
+def test_attach_token_masked():
+    """A download token in an attachment's address is hidden."""
+    url = "http://localhost/a.txt?token=hunter2"
+    obj = AttachHTTP(**AttachHTTP.parse_url(url))
+    private = obj.url(privacy=True)
+    assert "token=" in private
+    assert "hunter2" not in private
+
+    # Nothing is lost from the real URL
+    assert "token=hunter2" in obj.url()

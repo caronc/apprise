@@ -834,7 +834,7 @@ class NotifyEmail(NotifyBase):
             params["inline"] = "yes"
 
         # Append our headers into our parameters
-        params.update({"+{}".format(k): v for k, v in self.headers.items()})
+        params.update(self.url_kwargs("+", self.headers, privacy))
 
         # Extend our parameters
         params.update(self.url_parameters(privacy=privacy, *args, **kwargs))

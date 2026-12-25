@@ -138,7 +138,7 @@ GET_EMAIL_RE = re.compile(
 
 # A simple verification check to make sure the content specified
 # rougly conforms to a phone number before we parse it further
-IS_PHONE_NO = re.compile(r"^\+?(?P<phone>[0-9\s)(+-]+)\s*$")
+IS_PHONE_NO = re.compile(r"^\+?(?P<phone>[0-9\s)(+-]+)$")
 
 # Regular expression used to destinguish between multiple phone numbers.
 PHONE_NO_DETECTION_RE = re.compile(

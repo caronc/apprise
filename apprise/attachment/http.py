@@ -442,10 +442,11 @@ class AttachHTTP(AttachBase):
             params["name"] = self._name
 
         # Append our headers into our parameters
-        params.update({f"+{k}": v for k, v in self.headers.items()})
+        params.update(self.url_kwargs("+", self.headers, privacy))
 
-        # Apply any remaining entries to our URL
-        params.update(self.qsd)
+        # Apply any remaining entries to our URL; these may hold a download
+        # token
+        params.update(self.url_kwargs("", self.qsd, privacy))
 
         # Determine Authentication
         auth = self.url_auth(privacy)

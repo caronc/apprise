@@ -398,7 +398,7 @@ class NotifyPagerTree(NotifyBase):
 
         # Headers prefixed with a '+' sign
         # Append our headers into our parameters
-        params.update({f"+{k}": v for k, v in self.headers.items()})
+        params.update(self.url_kwargs("+", self.headers, privacy))
 
         # Meta: {} prefixed with a '-' sign
         # Append our meta extras into our parameters
