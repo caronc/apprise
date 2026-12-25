@@ -1273,6 +1273,14 @@ msgstr "원본 전화번호"
 msgid "Template ID"
 msgstr "템플릿 ID"
 
+#: apprise/plugins/herald.py:313
+msgid "Look"
+msgstr "외관"
+
+#: apprise/plugins/herald.py:340
+msgid "Wake Screen"
+msgstr "화면 깨우기"
+
 #: apprise/plugins/home_assistant.py:143
 msgid "Long-Lived Access Token"
 msgstr "장기 액세스 토큰"

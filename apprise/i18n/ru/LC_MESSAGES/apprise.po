@@ -1274,6 +1274,14 @@ msgstr "Номер телефона источника"
 msgid "Template ID"
 msgstr "Идентификатор шаблона"
 
+#: apprise/plugins/herald.py:313
+msgid "Look"
+msgstr "Внешний вид"
+
+#: apprise/plugins/herald.py:340
+msgid "Wake Screen"
+msgstr "Разбудить экран"
+
 #: apprise/plugins/home_assistant.py:143
 msgid "Long-Lived Access Token"
 msgstr "Долгоживущий токен доступа"

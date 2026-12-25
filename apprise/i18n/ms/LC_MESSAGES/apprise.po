@@ -1273,6 +1273,14 @@ msgstr "Nombor telefon sumber"
 msgid "Template ID"
 msgstr "ID templat"
 
+#: apprise/plugins/herald.py:313
+msgid "Look"
+msgstr "Paparan"
+
+#: apprise/plugins/herald.py:340
+msgid "Wake Screen"
+msgstr "Bangunkan Skrin"
+
 #: apprise/plugins/home_assistant.py:143
 msgid "Long-Lived Access Token"
 msgstr "Token akses jangka panjang"

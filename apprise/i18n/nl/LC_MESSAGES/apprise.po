@@ -1273,6 +1273,14 @@ msgstr "Telefoonnummer van de bron"
 msgid "Template ID"
 msgstr "Sjabloon-id"
 
+#: apprise/plugins/herald.py:313
+msgid "Look"
+msgstr "Uiterlijk"
+
+#: apprise/plugins/herald.py:340
+msgid "Wake Screen"
+msgstr "Scherm wekken"
+
 #: apprise/plugins/home_assistant.py:143
 msgid "Long-Lived Access Token"
 msgstr "Langlevend toegangstoken"
