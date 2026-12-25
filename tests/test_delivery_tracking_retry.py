@@ -351,6 +351,10 @@ class _Work:
         response.content = text
         response.text = text
         response.headers = {"Content-Type": "application/json"}
+
+        # Some services read their answer in pieces to limit its size
+        response.iter_content = lambda chunk_size=None: iter([text.encode()])
+        response.close = lambda: None
         return response
 
     def plain(self, *args, **kwargs):

@@ -244,6 +244,15 @@ class NotifyMatrix(NotifyBase):
     # the server doesn't remind us how long we should wait for
     default_wait_ms = 1000
 
+    # The longest we'll wait when the server asks us to slow down.  Servers
+    # can ask for several minutes between logins, but one that asks for more
+    # than this must not be able to tie us up.
+    max_wait_ms = 600000
+
+    # Logging out happens while we're being cleaned up, so whoever used us is
+    # held up by it.  Give up on it once we've waited this long.
+    logout_retry_wait_sec = 5.0
+
     # Our default is to no not use persistent storage beyond in-memory
     # reference
     storage_mode = PersistentStoreMode.AUTO
@@ -594,10 +603,7 @@ class NotifyMatrix(NotifyBase):
             # Older cache entries may have user_id/access_token persisted
             # without home_server. Recover it from @user:homeserver so room
             # aliases do not degrade into '#room:None'.
-            if not self.home_server and self.user_id:
-                parts = self.user_id.split(":", 1)
-                if len(parts) == 2:
-                    self.home_server = parts[1]
+            self._resolve_home_server()
 
         # Restore E2EE account from store if available
         if self.e2ee and MATRIX_E2EE_SUPPORT:
@@ -1444,63 +1450,12 @@ class NotifyMatrix(NotifyBase):
         if self.password:
             payload["password"] = self.password
 
-        # Reuse a previously assigned device ID when available so Matrix
-        # keeps this notifier on a stable device identity across runs.
-        if self.device_id:
-            payload["device_id"] = self.device_id
-        else:
-            payload["initial_device_display_name"] = self.app_id
-
         # Register
-        postokay, response, _ = self._fetch(
-            "/register", payload=payload, params=params
-        )
-        if not (postokay and isinstance(response, dict)):
-            # Failed to register
+        if not self._authenticate("/register", payload, params=params):
             return False
 
-        # Pull the response details
-        self.access_token = response.get("access_token")
-        self.user_id = response.get("user_id")
-        self.device_id = response.get("device_id")
-
-        # home_server may be absent in modern Matrix responses; derive
-        # from user_id when the server does not include it explicitly.
-        hs_from_response = response.get("home_server")
-        if hs_from_response:
-            self.home_server = hs_from_response
-        elif self.user_id and not self.home_server:
-            parts = self.user_id.split(":", 1)
-            if len(parts) == 2:
-                self.home_server = parts[1]
-
-        self.store.set(
-            "access_token",
-            self.access_token,
-            expires=self.default_cache_expiry_sec,
-        )
-        if self.home_server:
-            self.store.set(
-                "home_server",
-                self.home_server,
-                expires=self.default_cache_expiry_sec,
-            )
-        self.store.set(
-            "user_id", self.user_id, expires=self.default_cache_expiry_sec
-        )
-        if self.device_id:
-            self.store.set(
-                "device_id",
-                self.device_id,
-                expires=self.default_cache_expiry_sec,
-            )
-
-        if self.access_token is not None:
-            # Store our token into our store
-            self.logger.debug("Registered successfully with Matrix server.")
-            return True
-
-        return False
+        self.logger.debug("Registered successfully with Matrix server.")
+        return True
 
     def _login(self):
         """Acquires the matrix token required for making future requests.
@@ -1531,13 +1486,6 @@ class NotifyMatrix(NotifyBase):
                     "password": self.password,
                 }
 
-            # Reuse our last-known device ID when possible to avoid
-            # creating a brand-new Matrix device on every login.
-            if self.device_id:
-                payload["device_id"] = self.device_id
-            else:
-                payload["initial_device_display_name"] = self.app_id
-
         else:
             # It's not possible to register since we need these 2 values
             # to make the action possible.
@@ -1547,61 +1495,98 @@ class NotifyMatrix(NotifyBase):
             )
             return False
 
+        # Login
+        if not self._authenticate("/login", payload):
+            return False
+
+        self.logger.debug("Authenticated successfully with Matrix server.")
+        return True
+
+    def _authenticate(
+        self,
+        path: str,
+        payload: dict[str, Any],
+        params: Optional[dict[str, str]] = None,
+    ) -> bool:
+        """Login or register, and remember the token and device we're given.
+
+        Returns True once we have a token to send notifications with.
+        """
+        # Reuse our last-known device ID when possible to avoid creating a
+        # brand-new Matrix device every time.
+        if self.device_id:
+            payload["device_id"] = self.device_id
+        else:
+            payload["initial_device_display_name"] = self.app_id
+
         # Keep the password out of logs and redirected requests
         postokay, response, _ = self._fetch(
-            "/login",
+            path,
             payload=payload,
+            params=params,
             credentials=True,
             max_response_bytes=self.max_response_bytes,
         )
         if not (postokay and isinstance(response, dict)):
-            # Failed to login
+            # The server refused us; the reason was already logged
             return False
 
-        # Pull the response details
-        self.access_token = response.get("access_token")
-        self.user_id = response.get("user_id")
-        self.device_id = response.get("device_id")
-
-        # home_server was dropped from login responses in recent Matrix
-        # spec versions.  Only update if the server still returns it;
-        # otherwise derive it from user_id so room-alias resolution works.
-        hs_from_response = response.get("home_server")
-        if hs_from_response:
-            self.home_server = hs_from_response
-        elif self.user_id and not self.home_server:
-            parts = self.user_id.split(":", 1)
-            if len(parts) == 2:
-                self.home_server = parts[1]
-
-        if not self.access_token:
+        # Our token must be text to be of any use to us
+        access_token = response.get("access_token")
+        if not (isinstance(access_token, str) and access_token):
+            self.logger.warning(
+                "The Matrix server did not provide an access token."
+            )
             return False
 
-        self.logger.debug("Authenticated successfully with Matrix server.")
-
-        # Store our token into our store
+        # Keep our token for this and future notifications
+        self.access_token = access_token
         self.store.set(
             "access_token",
             self.access_token,
             expires=self.default_cache_expiry_sec,
         )
-        if self.home_server:
-            self.store.set(
-                "home_server",
-                self.home_server,
-                expires=self.default_cache_expiry_sec,
-            )
-        self.store.set(
-            "user_id", self.user_id, expires=self.default_cache_expiry_sec
-        )
-        if self.device_id:
-            self.store.set(
-                "device_id",
-                self.device_id,
-                expires=self.default_cache_expiry_sec,
-            )
 
+        # Keep who we're signed in as; this saves our token too
+        self._save_identity(response)
         return True
+
+    def _save_identity(self, response: dict[str, Any]) -> None:
+        """Remember who the server says we are.
+
+        - Reads the user, device and homeserver from a server reply.
+        - Anything missing (or that isn't text) leaves what we had alone.
+        - It's saved right away so other senders reuse the same login and
+          device instead of creating their own.
+        """
+        keys = ("user_id", "device_id", "home_server")
+        for key in keys:
+            value = response.get(key)
+            if isinstance(value, str) and value:
+                setattr(self, key, value)
+
+        # Newer servers no longer tell us our homeserver
+        self._resolve_home_server()
+
+        for key in keys:
+            value = getattr(self, key)
+            if value:
+                self.store.set(
+                    key, value, expires=self.default_cache_expiry_sec
+                )
+
+        # Save now instead of when we're no longer used
+        self.store.flush()
+
+    def _resolve_home_server(self) -> None:
+        """Get our homeserver from our user ID if we don't know it yet.
+
+        A user ID looks like ``@user:homeserver``.  Room aliases can't be
+        looked up without the homeserver.
+        """
+        if self.user_id and not self.home_server:
+            # Stays None when the user ID has no homeserver in it
+            self.home_server = self.user_id.partition(":")[2] or None
 
     def _whoami(self):
         """Resolve user_id, device_id, and home_server via GET /account/whoami.
@@ -1615,34 +1600,7 @@ class NotifyMatrix(NotifyBase):
         if not (ok and isinstance(response, dict)):
             return False
 
-        self.user_id = response.get("user_id") or self.user_id
-        self.device_id = response.get("device_id") or self.device_id
-
-        # Extract home_server from user_id (@localpart:homeserver) so that
-        # DM targets without an explicit homeserver resolve correctly.
-        if self.user_id and not self.home_server:
-            parts = self.user_id.split(":", 1)
-            if len(parts) == 2:
-                self.home_server = parts[1]
-
-        if self.user_id:
-            self.store.set(
-                "user_id",
-                self.user_id,
-                expires=self.default_cache_expiry_sec,
-            )
-        if self.device_id:
-            self.store.set(
-                "device_id",
-                self.device_id,
-                expires=self.default_cache_expiry_sec,
-            )
-        if self.home_server:
-            self.store.set(
-                "home_server",
-                self.home_server,
-                expires=self.default_cache_expiry_sec,
-            )
+        self._save_identity(response)
         return True
 
     def _logout(self):
@@ -1656,7 +1614,11 @@ class NotifyMatrix(NotifyBase):
         payload = {}
 
         # Expire our token
-        postokay, response, _ = self._fetch("/logout", payload=payload)
+        postokay, response, _ = self._fetch(
+            "/logout",
+            payload=payload,
+            max_retry_wait=self.logout_retry_wait_sec,
+        )
         if not postokay and response.get("errcode") != "M_UNKNOWN_TOKEN":
             # If we get here, the token was declared as having already
             # been expired.  The response looks like this:
@@ -2142,7 +2104,8 @@ class NotifyMatrix(NotifyBase):
             else None
         )
 
-        while retries > 0:
+        # Every path below returns, except for the one that tries again
+        while True:
             # Decrement our throttle retry count
             retries -= 1
 
@@ -2215,16 +2178,30 @@ class NotifyMatrix(NotifyBase):
                 response = loads(content)
 
                 if r.status_code == requests.codes.too_many_requests:
-                    wait_ms = self.default_wait_ms
-                    try:
-                        wait_ms = response["retry_after_ms"]
+                    # The wait is at the top level, or inside of the error.
+                    # The error is usually just text though.
+                    error = response.get("error")
+                    wait_ms = response.get(
+                        "retry_after_ms",
+                        error.get("retry_after_ms")
+                        if isinstance(error, dict)
+                        else None,
+                    )
 
-                    except KeyError:
-                        try:
-                            errordata = response["error"]
-                            wait_ms = errordata["retry_after_ms"]
-                        except KeyError:
-                            pass
+                    # Use our default when no wait we can use was given.
+                    # - True and False count as numbers in Python, so they
+                    #   are ruled out separately.
+                    # - "not >= 0" catches NaN (not a number) as well as
+                    #   anything negative.
+                    if (
+                        isinstance(wait_ms, bool)
+                        or not isinstance(wait_ms, (int, float))
+                        or not wait_ms >= 0
+                    ):
+                        wait_ms = self.default_wait_ms
+
+                    # Never let the server tie us up for too long
+                    wait_ms = min(wait_ms, self.max_wait_ms)
 
                     if retry_deadline is not None:
                         # Subtract earlier waits from the shared budget.
@@ -2245,8 +2222,13 @@ class NotifyMatrix(NotifyBase):
                     )
                     self.logger.debug(
                         "Response Details:\r\n%r",
-                        (content or b"")[:2000],
+                        self._loggable_content(content, credentials),
                     )
+
+                    if retries <= 0:
+                        # That was our last attempt, so there is nothing left
+                        # to wait for
+                        return (False, {}, status_code)
 
                     # Throttle for specified wait
                     self.throttle(wait=wait_ms / 1000)
@@ -2325,9 +2307,6 @@ class NotifyMatrix(NotifyBase):
 
             return (True, response, status_code)
 
-        # If we get here, we ran out of retries
-        return (False, {}, status_code)
-
     # ---------------------------------------------------------------
     # E2EE helpers
     # ---------------------------------------------------------------
@@ -2402,23 +2381,36 @@ class NotifyMatrix(NotifyBase):
         the current server identity has not received them. Returns a boolean.
         """
         if self._e2ee_account is None:
-            # Prefer a saved identity so Matrix sees the same device again.
-            acct_data = self.store.get("e2ee_account")
-            if acct_data:
-                try:
-                    self._e2ee_account = MatrixOlmAccount.from_dict(acct_data)
-                except Exception:
-                    # Invalid saved keys are replaced during normal setup.
-                    self._e2ee_account = None
+            # Other senders may share this device.  The lock makes sure only
+            # one of them creates its keys, and the rest pick up the ones it
+            # saved.  We carry on even when the lock can't be had, since
+            # stopping here would send the message unencrypted.
+            with self.store.lock():
+                # Prefer a saved identity so Matrix sees the same device again.
+                acct_data = self.store.get("e2ee_account")
+                if acct_data:
+                    try:
+                        self._e2ee_account = MatrixOlmAccount.from_dict(
+                            acct_data
+                        )
+                    except Exception as e:
+                        # The saved keys are damaged; they're replaced below.
+                        self.logger.debug(
+                            "Matrix E2EE: replacing the saved device keys "
+                            "(%s).",
+                            type(e).__name__,
+                        )
 
-            if self._e2ee_account is None:
-                # First use or invalid storage requires a fresh local identity.
-                self._e2ee_account = MatrixOlmAccount()
-                self.store.set(
-                    "e2ee_account",
-                    self._e2ee_account.to_dict(),
-                    expires=self.default_cache_expiry_sec,
-                )
+                if self._e2ee_account is None:
+                    # First use or invalid storage requires a fresh local
+                    # identity.  It is saved as the lock is let go, so it is
+                    # shared even when the upload below fails.
+                    self._e2ee_account = MatrixOlmAccount()
+                    self.store.set(
+                        "e2ee_account",
+                        self._e2ee_account.to_dict(),
+                        expires=self.default_cache_expiry_sec,
+                    )
 
         # Discard upload state when the server device or local account changes.
         if self.store.get("e2ee_device_binding") != self._e2ee_binding_key():
@@ -2473,6 +2465,9 @@ class NotifyMatrix(NotifyBase):
             self._e2ee_binding_key(),
             expires=self.default_cache_expiry_sec,
         )
+
+        # Save now so other senders do not upload the same keys again
+        self.store.flush()
 
         self.logger.debug(
             "Matrix E2EE: device keys uploaded for %s / %s.",
