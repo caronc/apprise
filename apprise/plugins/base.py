@@ -59,7 +59,12 @@ from ..exception import AppriseImproperlyConfigured
 from ..locale import Translatable, gettext_lazy as _
 from ..persistent_store import PersistentStore
 from ..url import URLBase
-from ..utils.format import smart_split, text_chunk_end, text_size
+from ..utils.format import (
+    HTML_ENTITY_MAXLEN,
+    smart_split,
+    text_chunk_end,
+    text_size,
+)
 from ..utils.parse import parse_bool, parse_list
 from ..utils.time import zoneinfo
 
@@ -1334,16 +1339,27 @@ class NotifyBase(URLBase):
             response.append({"body": body, "title": title})
             return response
 
+        # Declared Markdown is repaired wherever it is cut
+        repair = body_format == NotifyFormat.MARKDOWN and not body_passthrough
+
         # TRUNCATE mode: hard truncation (no smart-splitting)
         if overflow == OverflowMode.TRUNCATE:
-            # Find where to cut without dividing a character
-            cut_at = (
-                text_chunk_end(body, 0, body_maxlen, in_bytes)
-                if body_maxlen > 0
-                else body_maxlen
-            )
-            truncated = body[:cut_at].lstrip("\r\n\x0b\x0c").rstrip()
-            if body_format == NotifyFormat.MARKDOWN and not body_passthrough:
+            # A service with its own dialect is sized again after conversion
+            resize = type(self).dialect_convert is NotifyBase.dialect_convert
+
+            # Markdown repair may add characters, so cut shorter if it must
+            room = body_maxlen
+            while True:
+                # Find where to cut without dividing a character
+                cut_at = (
+                    text_chunk_end(body, 0, room, in_bytes)
+                    if room > 0
+                    else room
+                )
+                truncated = body[:cut_at].lstrip("\r\n\x0b\x0c").rstrip()
+                if not repair:
+                    break
+
                 # An odd run of trailing backslashes means the last one
                 # lost the character it escaped; drop it so it does not
                 # dangle at the end of the message.
@@ -1363,6 +1379,14 @@ class NotifyBase(URLBase):
                     next_chunk=lookahead or None,
                     next_chunk_boundary_ch=boundary_next_ch,
                 )
+
+                # Stop once it fits, or when there is nothing left to trim
+                size = text_size(truncated, in_bytes)
+                if not resize or size <= body_maxlen or room <= 1:
+                    break
+
+                room = min(room - 1, room * body_maxlen // size)
+
             response.append({"body": truncated, "title": title})
             return response
 
@@ -1415,11 +1439,12 @@ class NotifyBase(URLBase):
                 effective_body_maxlen -= overflow_buffer
 
             # Use smart splitting instead of naive slicing
-            chunks = smart_split(
+            chunks = self._split_body(
                 body,
                 effective_body_maxlen,
+                effective_body_maxlen,
                 body_format,
-                in_bytes,
+                repair,
             )
             count = len(chunks)
 
@@ -1448,7 +1473,7 @@ class NotifyBase(URLBase):
                 suffix = template.format(idx, count) if show_counter else ""
                 response.append(
                     {
-                        "body": chunk_body.lstrip("\r\n\x0b\x0c").rstrip(),
+                        "body": chunk_body,
                         "title": f"{title}{suffix}",
                         # Preserve this repeated title if dialect conversion
                         # splits the chunk again.
@@ -1462,73 +1487,106 @@ class NotifyBase(URLBase):
             # (this covers both overflow_display_title_once=True
             #  and the edge case body_maxlen <= 0 with amalgamated title)
             #
-            response = []
-            consumed = 0
-            remainder = body
-
-            if body_maxlen > 0 and body:
-                # First chunk uses body_maxlen (which already accounts for
-                # the title)
-                first_chunks = smart_split(
-                    body,
-                    body_maxlen,
-                    body_format,
-                    in_bytes,
-                )
-                first_body = first_chunks[0] if first_chunks else ""
-                consumed = len(first_body)
-                remainder = body[consumed:]
-
-                response.append(
-                    {
-                        "body": first_body.lstrip("\r\n\x0b\x0c").rstrip(),
-                        "title": title,
-                    }
-                )
-
-            else:
-                # body_maxlen <= 0 or no body; send title only, still honouring
-                # body
-                response.append(
-                    {
-                        "body": "",
-                        "title": title,
-                    }
-                )
-                # remainder stays as full body; will be split below
-
+            # First chunk uses body_maxlen (which already accounts for the
+            # title). If body_maxlen <= 0, it sends the title only, and the
+            # body still follows.
+            #
             # Remaining chunks: no title, use the full body_maxlen of the
             # service
-            if remainder:
-                more_chunks = smart_split(
-                    remainder,
-                    self.body_maxlen,
-                    body_format,
-                    in_bytes,
-                )
-                for chunk_body in more_chunks:
-                    response.append(
-                        {
-                            "body": chunk_body.lstrip("\r\n\x0b\x0c").rstrip(),
-                            "title": "",
-                        }
-                    )
-
-        if body_format == NotifyFormat.MARKDOWN and not body_passthrough:
-            # Repair chunks before dialect conversion. Raw lookahead classifies
-            # a trailing delimiter against its real neighbor.
-            pending = {}
-            for idx, chunk in enumerate(response):
-                next_body = (
-                    response[idx + 1]["body"]
-                    if idx + 1 < len(response)
-                    else None
-                )
-                chunk["body"], pending = commonmark_repair_chunk(
-                    chunk["body"], pending, next_chunk=next_body
-                )
+            chunks = self._split_body(
+                body, body_maxlen, self.body_maxlen, body_format, repair
+            )
+            response = [
+                {"body": chunk_body, "title": title if idx == 0 else ""}
+                for idx, chunk_body in enumerate(chunks)
+            ]
 
         return response
+
+    def _split_body(
+        self,
+        body: str,
+        first_limit: int,
+        limit: int,
+        body_format: Optional[NotifyFormat],
+        repair: bool,
+    ) -> list[str]:
+        """Split ``body`` into trimmed pieces that are ready to send.
+
+        - ``first_limit`` is the room in the first piece, ``limit`` in the
+          others. The first piece is empty when it has no room.
+        - ``repair`` closes a Markdown style that a cut divides. The style
+          does not continue in the next piece.
+        """
+        in_bytes = self.maxlen_in_bytes
+
+        def tidy(text: str) -> str:
+            """Drop the line breaks and spaces left around a cut."""
+            # Leading spaces stay, since they may be indentation
+            return text.lstrip("\r\n\x0b\x0c").rstrip()
+
+        if first_limit <= 0:
+            # No room for text yet; the other pieces carry all of it
+            if limit <= 0 or not body:
+                return [""]
+
+            return [
+                "",
+                *self._split_body(body, limit, limit, body_format, repair),
+            ]
+
+        if not repair:
+            # Nothing is added to the text, so every cut fits as it is
+            texts = smart_split(body, first_limit, body_format, in_bytes)
+            if first_limit != limit:
+                # Only the first piece shares its room with the title
+                rest = body[len(texts[0]) :]
+                texts = [
+                    texts[0],
+                    *smart_split(rest, limit, body_format, in_bytes),
+                ]
+
+            return [tidy(text) for text in texts]
+
+        def cut(start: int, room: int) -> str:
+            """Return the piece of ``body`` that begins at ``start``."""
+            # Splitting never looks further ahead than this
+            end = start + room * 2 + HTML_ENTITY_MAXLEN + 1
+            return smart_split(body[start:end], room, body_format, in_bytes)[0]
+
+        # A service with its own dialect is sized again after its conversion
+        resize = type(self).dialect_convert is NotifyBase.dialect_convert
+
+        pieces: list[str] = []
+        pending: dict[str, Any] = {}
+        start = 0
+        while start < len(body):
+            # The most this piece may hold, and how much text to give it
+            piece_limit = limit if pieces else first_limit
+            room = piece_limit
+            while True:
+                text = cut(start, room)
+                end = start + len(text)
+
+                # The next piece shows which styles really continue
+                following = tidy(cut(end, limit)) if end < len(body) else None
+                piece, carried = commonmark_repair_chunk(
+                    tidy(text), pending, next_chunk=following
+                )
+
+                # Stop once it fits, or when there is nothing left to trim
+                size = text_size(piece, in_bytes)
+                if not resize or size <= piece_limit or room <= 1:
+                    break
+
+                # Repair made it too long; take less text and try again
+                room = min(room - 1, room * piece_limit // size)
+
+            pieces.append(piece)
+            pending = carried
+            start = end
+
+        return pieces
 
     def _apply_dialect_overflow(
         self,
@@ -1552,10 +1610,20 @@ class NotifyBase(URLBase):
         def convert_fn(body: str) -> str:
             return self.dialect_convert(body, body_format)
 
+        # A title sharing the body's limit takes some of the room, along with
+        # the line break after it
+        limit = self.body_maxlen
+        if self.overflow_amalgamate_title and chunk["title"]:
+            used = text_size(chunk["title"], self.maxlen_in_bytes)
+            limit -= used + max(2, self.overflow_buffer)
+            if limit <= 0:
+                # The title alone fills the message; size the body by itself
+                limit = self.body_maxlen
+
         if overflow == OverflowMode.SPLIT:
             bodies = split_dialect_chunk(
                 chunk["body"],
-                self.body_maxlen,
+                limit,
                 convert_fn,
                 body_format,
                 self.maxlen_in_bytes,
@@ -1564,7 +1632,7 @@ class NotifyBase(URLBase):
             bodies = [
                 truncate_dialect_chunk(
                     chunk["body"],
-                    self.body_maxlen,
+                    limit,
                     convert_fn,
                     body_format,
                     self.maxlen_in_bytes,

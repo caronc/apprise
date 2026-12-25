@@ -1443,3 +1443,34 @@ def test_plugin_ntfy_title_in_bytes(mocker, overflow):
         title = payload["title"].encode("utf-8")
         assert 180 < len(title) <= 200
         assert len(title + payload["message"].encode("utf-8")) <= 4095
+
+
+@pytest.mark.parametrize("overflow,count", [("split", 2), ("truncate", 1)])
+def test_plugin_ntfy_markdown_limit(mocker, overflow, count):
+    """Long bold text stays a message instead of becoming an upload."""
+    response = mock.Mock()
+    response.content = b""
+    response.status_code = requests.codes.ok
+    mock_post = mocker.patch("requests.post", return_value=response)
+
+    aobj = Apprise()
+    aobj.add(f"ntfy://localhost/topic?format=markdown&overflow={overflow}")
+    assert aobj.notify(
+        body="**" + "я" * 3000 + "**", body_format=NotifyFormat.MARKDOWN
+    )
+    assert mock_post.call_count == count
+
+    # An upload would have a file name in its parameters
+    assert all(
+        call.kwargs["params"] is None for call in mock_post.call_args_list
+    )
+    messages = [
+        json.loads(call.kwargs["data"])["message"]
+        for call in mock_post.call_args_list
+    ]
+    assert all(len(message.encode("utf-8")) <= 4095 for message in messages)
+
+    # Bold is closed where the first piece ends
+    assert messages[0].startswith("**я") and messages[0].endswith("я**")
+    if overflow == "split":
+        assert "".join(messages).replace("*", "") == "я" * 3000
