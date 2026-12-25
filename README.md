@@ -88,6 +88,7 @@ The table below identifies the services this tool supports and some example serv
 | [Blink(1)](https://appriseit.com/services/blink1/) | blink1:// | USB | blink1://<br />blink1://serial/
 | [BlueSky](https://appriseit.com/services/bluesky/) | bluesky://  | (TCP) 443   | bluesky://Handle:AppPw<br />bluesky://Handle:AppPw/TargetHandle<br />bluesky://Handle:AppPw/TargetHandle1/TargetHandle2/TargetHandleN
 | [Brevo](https://appriseit.com/services/brevo/) | brevo://  | (TCP) 443   | brevo://APIToken:FromEmail/<br />brevo://APIToken:FromEmail/ToEmail<br />brevo://APIToken:FromEmail/ToEmail1/ToEmail2/ToEmailN/
+| [brrr](https://appriseit.com/services/brrr/) | brrr:// | (TCP) 443 | brrr://WebhookSecret<br/>https://api.brrr.now/v1/WebhookSecret
 | [CallMeBot](https://appriseit.com/services/callmebot/) | callmebot:// | (TCP) 443   | callmebot://APIKey/Phone<br />callmebot://APIKey/UUID?mode=signal<br />callmebot://APIKey<br />callmebot://@user1/@user2/@userN<br />callmebot://@user?mode=call
 | [CallMeMCP](https://appriseit.com/services/callmemcp/) | callmemcp:// | (TCP) 443 | callmemcp://Number<br />callmemcp://Number?mode=call
 | [ClawdCall](https://appriseit.com/services/clawdcall/) | clawdcall:// | (TCP) 443 | clawdcall://ApiKey/ToPhoneNo<br />clawdcall://ApiKey/ToPhoneNo1/ToPhoneNo2/ToPhoneNoN

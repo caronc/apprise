@@ -66,7 +66,7 @@ notification services. It supports sending alerts to platforms such as: \
 `AWS End User Messaging Social`, `AWS SES`, `AWS SNS`, `Bale`, \
 `Azure Communication Services`, `Bark`, \
 `Better Stack`, `Blink(1)`, `BlueSky`, \
-`Brevo`, `Burst SMS`, `BulkSMS`, `BulkVS`, `CallMeBot`, \
+`Brevo`, `brrr`, `Burst SMS`, `BulkSMS`, `BulkVS`, `CallMeBot`, \
 `CallMeMCP`, \
 `Chanify`, `ClawdCall`, `Clickatell`, `ClickSend`, `CM.com`, `CUPS`, \
 `DAPNET`, `Delta Chat`, `DingTalk`, `Discord`, \
