@@ -25,16 +25,22 @@
 # ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 # POSSIBILITY OF SUCH DAMAGE.
 
-"""Tests for the easysendsms integration; no live SMS requests."""
+"""Tests for the EasySendSMS integration; no live SMS requests."""
 
+from json import dumps, loads
+import logging
 from unittest import TestCase, mock
 
+from helpers import AppriseURLTester
+import pytest
 import requests
 
 from apprise import Apprise, AppriseConfig
 from apprise.exception import AppriseImproperlyConfigured
 from apprise.fields import fields_to_url
 from apprise.plugins.easysendsms import NotifyEasySendSMS
+
+logging.disable(logging.CRITICAL)
 
 KEY = "MockKey/+=Case"
 PHONE1 = "15555550123"
@@ -49,9 +55,278 @@ ACCEPTED = {
 
 def response(status=200, data=ACCEPTED):
     """Provide a mocked API response."""
-    result = mock.Mock(status_code=status)
-    result.json.return_value = data
-    return result
+    return mock.Mock(status_code=status, content=dumps(data).encode())
+
+
+# Our Testing URLs
+apprise_url_tests = (
+    (
+        "easysendsms://",
+        {
+            # No API Key specified
+            "instance": AppriseImproperlyConfigured,
+        },
+    ),
+    (
+        "easysendsms://:@/",
+        {
+            # No API Key specified
+            "instance": AppriseImproperlyConfigured,
+        },
+    ),
+    (
+        "easysendsms://apikey",
+        {
+            # No Sender ID specified
+            "instance": AppriseImproperlyConfigured,
+        },
+    ),
+    (
+        "easysendsms://apikey/SenderTooLong/15555550123",
+        {
+            # Text senders are limited to 11 characters
+            "instance": AppriseImproperlyConfigured,
+        },
+    ),
+    (
+        "easysendsms://apikey/Alert",
+        {
+            # No phone numbers to notify
+            "instance": NotifyEasySendSMS,
+            "notify_response": False,
+        },
+    ),
+    (
+        "easysendsms://apikey/Alert/1234",
+        {
+            # Only an invalid phone number
+            "instance": NotifyEasySendSMS,
+            "notify_response": False,
+        },
+    ),
+    (
+        "easysendsms://apikey/Alert/15555550123/%2B15555550124",
+        {
+            "instance": NotifyEasySendSMS,
+            "requests_response_text": ACCEPTED,
+            "privacy_url": "easysendsms://a...y/Alert/15555550123/",
+        },
+    ),
+    (
+        "easysendsms://apikey/15555550100/15555550123",
+        {
+            # A numeric Sender ID
+            "instance": NotifyEasySendSMS,
+            "requests_response_text": ACCEPTED,
+        },
+    ),
+    (
+        "easysendsms://apikey/My-App%20%26%20Co/15555550123",
+        {
+            # Other characters are left for the service to judge
+            "instance": NotifyEasySendSMS,
+            "requests_response_text": ACCEPTED,
+        },
+    ),
+    (
+        "easysendsms://?key=apikey&from=Alert&to=15555550123",
+        {
+            # Everything provided as arguments
+            "instance": NotifyEasySendSMS,
+            "requests_response_text": ACCEPTED,
+            "privacy_url": "easysendsms://a...y/Alert/15555550123",
+        },
+    ),
+    (
+        "easysendsms://Alert/15555550123?key=apikey",
+        {
+            # Only the API Key is provided as an argument
+            "instance": NotifyEasySendSMS,
+            "requests_response_text": ACCEPTED,
+            "privacy_url": "easysendsms://a...y/Alert/15555550123",
+        },
+    ),
+    (
+        "easysendsms://apikey/Alert/15555550123/?unicode=yes&batch=yes",
+        {
+            "instance": NotifyEasySendSMS,
+            "requests_response_text": ACCEPTED,
+        },
+    ),
+    (
+        "easysendsms://apikey/Alert/15555550123",
+        {
+            # A good HTTP code without a confirmation
+            "instance": NotifyEasySendSMS,
+            "response": False,
+        },
+    ),
+    (
+        "easysendsms://apikey/Alert/15555550123",
+        {
+            "instance": NotifyEasySendSMS,
+            "response": False,
+            "requests_response_code": requests.codes.internal_server_error,
+        },
+    ),
+    (
+        "easysendsms://apikey/Alert/15555550123",
+        {
+            # Throw a bizarre code forcing us to fail to look it up
+            "instance": NotifyEasySendSMS,
+            "response": False,
+            "requests_response_code": 999,
+        },
+    ),
+    (
+        "easysendsms://apikey/Alert/15555550123",
+        {
+            # Throws a series of i/o exceptions with this flag
+            "instance": NotifyEasySendSMS,
+            "test_requests_exceptions": True,
+        },
+    ),
+)
+
+
+def test_plugin_easysendsms_urls():
+    """NotifyEasySendSMS() Apprise URLs"""
+    AppriseURLTester(tests=apprise_url_tests).run_all()
+
+
+def test_plugin_easysendsms_invalid_recipients_kept():
+    """Refused phone numbers survive a url() round trip."""
+    for targets, valid, invalid in (
+        ([PHONE1, "1234"], [PHONE1], ["1234"]),
+        (["1234", "abc"], [], ["1234", "abc"]),
+        (";", [], []),
+        (None, [], []),
+    ):
+        obj = NotifyEasySendSMS(apikey=KEY, sender="Alert", targets=targets)
+        again = Apprise.instantiate(obj.url())
+        for entry in (obj, again):
+            assert entry.targets == valid
+            assert entry.invalid_targets == invalid
+            assert len(entry) == 1
+
+
+@pytest.mark.parametrize("key", ("secret key", "secretk\u00e9y"))
+def test_plugin_easysendsms_key_not_shown(key, caplog):
+    """A refused API Key never reaches a log or an exception."""
+    logging.disable(logging.NOTSET)
+    try:
+        with pytest.raises(AppriseImproperlyConfigured) as exc:
+            NotifyEasySendSMS(apikey=key, sender="Alert", targets=PHONE1)
+
+    finally:
+        logging.disable(logging.CRITICAL)
+
+    assert "secret" not in str(exc.value)
+    assert "secret" not in caplog.text
+
+
+@mock.patch("requests.post")
+def test_plugin_easysendsms_connection_options(mock_post):
+    """The verify= and redirect= options of the URL are honoured."""
+    mock_post.return_value = response()
+    for flag, expected in (("yes", True), ("no", False)):
+        obj = Apprise.instantiate(f"{URL}?verify={flag}&redirect={flag}")
+        assert obj.notify(body="test") is True
+        assert mock_post.call_args.kwargs["verify"] is expected
+        assert mock_post.call_args.kwargs["allow_redirects"] is expected
+
+
+@mock.patch("requests.post")
+def test_plugin_easysendsms_long_message(mock_post):
+    """Long messages are left for the service to accept or refuse."""
+    mock_post.return_value = response()
+    obj = Apprise.instantiate(URL)
+
+    # Longer than 5 Unicode SMS parts
+    body = "\u0639" * 336
+    assert obj.notify(body=body) is True
+    assert loads(mock_post.call_args.kwargs["data"])["text"] == body
+
+
+@mock.patch("requests.post")
+def test_plugin_easysendsms_unicode_split(mock_post):
+    """The Unicode option splits a long message at its shorter limit."""
+    mock_post.return_value = response()
+    for flag, limit in (("yes", 335), ("no", 765)):
+        mock_post.reset_mock()
+        obj = Apprise.instantiate(f"{URL}?unicode={flag}&overflow=split")
+        assert obj.body_maxlen == limit
+        assert Apprise.instantiate(obj.url()).body_maxlen == limit
+
+        # One character more than a single message can hold
+        assert obj.notify(body="\u0639" * (limit + 1)) is True
+        sent = [
+            loads(call.kwargs["data"]) for call in mock_post.call_args_list
+        ]
+        assert len(sent) == 2
+        assert all(len(payload["text"]) <= limit for payload in sent)
+        assert all(payload["type"] == "1" for payload in sent)
+
+
+@mock.patch("requests.post")
+def test_plugin_easysendsms_unicode_forced(mock_post):
+    """The Unicode option also applies to plain text."""
+    mock_post.return_value = response()
+    assert Apprise.instantiate(f"{URL}?unicode=yes").notify(body="test")
+    assert loads(mock_post.call_args.kwargs["data"])["type"] == "1"
+
+
+@mock.patch("requests.post")
+def test_plugin_easysendsms_batch(mock_post):
+    """Batch mode groups up to 30 phone numbers in each request."""
+
+    def handler(*args, **kwargs):
+        # Accept every phone number we were given
+        count = len(loads(kwargs["data"])["to"].split(","))
+        return response(data={"status": "OK", "messageIds": ["OK: 1"] * count})
+
+    mock_post.side_effect = handler
+    phones = [str(15555550100 + no) for no in range(31)]
+    for flag, sizes in (("yes", [30, 1]), ("no", [1] * 31)):
+        mock_post.reset_mock()
+        obj = Apprise.instantiate(
+            "easysendsms://apikey/Alert/{}?batch={}".format(
+                "/".join(phones), flag
+            )
+        )
+        assert len(obj) == len(sizes)
+        assert len(Apprise.instantiate(obj.url())) == len(sizes)
+        assert obj.notify(body="test") is True
+
+        sent = [
+            loads(call.kwargs["data"])["to"].split(",")
+            for call in mock_post.call_args_list
+        ]
+        assert [len(entry) for entry in sent] == sizes
+        assert [phone for entry in sent for phone in entry] == phones
+
+
+@mock.patch("requests.post")
+def test_plugin_easysendsms_batch_retry(mock_post):
+    """A retry only carries the phone numbers that were refused."""
+    mock_post.side_effect = [
+        response(data={"status": "OK", "messageIds": ["OK: 1", "ERR: 4012"]}),
+        response(),
+    ]
+    aobj = Apprise()
+    assert aobj.add(f"{URL}/{PHONE2}?batch=yes&retry=1&wait=0")
+    assert aobj.notify(body="test")
+    assert [
+        loads(call.kwargs["data"])["to"] for call in mock_post.call_args_list
+    ] == [f"{PHONE1},{PHONE2}", PHONE2]
+
+
+@mock.patch("requests.post")
+def test_plugin_easysendsms_batch_incomplete(mock_post):
+    """A batch fails when a phone number is missing from the answer."""
+    mock_post.return_value = response()
+    obj = Apprise.instantiate(f"{URL}/{PHONE2}?batch=yes")
+    assert obj.notify(body="test") is False
 
 
 class TestEasySendSMS(TestCase):
@@ -114,10 +389,7 @@ class TestEasySendSMS(TestCase):
             (KEY, "", [PHONE1]),
             (KEY, "   ", [PHONE1]),
             (KEY, "SenderTooLong", [PHONE1]),
-            (KEY, "Alert", []),
-            (KEY, "Alert", ["0015555550123"]),
-            (KEY, "Alert", [PHONE1, "1234"]),
-            (KEY, "Alert", ["abc15555550123"]),
+            (KEY, "1" * 16, [PHONE1]),
         ):
             with self.assertRaises(AppriseImproperlyConfigured):
                 NotifyEasySendSMS(apikey=key, sender=sender, targets=targets)
@@ -131,7 +403,7 @@ class TestEasySendSMS(TestCase):
         self.assertEqual(args[0], self.service.notify_url)
         self.assertEqual(kwargs["headers"]["apikey"], KEY)
         self.assertEqual(
-            kwargs["json"],
+            loads(kwargs["data"]),
             {
                 "from": "Alert",
                 "to": PHONE1,
@@ -140,38 +412,34 @@ class TestEasySendSMS(TestCase):
             },
         )
         self.assertTrue(kwargs["verify"])
-        self.assertFalse(kwargs["allow_redirects"])
         self.assertEqual(kwargs["timeout"], self.service.request_timeout)
 
     @mock.patch("apprise.plugins.easysendsms.requests.post")
     def test_unicode_and_title(self, post):
         post.return_value = response()
         self.assertTrue(self.api.notify(body="تنبيه", title="Server"))
-        payload = post.call_args.kwargs["json"]
+        payload = loads(post.call_args.kwargs["data"])
         self.assertEqual(payload["type"], "1")
         self.assertIn("Server", payload["text"])
         self.assertIn("تنبيه", payload["text"])
 
-    def test_encoding_limits(self):
-        classify = self.service._message_type
-        self.assertEqual(classify("A" * 765), "0")
-        self.assertIsNone(classify("A" * 766))
-        self.assertEqual(classify("€" * 382), "0")
-        self.assertIsNone(classify("€" * 383))
-        self.assertEqual(classify("ع" * 335), "1")
-        self.assertIsNone(classify("ع" * 336))
-        self.assertEqual(classify("😀" * 167), "1")
-        self.assertIsNone(classify("😀" * 168))
-        self.assertIsNone(classify("  "))
-        self.assertIsNone(classify("\ud800"))
+    @mock.patch("apprise.plugins.easysendsms.requests.post")
+    def test_message_type(self, post):
+        post.return_value = response()
+        for body, kind in (
+            ("Plain text", "0"),
+            ("{€} [~] ^|\\", "0"),
+            ("ع", "1"),
+            ("😀", "1"),
+        ):
+            with self.subTest(body=body):
+                self.assertTrue(self.service.send(body))
+                payload = loads(post.call_args.kwargs["data"])
+                self.assertEqual(payload["type"], kind)
+                self.assertEqual(payload["text"], body)
 
     def test_invalid_url(self):
-        self.assertIsNone(NotifyEasySendSMS.parse_url("not a url"))
-
-    @mock.patch("apprise.plugins.easysendsms.requests.post")
-    def test_oversize_no_request(self, post):
-        self.assertFalse(self.service.send("ع" * 336))
-        post.assert_not_called()
+        self.assertIsNone(NotifyEasySendSMS.parse_url(None))
 
     @mock.patch("apprise.plugins.easysendsms.requests.post")
     def test_failure_responses(self, post):
@@ -185,8 +453,8 @@ class TestEasySendSMS(TestCase):
             (200, []),
             (200, {"status": "OK", "messageIds": []}),
             (200, {"status": "OK", "messageIds": ["ERR: 4012"]}),
-            (200, {"status": "OK", "messageIds": ["OK: "]}),
-            (200, {"status": "OK", "messageIds": ["OK: A", "ERR: 4012"]}),
+            (200, {"status": "OK", "messageIds": "OK: A"}),
+            (200, {"status": "OK", "messageIds": [None]}),
         ):
             with self.subTest(status=status, data=data):
                 post.return_value = response(status, data)
@@ -195,7 +463,7 @@ class TestEasySendSMS(TestCase):
     @mock.patch("apprise.plugins.easysendsms.requests.post")
     def test_non_json_failure(self, post):
         post.return_value = response()
-        post.return_value.json.side_effect = ValueError("not JSON")
+        post.return_value.content = b"not JSON"
         self.assertFalse(self.api.notify(body="test"))
 
     @mock.patch("apprise.plugins.easysendsms.requests.post")
@@ -206,7 +474,7 @@ class TestEasySendSMS(TestCase):
         post.side_effect = [response(), response(429, {}), response()]
         self.assertTrue(other.notify(body="test"))
         self.assertEqual(
-            [call.kwargs["json"]["to"] for call in post.call_args_list],
+            [loads(call.kwargs["data"])["to"] for call in post.call_args_list],
             [PHONE1, PHONE2, PHONE2],
         )
 
@@ -218,13 +486,24 @@ class TestEasySendSMS(TestCase):
         for failure in (
             response(500, {"error": 4008}),
             response(503, {"error": 4009}),
-            requests.Timeout(),
+            requests.ReadTimeout(),
         ):
             with self.subTest(failure=failure):
                 post.reset_mock()
                 post.side_effect = [failure]
                 self.assertFalse(other.notify(body="test"))
                 post.assert_called_once()
+
+    @mock.patch("apprise.plugins.easysendsms.requests.post")
+    def test_retry_after_connection_failure(self, post):
+        other = Apprise()
+        self.assertTrue(other.add(URL + "?retry=1&wait=0"))
+        for failure in (requests.ConnectionError(), requests.ConnectTimeout()):
+            with self.subTest(failure=failure):
+                post.reset_mock()
+                post.side_effect = [failure, response()]
+                self.assertTrue(other.notify(body="test"))
+                self.assertEqual(post.call_count, 2)
 
     @mock.patch("apprise.plugins.easysendsms.requests.post")
     def test_partial_success_is_failure(self, post):
