@@ -741,3 +741,18 @@ def test_plugin_jira_priority_levels(mock_post):
         # The level survives a url() round trip
         obj2 = apprise.Apprise.instantiate(obj.url())
         assert obj2.priority == obj.priority
+
+
+def test_plugin_jira_user_round_trip():
+    """NotifyJira() keeps an email address as the user in its URL."""
+    obj = apprise.Apprise.instantiate("jira://joe%40example.com@apikey/@user")
+    assert isinstance(obj, NotifyJira)
+    assert obj.user == "joe@example.com"
+    assert obj.apikey == "apikey"
+
+    # The @ in the user must not be taken as the end of the credentials
+    obj2 = apprise.Apprise.instantiate(obj.url())
+    assert isinstance(obj2, NotifyJira)
+    assert obj2.user == "joe@example.com"
+    assert obj2.apikey == "apikey"
+    assert obj2.url_identifier == obj.url_identifier

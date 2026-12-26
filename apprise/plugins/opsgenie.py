@@ -835,7 +835,11 @@ class NotifyOpsgenie(NotifyBase):
 
         return "{schema}://{user}{apikey}/{targets}?{params}".format(
             schema=self.secure_protocol,
-            user=f"{self.user}@" if self.user else "",
+            user=(
+                f"{NotifyOpsgenie.quote(self.user, safe='')}@"
+                if self.user
+                else ""
+            ),
             apikey=self.pprint(self.apikey, privacy, safe=""),
             targets="/".join(
                 [
