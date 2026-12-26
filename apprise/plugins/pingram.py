@@ -430,6 +430,7 @@ class NotifyPingram(NotifyBase):
 
                 result = is_phone_no(entry)
                 if result:
+                    # Keep the leading + when the number was given with one
                     number = ("+" if entry[0] == "+" else "") + result["full"]
                     if "number" not in current_target:
                         current_target["number"] = number
