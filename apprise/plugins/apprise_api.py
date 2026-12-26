@@ -70,7 +70,7 @@ class NotifyAppriseAPI(NotifyBase):
     """A wrapper for Apprise (Persistent) API Notifications."""
 
     # The default descriptive name associated with the Notification
-    service_name = "Apprise API"
+    service_name = "Apprise Server"
 
     # The services URL
     service_url = "https://github.com/caronc/apprise-api"
@@ -87,7 +87,7 @@ class NotifyAppriseAPI(NotifyBase):
     # Support attachments
     attachment_support = True
 
-    # Relay content unchanged; the downstream Apprise server converts it.
+    # Relay content unchanged; the downstream Apprise Server converts it.
     notify_format = (
         NotifyFormat.TEXT,
         NotifyFormat.HTML,
@@ -304,7 +304,7 @@ class NotifyAppriseAPI(NotifyBase):
     ) -> NotifyFormat:
         """Keep the caller's format so this relay does not convert content.
 
-        The downstream Apprise server performs the required conversion. With
+        The downstream Apprise Server performs the required conversion. With
         no source format, normal passthrough rules apply.
         """
         if body_format in self._formats():
