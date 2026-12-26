@@ -27,6 +27,7 @@
 from __future__ import annotations
 
 from collections import deque
+from collections.abc import Callable, Iterable
 import os
 import re
 import time
@@ -379,7 +380,9 @@ class ConfigBase(URLBase):
         return True
 
     @staticmethod
-    def __tag_group_lookup(group_tags: dict[str, set[str]]):
+    def __tag_group_lookup(
+        group_tags: dict[str, set[str]],
+    ) -> Callable[[set[str]], set[str] | None]:
         """Return a function that lists the groups a service's tags reach.
 
         - A tag belongs to every group that lists it, then to every group
@@ -387,15 +390,26 @@ class ConfigBase(URLBase):
         - Groups may list each other in a loop (a=b and b=a).
         - Only plain tags count; a service tagged with a group's name does
           not join the groups that list that group.
-        - A tag with a priority (``2:x``) also belongs to the groups that
-          list its name (``x``).
+        - A tag or group with a priority (``2:x``) also belongs to the
+          groups that list its name (``x``).
         - It returns None once all services together have been added to
           more than ``max_group_memberships`` groups.
 
         Example: with ``a=x,b`` and ``b=y``, the tags ``{y}`` reach the
         groups ``{a, b}``.
         """
-        groups = {str(group) for group in group_tags}
+
+        def bare_name(tag: str) -> str:
+            # The tag without its priority (2:x becomes x).  Its letter case
+            # is kept because groups are looked up exactly as written.
+            return (
+                tag.split(":", 1)[1]
+                if AppriseTag.parse(tag).has_priority
+                else tag
+            )
+
+        # Every group, and its name without a priority
+        groups = {str(group): bare_name(str(group)) for group in group_tags}
 
         # For each tag or group, the groups that list it
         parents = {}
@@ -403,21 +417,26 @@ class ConfigBase(URLBase):
             for member in members:
                 parents.setdefault(member, set()).add(str(group))
 
-        def reach(tags):
+        def reach(tags: Iterable[str]) -> set[str]:
             # Walk up from each plain tag through the groups that list it;
             # remembering where we have been stops us going round a loop
             found = set()
-            pending = [tag for tag in tags if tag not in groups]
+            walked = set()
+            pending = {tag for tag in tags if tag not in groups}
             while pending:
-                for group in parents.get(pending.pop(), ()):
+                tag = pending.pop()
+                walked.add(tag)
+                for group in parents.get(tag, ()):
                     if group not in found:
                         found.add(group)
-                        pending.append(group)
+                        # Other groups may list this one by its name alone
+                        pending |= {group, groups[group]} - walked
+
             return found
 
         # A group that reaches no plain tag can never match a service
         reached = reach(tag for tag in parents if tag not in groups)
-        for group in sorted(groups - reached):
+        for group in sorted(groups.keys() - reached):
             ConfigBase.logger.warning(
                 "The group %s has no tags assigned to it", group
             )
@@ -426,15 +445,12 @@ class ConfigBase(URLBase):
         # whole configuration
         remaining = ConfigBase.max_group_memberships
 
-        def groups_for(tags):
+        def groups_for(tags: set[str]) -> set[str] | None:
             # The groups these tags reach, or None once over budget
             nonlocal remaining
-            names = {
-                tag.split(":", 1)[1]
-                for tag in tags
-                if AppriseTag.parse(tag).has_priority
-            }
-            found = reach(tags | names)
+
+            # Look up each tag as written, and by its name alone
+            found = reach(tags | {bare_name(tag) for tag in tags})
             remaining -= len(found)
             if remaining < 0:
                 ConfigBase.logger.error(

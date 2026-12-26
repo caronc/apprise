@@ -1540,6 +1540,59 @@ def test_config_base_tag_groups_with_priority(parse, content):
         assert hosts("backup") == ["second"]
 
 
+@pytest.mark.parametrize(
+    "parse, content",
+    [
+        (
+            ConfigBase.config_parse_text,
+            """
+    1:team = tagA
+    2:team = tagB
+    everyone = team
+
+    tagA = json://first
+    3:tagB = json://second
+    1:team = json://direct
+    """,
+        ),
+        (
+            ConfigBase.config_parse_yaml,
+            """
+groups:
+  - "1:team": tagA
+  - "2:team": tagB
+  - everyone: team
+
+urls:
+  - json://first:
+      tag: tagA
+  - json://second:
+      tag: "3:tagB"
+  - json://direct:
+      tag: "1:team"
+""",
+        ),
+    ],
+)
+def test_config_base_nested_priority_groups(parse, content):
+    """A group with a priority still belongs to the groups that list it."""
+    services, _ = parse(content)
+    apobj = Apprise()
+    for service in services:
+        apobj.add(service)
+
+    def hosts(tag):
+        return [service.host for service in apobj.find(tag)]
+
+    # Each group keeps its own priority
+    assert hosts("1:team") == ["first", "direct"]
+    assert hosts("2:team") == ["second"]
+    assert hosts("team") == ["first", "second", "direct"]
+
+    # The outer group reaches the services of both
+    assert {"first", "second"} <= set(hosts("everyone"))
+
+
 def test_config_base_config_tag_groups_yaml_01():
     """
     API: ConfigBase.config_tag_groups_yaml #1 object
