@@ -797,6 +797,20 @@ def test_plugin_pingram_targets(mock_post):
     )
     assert mock_post.call_count == 2
 
+    # The leading + is kept for every number, not only the first
+    expected = [{"number": "+15551234567"}, {"number": "+15551234568"}]
+    assert [
+        loads(call[1]["data"])["to"] for call in mock_post.call_args_list
+    ] == expected
+    assert Apprise.instantiate(obj.url()).targets == expected
+
+    # A number without a leading + is still sent as it was entered
+    obj = Apprise.instantiate(f"pingram://{apikey}/+15551234567/15551234568")
+    assert obj.targets == [
+        {"number": "+15551234567"},
+        {"number": "15551234568"},
+    ]
+
     mock_post.reset_mock()
 
     # Region support carries over to the Pingram endpoints too
