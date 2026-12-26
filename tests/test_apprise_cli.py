@@ -4964,3 +4964,40 @@ def test_apprise_cli_exit_codes_sysexits(mock_request, tmpdir):
         cli.main, ["--exit-codes=invalid", "-b", "body", "json://localhost"]
     )
     assert result.exit_code == 2
+
+
+@pytest.mark.parametrize("action", ["prune", "clear"])
+def test_apprise_cli_storage_tag_with_uid_prefix(tmpdir, action):
+    """A uid prefix can not widen the reach of a --tag filter."""
+    runner = CliRunner()
+    store = tmpdir.join("store")
+    config = tmpdir.join("apprise.txt")
+    config.write(
+        "alpha=json://alpha.example.com\nbeta=json://beta.example.com"
+    )
+    args = ["--storage-path", str(store), "--config", str(config)]
+
+    data = {}
+    for tag in ("alpha", "beta"):
+        uid = next(iter(Apprise(f"json://{tag}.example.com"))).url_id()
+        data[tag] = store.join(uid).join("var").join("x.psdata")
+        data[tag].write("x", ensure=True)
+        data[tag].setmtime(0)
+
+    beta_uid = os.path.basename(data["beta"].dirpath().dirname)
+
+    # The beta uid is not tagged alpha, so nothing matches
+    result = runner.invoke(
+        cli.main, [*args, "--tag", "alpha", "storage", action, beta_uid]
+    )
+    assert result.exit_code == 0
+    assert data["alpha"].check()
+    assert data["beta"].check()
+
+    # A matching tag and uid still works
+    result = runner.invoke(
+        cli.main, [*args, "--tag", "beta", "storage", action, beta_uid]
+    )
+    assert result.exit_code == 0
+    assert data["alpha"].check()
+    assert not data["beta"].check()
