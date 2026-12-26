@@ -797,6 +797,20 @@ def test_plugin_pingram_targets(mock_post):
     )
     assert mock_post.call_count == 2
 
+    # The leading + is kept for every number, not only the first
+    expected = [{"number": "+15551234567"}, {"number": "+15551234568"}]
+    assert [
+        loads(call[1]["data"])["to"] for call in mock_post.call_args_list
+    ] == expected
+    assert Apprise.instantiate(obj.url()).targets == expected
+
+    # A number without a leading + is still sent as it was entered
+    obj = Apprise.instantiate(f"pingram://{apikey}/+15551234567/15551234568")
+    assert obj.targets == [
+        {"number": "+15551234567"},
+        {"number": "15551234568"},
+    ]
+
     mock_post.reset_mock()
 
     # Region support carries over to the Pingram endpoints too
@@ -826,6 +840,67 @@ def test_plugin_pingram_targets(mock_post):
     )
     payload = loads(mock_post.call_args_list[0][1]["data"])
     assert payload["to"] == {"id": "myid", "number": "+15551234567"}
+
+
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        # An id given after the second number
+        (
+            "+15551234567/+15551234568/@user2",
+            [
+                {"number": "+15551234567"},
+                {"number": "+15551234568", "id": "user2"},
+            ],
+        ),
+        # A number given after the second email
+        (
+            "a@example.com/b@example.com/+15551234568",
+            [
+                {"email": "a@example.com"},
+                {"email": "b@example.com", "number": "+15551234568"},
+            ],
+        ),
+        # Ids given ahead of their number and email
+        (
+            "@user1/+15551234567/@user2/b@example.com",
+            [
+                {"id": "user1", "number": "+15551234567"},
+                {"id": "user2", "email": "b@example.com"},
+            ],
+        ),
+    ],
+)
+def test_plugin_pingram_target_pairing(path, expected):
+    """NotifyPingram() url() keeps each recipient's details together."""
+    obj = Apprise.instantiate(f"pingram://pingram_sk_abc123/{path}")
+    assert obj.targets == expected
+
+    # Loading the generated URL gives the very same recipients
+    assert Apprise.instantiate(obj.url()).targets == expected
+
+
+@mock.patch("requests.post")
+def test_plugin_pingram_invalid_targets_kept(mock_post):
+    """NotifyPingram() url() keeps the targets that were refused."""
+    apikey = "pingram_sk_abc123"
+
+    # Refused targets are written back after the valid ones
+    obj = Apprise.instantiate(f"pingram://{apikey}/+123/+15551234567/!!")
+    assert obj.targets == [{"number": "+15551234567"}]
+    assert "/%2B15551234567/%2B123/%21%21?" in obj.url()
+
+    # They are refused again when the URL is loaded
+    obj2 = Apprise.instantiate(obj.url())
+    assert obj2.targets == obj.targets
+    assert obj2.url() == obj.url()
+
+    # With nobody left to notify, the send fails without a request
+    obj = Apprise.instantiate(f"pingram://{apikey}/+123")
+    assert obj.targets == []
+    assert "/%2B123?" in obj.url()
+    assert obj.notify(body="body") is False
+    assert mock_post.call_count == 0
 
 
 def test_plugin_pingram_edge_cases():
