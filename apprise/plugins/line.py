@@ -121,7 +121,7 @@ class NotifyLine(NotifyBase):
         # Long-Lived Access token (generated from User Profile)
         self.token = validate_regex(token)
         if not self.token:
-            msg = f"An invalid Access Token ({token}) was specified."
+            msg = "An invalid Access Token was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

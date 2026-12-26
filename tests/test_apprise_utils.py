@@ -27,15 +27,18 @@
 
 from datetime import tzinfo
 from email.header import decode_header, make_header
+import errno
 from inspect import cleandoc
 
 # Disable logging for a cleaner testing output
 import logging
 import os
 from pathlib import PurePosixPath
+import platform
 import random
 import re
 import sys
+import tempfile
 import time
 from unittest import mock
 from urllib.parse import unquote
@@ -1646,6 +1649,15 @@ def test_is_uuid():
     assert utils.parse.is_uuid("591ed387-fa65-4c97-9712-b9d2a15e42a9") is True
     assert utils.parse.is_uuid("32b0b447-fe84-4df1-8368-81925e729265") is True
 
+    # A valid UUID4 followed (or preceded) by anything else is not a UUID4;
+    # the whole string has to be the UUID, not just a prefix of it
+    valid = "591ed387-fa65-4c97-9712-b9d2a15e42a9"
+    assert utils.parse.is_uuid(valid + "EXTRA") is False
+    assert utils.parse.is_uuid(valid + "-1234") is False
+    assert utils.parse.is_uuid(valid + " ") is False
+    assert utils.parse.is_uuid(valid + "\n") is False
+    assert utils.parse.is_uuid(" " + valid) is False
+
 
 def test_is_hostname():
     """
@@ -2140,6 +2152,39 @@ def test_is_domain_service_target():
     assert utils.parse.is_domain_service_target("+()") is False
     assert utils.parse.is_domain_service_target("+") is False
 
+    # The whole name must conform; its ending is not silently dropped
+    assert utils.parse.is_domain_service_target("a.b.c") is False
+    assert utils.parse.is_domain_service_target("service!") is False
+    assert utils.parse.is_domain_service_target("service!:target") is False
+
+    # Look-alike letters are not a-z (Kelvin sign, long s, dotted/dotless i)
+    for letter in ("\u212a", "\u017f", "\u0130", "\u0131"):
+        for entry in (f"notify.{letter}ey", f"{letter}ey.service"):
+            assert utils.parse.is_domain_service_target(entry) is False
+
+    # They are still fine in a target, which is passed along as typed
+    assert utils.parse.is_domain_service_target("service:\u212aey")[
+        "targets"
+    ] == ["\u212aey"]
+
+    # Targets are passed along exactly as they were typed
+    for target in (
+        "phone!!!",
+        "target:extra",
+        "+15551234567",
+        "user@example.com",
+        "#room:example.com",
+    ):
+        result = utils.parse.is_domain_service_target(
+            f"domain.service:{target}"
+        )
+        assert result["domain"] == "domain"
+        assert result["service"] == "service"
+        assert result["targets"] == [target]
+
+    # A colon with nothing after it is the same as having no targets
+    assert utils.parse.is_domain_service_target("service:")["targets"] == []
+
     # Valid entries
     result = utils.parse.is_domain_service_target("service")
     assert isinstance(result, dict)
@@ -2463,6 +2508,33 @@ def test_parse_domain_service_targets():
     assert len(results) == 1
     assert "service:target1,target2" in results
 
+    # One target, or more than two, all stay with their service
+    for entry in ("service:t1", "domain.service:t1", "service:t1,t2,t3"):
+        assert utils.parse.parse_domain_service_targets(entry) == [entry]
+
+    # Several entries in one string are still told apart
+    assert utils.parse.parse_domain_service_targets(
+        "service1:t1 domain.service2:t2,t3,t4, service3"
+    ) == ["service1:t1", "domain.service2:t2,t3,t4", "service3"]
+
+    # Entries are kept whole, whatever they hold
+    for entry in (
+        "a.b.c",
+        "service:target:extra",
+        "service:my.device",
+        "service:a@example.com,b@example.com",
+    ):
+        assert utils.parse.parse_domain_service_targets(entry) == [entry]
+
+    # A bad entry is kept for reporting, or left out if asked
+    assert utils.parse.parse_domain_service_targets("a.b.c service") == [
+        "a.b.c",
+        "service",
+    ]
+    assert utils.parse.parse_domain_service_targets(
+        "a.b.c service", store_unparseable=False
+    ) == ["service"]
+
     # Handle unparseables
     results = utils.parse.parse_domain_service_targets(
         ": %invalid ^entries%", store_unparseable=False
@@ -2473,6 +2545,7 @@ def test_parse_domain_service_targets():
     # Verify many separators complete in reasonable time.
     t0 = time.monotonic()
     utils.parse.parse_domain_service_targets("ha.smtp" + " , " * 30)
+    utils.parse.parse_domain_service_targets(" " * 20000 + "!")
     assert time.monotonic() - t0 < 5.0
 
 
@@ -4181,6 +4254,69 @@ def test_cwe312_url():
     )
 
 
+@pytest.mark.parametrize(
+    "name",
+    [
+        # The whole name matches
+        *("apikey", "auth", "id", "key", "pass", "password", "sid", "to"),
+        "webhook",
+        # Part of the name matches
+        *("token", "bot_token", "topic_auth_token", "tokens"),
+        *("secret", "oauth_secret", "secret_value"),
+        *("api_key", "api-key", "master_key", "app_id", "bot-id"),
+        *("x-apikey", "myapikey", "x-password", "x-auth", "smtp_auth"),
+        *("x-pin", "sim_pin", "x-pass", "smtp_pass"),
+        *("cookie", "set-cookie", "session_cookies"),
+    ],
+)
+def test_cwe312_url_secret_options(name):
+    """utils: cwe312_url() hides options named like a secret"""
+    assert (
+        utils.cwe312.cwe312_url(f"json://localhost?{name}=abcd")
+        == f"json://localhost?{name}=a...d"
+    )
+
+
+@pytest.mark.parametrize(
+    "option",
+    [
+        # Common options
+        *("format=text", "retry=3", "verify=no", "overflow=split"),
+        # Options of a service
+        *("mode=bot", "footer=yes", "priority=high", "method=PUT"),
+        *("from=Chris", "tags=warning"),
+        # Names that only contain a short secret name
+        *("video=yes", "width=wide", "keyword=abcd", "keepalive=yes"),
+        *("passive=yes", "topic=news", "author=Chris", "grid_idle=yes"),
+        *("x-spin=yes", "to_pine=yes", "by-pass-all=yes"),
+    ],
+)
+def test_cwe312_url_shown_options(option):
+    """utils: cwe312_url() keeps other options readable"""
+    url = f"json://localhost?{option}"
+    assert utils.cwe312.cwe312_url(url) == url
+
+
+@pytest.mark.parametrize("prefix", ["+", "-", ":"])
+def test_cwe312_url_custom_options(prefix):
+    """utils: cwe312_url() treats headers and custom options by name too"""
+    url = f"json://localhost?{prefix}{{}}={{}}"
+    for name in ("x-api-key", "authorization", "x-token", "key", "id"):
+        assert utils.cwe312.cwe312_url(url.format(name, "abcd")) == url.format(
+            name, "a...d"
+        )
+
+    # Any other name is readable
+    for name in ("x-mode", "color", "video"):
+        shown = url.format(name, "abcd")
+        assert utils.cwe312.cwe312_url(shown) == shown
+
+    # A value that looks like a secret is still hidden under any name
+    assert utils.cwe312.cwe312_url(
+        url.format("x-mode", "aB3dE5fG7hJ9kL1m")
+    ) == url.format("x-mode", "a...m")
+
+
 def test_cwe312_loggable():
     """utils: cwe312_loggable() testing"""
 
@@ -4215,6 +4351,14 @@ def test_cwe312_loggable():
     ):
         assert utils.cwe312.cwe312_loggable(path) == path
         assert utils.cwe312.cwe312_loggable(path, secure=False) == path
+
+    # A URL that follows other text is masked too
+    for text, expected in (
+        (" json://user:pass123@localhost", "json://user:p...3@localhost"),
+        ("ab json://user:pass123@localhost", "ab json://user:p...3@localhost"),
+        ("ab json://:pass123", "ab json://..."),
+    ):
+        assert utils.cwe312.cwe312_loggable(text) == expected
 
     # Nothing to print reads as a placeholder rather than 'None'
     assert utils.cwe312.cwe312_loggable(None) == "(none)"
@@ -4455,6 +4599,331 @@ def test_dir_size(tmpdir):
         assert len(errors) == 0
 
 
+def _read(path):
+    """Return the bytes stored at ``path``."""
+    with open(path, "rb") as f:
+        return f.read()
+
+
+def test_atomic_write_replaces_a_file_in_one_step(tmpdir):
+    """The new content takes the place of the old and nothing is left over."""
+    path = os.path.join(str(tmpdir), "data.json")
+    with open(path, "wb") as f:
+        f.write(b"old")
+
+    with (
+        mock.patch("os.fsync", wraps=os.fsync) as fsync,
+        utils.disk.atomic_write(path) as f,
+    ):
+        f.write(b"new")
+
+        # Readers still see the old content until the block ends
+        assert _read(path) == b"old"
+
+    assert _read(path) == b"new"
+    assert os.listdir(str(tmpdir)) == ["data.json"]
+
+    # Both the file and the folder holding it were put on disk.  Windows
+    # can't sync a folder, so only the file is.
+    assert fsync.call_count == (1 if platform.system() == "Windows" else 2)
+
+    # Text is written too
+    with utils.disk.atomic_write(path, "w", encoding="utf-8") as f:
+        f.write("vault: ボールト")
+
+    assert _read(path).decode("utf-8") == "vault: ボールト"
+
+
+def test_atomic_write_keeps_a_backup_of_the_old_file(tmpdir):
+    """The file being replaced is kept as the backup, if there is one."""
+    path = os.path.join(str(tmpdir), "data")
+    backup = os.path.join(str(tmpdir), "data.bak")
+
+    # A new file has nothing to keep
+    with utils.disk.atomic_write(path, backup=backup) as f:
+        f.write(b"first")
+
+    assert not os.path.exists(backup)
+
+    with utils.disk.atomic_write(path, backup=backup) as f:
+        f.write(b"second")
+
+    assert _read(path) == b"second"
+    assert _read(backup) == b"first"
+
+    # Only the newest old copy is kept
+    with utils.disk.atomic_write(path, backup=backup) as f:
+        f.write(b"third")
+
+    assert _read(path) == b"third"
+    assert _read(backup) == b"second"
+
+    # A file system without hard links gets a copy instead
+    with (
+        mock.patch("os.link", side_effect=OSError(errno.EPERM, "no links")),
+        utils.disk.atomic_write(path, backup=backup) as f,
+    ):
+        f.write(b"fourth")
+
+    assert _read(path) == b"fourth"
+    assert _read(backup) == b"third"
+
+
+def test_atomic_write_leaves_the_old_file_when_saving_fails(tmpdir):
+    """A failed save leaves the old content and no temporary file."""
+    path = os.path.join(str(tmpdir), "data")
+    with open(path, "wb") as f:
+        f.write(b"old")
+
+    # The block raises halfway through
+    with pytest.raises(ValueError), utils.disk.atomic_write(path) as f:
+        f.write(b"half")
+        raise ValueError()
+
+    assert _read(path) == b"old"
+    assert os.listdir(str(tmpdir)) == ["data"]
+
+    # The content can't be put on disk
+    with (
+        mock.patch("os.fsync", side_effect=OSError(errno.EIO, "I/O error")),
+        pytest.raises(OSError),
+        utils.disk.atomic_write(path) as f,
+    ):
+        f.write(b"new")
+
+    assert _read(path) == b"old"
+    assert os.listdir(str(tmpdir)) == ["data"]
+
+    # The swap fails
+    with (
+        mock.patch("os.replace", side_effect=OSError(errno.EACCES, "no")),
+        mock.patch("os.unlink", side_effect=OSError(errno.EACCES, "no")),
+        pytest.raises(OSError),
+        utils.disk.atomic_write(path) as f,
+    ):
+        f.write(b"new")
+
+    # Removing the temporary file was refused as well, so it is left beside
+    # the untouched original
+    assert _read(path) == b"old"
+    assert len(os.listdir(str(tmpdir))) == 2
+
+
+def test_atomic_write_saves_when_no_backup_can_be_kept(tmpdir):
+    """A backup that can't be kept (such as on a share) never stops a save."""
+    path = os.path.join(str(tmpdir), "data")
+    backup = path + ".bak"
+    with open(path, "wb") as f:
+        f.write(b"old")
+
+    with (
+        mock.patch("os.link", side_effect=OSError(errno.EPERM, "no links")),
+        mock.patch("shutil.copy2", side_effect=OSError(errno.EACCES, "no")),
+        utils.disk.atomic_write(path, backup=backup) as f,
+    ):
+        f.write(b"new")
+
+    assert _read(path) == b"new"
+    assert not os.path.exists(backup)
+
+
+def test_atomic_write_removes_temp_files_left_behind(tmpdir):
+    """Old temporary files a stopped save left behind are removed."""
+    folder = str(tmpdir)
+    path = os.path.join(folder, "data")
+
+    def make(name, age):
+        # A file last changed ``age`` seconds ago
+        full = os.path.join(folder, name)
+        with open(full, "wb") as f:
+            f.write(b"x")
+
+        when = time.time() - age
+        os.utime(full, (when, when))
+        return name
+
+    stale = make("data.abc123.tmp", utils.disk.STALE_TEMP_AGE + 60)
+    fresh = make("data.def456.tmp", 5)
+    other = make("other.ghi789.tmp", utils.disk.STALE_TEMP_AGE + 60)
+    keep = make("data.keep", utils.disk.STALE_TEMP_AGE + 60)
+
+    with utils.disk.atomic_write(path) as f:
+        f.write(b"new")
+
+    # Only the stale one of ours went; a save may still be writing the
+    # fresh one, and the rest are not ours
+    assert sorted(os.listdir(folder)) == sorted(["data", fresh, other, keep])
+    assert stale not in os.listdir(folder)
+
+
+def test_sweep_temp_files_never_raises(tmpdir):
+    """Temporary files that can't be looked at or removed are left be."""
+    folder = str(tmpdir)
+    name = "data.abc123.tmp"
+    with open(os.path.join(folder, name), "wb"):
+        pass
+
+    with mock.patch.object(utils.disk, "STALE_TEMP_AGE", -60):
+        # The folder can't be read
+        with mock.patch("os.listdir", side_effect=OSError()):
+            utils.disk.sweep_temp_files(folder, "data.")
+
+        # The file can't be removed
+        with mock.patch("os.unlink", side_effect=OSError()):
+            utils.disk.sweep_temp_files(folder, "data.")
+
+        assert os.listdir(folder) == [name]
+
+        # Removed once it can be
+        utils.disk.sweep_temp_files(folder, "data.")
+
+    assert os.listdir(folder) == []
+
+    # A folder that is gone is not an error
+    utils.disk.sweep_temp_files(os.path.join(folder, "missing"), "data.")
+
+
+def test_atomic_write_leaves_nothing_open_on_a_bad_mode(tmpdir):
+    """A mode open() refuses leaves no file and no open handle behind."""
+    folder = str(tmpdir)
+    fds = "/proc/self/fd"
+    before = len(os.listdir(fds)) if os.path.isdir(fds) else None
+
+    with (
+        pytest.raises(ValueError),
+        utils.disk.atomic_write(os.path.join(folder, "data"), mode="bad"),
+    ):
+        pass
+
+    assert os.listdir(folder) == []
+    if before is not None:
+        # Where open handles can be counted, none was left open
+        assert len(os.listdir(fds)) == before
+
+
+def test_atomic_write_uses_the_temporary_folder_given(tmpdir):
+    """The temporary file is made in ``temp_dir`` when one is given."""
+    path = os.path.join(str(tmpdir), "data")
+    temp = str(tmpdir.mkdir("tmp"))
+
+    with (
+        mock.patch("tempfile.mkstemp", wraps=tempfile.mkstemp) as mkstemp,
+        utils.disk.atomic_write(path, temp_dir=temp) as f,
+    ):
+        f.write(b"data")
+
+    assert mkstemp.call_args.kwargs["dir"] == temp
+    assert _read(path) == b"data"
+    assert os.listdir(temp) == []
+
+
+def test_sync_file_skips_file_systems_that_cannot_sync(tmpdir):
+    """Only a real write error is raised by sync_file()."""
+    with open(os.path.join(str(tmpdir), "data"), "wb") as f:
+        f.write(b"data")
+        utils.disk.sync_file(f.fileno())
+
+        for code in utils.disk.UNSUPPORTED_SYNC_ERRORS:
+            with mock.patch("os.fsync", side_effect=OSError(code, "no")):
+                utils.disk.sync_file(f.fileno())
+
+        with (
+            mock.patch("os.fsync", side_effect=OSError(errno.EIO, "I/O")),
+            pytest.raises(OSError),
+        ):
+            utils.disk.sync_file(f.fileno())
+
+
+@pytest.mark.skipif(
+    platform.system() == "Windows", reason="Windows can't sync a folder"
+)
+def test_sync_dir_skips_folders_that_cannot_sync(tmpdir):
+    """Only a real write error is raised by sync_dir()."""
+    utils.disk.sync_dir(str(tmpdir))
+
+    # A file system that can't sync a folder is not an error
+    for code in utils.disk.UNSUPPORTED_SYNC_ERRORS:
+        with mock.patch("os.fsync", side_effect=OSError(code, "no")):
+            utils.disk.sync_dir(str(tmpdir))
+
+    # A real write error is
+    with (
+        mock.patch("os.fsync", side_effect=OSError(errno.EIO, "I/O")),
+        pytest.raises(OSError),
+    ):
+        utils.disk.sync_dir(str(tmpdir))
+
+    # So is a folder that can't be opened
+    with pytest.raises(OSError):
+        utils.disk.sync_dir(os.path.join(str(tmpdir), "missing"))
+
+
+def test_sync_dir_skipped_on_windows(tmpdir):
+    """Windows never opens the folder, since it can't sync one."""
+    with (
+        mock.patch("platform.system", return_value="Windows"),
+        mock.patch("os.open", side_effect=AssertionError("not opened")),
+    ):
+        utils.disk.sync_dir(str(tmpdir))
+
+
+def test_atomic_write_reports_a_folder_that_was_not_saved(tmpdir):
+    """A folder that fails to reach the disk is reported as an error."""
+    path = os.path.join(str(tmpdir), "file")
+    with (
+        mock.patch.object(
+            utils.disk, "sync_dir", side_effect=OSError(errno.EIO, "I/O")
+        ),
+        pytest.raises(OSError),
+        utils.disk.atomic_write(path) as f,
+    ):
+        f.write(b"data")
+
+
+def test_atomic_write_saves_a_bare_file_name(tmpdir, monkeypatch):
+    """A file name without a folder is saved in the current folder."""
+    monkeypatch.chdir(str(tmpdir))
+    with utils.disk.atomic_write("state.json") as f:
+        f.write(b"data")
+
+    assert _read(os.path.join(str(tmpdir), "state.json")) == b"data"
+
+
+def test_atomic_write_can_count_a_save_whose_folder_was_not_synced(tmpdir):
+    """With strict off, a save readers already see is kept and logged."""
+    path = os.path.join(str(tmpdir), "file")
+    utils.disk.UNSYNCED_DIRS.clear()
+    with (
+        mock.patch.object(
+            utils.disk, "sync_dir", side_effect=OSError(errno.EIO, "I/O")
+        ),
+        mock.patch.object(utils.disk.logger, "log") as log,
+    ):
+        for content in (b"one", b"two"):
+            with utils.disk.atomic_write(path, strict=False) as f:
+                f.write(content)
+
+            assert _read(path) == content
+
+    # A warning the first time, then debug for the same folder
+    assert [c.args[0] for c in log.call_args_list] == [
+        logging.WARNING,
+        logging.DEBUG,
+    ]
+
+    # A full list of folders starts over
+    with (
+        mock.patch.object(utils.disk, "MAX_UNSYNCED_DIRS", 1),
+        mock.patch.object(
+            utils.disk, "sync_dir", side_effect=OSError(errno.EIO, "I/O")
+        ),
+        utils.disk.atomic_write(path, strict=False) as f,
+    ):
+        f.write(b"three")
+
+    assert list(utils.disk.UNSYNCED_DIRS) == [str(tmpdir)]
+
+
 def test_bytes_to_str():
     """Test Bytes to String representation."""
     # Garbage Entry
@@ -4565,3 +5034,27 @@ def test_formataddr():
     assert (
         utils.parse.formataddr((False, "é@test.example")) == "é@test.example"
     )
+
+
+def test_parse_phone_no_long_digits():
+    """A very long run of digits is refused without slowing to a crawl."""
+    # This takes about a second.  Time that grew with the square of the
+    # length would take hours, so the limit is generous for slow machines.
+    start = time.monotonic()
+    result = utils.parse.parse_phone_no("0" * 500000)
+    assert time.monotonic() - start < 30.0
+
+    # None of what was found can be used as a phone number
+    assert not any(utils.parse.is_phone_no(entry) for entry in result)
+
+
+def test_is_phone_no_long_spaces():
+    """A very long run of spaces is checked without slowing to a crawl."""
+    spaces = " " * 500000
+
+    # This takes a fraction of a second.  Time that grew with the square of
+    # the length would take many minutes.
+    start = time.monotonic()
+    assert utils.parse.is_phone_no(f"15555550100{spaces}x") is False
+    assert utils.parse.is_phone_no(f"15555550100{spaces}")
+    assert time.monotonic() - start < 30.0

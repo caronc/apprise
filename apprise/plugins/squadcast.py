@@ -212,11 +212,7 @@ class NotifySquadcast(NotifyBase):
         # The webhook key identifies the service our incidents go to
         self.key = validate_regex(key, *self.template_tokens["key"]["regex"])
         if not self.key:
-            msg = (
-                "An invalid Squadcast webhook key ({}) was specified.".format(
-                    key
-                )
-            )
+            msg = "An invalid Squadcast webhook key was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

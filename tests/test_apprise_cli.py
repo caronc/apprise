@@ -61,6 +61,7 @@ from apprise.locale import gettext_lazy as _
 from apprise.plugins.base import RequirementsSpec
 from apprise.result import AppriseResult, NotifyAttempt, NotifyResult
 from apprise.utils import email as email_utils
+from apprise.utils.disk import path_decode
 
 logging.disable(logging.CRITICAL)
 
@@ -1055,6 +1056,76 @@ def test_apprise_cli_modules(tmpdir):
         assert result.exit_code == 0
 
 
+def test_apprise_cli_plugin_path_env_empty_entries(tmpdir, monkeypatch):
+    """
+    CLI: an empty APPRISE_PLUGIN_PATH entry does not load plugins from the
+    current working directory
+
+    """
+    # The plugin directory our environment variable points to
+    plugin_dir = tmpdir.mkdir("plugins")
+    plugin_dir.join("envhook.py").write(
+        cleandoc("""
+    from apprise.decorators import notify
+
+    @notify(on="envhook")
+    def mywrapper(body, title, notify_type, *args, **kwargs):
+        pass
+    """)
+    )
+
+    # The directory we run from; nothing in it should ever be loaded
+    cwd = tmpdir.mkdir("cwd")
+    cwd.join("cwdhook.py").write(
+        cleandoc("""
+    from apprise.decorators import notify
+
+    @notify(on="cwdhook")
+    def mywrapper(body, title, notify_type, *args, **kwargs):
+        pass
+    """)
+    )
+    monkeypatch.chdir(str(cwd))
+
+    runner = CliRunner()
+    try:
+        # A leading or trailing delimiter leaves an empty entry behind
+        for value in (f"{plugin_dir};", f";{plugin_dir}"):
+            with environ(APPRISE_PLUGIN_PATH=value):
+                result = runner.invoke(cli.main, ["-b", "body", "envhook://"])
+                assert result.exit_code == 0
+
+            # Our plugin directory was scanned, the working directory was not
+            assert "envhook" in N_MGR
+            assert "cwdhook" not in N_MGR
+
+        # A blank variable falls back to the default plugin paths
+        for value in ("", "   "):
+            with (
+                environ(APPRISE_PLUGIN_PATH=value),
+                mock.patch.object(
+                    cli, "DEFAULT_PLUGIN_PATHS", (str(plugin_dir),)
+                ),
+                mock.patch.object(
+                    cli, "AppriseAsset", side_effect=AppriseAsset
+                ) as mock_asset,
+            ):
+                result = runner.invoke(
+                    cli.main, ["-b", "body", "--dry-run", "json://localhost"]
+                )
+                assert result.exit_code == 0
+
+            # Only the default plugin path was handed to Apprise
+            assert mock_asset.call_args.kwargs["plugin_paths"] == [
+                str(plugin_dir)
+            ]
+            assert "cwdhook" not in N_MGR
+
+    finally:
+        # Clear loaded modules
+        N_MGR.unload_modules()
+
+
 @pytest.mark.skipif(
     sys.platform == "win32", reason="Unreliable results to be determined"
 )
@@ -2012,6 +2083,45 @@ def test_apprise_cli_storage_env_invalid():
             assert "APPRISE_STORAGE_PRUNE_DAYS" in result.output
     finally:
         reload(cli)
+
+
+def test_apprise_cli_storage_path_env_priority(tmpdir):
+    """CLI: --storage-path beats APPRISE_STORAGE_PATH, and blank is unset."""
+    env_path = str(tmpdir.mkdir("env"))
+    cli_path = str(tmpdir.mkdir("cli"))
+
+    def storage_path_used(*args, **env):
+        """Returns the storage path the CLI handed to AppriseAsset."""
+        with (
+            environ(**env),
+            mock.patch.object(
+                cli, "AppriseAsset", wraps=AppriseAsset
+            ) as mock_asset,
+        ):
+            result = CliRunner().invoke(
+                cli.main,
+                [*args, "-b", "body", "--dry-run", "json://localhost"],
+            )
+            assert result.exit_code == 0
+            assert mock_asset.call_count == 1
+            return mock_asset.call_args.kwargs["storage_path"]
+
+    # The environment variable is used when no --storage-path is given
+    assert storage_path_used(APPRISE_STORAGE_PATH=env_path) == path_decode(
+        env_path
+    )
+
+    # An explicit --storage-path always wins over the environment variable
+    assert storage_path_used(
+        "--storage-path", cli_path, APPRISE_STORAGE_PATH=env_path
+    ) == path_decode(cli_path)
+
+    # A blank environment variable is ignored instead of pointing the
+    # storage at the current working directory
+    for value in ("", "   "):
+        assert storage_path_used(APPRISE_STORAGE_PATH=value) == path_decode(
+            cli.DEFAULT_STORAGE_PATH
+        )
 
 
 def test_apprise_cli_details(tmpdir):

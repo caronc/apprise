@@ -183,7 +183,7 @@ class NotifyInstagram(NotifyBase):
             token, *self.template_tokens["token"]["regex"]
         )
         if not self.token:
-            msg = f"An invalid Instagram Access Token ({token}) was specified."
+            msg = "An invalid Instagram Access Token was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

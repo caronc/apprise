@@ -25,13 +25,13 @@
 # ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 # POSSIBILITY OF SUCH DAMAGE.
 
-from datetime import datetime
+from datetime import date, datetime
 import hashlib
 import re
 import sys
 import threading
 import time
-from typing import Optional
+from typing import Any, Optional
 from urllib.parse import quote as _quote, unquote as _unquote
 from xml.sax.saxutils import escape as sax_escape
 
@@ -39,6 +39,7 @@ from .asset import AppriseAsset
 from .locale import gettext_lazy as _
 from .logger import logger
 from .tag import AppriseTag
+from .utils.cwe312 import cwe312_word, is_secret_option
 from .utils.parse import (
     URL_PATH_SAFE_CHARS,
     parse_bool,
@@ -852,6 +853,34 @@ class URLBase:
 
         # A user on its own, or no credentials at all
         return f"{URLBase.quote(self.user, safe='')}@" if self.user else ""
+
+    def url_kwargs(
+        self, prefix: str, values: dict[str, Any], privacy: bool = False
+    ) -> dict[str, Any]:
+        """Return ``values`` as URL parameters led by ``prefix``.
+
+        When ``privacy`` is set, the same rules as our logs are used:
+
+        - A value named like a secret (such as X-Api-Key) is hidden.
+        - So is one that looks like a secret, being long or random.
+        - So is anything other than simple text, a number or a date (such as
+          a list, a mapping or bytes), since any part may be a secret.
+        - Anything else is shown.
+        """
+        # A name can be a number when it came from YAML
+        params = {f"{prefix}{key}": value for key, value in values.items()}
+        if not privacy:
+            return params
+
+        return {
+            key: self.pprint(
+                value, privacy, mode=PrivacyMode.Secret, quote=False
+            )
+            if is_secret_option(key)
+            or not isinstance(value, (str, int, float, date, type(None)))
+            else cwe312_word(value)
+            for key, value in params.items()
+        }
 
     @property
     def request_url(self):

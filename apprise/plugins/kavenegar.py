@@ -162,7 +162,7 @@ class NotifyKavenegar(NotifyBase):
             apikey, *self.template_tokens["apikey"]["regex"]
         )
         if not self.apikey:
-            msg = f"An invalid Kavenegar API Key ({apikey}) was specified."
+            msg = "An invalid Kavenegar API Key was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

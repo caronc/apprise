@@ -54,8 +54,9 @@
 # This plugin also supports taking the URL (as identified above) directly
 # as well.
 
-from json import dumps
+from json import dumps, loads
 import re
+from typing import Any
 
 import requests
 
@@ -86,6 +87,9 @@ class NotifyWeComBot(NotifyBase):
 
     # WeCom Bot text messages are limited to 2048 bytes
     body_maxlen = 2048
+
+    # WeCom counts the message in bytes
+    maxlen_in_bytes = True
 
     # Define object templates
     templates = ("{schema}://{key}",)
@@ -127,7 +131,7 @@ class NotifyWeComBot(NotifyBase):
         # Assign our bot webhook
         self.key = validate_regex(key, *self.template_tokens["key"]["regex"])
         if not self.key:
-            msg = f"An invalid WeCom Bot Webhook Key ({key}) was specified."
+            msg = "An invalid WeCom Bot Webhook Key was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 
@@ -158,8 +162,14 @@ class NotifyWeComBot(NotifyBase):
             params=NotifyWeComBot.urlencode(params),
         )
 
-    def send(self, body, title="", notify_type=NotifyType.INFO, **kwargs):
-        """Wrapper to _send since we can alert more then one channel."""
+    def send(
+        self,
+        body: str,
+        title: str = "",
+        notify_type: NotifyType = NotifyType.INFO,
+        **kwargs: Any,
+    ) -> bool:
+        """Perform WeCom Bot Notification."""
 
         # prepare our headers
         headers = {
@@ -175,11 +185,13 @@ class NotifyWeComBot(NotifyBase):
             },
         }
 
+        # Some Debug Logging
         self.logger.debug(
-            "WeCom Bot GET URL:"
-            f" {self.api_url} (cert_verify={self.verify_certificate!r})"
+            "WeCom Bot POST URL: %s (cert_verify=%r)",
+            self.api_url,
+            self.verify_certificate,
         )
-        self.logger.debug(f"WeCom Bot Payload: {payload!s}")
+        self.logger.debug("WeCom Bot Payload: %s", payload)
 
         # Always call throttle before any remote server i/o is made
         self.throttle()
@@ -207,20 +219,50 @@ class NotifyWeComBot(NotifyBase):
                 )
 
                 self.logger.debug(
-                    "Response Details:\r\n%r", (r.content or b"")[:2000]
+                    "Response Details:\r\n%r",
+                    (r.content or b"")[:2000],
                 )
 
                 # Return; we're done
                 return False
 
             else:
+                # WeCom answers a refused message with HTTP 200 and a
+                # non-zero errcode, so the response body needs inspecting.
+                try:
+                    content = loads(r.content)
+
+                except (AttributeError, RecursionError, TypeError, ValueError):
+                    # Not JSON (or nested too deeply to read); the HTTP
+                    # status is all we have to go on
+                    content = {}
+
+                # Anything other than a JSON object has no code to check
+                errcode = (
+                    content.get("errcode")
+                    if isinstance(content, dict)
+                    else None
+                )
+
+                # A code of 0 is a success
+                if errcode:
+                    self.logger.warning(
+                        "WeCom Bot rejected our notification: "
+                        "errcode=%s errmsg=%s",
+                        errcode,
+                        content.get("errmsg"),
+                    )
+
+                    # Return; we're done
+                    return False
+
                 self.logger.info("Sent WeCom Bot notification.")
 
         except requests.RequestException as e:
             self.logger.warning(
                 "A Connection error occurred sending WeCom Bot notification."
             )
-            self.logger.debug(f"Socket Exception: {e!s}")
+            self.logger.debug("Socket Exception: %s", str(e))
 
             # Return; we're done
             return False

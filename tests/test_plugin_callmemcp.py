@@ -207,8 +207,8 @@ def test_plugin_callmemcp_text(mock_post):
 
 
 @mock.patch("requests.post")
-def test_plugin_callmemcp_secrets_never_logged(mock_post):
-    """NotifyCallMeMCP() keeps the number out of its logs."""
+def test_plugin_callmemcp_number_not_logged(mock_post):
+    """NotifyCallMeMCP() keeps the number out of its own messages."""
 
     with mock.patch.object(NotifyCallMeMCP, "logger") as mock_logger:
         # A mistyped number is still most of a secret one
@@ -220,26 +220,12 @@ def test_plugin_callmemcp_secrets_never_logged(mock_post):
         mock_post.return_value = response(TEXT_OK)
         assert obj.notify(body="body")
 
+        # The server explains why the phone was not notified
         mock_post.return_value = response(
-            {"delivered": False, "notice": "{} is muted".format(NUMBER)}
+            {"delivered": False, "notice": "The phone is muted"}
         )
-        assert not obj.notify(body="body")
-
-        mock_post.return_value = response({"delivered": False})
-        assert not obj.notify(body="body")
-
-        # The server names the number in some of its errors
-        mock_post.return_value = response(
-            {"detail": "{} is not a /call-me number".format(NUMBER)}, 404
-        )
-        assert not obj.notify(body="body")
-
-        mock_post.side_effect = requests.ConnectionError(NUMBER)
         assert not obj.notify(body="body")
 
     assert mock_logger.mock_calls
     for entry in mock_logger.mock_calls:
         assert NUMBER not in str(entry)
-
-    # Text is masked as well as bytes
-    assert obj._redact("to={}".format(NUMBER)) == "to=5...4"

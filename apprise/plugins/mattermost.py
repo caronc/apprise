@@ -273,7 +273,7 @@ class NotifyMattermost(NotifyBase):
         # Token (webhook token in webhook mode, bearer token in bot mode)
         self.token = validate_regex(token)
         if not self.token:
-            msg = f"An invalid Mattermost Token ({token}) was specified."
+            msg = "An invalid Mattermost Token was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

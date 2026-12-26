@@ -195,9 +195,7 @@ class NotifyIncidentIO(NotifyBase):
         # The secret token generated with the alert source
         self.token = validate_regex(token)
         if not self.token:
-            msg = "An invalid incident.io token ({}) was specified.".format(
-                token
-            )
+            msg = "An invalid incident.io token was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

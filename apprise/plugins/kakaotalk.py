@@ -222,9 +222,7 @@ class NotifyKakaoTalk(NotifyBase):
             client_id, *self.template_tokens["client_id"]["regex"]
         )
         if not self.client_id:
-            msg = (
-                f"An invalid KakaoTalk Client ID ({client_id}) was specified."
-            )
+            msg = "An invalid KakaoTalk Client ID was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 
@@ -233,10 +231,7 @@ class NotifyKakaoTalk(NotifyBase):
             refresh_token, *self.template_tokens["refresh_token"]["regex"]
         )
         if not self.refresh_token:
-            msg = (
-                "An invalid KakaoTalk Refresh Token "
-                f"({refresh_token}) was specified."
-            )
+            msg = "An invalid KakaoTalk Refresh Token was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 
@@ -247,10 +242,7 @@ class NotifyKakaoTalk(NotifyBase):
                 client_secret, *self.template_tokens["client_secret"]["regex"]
             )
             if not self.client_secret:
-                msg = (
-                    "An invalid KakaoTalk Client Secret "
-                    f"({client_secret}) was specified."
-                )
+                msg = "An invalid KakaoTalk Client Secret was specified."
                 self.logger.warning(msg)
                 raise AppriseImproperlyConfigured(msg)
 

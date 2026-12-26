@@ -171,7 +171,7 @@ class NotifySMSManager(NotifyBase):
 
         self.apikey = validate_regex(apikey)
         if not self.apikey:
-            msg = f"An invalid API Key ({apikey}) was specified."
+            msg = "An invalid API Key was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

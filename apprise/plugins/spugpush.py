@@ -83,7 +83,7 @@ class NotifySpugpush(NotifyBase):
             token, *self.template_tokens["token"]["regex"]
         )
         if not self.token:
-            msg = f"The SpugPush token ({token}) is invalid."
+            msg = "An invalid SpugPush token was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

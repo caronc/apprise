@@ -264,9 +264,7 @@ class NotifyOpsiMate(NotifyBase):
         # The API token of the OpsiMate server
         self.apikey = validate_regex(apikey)
         if not self.apikey:
-            msg = "An invalid OpsiMate API token ({}) was specified.".format(
-                apikey
-            )
+            msg = "An invalid OpsiMate API token was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

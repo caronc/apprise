@@ -27,6 +27,7 @@
 from __future__ import annotations
 
 from collections import deque
+from collections.abc import Iterable
 import os
 import re
 import time
@@ -63,12 +64,17 @@ from ..utils.yaml import (
     YAML_DEPTH_MAX,
     YAML_EXPANDED_MAX,
     YAML_REAPPLY_SKIP,
+    YAML_SHARED_TEXT_MAX,
+    YAML_TEXT_MAX,
+    WrittenNumber,
     dropped_template,
     expanded_size,
+    numbers_to_text,
     safe_load as yaml_safe_load,
     template_in_schema,
     template_references,
     templated_tag,
+    written_text,
 )
 
 # Test whether token is valid or not
@@ -714,10 +720,11 @@ class ConfigBase(URLBase):
         for line, entry in enumerate(content, start=1):
             result = valid_line_re.match(entry.strip())
             if not result:
-                # Invalid syntax
+                # Invalid syntax; the line itself is not shown since it may
+                # hold a password
                 ConfigBase.logger.error(
                     "Invalid Apprise TEXT configuration format found "
-                    f"{entry} on line {line}."
+                    f"on line {line}."
                 )
 
                 # Assume this is a file we shouldn't be parsing. It's owner
@@ -845,7 +852,9 @@ class ConfigBase(URLBase):
                 # parsed URL information
                 plugin = N_MGR[results["schema"]](**results)
 
-                # Create log entry of loaded URL
+                # Create log entry of loaded URL.  The URL is built even when
+                # it is not shown, since a service that can not describe
+                # itself is refused.
                 ConfigBase.logger.debug(
                     "Loaded URL: %s",
                     plugin.url(privacy=results["asset"].secure_logging),
@@ -912,9 +921,13 @@ class ConfigBase(URLBase):
             # repeats a key, matching Apprise's long-standing behavior.
             result = yaml_safe_load(content)
 
+            # Aliases (*name) let a few lines describe a huge, deep or looping
+            # structure; refuse those before anything walks through them
+            measured = expanded_size(result)
+
         except AppriseInvalidData as e:
-            # Merge keys (<<) that loop or copy too much.  The message
-            # already says which, so it is shown as is.
+            # Merge keys (<<) that loop or copy too much, or a number that is
+            # too large.  The message already says which, so it is shown as is.
             ConfigBase.logger.error("%s", e)
             return ([], [])
 
@@ -922,9 +935,11 @@ class ConfigBase(URLBase):
             # A typed value PyYAML cannot build raises a plain Python error:
             # "!!timestamp x" (AttributeError), "!!bool x" (KeyError),
             # "!!int ''" (IndexError) or a date that does not exist
-            # (ValueError)
+            # (ValueError).  A very large number written as "1:1:1.5"
+            # does not fit (OverflowError)
             AttributeError,
             LookupError,
+            OverflowError,
             ValueError,
             # PyYAML runs out of stack on very deeply nested lists or maps
             RecursionError,
@@ -932,19 +947,24 @@ class ConfigBase(URLBase):
         ) as e:
             # Invalid content
             ConfigBase.logger.error("Invalid Apprise YAML data specified.")
-            ConfigBase.logger.debug(f"YAML Exception:{os.linesep}{e}")
+
+            # The error's own text quotes the configuration, which may hold a
+            # password, so only its type and line are shown
+            mark = getattr(e, "problem_mark", None)
+            ConfigBase.logger.debug(
+                "YAML Exception: %s%s",
+                type(e).__name__,
+                f" on line {mark.line + 1}" if mark else "",
+            )
             return ([], [])
 
-        # Aliases (*name) let a few lines describe a huge, deep or looping
-        # structure; refuse those before anything walks through them
-        measured = expanded_size(result)
         if measured is None:
             ConfigBase.logger.error(
                 "Looping structure found in Apprise YAML configuration."
             )
             return ([], [])
 
-        size, depth = measured
+        size, depth, text = measured
         if size > YAML_EXPANDED_MAX:
             ConfigBase.logger.error(
                 "Apprise YAML configuration expands to more than %d values"
@@ -958,6 +978,16 @@ class ConfigBase(URLBase):
                 "Apprise YAML configuration is nested more than %d levels"
                 " deep once its aliases are followed.",
                 YAML_DEPTH_MAX,
+            )
+            return ([], [])
+
+        # A configuration that is simply long is fine; one that aliases made
+        # long is not
+        if text > max(YAML_TEXT_MAX, len(content)):
+            ConfigBase.logger.error(
+                "Apprise YAML configuration expands to more than %d"
+                " characters once its aliases are followed.",
+                YAML_TEXT_MAX,
             )
             return ([], [])
 
@@ -979,9 +1009,10 @@ class ConfigBase(URLBase):
         # YAML Version
         version = result.get("version", 1)
         if version != 1:
-            # Invalid syntax
+            # Invalid syntax; what was found is not shown since a misplaced
+            # URL may hold a password
             ConfigBase.logger.error(
-                f"Invalid Apprise YAML version specified {version}."
+                "Invalid Apprise YAML version specified; only 1 is supported."
             )
             return ([], [])
 
@@ -1028,8 +1059,13 @@ class ConfigBase(URLBase):
         tokens = result.get("asset", None)
         if tokens and isinstance(tokens, dict):
             raw_tz = tokens.get("timezone", tokens.get("tz"))
-            if isinstance(raw_tz, str):
-                default_timezone = zoneinfo(re.sub(r"[^\w/-]+", "", raw_tz))
+            if raw_tz is not None:
+                # Only text can name a timezone
+                default_timezone = (
+                    zoneinfo(re.sub(r"[^\w/-]+", "", raw_tz))
+                    if isinstance(raw_tz, str)
+                    else None
+                )
                 if not default_timezone:
                     ConfigBase.logger.warning(
                         'Ignored invalid timezone "%s"', raw_tz
@@ -1038,16 +1074,16 @@ class ConfigBase(URLBase):
                 else:
                     asset._tzinfo = default_timezone
 
-            elif raw_tz is not None:
-                ConfigBase.logger.warning(
-                    'Ignored invalid timezone "%r"', raw_tz
-                )
-
             # A missing value leaves the language of the asset we were
             # given alone; it is not reset here.
             raw_lang = tokens.get("language", tokens.get("lang"))
-            if isinstance(raw_lang, str) and raw_lang.strip():
-                language = AppriseLocale.normalize_language(raw_lang)
+            if raw_lang is not None:
+                # Only text can name a language
+                language = (
+                    AppriseLocale.normalize_language(raw_lang)
+                    if isinstance(raw_lang, str) and raw_lang.strip()
+                    else None
+                )
                 if not language:
                     ConfigBase.logger.warning(
                         'Ignored invalid language "%s"', raw_lang
@@ -1056,18 +1092,16 @@ class ConfigBase(URLBase):
                 else:
                     asset._language = language
 
-            elif raw_lang is not None:
-                # %r quotes a string on its own, so no quotes are added
-                # around it here.
-                ConfigBase.logger.warning(
-                    "Ignored invalid language %r", raw_lang
-                )
-
             # A configuration may only supply the default input format.
             # Whatever the program using Apprise already chose is kept.
             raw_format = tokens.get("body_format")
-            if isinstance(raw_format, str) and raw_format.strip():
-                body_format = raw_format.strip().lower()
+            if raw_format is not None:
+                # Only text can name a format
+                body_format = (
+                    raw_format.strip().lower()
+                    if isinstance(raw_format, str)
+                    else None
+                )
                 if body_format not in common.NOTIFY_FORMATS:
                     ConfigBase.logger.warning(
                         'Ignored invalid body_format "%s"', raw_format
@@ -1085,23 +1119,24 @@ class ConfigBase(URLBase):
                         asset.body_format,
                     )
 
-            elif raw_format is not None:
-                # %r quotes a string on its own, so no quotes are added
-                # around it here.
-                ConfigBase.logger.warning(
-                    "Ignored invalid body_format %r", raw_format
-                )
-
             # Iterate over remaining tokens
             for k, v in tokens.items():
                 if k in ("body_format", "lang", "language", "timezone", "tz"):
                     # These validated settings were already applied above.
                     continue
 
-                if k.startswith("_") or k.endswith("_"):
+                if (
+                    not isinstance(k, str)
+                    or k.startswith("_")
+                    or k.endswith("_")
+                ):
                     # Entries are considered reserved if they start or end
-                    # with an underscore
-                    ConfigBase.logger.warning(f'Ignored asset key "{k}".')
+                    # with an underscore; a name that is not text (such as a
+                    # number) is never one of ours
+                    ConfigBase.logger.warning(
+                        'Ignored asset key "%s".',
+                        cwe312_loggable(k, asset.secure_logging),
+                    )
                     continue
 
                 if isinstance(getattr(type(asset), k, None), property):
@@ -1120,7 +1155,10 @@ class ConfigBase(URLBase):
                     and isinstance(getattr(asset, k), (bool, str))
                 ):
                     # We can't set a function or non-string set value
-                    ConfigBase.logger.warning(f'Invalid asset key "{k}".')
+                    ConfigBase.logger.warning(
+                        'Invalid asset key "%s".',
+                        cwe312_loggable(k, asset.secure_logging),
+                    )
                     continue
 
                 if v is None:
@@ -1207,8 +1245,10 @@ class ConfigBase(URLBase):
             # Iterate over each group defined and store it
             for no, entry in enumerate(groups):
                 if not isinstance(entry, dict):
+                    # The entry itself is not shown since a misplaced URL
+                    # may hold a password
                     ConfigBase.logger.warning(
-                        f"No assignment for group {entry}, entry #{no + 1}"
+                        "No assignment for group entry #%d", no + 1
                     )
                     continue
 
@@ -1264,6 +1304,19 @@ class ConfigBase(URLBase):
         if not isinstance(urls, (list, tuple)):
             # Not a problem; we simply have no urls
             urls = []
+
+        # Refuse a configuration whose services would copy too much text
+        # before any of those copies are made
+        if (
+            ConfigBase.shared_text(urls, sum(len(tag) for tag in global_tags))
+            > YAML_SHARED_TEXT_MAX
+        ):
+            ConfigBase.logger.error(
+                "Apprise YAML configuration shares too much text between"
+                " its services; more than %d characters in total.",
+                YAML_SHARED_TEXT_MAX,
+            )
+            return ([], [])
 
         # Explaining declaration mistakes requires walking every URL value.
         # Keep that optional work behind DEBUG even though an unused
@@ -1321,10 +1374,9 @@ class ConfigBase(URLBase):
                 if schema is None:
                     # Log invalid entries so that maintainer of config
                     # config file at least has something to take action
-                    # with.
-                    ConfigBase.logger.warning(
-                        f"Invalid URL {loggable_url}, entry #{no + 1}"
-                    )
+                    # with. The text itself is not shown; it can not be
+                    # masked like a URL, and may hold a password.
+                    ConfigBase.logger.warning(f"Invalid URL, entry #{no + 1}")
                     continue
 
                 # We found a valid schema worthy of tracking; store it's
@@ -1510,6 +1562,11 @@ class ConfigBase(URLBase):
                         )
                         continue
 
+                    # A native URL (https://hooks.slack.com/...) only reveals
+                    # its service once parsed. Use that schema below so its
+                    # settings are mapped like those of an Apprise URL.
+                    schema = results_["schema"]
+
                 if isinstance(tokens, (list, tuple, set)):
                     # Keep YAML names before aliases are mapped (smtp to
                     # smtp_host). Name and from can both feed from_addr,
@@ -1527,6 +1584,11 @@ class ConfigBase(URLBase):
                     # populate and/or override any results populated
                     # by parse_url()
                     for entries in tokens:
+                        if not isinstance(entries, dict):
+                            # Only a set of settings makes a service, so
+                            # nothing is copied for anything else
+                            continue
+
                         # Copy ourselves a template of our parsed URL
                         # as a base to work with
                         r = results_.copy()
@@ -1537,40 +1599,44 @@ class ConfigBase(URLBase):
                             r.update(sibling_tokens)
 
                         # We are a url string with additional options
-                        if isinstance(entries, dict):
-                            # Tags you just can't over-ride
-                            if "schema" in entries:
-                                del entries["schema"]
 
-                            # Add this entry's written names over shared ones.
-                            written_entry = dict(written_)
-                            written_entry.update(entries)
+                        # Tags you just can't over-ride; this is a copy since
+                        # a YAML alias may share these with another service
+                        entries = {
+                            k: v for k, v in entries.items() if k != "schema"
+                        }
 
-                            # support our special tokens
-                            if schema in N_MGR:
-                                entries = ConfigBase._special_token_handler(
-                                    schema, entries
-                                )
+                        # Add this entry's written names over shared ones.
+                        written_entry = dict(written_)
+                        written_entry.update(entries)
 
-                            # Extend our dictionary with our new entries
-                            r.update(entries)
+                        # support our special tokens
+                        if schema in N_MGR:
+                            entries = ConfigBase._special_token_handler(
+                                schema, entries
+                            )
 
-                            # Keep every YAML contribution together so later
-                            # URL post-processing cannot overwrite it. Child
-                            # values are added last and therefore keep priority
-                            # over sibling values.
-                            yaml_ = {}
-                            if sibling_tokens:
-                                yaml_.update(sibling_tokens)
-                            yaml_.update(entries)
+                        # Extend our dictionary with our new entries
+                        r.update(entries)
 
-                            # add our results to our global set
-                            results.append((r, yaml_, written_entry))
+                        # Keep every YAML contribution together so later
+                        # URL post-processing cannot overwrite it. Child
+                        # values are added last and therefore keep priority
+                        # over sibling values.
+                        yaml_ = {}
+                        if sibling_tokens:
+                            yaml_.update(sibling_tokens)
+                        yaml_.update(entries)
+
+                        # add our results to our global set
+                        results.append((r, yaml_, written_entry))
 
                 elif isinstance(tokens, dict):
                     # The URL key selects the schema. A child setting must not
-                    # replace it, matching the list-expansion path above.
-                    tokens.pop("schema", None)
+                    # replace it, matching the list-expansion path above. This
+                    # is a copy since a YAML alias may share these settings
+                    # with another service.
+                    tokens = {k: v for k, v in tokens.items() if k != "schema"}
 
                     # Record the names as written before any mapping.
                     written_ = dict(sibling_tokens) if sibling_tokens else {}
@@ -1675,9 +1741,9 @@ class ConfigBase(URLBase):
                     if yaml_tags:
                         ConfigBase.logger.warning(
                             (
-                                "URL #{}: {} contains both 'tag' and 'tags' "
-                                "keyword"
-                            ).format(no + 1, url)
+                                "URL #{}: {}:// contains both 'tag' and "
+                                "'tags' keyword"
+                            ).format(no + 1, results_["schema"])
                         )
                         del results_["tags"]
 
@@ -1727,22 +1793,32 @@ class ConfigBase(URLBase):
                         else None
                     )
                     if not match:
+                        # A misplaced URL can end up here, so mask it
                         ConfigBase.logger.warning(
-                            f"Ignoring invalid token ({key}) found in YAML "
-                            f"configuration entry #{no + 1}, item #{entry}"
+                            "Ignoring invalid token (%s) found in YAML "
+                            "configuration entry #%d, item #%d",
+                            cwe312_loggable(key, asset.secure_logging),
+                            no + 1,
+                            entry,
                         )
                         del results_[key]
                         yaml_tokens_.pop(key, None)
                         written_tokens_.pop(key, None)
 
                 if ConfigBase.logger.isEnabledFor(logging.TRACE):
+                    # Values may hold passwords and recipients, so only
+                    # their names are shown unless secure logging is off. A
+                    # misplaced URL can end up as a name, so mask those too.
                     ConfigBase.logger.trace(
-                        "URL #%d: %s unpacked as:%s%s",
+                        "URL #%d, item #%d unpacked as:%s%s",
                         no + 1,
-                        url,
+                        entry,
                         os.linesep,
                         os.linesep.join(
-                            [f'{k}="{a}"' for k, a in results_.items()]
+                            cwe312_loggable(k)
+                            if asset.secure_logging
+                            else f'{k}="{a}"'
+                            for k, a in results_.items()
                         ),
                     )
 
@@ -1838,7 +1914,9 @@ class ConfigBase(URLBase):
                 # parsed URL information
                 plugin = N_MGR[results["schema"]](**results)
 
-                # Create log entry of loaded URL
+                # Create log entry of loaded URL.  The URL is built even when
+                # it is not shown, since a service that can not describe
+                # itself is refused.
                 ConfigBase.logger.debug(
                     "Loaded URL: %s",
                     plugin.url(privacy=results["asset"].secure_logging),
@@ -1879,6 +1957,58 @@ class ConfigBase(URLBase):
         self._cached_time = None
 
     @staticmethod
+    def shared_text(urls: Iterable[object], global_text: int) -> int:
+        """Return about how many characters services copy from each other.
+
+        - ``urls`` is what was read from the ``urls:`` section.
+        - Every service copies the global tags; ``global_text`` is how many
+          characters those hold.
+        - Several entries below one URL each copy that URL and the settings
+          beside it too. Every value counts as one more character, since
+          copying many blank ones takes time as well.
+        - Anything written like a URL counts, even if no service supports it.
+          Finding that out means loading it, which this check comes before.
+        """
+        total = 0
+        for url in urls:
+            # A plain URL, or one with a single set of settings
+            services, text = 1, global_text
+
+            if isinstance(url, dict):
+                # The first name that looks like a URL is the one used
+                url_ = next(
+                    (
+                        key
+                        for key in url
+                        if isinstance(key, str) and GET_SCHEMA_RE.match(key)
+                    ),
+                    None,
+                )
+                if url_ is None:
+                    # There is no URL, so no service is made from this
+                    continue
+
+                # Each set of settings below the URL is its own service
+                tokens = url[url_]
+                if isinstance(tokens, (list, tuple, set)):
+                    services = sum(isinstance(e, dict) for e in tokens)
+
+                if services > 1:
+                    # They all copy the URL and the settings beside it
+                    siblings = {k: v for k, v in url.items() if k != url_}
+                    size, _, characters = expanded_size(siblings)
+                    text += len(url_) + size + characters
+
+            elif not (isinstance(url, str) and GET_SCHEMA_RE.match(url)):
+                # Not a URL either, so no service is made from this
+                continue
+
+            # Every service holds its own copy
+            total += services * text
+
+        return total
+
+    @staticmethod
     def _special_token_handler(
         schema: str,
         tokens: dict[str, object],
@@ -1910,7 +2040,7 @@ class ConfigBase(URLBase):
 
             # Detect any matches
             matches = {
-                k[1:]: str(v)
+                k[1:]: written_text(v)
                 for k, v in tokens.items()
                 if isinstance(k, str) and k.startswith(prefix)
             }
@@ -1930,8 +2060,9 @@ class ConfigBase(URLBase):
                 if not isinstance(k, str) or not k.startswith(prefix)
             }
 
-            # Update our entries
-            tokens[kw].update(matches)
+            # Update a copy of our entries; an alias may share the original
+            # with another service
+            tokens[kw] = {**tokens[kw], **matches}
 
         # Map YAML keys through the templates defined by each service. For
         # example, an email recipient can be supplied as a YAML sub-key:
@@ -1961,6 +2092,16 @@ class ConfigBase(URLBase):
             map_to = entry.get("alias_of", entry.get("map_to", ""))
 
             if map_to == key:
+                if entry.get("type") == "list:string":
+                    # Recipients are text, even one YAML read as a number
+                    tokens[key] = numbers_to_text(tokens[key])
+
+                elif isinstance(tokens[key], WrittenNumber) and re.search(
+                    r"^(choice:)?string", entry.get("type", ""), re.IGNORECASE
+                ):
+                    # Text, such as a password, is kept as it was written
+                    tokens[key] = tokens[key].written
+
                 # We're already good as we are now
                 continue
 
@@ -2005,11 +2146,17 @@ class ConfigBase(URLBase):
             if re.search(
                 r"^(choice:)?string", arg_type, re.IGNORECASE
             ) and not isinstance(value, str):
-                value = str(value)
+                value = written_text(value)
+
+            elif arg_type == "list:string":
+                # Recipients are text, even one YAML read as a number
+                value = numbers_to_text(value)
 
             # Store the value under its constructor argument name.
             if isinstance(tokens.get(abs_map), list):
-                tokens[abs_map].append(value)
+                # Add to a copy; an alias may share the original list with
+                # another service
+                tokens[abs_map] = [*tokens[abs_map], value]
 
             else:
                 tokens[abs_map] = value

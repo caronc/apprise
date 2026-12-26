@@ -27,11 +27,13 @@
 
 # Disable logging for a cleaner testing output
 import logging
+from unittest import mock
 
 from helpers import AppriseURLTester
+import pytest
 import requests
 
-from apprise import NotifyType
+from apprise import Apprise, NotifyType
 from apprise.plugins.kodi import NotifyXBMC
 
 logging.disable(logging.CRITICAL)
@@ -322,3 +324,43 @@ def test_plugin_xbmc_kodi_protocol_comes_from_the_schema():
     assert (
         NotifyXBMC(host="localhost", schema="kodi", protocol=2).protocol == 2
     )
+
+
+@pytest.mark.parametrize(
+    ("url", "rebuilt_url", "endpoint"),
+    [
+        # kodi:// uses the standard web ports unless told otherwise
+        ("kodi://host", "kodi://host/", "http://host/"),
+        ("kodi://host:80", "kodi://host/", "http://host/"),
+        ("kodi://host:8080", "kodi://host:8080/", "http://host:8080/"),
+        ("kodis://host", "kodis://host/", "https://host/"),
+        ("kodis://host:443", "kodis://host/", "https://host/"),
+        ("kodis://host:8080", "kodis://host:8080/", "https://host:8080/"),
+        # xbmc:// and xbmcs:// both use port 8080 unless told otherwise
+        ("xbmc://host", "xbmc://host/", "http://host:8080/"),
+        ("xbmc://host:8080", "xbmc://host/", "http://host:8080/"),
+        ("xbmc://host:80", "xbmc://host:80/", "http://host:80/"),
+        ("xbmcs://host", "xbmcs://host/", "https://host:8080/"),
+        ("xbmcs://host:443", "xbmcs://host:443/", "https://host:443/"),
+    ],
+)
+def test_plugin_xbmc_kodi_url_keeps_port(url, rebuilt_url, endpoint):
+    """A URL rebuilt with url() notifies the port of the original."""
+    obj = Apprise.instantiate(url)
+    assert obj.url().split("?")[0] == rebuilt_url
+
+    rebuilt = Apprise.instantiate(obj.url())
+    assert rebuilt.url_id() == obj.url_id()
+
+    response = mock.Mock(status_code=requests.codes.ok, content=b"")
+    with mock.patch("requests.post", return_value=response) as mock_post:
+        assert rebuilt.notify(body="body") is True
+
+    assert mock_post.call_args.args[0] == f"{endpoint}jsonrpc"
+
+
+def test_plugin_xbmc_kodi_url_id_port():
+    """Kodi servers on different ports of one host have their own id."""
+    default = Apprise.instantiate("kodi://host").url_id()
+    assert Apprise.instantiate("kodi://host:80").url_id() == default
+    assert Apprise.instantiate("kodi://host:8080").url_id() != default

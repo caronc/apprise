@@ -98,7 +98,7 @@ def test_plugin_macosx_general_success(macos_notify_environment):
 
     # Toggle Enable Flag
     obj = apprise.Apprise.instantiate(
-        "macosx://_/?image=True", suppress_exceptions=False
+        "macosx://?image=True", suppress_exceptions=False
     )
     assert isinstance(obj, NotifyMacOSX) is True
 
@@ -131,7 +131,7 @@ def test_plugin_macosx_general_success(macos_notify_environment):
     )
 
     obj = apprise.Apprise.instantiate(
-        "macosx://_/?image=True", suppress_exceptions=False
+        "macosx://?image=True", suppress_exceptions=False
     )
     assert isinstance(obj, NotifyMacOSX) is True
     assert (
@@ -144,7 +144,7 @@ def test_plugin_macosx_general_success(macos_notify_environment):
     )
 
     obj = apprise.Apprise.instantiate(
-        "macosx://_/?image=False", suppress_exceptions=False
+        "macosx://?image=False", suppress_exceptions=False
     )
     assert isinstance(obj, NotifyMacOSX) is True
     assert isinstance(obj.url(), str) is True
@@ -159,7 +159,7 @@ def test_plugin_macosx_general_success(macos_notify_environment):
 
     # Test Sound
     obj = apprise.Apprise.instantiate(
-        "macosx://_/?sound=default", suppress_exceptions=False
+        "macosx://?sound=default", suppress_exceptions=False
     )
     assert isinstance(obj, NotifyMacOSX) is True
     assert obj.sound == "default"
@@ -175,7 +175,7 @@ def test_plugin_macosx_general_success(macos_notify_environment):
 
     # Test Click (-open support)
     obj = apprise.Apprise.instantiate(
-        "macosx://_/?click=http://google.com", suppress_exceptions=False
+        "macosx://?click=http://google.com", suppress_exceptions=False
     )
     assert isinstance(obj, NotifyMacOSX) is True
     assert obj.click == "http://google.com"
@@ -288,7 +288,7 @@ def test_plugin_macosx_sender(mocker, macos_notify_environment):
     )
 
     obj = apprise.Apprise.instantiate(
-        "macosx://_/?sender=me", suppress_exceptions=False
+        "macosx://?sender=me", suppress_exceptions=False
     )
     assert isinstance(obj, NotifyMacOSX) is True
     assert obj.sender == "me"
@@ -373,7 +373,7 @@ def test_plugin_macosx_version_3(mocker, macos_notify_environment):
     )
 
     obj = apprise.Apprise.instantiate(
-        "macosx://_/?version=3&sender=me&image=yes",
+        "macosx://?version=3&sender=me&image=yes",
         suppress_exceptions=False,
     )
     assert isinstance(obj, NotifyMacOSX) is True
@@ -403,7 +403,7 @@ def test_plugin_macosx_version_2(mocker, macos_notify_environment):
     )
 
     obj = apprise.Apprise.instantiate(
-        "macosx://_/?version=2", suppress_exceptions=False
+        "macosx://?version=2", suppress_exceptions=False
     )
     assert isinstance(obj, NotifyMacOSX) is True
     assert obj.version == 2
@@ -426,7 +426,7 @@ def test_plugin_macosx_version_invalid(macos_notify_environment, bad_version):
 
     with pytest.raises(AppriseImproperlyConfigured):
         apprise.Apprise.instantiate(
-            "macosx://_/?version={}".format(bad_version),
+            "macosx://?version={}".format(bad_version),
             suppress_exceptions=False,
         )
 
@@ -490,7 +490,7 @@ def test_plugin_macosx_escaping(mocker, macos_notify_environment):
     )
 
     obj = apprise.Apprise.instantiate(
-        "macosx://_/?sound=default&click=http://google.com&image=no",
+        "macosx://?sound=default&click=http://google.com&image=no",
         suppress_exceptions=False,
     )
     assert obj.notify(title="[Alert]", body="12345") is True
@@ -511,13 +511,13 @@ def test_plugin_macosx_image_switch(mocker, macos_notify_environment):
     )
 
     obj = apprise.Apprise.instantiate(
-        "macosx://_/?version=2&image=yes", suppress_exceptions=False
+        "macosx://?version=2&image=yes", suppress_exceptions=False
     )
     assert obj.notify(title="title", body="body") is True
     assert "-appIcon" in mock_run.call_args[0][0]
 
     obj = apprise.Apprise.instantiate(
-        "macosx://_/?version=3&image=yes", suppress_exceptions=False
+        "macosx://?version=3&image=yes", suppress_exceptions=False
     )
     assert obj.notify(title="title", body="body") is True
 
@@ -599,6 +599,41 @@ def test_plugin_macosx_run_failure(mocker, macos_notify_environment, failure):
     mocker.patch("subprocess.run", side_effect=failure)
 
     obj = apprise.Apprise.instantiate(
-        "macosx://_/?version=3", suppress_exceptions=False
+        "macosx://?version=3", suppress_exceptions=False
     )
     assert obj.notify(title="title", body="body") is False
+
+
+def test_plugin_macosx_read_timeout(mocker, macos_notify_environment):
+    """The ?rto= option sets how long Apprise waits for terminal-notifier."""
+
+    run = mocker.patch("subprocess.run", return_value=Mock(returncode=0))
+
+    # The default wait is 30 seconds
+    obj = apprise.Apprise.instantiate(
+        "macosx://?version=3", suppress_exceptions=False
+    )
+    assert obj.notify(title="title", body="body") is True
+    assert run.call_args[1]["timeout"] == 30
+
+    # ?rto= changes it, and the setting survives a round trip
+    obj = apprise.Apprise.instantiate(
+        "macosx://?version=3&rto=5", suppress_exceptions=False
+    )
+    assert obj.notify(title="title", body="body") is True
+    assert run.call_args[1]["timeout"] == 5
+    assert apprise.Apprise.instantiate(obj.url()).socket_read_timeout == 5
+
+
+def test_plugin_macosx_underscore_optional(macos_notify_environment):
+    """The URL needs no host, and an underscore in its place still works."""
+
+    obj = apprise.Apprise.instantiate(
+        "macosx://?version=3&sound=default", suppress_exceptions=False
+    )
+    assert obj.url().startswith("macosx://?")
+
+    # The older style still loads the same way
+    for url in ("macosx://_/?version=3&sound=default", obj.url()):
+        loaded = apprise.Apprise.instantiate(url, suppress_exceptions=False)
+        assert (loaded.version, loaded.sound) == (3, "default")

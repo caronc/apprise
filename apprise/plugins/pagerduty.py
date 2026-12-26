@@ -264,16 +264,13 @@ class NotifyPagerDuty(NotifyBase):
         # Long-Lived Access token (generated from User Profile)
         self.apikey = validate_regex(apikey)
         if not self.apikey:
-            msg = f"An invalid Pager Duty API Key ({apikey}) was specified."
+            msg = "An invalid Pager Duty API Key was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 
         self.integration_key = validate_regex(integrationkey)
         if not self.integration_key:
-            msg = (
-                "An invalid Pager Duty Routing Key "
-                f"({integrationkey}) was specified."
-            )
+            msg = "An invalid Pager Duty Routing Key was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

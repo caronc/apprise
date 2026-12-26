@@ -60,6 +60,7 @@ import requests
 from ..attachment.base import AttachBase
 from ..common import NotifyFormat, NotifyType
 from ..conversion import (
+    COMMONMARK_ESCAPABLE,
     commonmark_decode_backslash_escapes,
     commonmark_emphasis_run,
     commonmark_find_backtick_run,
@@ -218,7 +219,7 @@ class NotifyWhapi(NotifyBase):
             token, *self.template_tokens["token"]["regex"]
         )
         if not self.token:
-            msg = f"An invalid Whapi.Cloud Token ({token}) was specified."
+            msg = "An invalid Whapi.Cloud Token was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 
@@ -336,7 +337,12 @@ class NotifyWhapi(NotifyBase):
             ch = body[i]
 
             # Drop CommonMark escapes because WhatsApp does not use them.
-            if ch == "\\" and i + 1 < n:
+            # Any other backslash (such as in a Windows path) is kept.
+            if (
+                ch == "\\"
+                and i + 1 < n
+                and body[i + 1] in COMMONMARK_ESCAPABLE
+            ):
                 out.append(body[i + 1])
                 i += 2
                 continue

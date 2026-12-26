@@ -32,6 +32,7 @@ from json import dumps, loads
 # Disable logging for a cleaner testing output
 import logging
 import os
+import re
 from typing import Union
 from unittest import mock
 
@@ -45,6 +46,7 @@ from apprise import (
     AppriseAttachment,
     NotifyFormat,
     NotifyType,
+    PersistentStore,
     PersistentStoreMode,
 )
 from apprise.exception import (
@@ -58,6 +60,7 @@ from apprise.plugins.matrix import (
     NotifyMatrix,
     sas as matrix_sas,
 )
+from apprise.utils import flock
 
 logging.disable(logging.CRITICAL)
 
@@ -750,6 +753,9 @@ def test_plugin_matrix_shared_retry_budget(mock_post, mock_get, mock_put):
     obj = NotifyMatrix(host="host", user="user", password="passwd")
     obj.access_token = "token"
 
+    # Three attempts have two waits between them
+    obj.default_retries = 3
+
     waits = []
 
     def fake_throttle(wait=None):
@@ -762,7 +768,7 @@ def test_plugin_matrix_shared_retry_budget(mock_post, mock_get, mock_put):
             "apprise.plugins.matrix.base.monotonic",
             # retry_deadline anchor, then each 429 draws a remaining-wait
             # check before sleeping and a deadline recheck right after.
-            side_effect=[0, 0.5, 0.6, 1.8, 1.9],
+            side_effect=[0, 0.5, 0.6, 1.8, 1.9, 1.95],
         ),
     ):
         postokay, _response, _ = obj._fetch(
@@ -770,8 +776,7 @@ def test_plugin_matrix_shared_retry_budget(mock_post, mock_get, mock_put):
         )
     assert postokay is False
     # The two waits use the remaining portions of the same two-second budget.
-    assert waits[0] == pytest.approx(1.5)
-    assert waits[1] == pytest.approx(0.2)
+    assert waits == [pytest.approx(1.5), pytest.approx(0.2)]
 
     # Restore success so object cleanup does not honor the mocked long retry.
     request.status_code = requests.codes.ok
@@ -1605,16 +1610,15 @@ def test_plugin_matrix_attachments_api_v3(mock_post, mock_put):
         mock_post.call_args_list[2][0][0]
         == "http://localhost/_matrix/media/v3/upload"
     )
-    assert (
-        mock_put.call_args_list[0][0][0]
-        == "http://localhost/_matrix/client/v3/rooms/%21abc123%3Alocalhost/"
-        "send/m.room.message/0"
-    )
-    assert (
-        mock_put.call_args_list[1][0][0]
-        == "http://localhost/_matrix/client/v3/rooms/%21abc123%3Alocalhost/"
-        "send/m.room.message/1"
-    )
+    # The attachment and the message each carry their own transaction ID
+    paths = [c[0][0] for c in mock_put.call_args_list[:2]]
+    for path in paths:
+        assert re.match(
+            r"^http://localhost/_matrix/client/v3/rooms/%21abc123%3Alocalhost/"
+            r"send/m\.room\.message/[0-9a-f]{32}$",
+            path,
+        )
+    assert paths[0] != paths[1]
 
     # Attach a zip file type
     attach = AppriseAttachment(
@@ -2038,16 +2042,16 @@ def test_plugin_matrix_attachments_api_v2(mock_post, mock_get, mock_put):
         == "https://matrix.example.com/_matrix/media/r0/upload"
     )
     assert mock_put.call_count == 2
-    assert (
-        mock_put.call_args_list[0][0][0]
-        == "https://matrix.example.com/_matrix/client/r0"
-        "/rooms/%21abc123%3Alocalhost/send/m.room.message/0"
-    )
-    assert (
-        mock_put.call_args_list[1][0][0]
-        == "https://matrix.example.com/_matrix/client/r0/"
-        "rooms/%21abc123%3Alocalhost/send/m.room.message/1"
-    )
+
+    # The attachment and the message each carry their own transaction ID
+    paths = [c[0][0] for c in mock_put.call_args_list]
+    for path in paths:
+        assert re.match(
+            r"^https://matrix\.example\.com/_matrix/client/r0/rooms/"
+            r"%21abc123%3Alocalhost/send/m\.room\.message/[0-9a-f]{32}$",
+            path,
+        )
+    assert paths[0] != paths[1]
 
     # Attach an unsupported file type; these are skipped
     attach = AppriseAttachment(
@@ -2178,11 +2182,14 @@ def test_plugin_matrix_v2_compliance(mock_post, mock_put):
     assert bool(obj.notify(body="test message")) is True
 
     # Confirm the fix:
-    # 1. Path contains the transaction ID '0'
+    # 1. Path ends with a random transaction ID
     # 2. Method is PUT
     assert mock_put.call_count == 1
     assert "/_matrix/client/r0/rooms/" in mock_put.call_args_list[0][0][0]
-    assert "/send/m.room.message/0" in mock_put.call_args_list[0][0][0]
+    assert re.search(
+        r"/send/m\.room\.message/[0-9a-f]{32}$",
+        mock_put.call_args_list[0][0][0],
+    )
 
 
 @mock.patch("requests.put")
@@ -2383,6 +2390,13 @@ def test_plugin_matrix_transaction_ids_api_v3_no_cache(
     # the number defined is the number of notifications to send
     batch = [10, 1, 5]
 
+    # Every room event must carry a new random transaction ID
+    send_url = re.compile(
+        r"^http://localhost/_matrix/client/v3/rooms/"
+        r"%21abc123%3Alocalhost/send/m\.room\.message/(?P<txn>[0-9a-f]{32})$"
+    )
+    txn_ids = set()
+
     for notifications in batch:
         # Instantiate our object
         obj = Apprise.instantiate("matrix://user:pass@localhost/#general?v=3")
@@ -2410,13 +2424,11 @@ def test_plugin_matrix_transaction_ids_api_v3_no_cache(
             == "http://localhost/_matrix/client/v3/join/%23general%3Alocalhost"
         )
         assert mock_put.call_count == 1
-        assert (
-            mock_put.call_args_list[0][0][0]
-            == "http://localhost/_matrix/client/v3/rooms/"
-            + "%21abc123%3Alocalhost/send/m.room.message/0"
-        )
+        match = send_url.match(mock_put.call_args_list[0][0][0])
+        assert match
+        txn_ids.add(match.group("txn"))
 
-        for no, _ in enumerate(range(notifications), start=1):
+        for _ in range(notifications):
             # Clean our slate
             mock_post.reset_mock()
             mock_get.reset_mock()
@@ -2434,11 +2446,9 @@ def test_plugin_matrix_transaction_ids_api_v3_no_cache(
             assert mock_get.call_count == 0
             assert mock_post.call_count == 0
             assert mock_put.call_count == 1
-            assert (
-                mock_put.call_args_list[0][0][0]
-                == "http://localhost/_matrix/client/v3/rooms/"
-                + f"%21abc123%3Alocalhost/send/m.room.message/{no}"
-            )
+            match = send_url.match(mock_put.call_args_list[0][0][0])
+            assert match
+            txn_ids.add(match.group("txn"))
 
         mock_post.reset_mock()
         mock_get.reset_mock()
@@ -2456,6 +2466,9 @@ def test_plugin_matrix_transaction_ids_api_v3_no_cache(
         )
         mock_post.reset_mock()
         assert mock_put.call_count == 0
+
+    # No transaction ID was ever sent twice
+    assert len(txn_ids) == sum(batch) + len(batch)
 
 
 @mock.patch("requests.put")
@@ -2493,8 +2506,13 @@ def test_plugin_matrix_transaction_ids_api_v3_w_cache(
         storage_path=str(tmpdir),
     )
 
-    # Message Counter
-    transaction_id = 1
+    # Every room event must carry a new random transaction ID, even when
+    # a later object picks up the cached login
+    send_url = re.compile(
+        r"^http://localhost/_matrix/client/v3/rooms/"
+        r"%21abc123%3Alocalhost/send/m\.room\.message/(?P<txn>[0-9a-f]{32})$"
+    )
+    txn_ids = set()
 
     for no, notifications in enumerate(batch):
         # Instantiate our object
@@ -2527,14 +2545,13 @@ def test_plugin_matrix_transaction_ids_api_v3_w_cache(
                 == "http://localhost/_matrix/client/v3/"
                 "join/%23general%3Alocalhost"
             )
-            assert mock_put.call_count == 1
-            assert (
-                mock_put.call_args_list[0][0][0]
-                == "http://localhost/_matrix/client/v3/rooms/"
-                + "%21abc123%3Alocalhost/send/m.room.message/0"
-            )
 
-        for no, _ in enumerate(range(notifications), start=transaction_id):
+        assert mock_put.call_count == 1
+        match = send_url.match(mock_put.call_args_list[0][0][0])
+        assert match
+        txn_ids.add(match.group("txn"))
+
+        for _ in range(notifications):
             # Clean our slate
             mock_post.reset_mock()
             mock_get.reset_mock()
@@ -2549,20 +2566,12 @@ def test_plugin_matrix_transaction_ids_api_v3_w_cache(
                 is True
             )
 
-            # Increment transaction counter
-            transaction_id += 1
-
             assert mock_get.call_count == 0
             assert mock_post.call_count == 0
             assert mock_put.call_count == 1
-            assert (
-                mock_put.call_args_list[0][0][0]
-                == "http://localhost/_matrix/client/v3/rooms/"
-                + f"%21abc123%3Alocalhost/send/m.room.message/{no}"
-            )
-
-        # Increment transaction counter
-        transaction_id += 1
+            match = send_url.match(mock_put.call_args_list[0][0][0])
+            assert match
+            txn_ids.add(match.group("txn"))
 
         mock_post.reset_mock()
         mock_get.reset_mock()
@@ -2575,6 +2584,105 @@ def test_plugin_matrix_transaction_ids_api_v3_w_cache(
         assert mock_get.call_count == 0
         assert mock_post.call_count == 0
         assert mock_put.call_count == 0
+
+    # No transaction ID was ever sent twice
+    assert len(txn_ids) == sum(batch) + len(batch)
+
+
+@mock.patch("requests.put")
+@mock.patch("requests.get")
+@mock.patch("requests.post")
+def test_plugin_matrix_shared_session_txn_ids(
+    mock_post, mock_get, mock_put, tmpdir
+):
+    """Two objects sharing one cached login never reuse a transaction ID."""
+
+    # Prepare a good response
+    response = _Response()
+    response.status_code = requests.codes.ok
+    response.content = MATRIX_GOOD_RESPONSE.encode("utf-8")
+    mock_post.return_value = response
+    mock_get.return_value = response
+    mock_put.return_value = response
+
+    # Both objects read and write the same storage, like two processes
+    asset = AppriseAsset(
+        storage_mode=PersistentStoreMode.FLUSH,
+        storage_path=str(tmpdir),
+    )
+    url = "matrix://user:pass@localhost/#general?v=3"
+
+    # Log in once so the login is cached
+    assert Apprise.instantiate(url, asset=asset).notify(body="warm-up")
+
+    # Both objects load the cached login before either one sends
+    first = Apprise.instantiate(url, asset=asset)
+    second = Apprise.instantiate(url, asset=asset)
+    mock_post.reset_mock()
+    mock_put.reset_mock()
+    assert first.notify(body="from first")
+    assert second.notify(body="from second")
+
+    # The cached login was reused, so no new login was made
+    assert mock_post.call_count == 0
+
+    # Each message reached the server under its own transaction ID
+    assert mock_put.call_count == 2
+    paths = [c[0][0] for c in mock_put.call_args_list]
+    assert paths[0] != paths[1]
+
+
+@pytest.mark.parametrize(
+    "options",
+    ["v=3", "v=2&image=yes"],
+    ids=["message", "image"],
+)
+@mock.patch("requests.put")
+@mock.patch("requests.get")
+@mock.patch("requests.post")
+def test_plugin_matrix_retry_reuses_txn_id(
+    mock_post, mock_get, mock_put, options
+):
+    """A retry resends an event under its original transaction ID."""
+
+    # Prepare a good response
+    response = _Response()
+    response.status_code = requests.codes.ok
+    response.content = MATRIX_GOOD_RESPONSE.encode("utf-8")
+    mock_post.return_value = response
+    mock_get.return_value = response
+
+    # The server stores the first event, but its reply never arrives
+    mock_put.side_effect = [
+        requests.ConnectionError("reply lost"),
+        response,
+        response,
+        response,
+        response,
+    ]
+
+    aobj = Apprise()
+    assert aobj.add(
+        "matrix://user:pass@localhost/#general?{}&retry=1&wait=0".format(
+            options
+        )
+    )
+    assert aobj.notify(body="hello")
+
+    # The retry sent the first event again under the same ID, so the
+    # server can tell it is a resend and not post it twice
+    paths = [c[0][0] for c in mock_put.call_args_list]
+    assert paths[0] == paths[1]
+
+    # Every other event used an ID of its own
+    assert len(set(paths)) == len(paths) - 1
+
+    # A new notification starts over with new IDs
+    mock_put.reset_mock()
+    mock_put.side_effect = None
+    mock_put.return_value = response
+    assert aobj.notify(body="next")
+    assert not {c[0][0] for c in mock_put.call_args_list} & set(paths)
 
 
 @mock.patch("requests.put")
@@ -2641,10 +2749,10 @@ def test_plugin_matrix_v3_url_with_port_assembly(
         "join/%23general%3Alocalhost"
     )
     assert mock_put.call_count == 1
-    assert (
-        mock_put.call_args_list[0][0][0]
-        == "https://matrix.example.com/_matrix/client/v3/rooms/"
-        + "%21abc123%3Alocalhost/send/m.room.message/0"
+    assert re.match(
+        r"^https://matrix\.example\.com/_matrix/client/v3/rooms/"
+        r"%21abc123%3Alocalhost/send/m\.room\.message/[0-9a-f]{32}$",
+        mock_put.call_args_list[0][0][0],
     )
 
     mock_post.reset_mock()
@@ -3558,8 +3666,6 @@ def _matrix_sas_plugin(user_id="@u:h", device_id="APPRISE"):
 def test_plugin_matrix_sas_send_event_and_cancel():
     """_send_event builds the /sendToDevice request; _cancel/_fail no-op
     without an active transaction."""
-    import re
-
     obj = _matrix_sas_plugin()
     verifier = matrix_sas.MatrixSASAutoVerifier(obj)
 
@@ -4826,7 +4932,6 @@ def test_plugin_matrix_sas_refresh_state():
 @pytest.mark.skipif(not CRYPTOGRAPHY_AVAILABLE, reason="Requires cryptography")
 def test_plugin_matrix_sas_auto_verify_flow():
     """Exercise the full same-user SAS event flow."""
-    import re
     from time import time
 
     from cryptography.hazmat.primitives.asymmetric.x25519 import (
@@ -5888,6 +5993,174 @@ def test_plugin_matrix_e2ee_send(mock_post, mock_get, mock_put):
     assert "one_time_keys" not in loads(uploads[0].kwargs["data"])
 
 
+@pytest.mark.parametrize(
+    "credentials",
+    [
+        {"user": "sender", "password": "pass"},
+        {"password": "tok123"},
+    ],
+    ids=["login", "token"],
+)
+@mock.patch("requests.put")
+@mock.patch("requests.get")
+@mock.patch("requests.post")
+@pytest.mark.skipif(not CRYPTOGRAPHY_AVAILABLE, reason="Requires cryptography")
+def test_plugin_matrix_e2ee_unique_txn_ids(
+    mock_post, mock_get, mock_put, credentials
+):
+    """Every E2EE request uses its own transaction ID."""
+    from apprise.plugins.matrix.e2ee import MatrixOlmAccount
+
+    # Recipient device (acts as a room member)
+    recipient = MatrixOlmAccount()
+    signed_dev = recipient.device_keys_payload("@other:localhost", "OTHERDEV")
+    signed_otk = _make_signed_otk(recipient, "@other:localhost", "OTHERDEV")
+
+    def _mk_resp(d):
+        r = _Response()
+        r.status_code = requests.codes.ok
+        r.content = dumps(d).encode()
+        return r
+
+    # Answer each POST by the endpoint it was sent to
+    post_responses = {
+        "/login": {
+            "access_token": "tok123",
+            "user_id": "@sender:localhost",
+            "home_server": "localhost",
+            "device_id": "SENDERDEV",
+        },
+        "/join/%23room%3Alocalhost": {"room_id": "!room:localhost"},
+        "/keys/query": {
+            "device_keys": {"@other:localhost": {"OTHERDEV": signed_dev}}
+        },
+        "/keys/claim": {
+            "one_time_keys": {
+                "@other:localhost": {
+                    "OTHERDEV": {"signed_curve25519:KEYID": signed_otk}
+                }
+            }
+        },
+    }
+    mock_post.side_effect = lambda url, **kwargs: _mk_resp(
+        next(
+            (v for k, v in post_responses.items() if url.endswith(k)),
+            {},
+        )
+    )
+
+    # Token mode asks who it is; both modes read the room members
+    mock_get.side_effect = lambda url, **kwargs: _mk_resp(
+        {"user_id": "@sender:localhost", "device_id": "SENDERDEV"}
+        if url.endswith("/account/whoami")
+        else {"joined": {"@other:localhost": {}}}
+    )
+    mock_put.return_value = _mk_resp({})
+
+    obj = NotifyMatrix(
+        host="localhost",
+        targets=["#room"],
+        e2ee=True,
+        secure=True,
+        discovery=False,
+        **credentials,
+    )
+
+    # Two notifications to the same room
+    assert obj.send(body="first") is True
+    assert obj.send(body="second") is True
+
+    # Room key share, then one encrypted event per notification
+    paths = [c.args[0] for c in mock_put.call_args_list]
+    assert len(paths) == 3
+    assert "/sendToDevice/m.room.encrypted/" in paths[0]
+
+    # No ID is ever reused, even across different endpoints
+    txn_ids = [p.rsplit("/", 1)[-1] for p in paths]
+    assert len(set(txn_ids)) == len(txn_ids)
+
+
+@mock.patch("requests.put")
+@mock.patch("requests.get")
+@mock.patch("requests.post")
+@pytest.mark.skipif(not CRYPTOGRAPHY_AVAILABLE, reason="Requires cryptography")
+def test_plugin_matrix_e2ee_retry_reuses_txn_id(mock_post, mock_get, mock_put):
+    """An E2EE retry resends the room key under its original ID."""
+    from apprise.plugins.matrix.e2ee import MatrixOlmAccount
+
+    # Recipient device (acts as a room member)
+    recipient = MatrixOlmAccount()
+    signed_dev = recipient.device_keys_payload("@other:localhost", "OTHERDEV")
+    signed_otk = _make_signed_otk(recipient, "@other:localhost", "OTHERDEV")
+
+    def _mk_resp(d):
+        r = _Response()
+        r.status_code = requests.codes.ok
+        r.content = dumps(d).encode()
+        return r
+
+    # Answer each POST by the endpoint it was sent to
+    post_responses = {
+        "/login": {
+            "access_token": "tok123",
+            "user_id": "@sender:localhost",
+            "home_server": "localhost",
+            "device_id": "SENDERDEV",
+        },
+        "/join/%23room%3Alocalhost": {"room_id": "!room:localhost"},
+        "/keys/query": {
+            "device_keys": {"@other:localhost": {"OTHERDEV": signed_dev}}
+        },
+        "/keys/claim": {
+            "one_time_keys": {
+                "@other:localhost": {
+                    "OTHERDEV": {"signed_curve25519:KEYID": signed_otk}
+                }
+            }
+        },
+    }
+    mock_post.side_effect = lambda url, **kwargs: _mk_resp(
+        next(
+            (v for k, v in post_responses.items() if url.endswith(k)),
+            {},
+        )
+    )
+
+    # The room has one other member
+    mock_get.side_effect = lambda url, **kwargs: _mk_resp(
+        {"joined": {"@other:localhost": {}}}
+    )
+
+    # The room key reaches the server, but its reply never arrives
+    mock_put.side_effect = [
+        requests.ConnectionError("reply lost"),
+        _mk_resp({}),
+        _mk_resp({}),
+    ]
+
+    obj = NotifyMatrix(
+        host="localhost",
+        user="sender",
+        password="pass",
+        targets=["#room"],
+        e2ee=True,
+        secure=True,
+        discovery=False,
+        retry=1,
+        wait=0,
+    )
+    aobj = Apprise()
+    assert aobj.add(obj)
+    assert aobj.notify(body="hello")
+
+    # The room key went out twice under one ID, then the message
+    paths = [c.args[0] for c in mock_put.call_args_list]
+    assert len(paths) == 3
+    assert "/sendToDevice/m.room.encrypted/" in paths[0]
+    assert paths[0] == paths[1]
+    assert "/rooms/%21room%3Alocalhost/send/m.room.encrypted/" in paths[2]
+
+
 @mock.patch("requests.put")
 @mock.patch("requests.get")
 @mock.patch("requests.post")
@@ -6309,6 +6582,274 @@ def test_plugin_matrix_e2ee_get_megolm_rotation(mock_post, mock_get, mock_put):
     assert obj.store.get("e2ee_key_shared_!r:h") is None
 
 
+@pytest.mark.skipif(not CRYPTOGRAPHY_AVAILABLE, reason="Requires cryptography")
+def test_plugin_matrix_e2ee_senders_never_share_a_message_index(tmpdir):
+    """Two senders sharing one login each use a message index of their own."""
+    from apprise.plugins.matrix.e2ee import MatrixMegOlmSession
+
+    # Both read and write the same storage, like two processes
+    asset = AppriseAsset(
+        storage_mode=PersistentStoreMode.AUTO,
+        storage_path=str(tmpdir),
+    )
+
+    def sender():
+        return NotifyMatrix(
+            host="h",
+            user="u",
+            password="pass",
+            targets=["#r"],
+            e2ee=True,
+            asset=asset,
+        )
+
+    # Save the room's session where both senders will find it
+    first, second = sender(), sender()
+    seed = MatrixMegOlmSession()
+    with first.store.lock():
+        first.store.set("e2ee_megolm_!r:h", seed.to_dict())
+
+    # Both load the same session before either one encrypts
+    one = first._e2ee_get_megolm("!r:h")
+    two = second._e2ee_get_megolm("!r:h")
+    assert one.session_id == two.session_id == seed.session_id
+    assert one._counter == two._counter == 0
+
+    event = {"type": "m.room.message", "content": {"body": "hello"}}
+    one, _ = first._e2ee_encrypt("!r:h", one, event)
+    two, _ = second._e2ee_encrypt("!r:h", two, event)
+
+    # The second sender carried on from the index the first one used
+    assert one._counter == 1
+    assert two._counter == 2
+
+    # The saved session is as far along as the furthest sender
+    saved = sender().store.get("e2ee_megolm_!r:h")
+    assert MatrixMegOlmSession.from_dict(saved)._counter == 2
+
+
+@pytest.mark.skipif(not CRYPTOGRAPHY_AVAILABLE, reason="Requires cryptography")
+@pytest.mark.skipif(flock.fcntl is None, reason="Requires fcntl file locks")
+def test_plugin_matrix_e2ee_encrypt_storage_trouble(tmpdir):
+    """Storage that can't be locked or saved switches to our own session."""
+    from apprise.plugins.matrix.e2ee import MatrixMegOlmSession
+
+    obj = NotifyMatrix(
+        host="h",
+        user="u",
+        password="pass",
+        targets=["#r"],
+        e2ee=True,
+        asset=AppriseAsset(
+            storage_mode=PersistentStoreMode.AUTO,
+            storage_path=str(tmpdir),
+        ),
+    )
+    shared = MatrixMegOlmSession()
+    with obj.store.lock():
+        obj.store.set("e2ee_megolm_!r:h", shared.to_dict())
+
+    event = {"type": "m.room.message", "content": {"body": "hello"}}
+
+    def saved_counter():
+        """Return the shared session's next index, as saved."""
+        data = obj.store.get("e2ee_megolm_!r:h")
+        return MatrixMegOlmSession.from_dict(data)._counter
+
+    with mock.patch.object(
+        obj, "_e2ee_share_room_key", return_value=True
+    ) as share:
+        # Another process holds the lock past our short wait
+        path = os.path.join(obj.store.path, ".lock")
+        fd = os.open(path, os.O_RDWR)
+        flock.fcntl.flock(fd, flock.fcntl.LOCK_EX)
+        try:
+            with mock.patch.object(PersistentStore, "lock_timeout", 0.05):
+                own, _ = obj._e2ee_encrypt("!r:h", shared, event)
+
+        finally:
+            os.close(fd)
+
+        # A session of our own was made, and the room got its key
+        assert own.session_id != shared.session_id
+        assert own._counter == 1
+        assert share.call_count == 1
+
+        # The shared session was left alone
+        assert shared._counter == 0
+        assert saved_counter() == 0
+
+        # Storage that can't keep senders apart uses it again
+        with mock.patch.object(
+            flock.fcntl,
+            "flock",
+            side_effect=OSError(errno.ENOLCK, "No locks available"),
+        ):
+            session, _ = obj._e2ee_encrypt("!r:h", shared, event)
+
+        assert session is own
+        assert own._counter == 2
+
+        # So does storage that can't save the next index
+        with mock.patch.object(obj.store, "flush", return_value=False):
+            session, _ = obj._e2ee_encrypt("!r:h", shared, event)
+
+        assert session is own
+        assert own._counter == 3
+
+        # Its key was only shared once
+        assert share.call_count == 1
+
+        # The shared session whose index was never saved is dropped, so
+        # its older copy can never be saved over a newer one later
+        assert obj.store.get("e2ee_megolm_!r:h") is None
+        disk = PersistentStore(
+            path=os.path.dirname(obj.store.path),
+            namespace=os.path.basename(obj.store.path),
+        )
+        assert disk.get("e2ee_megolm_!r:h") is None
+
+        # With no shared session saved, our own is used
+        session, _ = obj._e2ee_encrypt("!r:h", shared, event)
+        assert session is own
+        assert own._counter == 4
+
+        # A session of our own that is due to rotate is replaced
+        with mock.patch.object(
+            MatrixMegOlmSession, "should_rotate", return_value=True
+        ):
+            session, _ = obj._e2ee_encrypt("!r:h", shared, event)
+
+        assert session.session_id != own.session_id
+        assert share.call_count == 2
+
+        # The next send starts a new shared session, which is then used
+        fresh = obj._e2ee_get_megolm("!r:h")
+        session, _ = obj._e2ee_encrypt("!r:h", fresh, event)
+        assert session.session_id == fresh.session_id
+
+        # Saved past the index it just used, ready for the next sender
+        assert saved_counter() == session._counter == 1
+
+    # A key that can't reach the room means nothing can be sent
+    obj._e2ee_own[2].clear()
+    with (
+        mock.patch.object(obj.store, "flush", return_value=False),
+        mock.patch.object(obj, "_e2ee_share_room_key", return_value=False),
+    ):
+        assert obj._e2ee_encrypt("!r:h", shared, event) is None
+
+
+@pytest.mark.skipif(not CRYPTOGRAPHY_AVAILABLE, reason="Requires cryptography")
+def test_plugin_matrix_e2ee_own_session_after_fork():
+    """A forked copy never carries on from its parent's own session."""
+    obj = NotifyMatrix(
+        host="h", user="u", password="pass", targets=["#r"], e2ee=True
+    )
+    event = {"type": "m.room.message", "content": {"body": "hello"}}
+
+    with mock.patch.object(obj, "_e2ee_share_room_key", return_value=True):
+        parent, _ = obj._e2ee_encrypt_own("!r:h", event)
+        assert obj._e2ee_encrypt_own("!r:h", event)[0] is parent
+
+        # As if forked while a thread was using the parent's sessions
+        _, lock, _ = obj._e2ee_own
+        assert lock.acquire(timeout=1)
+        try:
+            with mock.patch("os.getpid", return_value=os.getpid() + 1):
+                child, _ = obj._e2ee_encrypt_own("!r:h", event)
+
+        finally:
+            lock.release()
+
+    # The child made a session of its own, without waiting on the lock
+    assert child.session_id != parent.session_id
+    assert child._counter == 1
+
+    # The parent's session was left where it was
+    assert parent._counter == 2
+
+
+@pytest.mark.skipif(not CRYPTOGRAPHY_AVAILABLE, reason="Requires cryptography")
+def test_plugin_matrix_e2ee_encrypt_picks_the_newest_usable_session():
+    """Encryption continues from the newest saved session it may use."""
+    from apprise.plugins.matrix.e2ee import MatrixMegOlmSession
+
+    obj = NotifyMatrix(
+        host="h", user="u", password="pass", targets=["#r"], e2ee=True
+    )
+    key = "e2ee_megolm_!r:h"
+    event = {"type": "m.room.message", "content": {"body": "hello"}}
+    ours = MatrixMegOlmSession()
+
+    # The saved copy is ours: it is used and saved past the index taken
+    obj.store.set(key, ours.to_dict())
+    session, _ = obj._e2ee_encrypt("!r:h", ours, event)
+    assert session is ours
+    assert obj.store.get(key)["counter"] == 1
+
+    # A saved copy behind ours: ours is kept
+    behind = ours.to_dict()
+    behind["counter"] = 0
+    obj.store.set(key, behind)
+    session, _ = obj._e2ee_encrypt("!r:h", ours, event)
+    assert session is ours
+    assert ours._counter == 2
+
+    # A saved copy ahead of ours: we carry on from it
+    ahead = ours.to_dict()
+    ahead["counter"] = 5
+    obj.store.set(key, ahead)
+    session, _ = obj._e2ee_encrypt("!r:h", ours, event)
+    assert session.session_id == ours.session_id
+    assert session._counter == 6
+    assert ours._counter == 2
+
+    # Once the room has a newer session's key, that session is used
+    newer = MatrixMegOlmSession()
+    obj.store.set(key, newer.to_dict())
+    obj.store.set("e2ee_key_shared_!r:h", newer.session_id)
+    session, _ = obj._e2ee_encrypt("!r:h", ours, event)
+    assert session.session_id == newer.session_id
+    assert session._counter == 1
+
+    # Any saved copy we can't safely carry on from uses our own session
+    # instead, and leaves the saved copy alone
+    with mock.patch.object(
+        obj, "_e2ee_share_room_key", return_value=True
+    ) as share:
+        # A newer session the room has no key for yet
+        newest = MatrixMegOlmSession()
+        obj.store.set(key, newest.to_dict())
+        session, _ = obj._e2ee_encrypt("!r:h", ours, event)
+        assert session.session_id not in (
+            ours.session_id,
+            newest.session_id,
+        )
+        assert obj.store.get(key)["session_id"] == newest.session_id
+        assert obj.store.get(key)["counter"] == 0
+        own = session
+
+        # An unreadable saved copy
+        obj.store.set(key, {"version": -1})
+        session, _ = obj._e2ee_encrypt("!r:h", ours, event)
+        assert session is own
+        assert obj.store.get(key) == {"version": -1}
+
+        # Nothing saved (removed or expired since we loaded ours)
+        obj.store.clear(key)
+        session, _ = obj._e2ee_encrypt("!r:h", ours, event)
+        assert session is own
+        assert obj.store.get(key) is None
+
+    # Our own session's key went to the room once
+    assert share.call_count == 1
+    assert own._counter == 3
+
+    # Ours was never used past where it was
+    assert ours._counter == 2
+
+
 @mock.patch("requests.put")
 @mock.patch("requests.get")
 @mock.patch("requests.post")
@@ -6640,37 +7181,11 @@ def test_plugin_matrix_e2ee_share_room_key_branches(
     ):
         assert obj._e2ee_share_room_key("!r:h", session) is False
 
-    # token-as-password mode: transaction_id is a UUID, not an int.
-    # Previously, the unconditional `+= 1` raised TypeError (UUID + int).
-    # With the guard in place the UUID is used as-is and the send succeeds.
-    import uuid as _uuid_mod
-
-    uuid_obj = NotifyMatrix(
-        host="h", password="rawtoken", targets=["#r"], e2ee=True
+    # The room key goes out with a random transaction ID
+    assert re.search(
+        r"/sendToDevice/m\.room\.encrypted/[0-9a-f]{32}$",
+        mock_put.call_args[0][0],
     )
-    uuid_obj.access_token = "rawtoken"
-    uuid_obj.password = "rawtoken"
-    uuid_obj.transaction_id = _uuid_mod.uuid4()  # UUID, not int
-    uuid_obj.home_server = "h"
-    uuid_obj.user_id = "@tok:h"
-    uuid_obj.device_id = "TOKDEV"
-    uuid_obj._e2ee_account = MatrixOlmAccount()
-
-    uuid_session = MatrixMegOlmSession()
-    uuid_otk = _make_signed_otk(recipient, "@other:h", "DEV", their_otk_b64)
-    uuid_claim = {
-        "one_time_keys": {
-            "@other:h": {"DEV": {"signed_curve25519:KID": uuid_otk}}
-        }
-    }
-    mock_post.return_value = _mk_resp(uuid_claim)
-    mock_put.return_value = _mk_resp({})
-    with mock.patch.object(
-        uuid_obj, "_e2ee_room_members", return_value=dict_members
-    ):
-        # Must not raise TypeError; transaction_id stays as UUID
-        assert uuid_obj._e2ee_share_room_key("!r:h", uuid_session) is True
-        assert isinstance(uuid_obj.transaction_id, _uuid_mod.UUID)
 
 
 @mock.patch("requests.put")
@@ -6849,6 +7364,17 @@ def test_plugin_matrix_e2ee_send_to_room_formats(
     obj = _make_obj(NotifyFormat.TEXT)
     obj.store.clear("e2ee_key_shared_!r:h")
     with mock.patch.object(obj, "_e2ee_share_room_key", return_value=False):
+        assert (
+            obj._e2ee_send_to_room("!r:h", "body", "", NotifyType.INFO)
+            is False
+        )
+
+    # The room could not get a key to read it with, so nothing is sent
+    obj = _make_obj(NotifyFormat.TEXT)
+    session3 = MatrixMegOlmSession()
+    obj.store.set("e2ee_megolm_!r:h", session3.to_dict())
+    obj.store.set("e2ee_key_shared_!r:h", session3.session_id)
+    with mock.patch.object(obj, "_e2ee_encrypt", return_value=None):
         assert (
             obj._e2ee_send_to_room("!r:h", "body", "", NotifyType.INFO)
             is False
@@ -7062,6 +7588,22 @@ def test_plugin_matrix_e2ee_send_attachment_errors(
                 is False
             )
 
+        # The room could not get a key to read it with, so nothing is sent
+        mock_put.reset_mock()
+        with (
+            mock.patch(
+                "requests.post",
+                return_value=_mk_resp({"content_uri": "mxc://h/x"}),
+            ),
+            mock.patch.object(obj, "_e2ee_encrypt", return_value=None),
+        ):
+            assert (
+                obj._e2ee_send_attachment(_BadAttach(), "!r:h", session)
+                is False
+            )
+
+        assert mock_put.call_count == 0
+
         # No access_token -> Authorization header omitted, upload still works
         obj_noauth = NotifyMatrix(
             host="h",
@@ -7078,6 +7620,9 @@ def test_plugin_matrix_e2ee_send_attachment_errors(
         obj_noauth.device_id = "DEV"
         obj_noauth._e2ee_account = MatrixOlmAccount()
         sess_noauth = MatrixMegOlmSession()
+
+        # Saved, as _e2ee_get_megolm() would have done
+        obj_noauth.store.set("e2ee_megolm_!r:h", sess_noauth.to_dict())
         with mock.patch(
             "requests.post",
             return_value=_mk_resp({"content_uri": "mxc://h/y"}),
@@ -7090,31 +7635,11 @@ def test_plugin_matrix_e2ee_send_attachment_errors(
                 is True
             )
 
-        # access_token == password -> transaction ID not incremented
-        obj2 = NotifyMatrix(
-            host="h",
-            user="u",
-            password="tok",
-            targets=["!r:h"],
-            e2ee=True,
-            secure=True,
-            discovery=False,
+        # The attachment event goes out with a random transaction ID
+        assert re.search(
+            r"/rooms/%21r%3Ah/send/m\.room\.encrypted/[0-9a-f]{32}$",
+            mock_put.call_args[0][0],
         )
-        obj2.access_token = "tok"
-        obj2.password = "tok"
-        obj2.home_server = "h"
-        obj2.user_id = "@u:h"
-        obj2.device_id = "DEV"
-        obj2._e2ee_account = MatrixOlmAccount()
-        sess2 = MatrixMegOlmSession()
-        txn_before = obj2.transaction_id
-        upload_r = _mk_resp({"content_uri": "mxc://h/x"})
-        put_r = _mk_resp({})
-        with mock.patch("requests.post", return_value=upload_r):
-            mock_put.return_value = put_r
-            result = obj2._e2ee_send_attachment(_BadAttach(), "!r:h", sess2)
-        assert result is True
-        assert obj2.transaction_id == txn_before
 
         # Image mimetype -> is_image branch (no 'filename' field added)
         class _ImageAttach:
@@ -7125,9 +7650,14 @@ def test_plugin_matrix_e2ee_send_attachment_errors(
             def __len__(self):
                 return 4
 
-        with mock.patch("requests.post", return_value=upload_r):
-            mock_put.return_value = put_r
-            result = obj2._e2ee_send_attachment(_ImageAttach(), "!r:h", sess2)
+        with mock.patch(
+            "requests.post",
+            return_value=_mk_resp({"content_uri": "mxc://h/x"}),
+        ):
+            mock_put.return_value = _mk_resp({})
+            result = obj_noauth._e2ee_send_attachment(
+                _ImageAttach(), "!r:h", sess_noauth
+            )
         assert result is True
 
     finally:
@@ -8114,6 +8644,9 @@ def test_plugin_matrix_rich_title_separator(
     if encrypted:
         obj._e2ee_account = MatrixOlmAccount()
         session = MatrixMegOlmSession()
+
+        # Saved, as _e2ee_get_megolm() would have done
+        obj.store.set("e2ee_megolm_!room:localhost", session.to_dict())
         obj.store.set("e2ee_key_shared_!room:localhost", session.session_id)
 
         def capture_encrypt(event):
@@ -9691,3 +10224,481 @@ def test_plugin_matrix_target_with_slash_kept_whole():
     again = Apprise.instantiate(url)
     assert again.rooms == ["#team/red"]
     assert again.users == ["@ops/bot:localhost"]
+
+
+@mock.patch("requests.put")
+@mock.patch("requests.get")
+@mock.patch("requests.post")
+@pytest.mark.skipif(not CRYPTOGRAPHY_AVAILABLE, reason="Requires cryptography")
+def test_plugin_matrix_e2ee_session_shared(
+    mock_post, mock_get, mock_put, tmpdir
+):
+    """A second instance reuses the login, device and trust of a live one."""
+    from apprise.plugins.matrix.e2ee import MatrixOlmAccount
+    from apprise.plugins.matrix.sas import store_verified_binding
+
+    recipient = MatrixOlmAccount()
+    signed_dev = recipient.device_keys_payload("@other:localhost", "OTHERDEV")
+    signed_otk = _make_signed_otk(recipient, "@other:localhost", "OTHERDEV")
+
+    def _mk_resp(d):
+        r = _Response()
+        r.status_code = requests.codes.ok
+        r.content = dumps(d).encode()
+        return r
+
+    login_resp = {
+        "access_token": "tok_persist_1",
+        "user_id": "@sender:localhost",
+        "home_server": "localhost",
+        "device_id": "QdaGQVEmuf",
+    }
+    members_resp = {"joined": {"@other:localhost": {}}}
+    query_resp = {
+        "device_keys": {"@other:localhost": {"OTHERDEV": signed_dev}}
+    }
+    claim_resp = {
+        "one_time_keys": {
+            "@other:localhost": {
+                "OTHERDEV": {"signed_curve25519:KEYID": signed_otk}
+            }
+        }
+    }
+
+    mock_post.side_effect = [
+        _mk_resp(login_resp),  # 1st instance: /login
+        _mk_resp({}),  # 1st instance: /keys/upload
+        _mk_resp({"room_id": "!room:localhost"}),  # 1st instance: /join
+        _mk_resp(query_resp),  # 1st instance: /keys/query
+        _mk_resp(claim_resp),  # 1st instance: /keys/claim
+        # 2nd instance must NOT call /login or /keys/upload!
+        _mk_resp({"room_id": "!room:localhost"}),  # 2nd instance: /join
+        _mk_resp(query_resp),  # 2nd instance: /keys/query
+    ]
+    mock_get.return_value = _mk_resp(members_resp)
+    mock_put.return_value = _mk_resp({})
+
+    storage_dir = str(tmpdir.mkdir("matrix_store"))
+    asset1 = AppriseAsset(
+        storage_path=storage_dir,
+        storage_mode=PersistentStoreMode.AUTO,
+    )
+    ap1 = Apprise(asset=asset1)
+    assert ap1.add("matrixs://sender:pass@localhost/#room?discovery=no")
+    assert ap1.notify(body="first encrypted alert")
+
+    svc1 = ap1[0]
+    assert svc1.device_id == "QdaGQVEmuf"
+    assert store_verified_binding(svc1) is True
+
+    # Keep ap1 alive in memory (simulating an active worker) while a second
+    # independent Apprise instance loads from the same persistent store path.
+    asset2 = AppriseAsset(
+        storage_path=storage_dir,
+        storage_mode=PersistentStoreMode.AUTO,
+    )
+    ap2 = Apprise(asset=asset2)
+    assert ap2.add("matrixs://sender:pass@localhost/#room?discovery=no")
+    svc2 = ap2[0]
+
+    assert svc2.access_token == "tok_persist_1"
+    assert svc2.device_id == "QdaGQVEmuf"
+    assert svc2._e2ee_account.identity_key == svc1._e2ee_account.identity_key
+    assert svc2.store.get("e2ee_verified_binding") == svc1.store.get(
+        "e2ee_device_binding"
+    )
+    assert ap2.notify(body="second encrypted alert")
+
+    login_calls = [
+        c for c in mock_post.call_args_list if c.args[0].endswith("/login")
+    ]
+    upload_calls = [
+        c
+        for c in mock_post.call_args_list
+        if c.args[0].endswith("/keys/upload")
+    ]
+    assert len(login_calls) == 1
+    assert len(upload_calls) == 1
+
+
+@pytest.mark.parametrize("method", ["_login", "_register"])
+@mock.patch("requests.post")
+def test_plugin_matrix_sign_in_saved(mock_post, method, tmpdir):
+    """Signing in is saved right away for other instances to reuse."""
+    response = _Response()
+    response.status_code = requests.codes.ok
+    response.content = dumps(
+        {
+            "access_token": "abcd1234",
+            "user_id": "@user:localhost",
+            "home_server": "localhost",
+            "device_id": "DEVICE1",
+        }
+    ).encode()
+    mock_post.return_value = response
+
+    asset = AppriseAsset(
+        storage_path=str(tmpdir), storage_mode=PersistentStoreMode.AUTO
+    )
+    url = "matrix://user:pass@localhost/#room?discovery=no"
+
+    # The first instance stays in use while the second one loads
+    first = Apprise.instantiate(url, asset=asset)
+    assert getattr(first, method)() is True
+
+    second = Apprise.instantiate(url, asset=asset)
+    assert second.access_token == "abcd1234"
+    assert second.user_id == "@user:localhost"
+    assert second.home_server == "localhost"
+    assert second.device_id == "DEVICE1"
+
+
+def _matrix_shared_device(path):
+    """Return an instance signed in to a device others share through *path*."""
+    obj = Apprise.instantiate(
+        "matrixs://user:pass@localhost/#room?discovery=no",
+        asset=AppriseAsset(
+            storage_path=str(path), storage_mode=PersistentStoreMode.AUTO
+        ),
+    )
+    obj.access_token = "abcd1234"
+    obj.user_id = "@user:localhost"
+    obj.device_id = "DEVICE1"
+    return obj
+
+
+def _matrix_verified_device(path):
+    """Return a shared device that finished its E2EE setup and is trusted."""
+    obj = _matrix_shared_device(path)
+    with mock.patch.object(obj, "_fetch", return_value=(True, {}, 200)):
+        assert obj._e2ee_setup() is True
+
+    assert matrix_sas.store_verified_binding(obj) is True
+    return obj
+
+
+@pytest.mark.skipif(not CRYPTOGRAPHY_AVAILABLE, reason="Requires cryptography")
+def test_plugin_matrix_e2ee_setup_saved(tmpdir):
+    """E2EE keys are saved when created, uploaded and verified."""
+    # Every instance is kept in use so none of them save on their way out
+    first = _matrix_shared_device(tmpdir)
+    with mock.patch.object(first, "_fetch", return_value=(False, {}, 500)):
+        assert first._e2ee_setup() is False
+
+    # The keys are shared even though they could not be uploaded
+    second = _matrix_shared_device(tmpdir)
+    assert second._e2ee_account is not None
+    assert (
+        second._e2ee_account.identity_key == first._e2ee_account.identity_key
+    )
+    assert not second.store.get("e2ee_keys_uploaded")
+
+    with mock.patch.object(second, "_fetch", return_value=(True, {}, 200)):
+        assert second._e2ee_setup() is True
+
+    # A finished upload is not repeated
+    third = _matrix_shared_device(tmpdir)
+    with mock.patch.object(third, "_fetch") as mock_fetch:
+        assert third._e2ee_setup() is True
+
+    assert mock_fetch.call_count == 0
+
+    # Trust is shared once verified, and again once it is extended
+    assert matrix_sas.store_verified_binding(third) is True
+    fourth = _matrix_shared_device(tmpdir)
+    assert fourth.store.get("e2ee_verified_binding")
+    assert matrix_sas.refresh_verified_state(fourth) is True
+    assert _matrix_shared_device(tmpdir).store.get(
+        "e2ee_autoverify_refreshed_at"
+    )
+
+
+@pytest.mark.skipif(not CRYPTOGRAPHY_AVAILABLE, reason="Requires cryptography")
+def test_plugin_matrix_e2ee_setup_overlap(tmpdir):
+    """Instances setting up E2EE at the same time share one identity."""
+    # Both are loaded before either one has created any keys
+    first = _matrix_shared_device(tmpdir)
+    second = _matrix_shared_device(tmpdir)
+    assert first._e2ee_account is None
+    assert second._e2ee_account is None
+
+    def upload(*args, **kwargs):
+        """Set up the second instance while the first one is uploading."""
+        with mock.patch.object(second, "_fetch", return_value=(True, {}, 200)):
+            assert second._e2ee_setup() is True
+
+        return (True, {}, 200)
+
+    with mock.patch.object(first, "_fetch", side_effect=upload):
+        assert first._e2ee_setup() is True
+
+    # Both use the same identity and signing keys.  Their fallback keys may
+    # differ, which is harmless since we never receive encrypted messages.
+    assert first._e2ee_binding_key() == second._e2ee_binding_key()
+
+    # The identity that was saved is the same one
+    saved = _matrix_shared_device(tmpdir)
+    assert saved._e2ee_account.identity_key == first._e2ee_account.identity_key
+
+
+@pytest.mark.skipif(not CRYPTOGRAPHY_AVAILABLE, reason="Requires cryptography")
+def test_plugin_matrix_sas_refresh_save_failure(tmpdir):
+    """Extended trust that can not be saved is reported as a failure."""
+
+    def saved():
+        """Return when trust was last extended, as another sender sees it."""
+        store = _matrix_shared_device(tmpdir).store
+        assert store.get("e2ee_verified_binding")
+        return store.get("e2ee_autoverify_refreshed_at")
+
+    obj = _matrix_verified_device(tmpdir)
+
+    # Nothing can be written to the disk
+    with mock.patch(
+        "apprise.persistent_store.atomic_write", side_effect=OSError("full")
+    ) as write:
+        assert matrix_sas.refresh_verified_state(obj) is False
+
+    assert write.call_count > 0
+    assert saved() is None
+
+    # It is not counted as done, so the next send tries again
+    assert obj.store.get("e2ee_autoverify_refreshed_at") is None
+    assert matrix_sas.refresh_verified_state(obj) is True
+    assert saved()
+
+
+@pytest.mark.skipif(not CRYPTOGRAPHY_AVAILABLE, reason="Requires cryptography")
+def test_plugin_matrix_sas_refresh_without_lock(tmpdir):
+    """Trust is still extended when the storage can not be locked."""
+    obj = _matrix_verified_device(tmpdir)
+
+    # Some network shares never support locks, and trust must not run out
+    with mock.patch(
+        "apprise.persistent_store.FileLock.acquire", return_value=False
+    ):
+        assert matrix_sas.refresh_verified_state(obj) is True
+
+    assert obj.store.get("e2ee_autoverify_refreshed_at")
+
+
+@pytest.mark.skipif(not CRYPTOGRAPHY_AVAILABLE, reason="Requires cryptography")
+@pytest.mark.parametrize("key", ["device_id", "e2ee_device_binding"])
+def test_plugin_matrix_sas_refresh_keeps_newer_device(key, tmpdir):
+    """Extending trust never replaces a newer device another sender saved."""
+    first = _matrix_verified_device(tmpdir)
+
+    # Another sender moves on to a new device while the first is still in use
+    second = _matrix_shared_device(tmpdir)
+    second.store.set(key, "NEWER")
+    assert second.store.flush() is True
+
+    assert matrix_sas.refresh_verified_state(first) is False
+    first.store.flush()
+    assert _matrix_shared_device(tmpdir).store.get(key) == "NEWER"
+
+
+@pytest.mark.skipif(not CRYPTOGRAPHY_AVAILABLE, reason="Requires cryptography")
+def test_plugin_matrix_e2ee_setup_without_lock(tmpdir):
+    """Encryption is still set up when the storage can not be locked."""
+    obj = _matrix_shared_device(tmpdir)
+
+    # Setup must not fail here, or messages would be sent unencrypted
+    with (
+        mock.patch("apprise.persistent_store.FileLock.acquire") as acquire,
+        mock.patch.object(obj, "_fetch", return_value=(True, {}, 200)),
+    ):
+        acquire.return_value = False
+        assert obj._e2ee_setup() is True
+
+    assert acquire.call_count > 0
+    assert obj._e2ee_account is not None
+
+
+@pytest.mark.parametrize("method", ["_login", "_register"])
+@mock.patch("requests.post")
+def test_plugin_matrix_sign_in_private(mock_post, method):
+    """Signing in keeps the password and token out of logs and redirects."""
+    response = _Response()
+    response.status_code = requests.codes.ok
+    response.content = dumps(
+        {"access_token": "secret-token", "user_id": "@user:localhost"}
+    ).encode()
+    mock_post.return_value = response
+
+    obj = Apprise.instantiate(
+        "matrix://user:secret-pass@localhost/#room?discovery=no&redirect=yes"
+    )
+    with mock.patch.object(obj.logger, "debug") as debug:
+        assert getattr(obj, method)() is True
+
+    # The password was sent, but is never logged or passed on
+    assert "secret-pass" in mock_post.call_args.kwargs["data"]
+    assert mock_post.call_args.kwargs["allow_redirects"] is False
+    logged = str(debug.call_args_list)
+    assert "secret-pass" not in logged
+    assert "secret-token" not in logged
+
+    # A reply asking us to slow down is kept out of the logs too
+    obj.access_token = None
+    response.status_code = requests.codes.too_many_requests
+    response.content = dumps(
+        {"retry_after_ms": 1, "error": "secret-pass"}
+    ).encode()
+    with mock.patch.object(obj.logger, "debug") as debug:
+        assert getattr(obj, method)() is False
+
+    assert "secret-pass" not in str(debug.call_args_list)
+
+
+@pytest.mark.parametrize(
+    "reply, expected",
+    [
+        # No time given, along with the usual text explaining the error
+        ({"errcode": "M_LIMIT_EXCEEDED", "error": "Too many requests"}, 1.0),
+        # Long waits are respected
+        ({"retry_after_ms": 333000}, 333.0),
+        ({"error": {"retry_after_ms": 2500}}, 2.5),
+        # Unreasonable ones are cut down to our limit
+        ({"retry_after_ms": 86400000}, 600.0),
+        ({"retry_after_ms": 1e300}, 600.0),
+        ({"retry_after_ms": float("inf")}, 600.0),
+        # Anything that isn't a usable time falls back to our default
+        ({"retry_after_ms": "secret"}, 1.0),
+        ({"retry_after_ms": {"a": "secret"}}, 1.0),
+        ({"retry_after_ms": None}, 1.0),
+        ({"retry_after_ms": True}, 1.0),
+        ({"retry_after_ms": -1}, 1.0),
+        ({"retry_after_ms": float("nan")}, 1.0),
+    ],
+)
+@mock.patch("requests.post")
+def test_plugin_matrix_retry_wait(mock_post, reply, expected):
+    """A request is retried after the wait the server asked for."""
+    response = _Response()
+    response.status_code = requests.codes.too_many_requests
+    response.content = dumps(reply).encode()
+    mock_post.return_value = response
+
+    obj = Apprise.instantiate(
+        "matrix://user:pass@localhost/#room?discovery=no"
+    )
+    with (
+        mock.patch.object(obj, "throttle") as throttle,
+        mock.patch.object(obj.logger, "warning") as warning,
+    ):
+        assert obj._login() is False
+
+    # Every attempt was made, with the right wait between them.  Nothing is
+    # left to wait for after the last one.
+    assert mock_post.call_count == obj.default_retries
+    waits = [
+        c.kwargs["wait"] for c in throttle.call_args_list if "wait" in c.kwargs
+    ]
+    assert waits == [expected] * (obj.default_retries - 1)
+    assert "secret" not in str(warning.call_args_list)
+
+
+@mock.patch("requests.post")
+def test_plugin_matrix_logout_wait(mock_post):
+    """Cleaning up never waits long for a server asking us to slow down."""
+    response = _Response()
+    response.status_code = requests.codes.too_many_requests
+    response.content = dumps({"retry_after_ms": 333000}).encode()
+    mock_post.return_value = response
+
+    obj = Apprise.instantiate(
+        "matrix://user:pass@localhost/#room?discovery=no"
+    )
+    obj.access_token = "abcd1234"
+    with mock.patch("apprise.url.time.sleep") as sleep:
+        # Without storage, we log out as soon as we are no longer used
+        del obj
+        gc.collect()
+
+    assert mock_post.call_args.args[0].endswith("/logout")
+    assert sum(c.args[0] for c in sleep.call_args_list) <= 5.0
+
+
+@pytest.mark.parametrize("method", ["_login", "_register"])
+@pytest.mark.parametrize("token", [None, "", 5, ["abcd1234"]])
+@mock.patch("requests.post")
+def test_plugin_matrix_sign_in_bad_token(mock_post, token, method):
+    """Signing in fails when the reply has no token we can use."""
+    response = _Response()
+    response.status_code = requests.codes.ok
+    response.content = dumps(
+        {"access_token": token, "user_id": "@user:localhost"}
+    ).encode()
+    mock_post.return_value = response
+
+    obj = Apprise.instantiate(
+        "matrix://user:pass@localhost/#room?discovery=no"
+    )
+    with mock.patch.object(obj.logger, "warning") as warning:
+        assert getattr(obj, method)() is False
+
+    # We say why, and nothing from the reply is kept
+    assert warning.call_count == 1
+    assert obj.access_token is None
+    assert obj.user_id is None
+    assert obj.store.get("access_token") is None
+    assert obj.store.get("user_id") is None
+
+
+@pytest.mark.parametrize("method", ["_login", "_register"])
+@mock.patch("requests.post")
+def test_plugin_matrix_sign_in_bad_details(mock_post, method):
+    """Details that aren't text are ignored, and the sign in still works."""
+    response = _Response()
+    response.status_code = requests.codes.ok
+    response.content = dumps(
+        {
+            "access_token": "abcd1234",
+            "user_id": 5,
+            "device_id": {"a": 1},
+            "home_server": ["localhost"],
+        }
+    ).encode()
+    mock_post.return_value = response
+
+    obj = Apprise.instantiate(
+        "matrix://user:pass@localhost/#room?discovery=no"
+    )
+    assert getattr(obj, method)() is True
+    assert obj.access_token == "abcd1234"
+    assert obj.user_id is None
+    assert obj.device_id is None
+    assert obj.home_server is None
+
+    # Leave no login behind to log out of
+    obj.access_token = None
+
+
+@pytest.mark.parametrize("method", ["_login", "_register"])
+@mock.patch("requests.post")
+def test_plugin_matrix_sign_in_oversized(mock_post, method):
+    """Signing in refuses a reply that is too large."""
+    response = _Response()
+    response.status_code = requests.codes.ok
+    response.content = dumps(
+        {"access_token": "abcd1234", "user_id": "@user:localhost"}
+    ).encode()
+    mock_post.return_value = response
+
+    obj = Apprise.instantiate(
+        "matrix://user:pass@localhost/#room?discovery=no"
+    )
+    with mock.patch.object(obj, "max_response_bytes", 10):
+        assert getattr(obj, method)() is False
+
+    assert obj.access_token is None
+
+
+def test_plugin_matrix_sas_trust_save_failure():
+    """Trust that can not be saved is reported as a failure."""
+    plugin = mock.Mock(default_cache_expiry_sec=60)
+    plugin.store.get.return_value = "binding"
+    plugin.store.set.return_value = True
+    plugin.store.flush.return_value = False
+    assert matrix_sas.store_verified_binding(plugin) is False

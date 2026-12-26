@@ -88,6 +88,81 @@ def test_field_names_and_types():
     assert fields["optional"] is False
 
 
+def test_private_group_metadata():
+    """Lists and their query aliases inherit the privacy of their members."""
+    from apprise.plugins.opush import NotifyOpush
+
+    info = details(NotifyOpush)
+    assert info["tokens"]["targets"]["private"] is True
+    assert info["args"]["to"]["private"] is True
+    assert "private" not in NotifyOpush.template_tokens["targets"]
+
+    from apprise.plugins.groundmail import NotifyGroundmail
+
+    info = details(NotifyGroundmail)
+    assert info["args"]["apikey"]["private"] is True
+    # A public alias says so too
+    assert info["args"]["to"]["private"] is False
+    assert "private" not in NotifyGroundmail.template_args["to"]
+
+
+def test_alias_privacy_follows_every_step():
+    """
+    An alias is private when what it leads to is private:
+    - whatever order the options are declared in;
+    - through other aliases, and options that fill a private token;
+    - a loop of aliases ends as not private.
+    """
+
+    class NotifyAliases(NotifyBase):
+        template_tokens = {
+            "secret": {"name": "Secret", "type": "string", "private": True},
+            "user": {"name": "User", "type": "string"},
+        }
+        template_args = {
+            "outer": {"alias_of": "inner"},
+            "inner": {"alias_of": "secret"},
+            "early": {"alias_of": "key"},
+            "key": {"name": "Key", "type": "string", "map_to": "secret"},
+            "first": {"alias_of": "second"},
+            "second": {"alias_of": "first"},
+            "login": {"alias_of": ("user", "outer")},
+            "name": {"alias_of": "user"},
+        }
+
+    info = details(NotifyAliases)["args"]
+    assert info["outer"]["private"] is True
+    assert info["inner"]["private"] is True
+    assert info["early"]["private"] is True
+    assert info["key"]["private"] is True
+    assert info["login"]["private"] is True
+    assert info["first"]["private"] is False
+    assert info["second"]["private"] is False
+    assert info["name"]["private"] is False
+
+
+def test_viber_targets_round_trip():
+    """A query list remains whole when converted to fields and back."""
+    url = "viber://token/?to=abc,def"
+    assert parse_fields(url)["targets"] == ["abc", "def"]
+    _, fields, rebuilt = round_trip(url)
+    assert fields["targets"] == ["abc", "def"]
+    assert parse_fields(rebuilt)["targets"] == ["abc", "def"]
+
+
+def test_ambiguous_cloud_key_and_keyless_target():
+    """A cloud key never occupies a hostname, and @ names are recipients."""
+    key = "spt_live_" + "a" * 43
+    fields = parse_fields(f"sparetexts://{key}/12025550123/12025550124")
+    assert fields["apikey"] == key
+    assert "host" not in fields
+
+    for prefix in ("@", "%40"):
+        fields = parse_fields(f"callmebot://{prefix}johndoe")
+        assert fields["targets"] == ["@johndoe"]
+        assert "apikey" not in fields
+
+
 def test_private_fields_are_hidden():
     """Entries marked private are masked; what the URL shows is kept."""
     obj = Apprise.instantiate("mailtos://user:secret@example.com")
@@ -142,10 +217,42 @@ def test_hide_fields():
     hidden = hide_fields(obj, fields)
     assert hidden == obj.url_fields(privacy=True)
     assert hidden["password"] == "****"
-    assert hidden["headers"] == {"X-Token": "abc"}
+    # A header's name is shown, but its value may be an API key
+    assert hidden["headers"] == {"X-Token": "****"}
 
     # The fields given are left as they were
     assert fields["password"] == "pass"
+    assert fields["headers"] == {"X-Token": "abc"}
+
+    # Settings the privacy URL shows are kept
+    obj = Apprise.instantiate("ifttt://WebHookID@EventID/?+Value3=abc")
+    hidden = hide_fields(obj, obj.url_fields())
+    assert hidden["add_tokens"] == {"Value3": "abc"}
+
+
+def test_hide_fields_value_in_name():
+    """A masked value stays masked when its text is shown elsewhere."""
+    obj = Apprise.instantiate(
+        "json://localhost/?+demo123-Key=demo123&-id=json"
+    )
+    assert obj.url_fields()["headers"] == {"demo123-Key": "demo123"}
+
+    hidden = obj.url_fields(privacy=True)
+    assert hidden["headers"] == {"demo123-Key": "****"}
+    assert hidden["params"] == {"id": "****"}
+
+    # The same value can be hidden under one name and shown under another
+    obj = Apprise.instantiate(
+        "json://localhost/?+X-Key=fast&+X-Mode=fast&:key=fast&:mode=fast"
+    )
+    hidden = obj.url_fields(privacy=True)
+    assert hidden["headers"] == {"X-Key": "****", "X-Mode": "fast"}
+    assert hidden["payload"] == {"key": "****", "mode": "fast"}
+
+    # A value the privacy URL shows is kept, even one that needs quoting
+    obj = Apprise.instantiate("ifttt://WebHookID@EventID/?+Value3=a%20b%26c")
+    hidden = obj.url_fields(privacy=True)
+    assert hidden["add_tokens"] == {"Value3": "a b&c"}
 
 
 def test_privacy_fields_unloadable_url():
@@ -420,7 +527,7 @@ def test_fields_refused(fields):
 
 
 @pytest.mark.parametrize(
-    "schema", ("dbus", "glib", "gnome", "macosx", "windows")
+    "schema", ("dbus", "glib", "gnome", "macosx", "swiftdialog", "windows")
 )
 def test_desktop_unreadable_url(schema):
     """A URL a desktop service cannot read gives nothing back.

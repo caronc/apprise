@@ -107,11 +107,14 @@ def store_verified_binding(plugin):
         return False
 
     # Use the normal cache lifetime so related identity records expire
-    # together.
-    return plugin.store.set(
-        "e2ee_verified_binding",
-        binding,
-        expires=plugin.default_cache_expiry_sec,
+    # together. Save now so other senders do not ask to verify again.
+    return bool(
+        plugin.store.set(
+            "e2ee_verified_binding",
+            binding,
+            expires=plugin.default_cache_expiry_sec,
+        )
+        and plugin.store.flush()
     )
 
 
@@ -125,74 +128,74 @@ def refresh_verified_state(plugin):
     if not plugin._autoverify_lock.acquire(blocking=False):
         return False
     try:
-        # Load the identity that was originally verified.
-        binding = plugin.store.get("e2ee_device_binding")
-        if (
-            not binding
-            or plugin.store.get("e2ee_verified_binding") != binding
-            or not plugin.user_id
-            or not plugin.device_id
-            or not plugin._e2ee_account
-        ):
-            # Missing or mismatched state requires verification again.
-            return False
+        # The lock reads in what other senders saved, and keeps them from
+        # changing it until we are done.  We carry on without it, since some
+        # network shares never support locks and trust would run out there.
+        with plugin.store.lock():
+            # Load the identity that was originally verified.
+            binding = plugin.store.get("e2ee_device_binding")
+            if (
+                not binding
+                or plugin.store.get("e2ee_verified_binding") != binding
+                or not plugin.user_id
+                or not plugin.device_id
+                or not plugin._e2ee_account
+            ):
+                # Missing or mismatched state requires verification again.
+                return False
 
-        # Confirm that the live account still matches the stored identity.
-        if binding != plugin._e2ee_binding_key():
-            return False
+            # Confirm that the live account still matches the stored identity.
+            # Another sender may have signed in with a newer device since.
+            if (
+                binding != plugin._e2ee_binding_key()
+                or plugin.store.get("device_id", plugin.device_id)
+                != plugin.device_id
+            ):
+                return False
 
-        # Limit identity writes and treat an invalid timestamp as missing.
-        last_refreshed = plugin.store.get("e2ee_autoverify_refreshed_at", 0)
-        if not isinstance(last_refreshed, (int, float)) or not math.isfinite(
-            last_refreshed
-        ):
-            # Non-finite timestamps could suppress refreshes until expiration.
-            last_refreshed = 0
-        if (
-            time() - last_refreshed
-            < plugin.default_autoverify_refresh_interval_sec
-        ):
+            # Limit identity writes and treat an invalid timestamp as missing.
+            last_refreshed = plugin.store.get(
+                "e2ee_autoverify_refreshed_at", 0
+            )
+            if not isinstance(
+                last_refreshed, (int, float)
+            ) or not math.isfinite(last_refreshed):
+                # Non-finite timestamps could suppress refreshes until
+                # expiration.
+                last_refreshed = 0
+            if (
+                time() - last_refreshed
+                < plugin.default_autoverify_refresh_interval_sec
+            ):
+                return True
+
+            # Refresh identity records in order and stop after the first
+            # failure. The trust marker is last, so a partial refresh never
+            # extends trust without its complete bound identity.
+            for key, value in (
+                ("device_id", plugin.device_id),
+                ("e2ee_account", plugin._e2ee_account.to_dict()),
+                ("e2ee_device_binding", binding),
+                ("e2ee_verified_binding", binding),
+            ):
+                if not plugin.store.set(
+                    key, value, expires=plugin.default_cache_expiry_sec
+                ):
+                    return False
+
+            # Save now so other senders see the extended trust
+            if not plugin.store.flush():
+                # Leave the refresh time alone so the next send tries again.
+                return False
+
+            # A bookkeeping failure only causes another refresh sooner than
+            # planned.
+            plugin.store.set(
+                "e2ee_autoverify_refreshed_at",
+                time(),
+                expires=plugin.default_cache_expiry_sec,
+            )
             return True
-
-        # Refresh identity records in order and stop after the first failure.
-        if not plugin.store.set(
-            "device_id",
-            plugin.device_id,
-            expires=plugin.default_cache_expiry_sec,
-        ):
-            return False
-
-        if not plugin.store.set(
-            "e2ee_account",
-            plugin._e2ee_account.to_dict(),
-            expires=plugin.default_cache_expiry_sec,
-        ):
-            return False
-
-        if not plugin.store.set(
-            "e2ee_device_binding",
-            binding,
-            expires=plugin.default_cache_expiry_sec,
-        ):
-            return False
-
-        # Write the trust marker last. A partial refresh must fail closed
-        # instead of extending trust without its complete bound identity.
-        if not plugin.store.set(
-            "e2ee_verified_binding",
-            binding,
-            expires=plugin.default_cache_expiry_sec,
-        ):
-            return False
-
-        # A bookkeeping failure only causes another refresh sooner than
-        # planned.
-        plugin.store.set(
-            "e2ee_autoverify_refreshed_at",
-            time(),
-            expires=plugin.default_cache_expiry_sec,
-        )
-        return True
     finally:
         plugin._autoverify_lock.release()
 

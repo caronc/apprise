@@ -54,6 +54,7 @@ import requests
 
 from ..common import NotifyFormat, NotifyType
 from ..conversion import (
+    COMMONMARK_ESCAPABLE,
     commonmark_decode_backslash_escapes,
     commonmark_emphasis_run,
     commonmark_find_backtick_run,
@@ -171,7 +172,7 @@ class NotifyEvolution(NotifyBase):
         # API Key
         self.apikey = validate_regex(apikey)
         if not self.apikey:
-            msg = f"An invalid Evolution API key ({apikey}) was specified."
+            msg = "An invalid Evolution API key was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 
@@ -275,7 +276,12 @@ class NotifyEvolution(NotifyBase):
             ch = body[i]
 
             # Drop CommonMark escapes because WhatsApp does not use them.
-            if ch == "\\" and i + 1 < n:
+            # Any other backslash (such as in a Windows path) is kept.
+            if (
+                ch == "\\"
+                and i + 1 < n
+                and body[i + 1] in COMMONMARK_ESCAPABLE
+            ):
                 out.append(body[i + 1])
                 i += 2
                 continue

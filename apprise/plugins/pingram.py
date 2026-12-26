@@ -38,6 +38,7 @@
 #
 # Resources:
 # - https://www.pingram.io/docs/api-reference
+# - https://www.pingram.io/docs/api-reference/operations/email_send
 # - https://www.pingram.io/docs/api-reference/operations/keys_createapikey
 
 from __future__ import annotations
@@ -291,9 +292,7 @@ class NotifyPingram(NotifyBase):
             apikey, *self.template_tokens["apikey"]["regex"]
         )
         if not self.apikey:
-            msg = "An invalid Pingram API Key ({}) was specified.".format(
-                apikey
-            )
+            msg = "An invalid Pingram API Key was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 
@@ -782,15 +781,27 @@ class NotifyPingram(NotifyBase):
                 }
             )
 
-        elif self.cc or self.bcc:
+        elif self.cc or self.bcc or self.reply_to:
             # Set up shell
             payload_.update({"options": {"email": {}}})
+
+        if self.reply_to:
+            # Replies go to this address instead of the sender
+            payload_["options"]["email"]["replyToAddresses"] = [
+                self.reply_to["senderEmail"]
+            ]
 
         while len(targets) > 0:
             target = targets.pop(0)
 
             # Create a copy of our template
             payload = payload_.copy()
+            if "options" in payload_:
+                # Each recipient has their own CC and BCC lists, so give each
+                # one a separate copy of the email options.
+                payload["options"] = {
+                    "email": payload_["options"]["email"].copy()
+                }
 
             # the cc, bcc, to field must be unique or the send will fail,
             # the below code prepares this by ensuring the target isn't in
@@ -837,8 +848,8 @@ class NotifyPingram(NotifyBase):
             self.logger.warning("There are no Pingram recipients to notify")
             return False
 
-        # Prepare our URL
-        url = f"{PINGRAM_API_LOOKUP[self.region]}/send"
+        # Prepare our base URL
+        base_url = PINGRAM_API_LOOKUP[self.region]
 
         headers = {
             "User-Agent": self.app_id,
@@ -866,6 +877,27 @@ class NotifyPingram(NotifyBase):
             if self.is_delivered(target_desc):
                 continue
 
+            # An email sent straight to an address has its own endpoint.
+            # Templates, combined targets and other channels use /send.
+            if (
+                self.mode == PingramMode.MESSAGE
+                and self.channels == {PingramChannel.EMAIL}
+                and set(payload["to"]) == {"email"}
+            ):
+                url = f"{base_url}/email"
+
+                # This endpoint takes every option at the top level
+                payload = {
+                    "type": payload["type"],
+                    "to": payload["to"]["email"],
+                    "subject": payload["email"]["subject"],
+                    "html": payload["email"]["html"],
+                    **payload.get("options", {}).get("email", {}),
+                }
+
+            else:
+                url = f"{base_url}/send"
+
             # Perform our post
             self.logger.debug(
                 "Pingram POST URL: {} (cert_verify={!r})".format(
@@ -887,7 +919,7 @@ class NotifyPingram(NotifyBase):
                 )
 
                 try:
-                    loads(r.content)
+                    content = loads(r.content)
 
                 except (AttributeError, TypeError, ValueError):
                     # This gets thrown if we can't parse our JSON Response
@@ -924,6 +956,21 @@ class NotifyPingram(NotifyBase):
                         status_str,
                         ", " if status_str else "",
                         status_code,
+                    )
+
+                    self.logger.debug(
+                        "Response Details:\r\n%r", (r.content or b"")[:2000]
+                    )
+
+                    # Record our failure
+                    has_error = True
+                    continue
+
+                elif isinstance(content, dict) and content.get("error"):
+                    # Pingram can report a failed email in a 200 response
+                    self.logger.warning(
+                        "Pingram refused the notification to %s.",
+                        target_desc,
                     )
 
                     self.logger.debug(

@@ -115,7 +115,7 @@ class NotifyKumulos(NotifyBase):
             apikey, *self.template_tokens["apikey"]["regex"]
         )
         if not self.apikey:
-            msg = f"An invalid Kumulos API Key ({apikey}) was specified."
+            msg = "An invalid Kumulos API Key was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 
@@ -124,7 +124,7 @@ class NotifyKumulos(NotifyBase):
             serverkey, *self.template_tokens["serverkey"]["regex"]
         )
         if not self.serverkey:
-            msg = f"An invalid Kumulos Server Key ({serverkey}) was specified."
+            msg = "An invalid Kumulos Server Key was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

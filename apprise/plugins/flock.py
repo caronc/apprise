@@ -156,7 +156,7 @@ class NotifyFlock(NotifyBase):
             token, *self.template_tokens["token"]["regex"]
         )
         if not self.token:
-            msg = f"An invalid Flock Access Key ({token}) was specified."
+            msg = "An invalid Flock Access Key was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

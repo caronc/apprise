@@ -170,7 +170,7 @@ class NotifyProwl(NotifyBase):
             apikey, *self.template_tokens["apikey"]["regex"]
         )
         if not self.apikey:
-            msg = f"An invalid Prowl API Key ({apikey}) was specified."
+            msg = "An invalid Prowl API Key was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 
@@ -180,10 +180,7 @@ class NotifyProwl(NotifyBase):
                 providerkey, *self.template_tokens["providerkey"]["regex"]
             )
             if not self.providerkey:
-                msg = (
-                    "An invalid Prowl Provider Key "
-                    f"({providerkey}) was specified."
-                )
+                msg = "An invalid Prowl Provider Key was specified."
                 self.logger.warning(msg)
                 raise AppriseImproperlyConfigured(msg)
 

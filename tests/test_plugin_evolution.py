@@ -506,6 +506,18 @@ def test_plugin_evolution_markdown_dialect_conversion(
     assert inst.dialect_convert(body, NotifyFormat.HTML) == body
 
 
+def test_plugin_evolution_literal_backslash():
+    """Only a backslash that escapes something is removed."""
+    f = NotifyEvolution._commonmark_to_whatsapp
+
+    # Escapes are removed, but a backslash that escapes nothing is kept
+    assert f("5 \\* 3") == "5 * 3"
+    assert f("# C:\\Temp\\") == "*C:\\Temp\\*"
+
+    # A backslash at the end of a line only marks a line break
+    assert f("a\\\nb") == "a\nb"
+
+
 def test_plugin_evolution_bare_link_and_autolink_dialect():
     """Bare-paren links and standalone autolinks convert safely."""
 

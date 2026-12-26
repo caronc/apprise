@@ -173,7 +173,7 @@ class NotifyNotifly(NotifyBase):
         # API Key
         self.apikey = validate_regex(apikey)
         if not self.apikey:
-            msg = f"An invalid Notifly API Key ({apikey}) was specified."
+            msg = "An invalid Notifly API Key was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

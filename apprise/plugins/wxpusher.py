@@ -27,7 +27,8 @@
 #
 # Sign-up at https://wxpusher.zjiecode.com/
 #
-# Login and acquire your App Token
+# For personal notifications use the Simple Push Token (SPT) from
+# the WxPusher client. For users and topics, acquire an App Token.
 #   - Open the backend of the application:
 #         https://wxpusher.zjiecode.com/admin/
 #   - Find the appToken menu from the left menu bar, here you can reset the
@@ -36,6 +37,7 @@
 from itertools import chain
 import json
 import re
+from typing import Any, Optional
 
 import requests
 
@@ -53,6 +55,9 @@ IS_TOPIC = re.compile(r"^\s*(?P<topic>[1-9][0-9]{0,20})\s*$")
 IS_USER = re.compile(
     r"^\s*(?P<full>(?P<prefix>UID_)(?P<user>[^\s]+))\s*$", re.I
 )
+
+# Simple Push Tokens always start with SPT_
+IS_SPT = re.compile(r"^\s*(?P<spt>SPT_[A-Za-z0-9_-]+)\s*$", re.I)
 
 
 WXPUSHER_RESPONSE_CODES = {
@@ -111,18 +116,26 @@ class NotifyWxPusher(NotifyBase):
     # WxPusher notification endpoint
     notify_url = "https://wxpusher.zjiecode.com/api/send/message"
 
+    # WxPusher Simple Push Token (SPT) notification endpoint
+    simple_push_url = (
+        "https://wxpusher.zjiecode.com/api/send/message/simple-push"
+    )
+
+    # The most SPTs a single Simple Push request may carry
+    default_spt_batch_size = 10
+
     # Define object templates
-    templates = ("{schema}://{token}/{targets}",)
+    templates = ("{schema}://{token}/{targets}", "{schema}://{token}")
 
     # Define our template tokens
     template_tokens = dict(
         NotifyBase.template_tokens,
         **{
             "token": {
-                "name": _("App Token"),
+                "name": _("Token"),
                 "type": "string",
                 "required": True,
-                "regex": (r"^AT_[^\s]+$", "i"),
+                "regex": (r"^(?:AT_[^\s]+|SPT_[A-Za-z0-9_-]+)$", "i"),
                 "private": True,
             },
             "target_topic": {
@@ -139,7 +152,7 @@ class NotifyWxPusher(NotifyBase):
             "targets": {
                 "name": _("Targets"),
                 "type": "list:string",
-                "required": True,
+                "required": False,
             },
         },
     )
@@ -165,16 +178,28 @@ class NotifyWxPusher(NotifyBase):
         NotifyFormat.HTML: WxPusherContentType.HTML,
     }
 
-    def __init__(self, token, targets=None, **kwargs):
+    def __init__(
+        self,
+        token: str,
+        targets: Optional[list[str]] = None,
+        **kwargs: Any,
+    ) -> None:
         """Initialize WxPusher Object."""
         super().__init__(**kwargs)
 
-        # App Token (associated with WxPusher account)
+        # App Token or Simple Push Token (associated with WxPusher account)
         self.token = validate_regex(
             token, *self.template_tokens["token"]["regex"]
         )
         if not self.token:
-            msg = f"An invalid WxPusher App Token ({token}) was specified."
+            msg = "An invalid WxPusher token was specified."
+            self.logger.warning(msg)
+            raise AppriseImproperlyConfigured(msg)
+
+        # A Simple Push Token is both the credential and a recipient
+        self.simple_push = self.token.upper().startswith("SPT_")
+        if self.simple_push and (self.user or self.password):
+            msg = "WxPusher Simple Push Tokens do not use a user or password."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 
@@ -185,35 +210,106 @@ class NotifyWxPusher(NotifyBase):
         self._users = []
         self._topics = []
 
+        # The SPTs to notify, starting with the one in the token field
+        self._spts = [self.token] if self.simple_push else []
+
         # Parse our targets
         for target in parse_list(targets):
-            # Validate targets and drop bad ones:
-            result = IS_USER.match(target)
-            if result:
-                # store valid user
-                self._users.append(result["full"])
-                continue
+            if self.simple_push:
+                # Only other SPTs can be notified next to an SPT
+                result = IS_SPT.match(target)
+                if result:
+                    # store valid SPT once
+                    if result["spt"] not in self._spts:
+                        self._spts.append(result["spt"])
+                    continue
 
-            result = IS_TOPIC.match(target)
-            if result:
-                # store valid topic
-                self._topics.append(int(result["topic"]))
-                continue
+            else:
+                # Validate targets and drop bad ones:
+                result = IS_USER.match(target)
+                if result:
+                    # store valid user
+                    self._users.append(result["full"])
+                    continue
 
+                result = IS_TOPIC.match(target)
+                if result:
+                    # store valid topic
+                    self._topics.append(int(result["topic"]))
+                    continue
+
+            # A mistyped SPT is still a secret, so it is never logged
             self.logger.warning(
-                f"Dropped invalid WxPusher user/topic ({target}) specified.",
+                "Dropped invalid WxPusher target (%s) specified.",
+                "****" if target.upper().startswith("SPT_") else target,
             )
             self._invalid_targets.append(target)
 
         return
 
-    def send(self, body, title="", notify_type=NotifyType.INFO, **kwargs):
+    def send(
+        self,
+        body: str,
+        title: str = "",
+        notify_type: NotifyType = NotifyType.INFO,
+        **kwargs: Any,
+    ) -> bool:
         """Perform WxPusher Notification."""
 
-        if not self._users and not self._topics:
+        if not self.simple_push and not self._users and not self._topics:
             # There were no services to notify
             self.logger.warning("There were no WxPusher targets to notify")
             return False
+
+        # Prepare our payload
+        payload = {
+            "content": body,
+            "summary": title,
+            "contentType": self.__content_type_map[self.notify_format],
+        }
+
+        if not self.simple_push:
+            # One App Token request reaches every user and topic
+            payload.update(
+                {
+                    "appToken": self.token,
+                    "topicIds": self._topics,
+                    "uids": self._users,
+                    # unsupported at this time
+                    # 'verifyPay': False,
+                    # 'verifyPayType': 0,
+                    "url": None,
+                }
+            )
+            return self._send(self.notify_url, payload)
+
+        has_error = False
+        batch_size = self.default_spt_batch_size
+        for index in range(0, len(self._spts), batch_size):
+            # Skip a batch that already accepted this message so a retry
+            # does not deliver it twice
+            if self.is_delivered(index):
+                continue
+
+            # Simple Push accepts a limited number of SPTs per request
+            spts = self._spts[index : index + batch_size]
+            payload["sptList"] = spts
+            if not self._send(self.simple_push_url, payload, spts=spts):
+                has_error = True
+                continue
+
+            # Delivered; a retry can safely skip this batch
+            self.mark_delivered(index)
+
+        return not has_error
+
+    def _send(
+        self,
+        url: str,
+        payload: dict[str, Any],
+        spts: Optional[list[str]] = None,
+    ) -> bool:
+        """Post one WxPusher request; every one of ``spts`` must accept it."""
 
         # Prepare our headers
         headers = {
@@ -222,33 +318,29 @@ class NotifyWxPusher(NotifyBase):
             "Accept": "application/json",
         }
 
-        # Prepare our payload
-        payload = {
-            "appToken": self.token,
-            "content": body,
-            "summary": title,
-            "contentType": self.__content_type_map[self.notify_format],
-            "topicIds": self._topics,
-            "uids": self._users,
-            # unsupported at this time
-            # 'verifyPay': False,
-            # 'verifyPayType': 0,
-            "url": None,
-        }
-
         # Some Debug Logging
         self.logger.debug(
-            f"WxPusher POST URL: {self.notify_url} "
-            f"(cert_verify={self.verify_certificate})"
+            "WxPusher POST URL: %s (cert_verify=%s)",
+            url,
+            self.verify_certificate,
         )
-        self.logger.debug(f"WxPusher Payload: {payload}")
+
+        # The payload is logged without the tokens it carries
+        self.logger.debug(
+            "WxPusher Payload: %s",
+            {
+                k: v
+                for k, v in payload.items()
+                if k not in ("appToken", "sptList")
+            },
+        )
 
         # Always call throttle before any remote server i/o is made
         self.throttle()
 
         try:
             r = requests.post(
-                self.notify_url,
+                url,
                 data=json.dumps(payload).encode("utf-8"),
                 headers=headers,
                 verify=self.verify_certificate,
@@ -264,70 +356,78 @@ class NotifyWxPusher(NotifyBase):
                 # TypeError = r.content is None
                 # AttributeError = r is None
                 content = {}
-                self.logger.debug(
-                    "Failed to parse WxPusher JSON response; body: %r",
-                    (r.content or b"")[:2000],
-                )
+                self.logger.debug("Failed to parse WxPusher JSON response.")
+
+            if not isinstance(content, dict):
+                # A list or other JSON value is not a WxPusher reply
+                content = {}
 
             # 1000 is the expected return code for a successful query
+            code = content.get("code")
             if (
-                r.status_code == requests.codes.ok
-                and content
-                and content.get("code") == 1000
+                r.status_code != requests.codes.ok
+                or code != 1000
+                or (spts is not None and content.get("success") is False)
             ):
-                # We're good!
-                self.logger.info(
-                    "Sent WxPusher notification to %d targets.",
-                    len(self._users) + len(self._topics),
-                )
-
-            else:
-                error_str = (
-                    content.get("msg")
-                    if content
-                    else (
-                        WXPUSHER_RESPONSE_CODES.get(
-                            content.get("code") if content else None,
-                            "An unknown error occured.",
-                        )
+                # Prefer the service's own explanation of the failure
+                reason = str(content.get("msg") or "") or (
+                    WXPUSHER_RESPONSE_CODES.get(
+                        code if isinstance(code, int) else None,
+                        "Unexpected response.",
                     )
                 )
+
+                # The explanation may repeat a token, so hide them all
+                for secret in chain([self.token], self._spts):
+                    reason = reason.replace(secret, "****")
 
                 # We had a problem
-                status_str = (
-                    error_str
-                    if error_str
-                    else NotifyWxPusher.http_response_code_lookup(
-                        r.status_code
-                    )
-                )
-
                 self.logger.warning(
-                    "Failed to send WxPusher notification, "
-                    "code={}/{}: {}".format(
-                        r.status_code,
-                        "unk" if not content else content.get("code"),
-                        status_str,
-                    )
+                    "Failed to send WxPusher notification (HTTP %s): %s",
+                    r.status_code,
+                    reason,
                 )
-
-                self.logger.debug(
-                    "Response Details:\r\n%r",
-                    content if content else (r.content or b"")[:2000],
-                )
-
-                # Mark our failure
                 return False
+
+            if spts is not None:
+                # A request can succeed while some of its SPTs are rejected
+                rows = content.get("data")
+                if not (
+                    isinstance(rows, list)
+                    and len(rows) == len(spts)
+                    and all(
+                        isinstance(row, dict) and row.get("code") == 1000
+                        for row in rows
+                    )
+                ):
+                    self.logger.warning(
+                        "WxPusher did not accept every Simple Push Token."
+                    )
+                    return False
+
+            # We're good!
+            self.logger.info(
+                "Sent WxPusher notification to %d targets.",
+                len(spts)
+                if spts is not None
+                else len(self._users) + len(self._topics),
+            )
 
         except requests.RequestException as e:
             self.logger.warning(
                 "A Connection error occurred sending WxPusher notification."
             )
-            self.logger.debug(f"Socket Exception: {e!s}")
+            self.logger.debug("Socket Exception: %s", str(e))
 
             return False
 
         return True
+
+    def __len__(self) -> int:
+        """Returns the number of requests one notification makes."""
+        # Simple Push sends its SPTs in batches; an App Token needs one call
+        batch_size = self.default_spt_batch_size
+        return max(1, (len(self._spts) + batch_size - 1) // batch_size)
 
     @property
     def url_identifier(self):
@@ -338,11 +438,22 @@ class NotifyWxPusher(NotifyBase):
         """
         return (self.secure_protocol, self.token)
 
-    def url(self, privacy=False, *args, **kwargs):
+    def url(self, privacy: bool = False, *args: Any, **kwargs: Any) -> str:
         """Returns the URL built dynamically based on specified arguments."""
 
         # Define any URL parameters
         params = self.url_parameters(privacy=privacy, *args, **kwargs)
+
+        if self.simple_push:
+            # Every SPT is a secret, and so is anything typed in their place
+            return "{schema}://{targets}/?{params}".format(
+                schema=self.secure_protocol,
+                targets="/".join(
+                    self.pprint(x, privacy, mode=PrivacyMode.Secret, safe="")
+                    for x in chain(self._spts, self._invalid_targets)
+                ),
+                params=NotifyWxPusher.urlencode(params),
+            )
 
         return "{schema}://{token}/{targets}/?{params}".format(
             schema=self.secure_protocol,
@@ -354,7 +465,12 @@ class NotifyWxPusher(NotifyBase):
                     [str(t) for t in self._topics],
                     self._users,
                     [
-                        NotifyWxPusher.quote(x, safe="")
+                        # An SPT cannot join an App Token but stays secret
+                        self.pprint(
+                            x, privacy, mode=PrivacyMode.Secret, safe=""
+                        )
+                        if x.upper().startswith("SPT_")
+                        else NotifyWxPusher.quote(x, safe="")
                         for x in self._invalid_targets
                     ],
                 )
@@ -375,7 +491,7 @@ class NotifyWxPusher(NotifyBase):
         # by default
         results["targets"] = NotifyWxPusher.split_path(results["fullpath"])
 
-        # App Token
+        # App Token or Simple Push Token
         if "token" in results["qsd"] and len(results["qsd"]["token"]):
             # Extract the App token from an argument
             results["token"] = NotifyWxPusher.unquote(results["qsd"]["token"])

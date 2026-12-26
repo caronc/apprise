@@ -128,19 +128,14 @@ class NotifyPushed(NotifyBase):
         # Application Key (associated with project)
         self.app_key = validate_regex(app_key)
         if not self.app_key:
-            msg = (
-                f"An invalid Pushed Application Key ({app_key}) was specified."
-            )
+            msg = "An invalid Pushed Application Key was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 
         # Access Secret (associated with project)
         self.app_secret = validate_regex(app_secret)
         if not self.app_secret:
-            msg = (
-                "An invalid Pushed Application Secret "
-                f"({app_secret}) was specified."
-            )
+            msg = "An invalid Pushed Application Secret was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

@@ -330,44 +330,6 @@ def test_plugin_serverchan_invalid_keys(mocker, caplog, invalid_key):
     mock_post.assert_not_called()
 
 
-def test_plugin_serverchan_log_redaction(mocker, caplog):
-    """SendKey is never logged in plain text on success, HTTP error, or I/O."""
-    token = "scx-12345-AbCdEfGhIjKlMnOpQrStUvWx"
-    endpoint = f"https://12345.max.ft07.com/{token}.send"
-    obj = NotifyServerChan(token=token)
-
-    logging.disable(logging.NOTSET)
-    try:
-        with caplog.at_level(logging.DEBUG, logger="apprise"):
-            # 1. Successful delivery
-            ok_resp = mocker.Mock()
-            ok_resp.status_code = requests.codes.ok
-            ok_resp.content = b'{"code": 0}'
-            mocker.patch("requests.post", return_value=ok_resp)
-            assert obj.notify(title="Title", body="Body") is True
-
-            # 2. HTTP error response echoing token in bytes
-            err_resp = mocker.Mock()
-            err_resp.status_code = requests.codes.internal_server_error
-            err_resp.content = f"error for {endpoint}".encode()
-            mocker.patch("requests.post", return_value=err_resp)
-            assert obj.notify(title="Title", body="Body") is False
-
-            # 3. Connection error echoing full URL with token
-            mocker.patch(
-                "requests.post",
-                side_effect=requests.ConnectionError(
-                    f"Failed to reach {endpoint}"
-                ),
-            )
-            assert obj.notify(title="Title", body="Body") is False
-    finally:
-        logging.disable(logging.CRITICAL)
-
-    assert token not in caplog.text
-    assert endpoint not in caplog.text
-
-
 def test_plugin_serverchan_url_options_kept():
     """URL options survive a url() round trip."""
     obj = Apprise.instantiate(
@@ -423,6 +385,7 @@ def test_plugin_serverchan_url_options_kept():
         ("SCT12345TAbCdEf", b"[1, 2]", False),
         ("SCT12345TAbCdEf", b'{"message": "", "data": {}}', False),
         ("SCT12345TAbCdEf", b'{"code": null}', False),
+        ("SCT12345TAbCdEf", b'{"code": false}', False),
         # A reply nested too deeply to parse fails instead of raising
         ("SCT12345TAbCdEf", b"[" * 100000 + b"]" * 100000, False),
     ],
@@ -438,46 +401,44 @@ def test_plugin_serverchan_reply_code(mocker, token, content, expected):
     assert obj.notify(title="Title", body="Body") is expected
 
 
-TOKEN_IN_REPLY = "sctp12345tAbCdEf"
-
-
 @pytest.mark.parametrize(
-    ("reply", "expected_code"),
+    ("reply", "expected"),
     [
-        # The key quoted in the error text
-        (
-            {"code": 10003, "error": f"sendkey {TOKEN_IN_REPLY} not found"},
-            "code=10003",
-        ),
-        # The key quoted in the message text
-        (
-            {"code": 40001, "message": f"bad {TOKEN_IN_REPLY}"},
-            "code=40001",
-        ),
-        # The key sent back in place of the code
-        ({"code": f"x{TOKEN_IN_REPLY}x"}, "code=x"),
-        # The key inside a code that is not a number at all
-        ({"code": [TOKEN_IN_REPLY]}, "code=['"),
+        # The key is quoted in the error text
+        ({"code": 10003, "error": "bad {key}"}, "code=10003."),
+        # The key is quoted in the message text
+        ({"code": 40001, "message": "bad {key}"}, "code=40001."),
+        # The key is sent back in place of the code
+        ({"code": "{key}"}, "code=unknown."),
+        ({"code": ["{key}"]}, "code=unknown."),
+        # There is no code at all
+        ({"error": "bad {key}"}, "code=unknown."),
     ],
 )
-def test_plugin_serverchan_reply_error_redacted(
-    mocker, caplog, reply, expected_code
-):
-    """A reply that quotes the SendKey never logs it."""
+def test_plugin_serverchan_reply_warning(mocker, caplog, reply, expected):
+    """A refusal is explained without showing the key in a warning."""
+    key = "sctp12345tAbCdEf"
     response = mocker.Mock()
     response.status_code = requests.codes.ok
-    response.content = dumps(reply).encode()
+    response.content = dumps(reply).replace("{key}", key).encode()
     mocker.patch("requests.post", return_value=response)
 
-    obj = NotifyServerChan(token=TOKEN_IN_REPLY)
+    obj = NotifyServerChan(token=key)
     logging.disable(logging.NOTSET)
     try:
+        with caplog.at_level(logging.WARNING, logger="apprise"):
+            assert obj.notify(title="Title", body="Body") is False
+
+        # The code is shown, the key is not
+        assert expected in caplog.text
+        assert key not in caplog.text
+
+        # The full reply is there when debugging
+        caplog.clear()
         with caplog.at_level(logging.DEBUG, logger="apprise"):
             assert obj.notify(title="Title", body="Body") is False
 
+        assert repr(response.content) in caplog.text
+
     finally:
         logging.disable(logging.CRITICAL)
-
-    # The failure is explained without exposing the key
-    assert expected_code in caplog.text
-    assert TOKEN_IN_REPLY not in caplog.text

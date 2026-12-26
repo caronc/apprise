@@ -30,13 +30,18 @@ import json
 # Disable logging for a cleaner testing output
 import logging
 from unittest import mock
+from urllib.parse import quote, unquote
 
 from helpers import AppriseURLTester
+import pytest
 import requests
 
 from apprise import Apprise
 from apprise.exception import AppriseImproperlyConfigured
-from apprise.plugins.home_assistant import NotifyHomeAssistant
+from apprise.plugins.home_assistant import (
+    PERSISTENT_ENTRY,
+    NotifyHomeAssistant,
+)
 
 logging.disable(logging.CRITICAL)
 
@@ -264,7 +269,7 @@ def test_plugin_homeassistant_general(mock_post):
     )
     posted_json = json.loads(mock_post.call_args_list[0][1]["data"])
     assert "notification_id" not in posted_json
-    assert "targets" not in posted_json
+    assert "target" not in posted_json
     assert "message" in posted_json
     assert posted_json["message"] == "test"
     assert "title" in posted_json
@@ -298,7 +303,7 @@ def test_plugin_homeassistant_general(mock_post):
     )
     posted_json = json.loads(mock_post.call_args_list[0][1]["data"])
     assert "notification_id" not in posted_json
-    assert "targets" not in posted_json
+    assert "target" not in posted_json
     assert "message" in posted_json
     assert posted_json["message"] == "test-body"
     assert "title" in posted_json
@@ -310,7 +315,7 @@ def test_plugin_homeassistant_general(mock_post):
     )
     posted_json = json.loads(mock_post.call_args_list[1][1]["data"])
     assert "notification_id" not in posted_json
-    assert "targets" not in posted_json
+    assert "target" not in posted_json
     assert "message" in posted_json
     assert posted_json["message"] == "test-body"
     assert "title" in posted_json
@@ -322,10 +327,10 @@ def test_plugin_homeassistant_general(mock_post):
     )
     posted_json = json.loads(mock_post.call_args_list[2][1]["data"])
     assert "notification_id" not in posted_json
-    assert "targets" in posted_json
-    assert isinstance(posted_json["targets"], list)
-    assert len(posted_json["targets"]) == 1
-    assert "target1" in posted_json["targets"]
+    assert "target" in posted_json
+    assert isinstance(posted_json["target"], list)
+    assert len(posted_json["target"]) == 1
+    assert "target1" in posted_json["target"]
     assert "message" in posted_json
     assert posted_json["message"] == "test-body"
     assert "title" in posted_json
@@ -337,10 +342,10 @@ def test_plugin_homeassistant_general(mock_post):
     )
     posted_json = json.loads(mock_post.call_args_list[3][1]["data"])
     assert "notification_id" not in posted_json
-    assert "targets" in posted_json
-    assert isinstance(posted_json["targets"], list)
-    assert len(posted_json["targets"]) == 1
-    assert "target2" in posted_json["targets"]
+    assert "target" in posted_json
+    assert isinstance(posted_json["target"], list)
+    assert len(posted_json["target"]) == 1
+    assert "target2" in posted_json["target"]
     assert "message" in posted_json
     assert posted_json["message"] == "test-body"
     assert "title" in posted_json
@@ -374,7 +379,7 @@ def test_plugin_homeassistant_general(mock_post):
     )
     posted_json = json.loads(mock_post.call_args_list[0][1]["data"])
     assert "notification_id" not in posted_json
-    assert "targets" not in posted_json
+    assert "target" not in posted_json
     assert "message" in posted_json
     assert posted_json["message"] == "test-body"
     assert "title" in posted_json
@@ -386,7 +391,7 @@ def test_plugin_homeassistant_general(mock_post):
     )
     posted_json = json.loads(mock_post.call_args_list[1][1]["data"])
     assert "notification_id" not in posted_json
-    assert "targets" not in posted_json
+    assert "target" not in posted_json
     assert "message" in posted_json
     assert posted_json["message"] == "test-body"
     assert "title" in posted_json
@@ -398,12 +403,12 @@ def test_plugin_homeassistant_general(mock_post):
     )
     posted_json = json.loads(mock_post.call_args_list[2][1]["data"])
     assert "notification_id" not in posted_json
-    assert "targets" in posted_json
-    assert isinstance(posted_json["targets"], list)
+    assert "target" in posted_json
+    assert isinstance(posted_json["target"], list)
     # Our batch groups our targets
-    assert len(posted_json["targets"]) == 2
-    assert "target1" in posted_json["targets"]
-    assert "target2" in posted_json["targets"]
+    assert len(posted_json["target"]) == 2
+    assert "target1" in posted_json["target"]
+    assert "target2" in posted_json["target"]
     assert "message" in posted_json
     assert posted_json["message"] == "test-body"
     assert "title" in posted_json
@@ -433,3 +438,255 @@ def test_plugin_homeassistant_general(mock_post):
 
     # We will fail on our second message sent
     assert obj.send(body="test-body", title="title") is False
+
+
+@mock.patch("requests.post")
+def test_plugin_homeassistant_targets(mock_post):
+    """A target stays with its service, and a mistyped entry is dropped."""
+    mock_post.return_value = mock.Mock(
+        content=b"", status_code=requests.codes.ok
+    )
+
+    # Our targets are kept with the service they were given to
+    for entry, expected in (
+        ("serviceA:t1", ("notify", "serviceA", ["t1"])),
+        ("tts.say:t1,t2,t3", ("tts", "say", ["t1", "t2", "t3"])),
+        # Targets are relayed as typed; Home Assistant has the final say
+        ("sms:+15551234567", ("notify", "sms", ["+15551234567"])),
+        (
+            "notify.smtp:a@example.com,b@example.com",
+            ("notify", "smtp", ["a@example.com", "b@example.com"]),
+        ),
+        ("notify.app:phone!!!", ("notify", "app", ["phone!!!"])),
+        ("notify.app:one:two", ("notify", "app", ["one:two"])),
+        # Only a comma separates targets; other punctuation is kept
+        ("mail:team%5Bwest%5D", ("notify", "mail", ["team[west]"])),
+        ("mail:one%3Btwo,three", ("notify", "mail", ["one;two", "three"])),
+        # A target may look like a service, and is still a target
+        (
+            "alexa_media:media_player.den,media_player.attic",
+            (
+                "notify",
+                "alexa_media",
+                ["media_player.den", "media_player.attic"],
+            ),
+        ),
+        (
+            "mail:alice,bob,notify.backup",
+            ("notify", "mail", ["alice", "bob", "notify.backup"]),
+        ),
+    ):
+        obj = Apprise.instantiate(
+            f"hassio://localhost/long.lived.token/{entry}?batch=yes"
+        )
+        assert obj.targets == [expected]
+
+        # The same targets are read back from our generated URL
+        assert Apprise.instantiate(obj.url()).targets == [expected]
+
+        # One call is made, and only to the service that was named
+        mock_post.reset_mock()
+        assert obj.notify(body="test") is True
+        assert mock_post.call_count == 1
+        assert mock_post.call_args[0][0].endswith(
+            f"/api/services/{expected[0]}/{expected[1]}"
+        )
+
+        # Only fields that Home Assistant accepts are sent
+        assert json.loads(mock_post.call_args[1]["data"]) == {
+            "title": "",
+            "message": "test",
+            "target": expected[2],
+        }
+
+    # A mistyped name never notifies a shortened version of itself
+    for entry in (
+        "a.b.c",
+        "notify.my_phone!",
+        "service!",
+        "!service",
+        "domain..service",
+        # A Kelvin sign in place of the letter K
+        "notify.%E2%84%AAitchen",
+    ):
+        obj = Apprise.instantiate(
+            f"hassio://localhost/long.lived.token/{entry}"
+        )
+        assert obj.targets == []
+
+        # Still refused after a round trip
+        assert Apprise.instantiate(obj.url()).targets == []
+
+        # There is nobody to notify
+        mock_post.reset_mock()
+        assert obj.notify(body="test") is False
+        assert mock_post.call_count == 0
+
+
+@mock.patch("requests.post")
+def test_plugin_homeassistant_labels(mock_post):
+    """A label such as notify: or service: may sit before a service."""
+    mock_post.return_value = mock.Mock(
+        content=b"", status_code=requests.codes.ok
+    )
+
+    for entry, service, target in (
+        # All of these name the same service
+        ("my_phone", "my_phone", None),
+        ("notify.my_phone", "my_phone", None),
+        ("notify:my_phone", "my_phone", None),
+        ("Notify:my_phone", "my_phone", None),
+        ("notify:notify.my_phone", "my_phone", None),
+        ("service:my_phone", "my_phone", None),
+        ("service:notify.my_phone", "my_phone", None),
+        ("action:notify.my_phone", "my_phone", None),
+        # A colon with nothing after it changes nothing
+        ("notify.my_phone:", "my_phone", None),
+        # The service named notify is still within reach
+        ("notify", "notify", None),
+        ("notify.notify", "notify", None),
+        ("notify.notify:my_phone", "notify", ["my_phone"]),
+        ("notify.service:my_phone", "service", ["my_phone"]),
+        # What follows is not a service, so it is a target
+        ("notify:a@example.com", "notify", ["a@example.com"]),
+        # Several names are kept together as targets
+        ("notify:phone1,phone2", "notify", ["phone1", "phone2"]),
+        # ... even when the same one is repeated
+        ("notify:phone,phone", "notify", ["phone"]),
+        # The service after a label may have targets of its own
+        ("service:notify.sms:one,two", "sms", ["one", "two"]),
+        ("service:sms:one", "sms", ["one"]),
+        # Any other name in front is the service itself
+        ("notify.sms:one:two", "sms", ["one:two"]),
+        ("sms:one:two", "sms", ["one:two"]),
+    ):
+        # Our payload only holds a target if one was given
+        payload = {"title": "", "message": "test"}
+        if target:
+            payload["target"] = target
+
+        obj = Apprise.instantiate(
+            f"hassio://localhost/long.lived.token/{entry}?batch=yes"
+        )
+
+        # The result is the same after a round trip
+        for instance in (obj, Apprise.instantiate(obj.url())):
+            mock_post.reset_mock()
+            assert instance.notify(body="test") is True
+            assert mock_post.call_count == 1
+            assert mock_post.call_args[0][0] == (
+                f"http://localhost:8123/api/services/notify/{service}"
+            )
+            assert json.loads(mock_post.call_args[1]["data"]) == payload
+
+
+@mock.patch.object(NotifyHomeAssistant.logger, "warning")
+def test_plugin_homeassistant_token_privacy(mock_warning):
+    """A refused access token is never shown in the log or the error."""
+    # A stray space in front is enough for a token to be refused
+    with pytest.raises(AppriseImproperlyConfigured) as error:
+        NotifyHomeAssistant(host="localhost", accesstoken=" long.lived.token")
+
+    assert mock_warning.call_count == 1
+    assert "long.lived.token" not in str(mock_warning.call_args)
+    assert "long.lived.token" not in str(error.value)
+
+
+@mock.patch("requests.post")
+def test_plugin_homeassistant_to(mock_post):
+    """Targets given with ?to= stay with the service they belong to."""
+    mock_post.return_value = mock.Mock(
+        content=b"", status_code=requests.codes.ok
+    )
+
+    for to, expected in (
+        ("mail:one,two", [("mail", ["one", "two"])]),
+        ("mail:one%2Ctwo", [("mail", ["one", "two"])]),
+        ("sms:+15551234567", [("sms", ["+15551234567"])]),
+        # Services are split by a slash, a comma or a space
+        ("one/two", [("one", None), ("two", None)]),
+        ("one,two", [("one", None), ("two", None)]),
+        ("one%20two", [("one", None), ("two", None)]),
+        (
+            "mail:one,two/sms:three",
+            [("mail", ["one", "two"]), ("sms", ["three"])],
+        ),
+        # A slash within a target is escaped twice, as ?to= is decoded first
+        ("mail:one%252Ftwo", [("mail", ["one/two"])]),
+    ):
+        obj = Apprise.instantiate(
+            f"hassio://localhost/long.lived.token/?to={to}&batch=yes"
+        )
+
+        # The result is the same after a round trip
+        for instance in (obj, Apprise.instantiate(obj.url())):
+            mock_post.reset_mock()
+            assert instance.notify(body="test") is True
+            assert [
+                (
+                    call[0][0].rpartition("/api/services/notify/")[2],
+                    json.loads(call[1]["data"]).get("target"),
+                )
+                for call in mock_post.call_args_list
+            ] == expected
+
+
+@mock.patch("requests.post")
+def test_plugin_homeassistant_script(mock_post):
+    """A script can read its targets as either target or targets."""
+    mock_post.return_value = mock.Mock(
+        content=b"", status_code=requests.codes.ok
+    )
+    obj = Apprise.instantiate(
+        "hassio://localhost/long.lived.token/script.announce:one,two"
+    )
+    assert obj.notify(body="test") is True
+    assert [
+        json.loads(call[1]["data"]) for call in mock_post.call_args_list
+    ] == [
+        {"title": "", "message": "test", "target": [x], "targets": [x]}
+        for x in ("one", "two")
+    ]
+
+
+def test_plugin_homeassistant_token_reload():
+    """A token is never mistaken for a service when a URL is reloaded."""
+    for token in ("opaque-token", "opaque+t/k?n", "long.lived.token"):
+        for targets in ("a.b.c", "one/two:t1,t2/a.b.c/three", ""):
+            obj = Apprise.instantiate(
+                f"hassio://localhost/{targets}?token={quote(token, safe='')}"
+            )
+            assert obj.accesstoken == token
+
+            reloaded = Apprise.instantiate(obj.url())
+            assert reloaded.accesstoken == token
+            assert reloaded.targets == obj.targets
+            assert reloaded.url() == obj.url()
+
+            # It stays hidden as well
+            for url in (obj.url(privacy=True), reloaded.url(privacy=True)):
+                assert token not in unquote(url)
+
+
+def test_plugin_homeassistant_order():
+    """Services keep their order each time a URL is saved and loaded."""
+    obj = Apprise.instantiate(
+        "hassio://localhost/long.lived.token/one/two:t1,t2/bad!/a.b.c/three"
+    )
+    assert [target[1] for target in obj.targets] == ["three", "two", "one"]
+
+    for _ in range(2):
+        reloaded = Apprise.instantiate(obj.url())
+        assert reloaded.targets == obj.targets
+        assert reloaded.url() == obj.url()
+        obj = reloaded
+
+
+def test_plugin_homeassistant_no_targets():
+    """Only separators means no targets, before and after a round trip."""
+    for targets in (None, [], ",", " , ,", ":"):
+        obj = NotifyHomeAssistant(
+            host="localhost", accesstoken="long.lived.token", targets=targets
+        )
+        assert obj.targets == [PERSISTENT_ENTRY]
+        assert Apprise.instantiate(obj.url()).targets == [PERSISTENT_ENTRY]

@@ -59,10 +59,6 @@ NOTIFY_MACOSX_DEFAULT_VERSION = 3
 # How long to wait for terminal-notifier to report its own version
 NOTIFY_MACOSX_PROBE_TIMEOUT = 5.0
 
-# A backstop on delivery so a wedged terminal-notifier can't hold up
-# whoever called us. Posting a notification is normally instant.
-NOTIFY_MACOSX_SEND_TIMEOUT = 30.0
-
 # Extract the major version from output such as 'terminal-notifier 3.1.0.'
 NOTIFY_MACOSX_VERSION_RE = re.compile(r"(?P<major>\d+)\.\d+")
 
@@ -130,6 +126,11 @@ class NotifyMacOSX(NotifyBase):
     # Disable throttle rate for MacOSX requests since they are normally
     # local anyway
     request_rate_per_sec = 0
+
+    # A backstop on delivery so a wedged terminal-notifier can't hold up
+    # whoever called us. Posting a notification is normally instant.
+    # Nothing goes over a network, so ?rto= tunes this wait instead.
+    socket_read_timeout = 30.0
 
     # Limit notifications to 10 lines so they remain readable.
     body_max_line_count = 10
@@ -360,7 +361,7 @@ class NotifyMacOSX(NotifyBase):
             response = subprocess.run(
                 cmd,
                 capture_output=True,
-                timeout=NOTIFY_MACOSX_SEND_TIMEOUT,
+                timeout=self.socket_read_timeout,
                 check=False,
             )
 
@@ -413,7 +414,7 @@ class NotifyMacOSX(NotifyBase):
             # Store our sound
             params["sound"] = self.sound
 
-        return f"{self.protocol}://_/?{NotifyMacOSX.urlencode(params)}"
+        return f"{self.protocol}://?{NotifyMacOSX.urlencode(params)}"
 
     @staticmethod
     def parse_url(url: str) -> Optional[dict[str, Any]]:

@@ -786,6 +786,12 @@ def test_plugin_textbee_delay_local_time():
         obj = Apprise.instantiate(f"{url}2999-07-04T09:00:00&tz=UTC")
         assert obj.delay_time == datetime(2999, 7, 4, 9, tzinfo=UTC)
 
+        # The copy built from url() still reads the time as UTC
+        assert "tz=UTC" in obj.url()
+        assert Apprise.instantiate(obj.url()).delay_time == datetime(
+            2999, 7, 4, 9, tzinfo=UTC
+        )
+
         # So does a time zone the asset names
         obj = NotifyTextbee(
             apikey=APIKEY,

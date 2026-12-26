@@ -99,7 +99,7 @@ class NotifyChanify(NotifyBase):
             token, *self.template_tokens["token"]["regex"]
         )
         if not self.token:
-            msg = f"The Chanify token specified ({token}) is invalid."
+            msg = "An invalid Chanify token was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

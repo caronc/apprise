@@ -30,8 +30,52 @@ from .parse import is_hostname, parse_url
 
 # Match the URL prefix even when malformed trailing content prevents parsing.
 LOGGABLE_SCHEMA_RE = re.compile(
-    r"^\s*(?P<schema>[a-z0-9]{1,32})://", re.IGNORECASE
+    r"(?P<schema>[a-z0-9]{1,32})://", re.IGNORECASE
 )
+
+# URL options (?name=value) that hold a secret; the whole name must match.
+# Short names belong here, since "id" is also part of "video" and "width".
+SECRET_OPTIONS = frozenset(
+    (
+        "access",
+        "auth",
+        "gwid",
+        "id",
+        "key",
+        "login",
+        "p256dh",
+        "pass",
+        "pin",
+        "seed",
+        "sid",
+        "sig",
+        "spi",
+        "to",
+        "webhook",
+    )
+)
+
+# Parts of a name that also mean it holds a secret:
+#  - token, secret, password, apikey, authorization and cookie are matched
+#    anywhere (bot_token, X-APIKey)
+#  - key, id, auth, pin and pass must end the name, after a separator
+#    (api_key, bot-id)
+SECRET_OPTION_RE = re.compile(
+    r"token|secret|password|apikey|authorization|cookie|"
+    r"[_-](key|id|auth|pin|pass)$",
+    re.IGNORECASE,
+)
+
+
+def is_secret_option(name: str) -> bool:
+    """Return True when an option is named like it holds a secret.
+
+    Headers and other custom values (+, - and :) follow the same rules, with
+    or without their prefix.
+    """
+    return name.lstrip("+-: ").lower() in SECRET_OPTIONS or bool(
+        SECRET_OPTION_RE.search(name)
+    )
 
 
 def cwe312_word(word, force=False, advanced=True, threshold=5):
@@ -195,19 +239,7 @@ def cwe312_url(url):
                         k,
                         cwe312_word(
                             v,
-                            force=(
-                                k
-                                in (
-                                    "password",
-                                    "secret",
-                                    "pass",
-                                    "token",
-                                    "key",
-                                    "id",
-                                    "apikey",
-                                    "to",
-                                )
-                            ),
+                            force=is_secret_option(k),
                         ),
                     )
                     for k, v in results["qsd"].items()
@@ -244,13 +276,16 @@ def cwe312_loggable(value, secure=True):
     if not secure:
         return value
 
-    schema = LOGGABLE_SCHEMA_RE.match(value)
+    schema = LOGGABLE_SCHEMA_RE.search(value)
     if not schema:
         # Keep local paths readable unless masking applies to a URL.
         return value
 
+    # The URL may follow other text, such as on a mistyped line
+    before = value[: schema.start()].lstrip()
+    value = value[schema.start() :]
     if parse_url(value) is None:
         # Never return an unparseable URL because it may still contain secrets.
-        return f"{schema.group('schema').lower()}://..."
+        return f"{before}{schema.group('schema').lower()}://..."
 
-    return cwe312_url(value)
+    return before + cwe312_url(value)

@@ -40,6 +40,10 @@ from ..utils.format import smart_split
 # CommonMark ASCII punctuation; Unicode categories cover other characters.
 _CM_ASCII_PUNCTUATION = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
 
+# Characters a backslash acts on. Before a line ending it marks a hard line
+# break, and before anything else (such as a letter) it is ordinary text.
+COMMONMARK_ESCAPABLE = _CM_ASCII_PUNCTUATION + "\r\n"
+
 # CommonMark expands tabs to the next four-column stop in block indentation.
 _TAB_SIZE = 4
 
@@ -136,9 +140,10 @@ def _match_html_block_start(line):
 # Optional closing hashes are handled separately.
 _ATX_HEADING_SHAPE_RE = re.compile(r"#{1,6}(?:[ \t]+(?P<content>.*))?[ \t]*$")
 
-# Match closing hashes preceded by whitespace at the end of a heading.
+# Match closing hashes at the end of a heading.
+# They must follow whitespace or be the only text in the heading.
 # Start at the first space so long runs are scanned only once.
-_ATX_CLOSING_SEQUENCE_RE = re.compile(r"(?<![ \t])[ \t]+#+[ \t]*$")
+_ATX_CLOSING_SEQUENCE_RE = re.compile(r"(?:^|(?<![ \t])[ \t]+)#+[ \t]*$")
 
 # Allow several full-body destination scans while keeping total work linear.
 SCAN_BUDGET_MULTIPLIER = 4
@@ -1040,6 +1045,12 @@ def commonmark_headings_to_bold(body):
                     # trimming ordinary whitespace, so "## Alert ##"
                     # becomes "Alert", not "Alert ##".
                     heading = _ATX_CLOSING_SEQUENCE_RE.sub("", heading).strip()
+
+                    # An odd number of trailing backslashes would escape the
+                    # closing "**", so add one more to keep it literal.
+                    if (len(heading) - len(heading.rstrip("\\"))) % 2:
+                        heading += "\\"
+
                     prefix = line[:slack_end_pos]
                     replacement = (
                         f"{prefix}**{heading}**" if heading else prefix

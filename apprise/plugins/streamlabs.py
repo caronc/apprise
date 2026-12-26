@@ -35,6 +35,7 @@
 # API Documentation on Webhooks:
 #    - https://dev.streamlabs.com/
 #
+import math
 from typing import Any
 
 import requests
@@ -97,6 +98,10 @@ class NotifyStreamlabs(NotifyBase):
     # The maximum allowable characters allowed in the body per message
     body_maxlen = 255
 
+    # Streamlabs does not publish a rate limit; a short pause between
+    # requests avoids flooding it
+    request_rate_per_sec = 0.2
+
     # Define object templates
     templates = ("{schema}://{access_token}/",)
 
@@ -154,7 +159,7 @@ class NotifyStreamlabs(NotifyBase):
             },
             "amount": {
                 "name": _("Amount"),
-                "type": "int",
+                "type": "float",
                 "default": 0,
                 "min": 0,
             },
@@ -242,12 +247,47 @@ class NotifyStreamlabs(NotifyBase):
         # params only applicable when calling /alerts
         self.image_href = image_href
         self.sound_href = sound_href
-        self.duration = duration
+
+        # How long the alert shows, in milliseconds
+        try:
+            self.duration = int(duration)
+            if self.duration < self.template_args["duration"]["min"]:
+                # allow the outer except to handle this common response
+                raise ValueError
+
+        except (TypeError, ValueError, OverflowError):
+            # Not a whole number, or below the minimum
+            msg = (
+                f"An invalid Streamlabs alert duration ({duration}) was "
+                "specified."
+            )
+            self.logger.warning(msg)
+            raise AppriseImproperlyConfigured(msg) from None
+
         self.special_text_color = special_text_color
 
         # only applicable when calling /donations
-        # The amount of this donation.
-        self.amount = amount
+        # The amount of this donation; Streamlabs takes decimals (4.99)
+        try:
+            amount_ = float(amount)
+            if not (
+                math.isfinite(amount_)
+                and amount_ >= self.template_args["amount"]["min"]
+            ):
+                # allow the outer except to handle this common response
+                raise ValueError
+
+        except (TypeError, ValueError, OverflowError):
+            # Not a usable number, or below the minimum
+            msg = (
+                f"An invalid Streamlabs donation amount ({amount}) was "
+                "specified."
+            )
+            self.logger.warning(msg)
+            raise AppriseImproperlyConfigured(msg) from None
+
+        # Keep whole amounts free of a trailing .0 (20 and not 20.0)
+        self.amount = int(amount_) if amount_.is_integer() else amount_
 
         # only applicable when calling /donations
         # The 3 letter currency code for this donation.
@@ -304,6 +344,9 @@ class NotifyStreamlabs(NotifyBase):
                 "special_text_color": self.special_text_color,
             }
 
+            # Always call throttle before any remote server i/o is made
+            self.throttle()
+
             try:
                 r = requests.post(
                     self.notify_url + self.call.lower(),
@@ -358,6 +401,9 @@ class NotifyStreamlabs(NotifyBase):
                 # See: https://dev.streamlabs.com/v1.0/reference/donations-1
                 "message": message[:254],
             }
+
+            # Always call throttle before any remote server i/o is made
+            self.throttle()
 
             try:
                 r = requests.post(
@@ -494,7 +540,7 @@ class NotifyStreamlabs(NotifyBase):
         # alert - duration
         if "duration" in results["qsd"] and results["qsd"]["duration"]:
             results["duration"] = NotifyStreamlabs.unquote(
-                results["qsd"]["duration"].strip().upper()
+                results["qsd"]["duration"].strip()
             )
         # alert - special_text_color
         if (

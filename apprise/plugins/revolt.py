@@ -276,7 +276,7 @@ class NotifyRevolt(NotifyBase):
         # Bot Token
         self.bot_token = validate_regex(bot_token)
         if not self.bot_token:
-            msg = f"An invalid Revolt Bot Token ({bot_token}) was specified."
+            msg = "An invalid Revolt Bot Token was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

@@ -70,7 +70,9 @@ from ..common import (
     PersistentStoreMode,
 )
 from ..conversion import (
+    COMMONMARK_ESCAPABLE,
     HTMLTagReducer,
+    commonmark_decode_backslash_escapes,
     commonmark_emphasis_run,
     commonmark_find_backtick_run,
     commonmark_headings_to_bold,
@@ -704,7 +706,7 @@ class NotifyTelegram(NotifyBase):
             bot_token, *self.template_tokens["bot_token"]["regex"], fmt="{key}"
         )
         if not self.bot_token:
-            err = f"The Telegram Bot Token specified ({bot_token}) is invalid."
+            err = "An invalid Telegram Bot Token was specified."
             self.logger.warning(err)
             raise AppriseImproperlyConfigured(err)
 
@@ -822,10 +824,7 @@ class NotifyTelegram(NotifyBase):
                 # We could not add our template; this occurs if the
                 # AppriseAttachment object could not load/parse the entry
                 # we just provided it.
-                msg = (
-                    f"The Telegram Rich Message template ({template!r})"
-                    " could not be loaded."
-                )
+                msg = "The Telegram Rich Message template could not be loaded."
                 self.logger.warning(msg)
                 raise AppriseImproperlyConfigured(msg)
 
@@ -1122,10 +1121,17 @@ class NotifyTelegram(NotifyBase):
         return 0
 
     # Convert CommonMark into independently valid Telegram Markdown chunks.
-    _TELEGRAM_STRICT_CHARS = "~#+=|{}.!<>-"
+    # A literal backslash is included because MarkdownV2 would hide it.
+    _TELEGRAM_STRICT_CHARS = "\\~#+=|{}.!<>-"
 
-    # Legacy Markdown recognizes escapes only for these characters.
-    _TELEGRAM_V1_ESCAPABLE = "`*_[]"
+    # Legacy Markdown recognizes escapes only for these characters, and only
+    # outside of bold, italic, code and link text.
+    # https://core.telegram.org/bots/api#markdown-style
+    _TELEGRAM_V1_ESCAPABLE = "`*_["
+
+    # An invisible character that keeps two legacy Markdown characters apart
+    # when they would otherwise be read together.
+    _TELEGRAM_ZWSP = "\u200b"
 
     # Escape the full reserved set in literal text not handled as markup.
     _TELEGRAM_RESERVED_FULL = _TELEGRAM_STRICT_CHARS + "_*[]()`"
@@ -1179,7 +1185,7 @@ class NotifyTelegram(NotifyBase):
         delimiters = []
         # MarkdownV2 spoiler delimiters (``||``), paired after the scan.
         spoilers = []
-        # Track possible link-label openings in LIFO order.
+        # Track each pending label's output position and v1 emphasis start.
         link_stack = []
 
         # Initialize the single-pass scanner.
@@ -1191,10 +1197,52 @@ class NotifyTelegram(NotifyBase):
         # Pick a temporary marker that does not occur in the message.
         sentinel = commonmark_pick_emphasis_sentinel(body)
 
-        def _orphan_bracket(idx: int) -> None:
+        # Characters that v1 can escape.
+        v1_chars = cls._TELEGRAM_V1_ESCAPABLE
+        # Code span content (v1 only), written once its surroundings are known.
+        code_spans = []
+        # Link addresses (v1 only), needed again if a label holds a "]".
+        link_urls = []
+
+        def _orphan_bracket(label: tuple[int, int]) -> None:
             # A "[" that opens no link is literal text. v1 escapes it only
             # outside a span, which is known once the scan is done.
+            idx, _ = label
             out[idx] = "\\[" if strict else f"{sentinel}[1{sentinel}"
+
+        def _close_link(url: str, reserved: str) -> None:
+            """Finish the pending link, escaping ``reserved`` in its URL."""
+            # A matching "[" from earlier confirms a real link.
+            idx, first_run = link_stack.pop()
+            url = commonmark_decode_backslash_escapes(url)
+            if strict:
+                # Escape Telegram URL delimiters.
+                url = "".join("\\" + c if c in reserved else c for c in url)
+
+            else:
+                # The first ")" always ends a v1 URL, even an escaped one.
+                url = url.replace(")", "%29")
+
+                # Mark where the label starts and ends, since v1 has no
+                # escapes inside it.
+                out[idx] = f"{sentinel}({len(link_urls)}{sentinel}"
+                out.append(f"{sentinel}){len(link_urls)}{sentinel}")
+                link_urls.append(url)
+
+                # Emphasis cannot cross the edge of a link, so match what is
+                # in the label now. v1 cannot show it, so it is hidden later.
+                runs = delimiters[first_run:]
+                commonmark_match_emphasis(runs)
+                for run in runs:
+                    run.update(can_open=False, can_close=False, in_label=True)
+
+                # A link cannot hold another, so any earlier "[" is text.
+                for outer in link_stack:
+                    _orphan_bracket(outer)
+                link_stack.clear()
+                return
+
+            out.append("](" + url + ")")
 
         # Bound the total work spent scanning labeled-link destinations.
         scan_budget = commonmark_new_scan_budget(body)
@@ -1203,11 +1251,22 @@ class NotifyTelegram(NotifyBase):
             ch = body[i]
 
             # Preserve escapes required by v2 or recognized by legacy v1.
-            if ch == "\\" and i + 1 < n:
+            # Any other backslash (such as in a Windows path) is kept as text.
+            if (
+                ch == "\\"
+                and i + 1 < n
+                and body[i + 1] in COMMONMARK_ESCAPABLE
+            ):
                 nxt = body[i + 1]
-                if strict or nxt in cls._TELEGRAM_V1_ESCAPABLE:
+                if strict:
                     # Preserve the entire two-character escape sequence.
                     out.append(body[i : i + 2])
+
+                elif nxt in "\\]" + v1_chars:
+                    # v1 writes these differently inside and outside a span,
+                    # which is known once the scan is done.
+                    out.append(f"{sentinel}{nxt}1{sentinel}")
+
                 else:
                     # V1 does not escape this char; emit just the literal.
                     out.append(nxt)
@@ -1227,12 +1286,20 @@ class NotifyTelegram(NotifyBase):
                 if close is not None:
                     # Extract the code span content between the delimiters.
                     content = body[j:close]
-                    # Escape Telegram control characters inside code.
-                    content = content.replace("\\", "\\\\").replace("`", "\\`")
 
                     # Use fences for multiline or wide CommonMark spans.
                     delim = "```" if run >= 3 or "\n" in content else "`"
-                    out.append(delim + content + delim)
+                    if strict:
+                        # Escape Telegram control characters inside code.
+                        content = content.replace("\\", "\\\\")
+                        content = content.replace("`", "\\`")
+                        out.append(delim + content + delim)
+
+                    else:
+                        # v1 has no escapes inside code.
+                        out.append(f"{sentinel}c{len(code_spans)}{sentinel}")
+                        code_spans.append((delim, content))
+
                     # Skip past the closing backtick run.
                     i = close + run
                     continue
@@ -1249,7 +1316,9 @@ class NotifyTelegram(NotifyBase):
 
             # Record a possible CommonMark link-label opening.
             if ch == "[":
-                link_stack.append(len(out))
+                # Only v1 matches the label's emphasis separately.
+                first_run = 0 if strict else len(delimiters)
+                link_stack.append((len(out), first_run))
                 out.append(ch)
                 i += 1
                 continue
@@ -1263,14 +1332,9 @@ class NotifyTelegram(NotifyBase):
                 )
 
                 if close is not None:
-                    # Extract the URL content between "(" and ">".
-                    url = body[i + 3 : close]
-                    # Escape Telegram URL delimiters.
-                    url = url.replace("\\", "\\\\").replace(")", "\\)")
-                    # A matching "[" from earlier confirms a real link.
-                    link_stack.pop()
-                    # Emit the Telegram-style destination and skip past ">)".
-                    out.append("](" + url + ")")
+                    # Extract the URL content between "(" and ">", then
+                    # emit the Telegram-style destination and skip past ">)".
+                    _close_link(body[i + 3 : close], reserved="\\)")
                     i = close + 2
                     continue
 
@@ -1283,21 +1347,9 @@ class NotifyTelegram(NotifyBase):
                 )
 
                 if close is not None:
-                    link_stack.pop()
-                    # Telegram link destinations escape parentheses only.
-                    dest = []
-                    k = i + 2
-                    while k < close:
-                        if body[k] == "\\" and k + 1 < close:
-                            dest.append(body[k : k + 2])
-                            k += 2
-                            continue
-                        if body[k] in "()":
-                            dest.append("\\" + body[k])
-                        else:
-                            dest.append(body[k])
-                        k += 1
-                    out.append("](" + "".join(dest) + ")")
+                    # Telegram link destinations escape parentheses and
+                    # backslashes only.
+                    _close_link(body[i + 2 : close], reserved="\\()")
                     i = close + 1
                     continue
 
@@ -1312,6 +1364,8 @@ class NotifyTelegram(NotifyBase):
                     for c2 in body[i + 1 : close]:
                         if strict and c2 in cls._TELEGRAM_RESERVED_FULL:
                             out.append("\\" + c2)
+                        elif not strict and c2 in "]" + v1_chars:
+                            out.append(f"{sentinel}{c2}1{sentinel}")
                         else:
                             out.append(c2)
                     i = close + 1
@@ -1327,6 +1381,12 @@ class NotifyTelegram(NotifyBase):
             # Escape non-link punctuation required by strict MarkdownV2.
             if strict and ch in "]()":
                 out.append("\\" + ch)
+                i += 1
+                continue
+
+            # v1 has no escape for a "]", which matters inside a link label.
+            if ch == "]":
+                out.append(f"{sentinel}]1{sentinel}")
                 i += 1
                 continue
 
@@ -1365,8 +1425,8 @@ class NotifyTelegram(NotifyBase):
             i += 1
 
         # Escape dangling "[" markers before span cleanup changes indexes.
-        for idx in link_stack:
-            _orphan_bracket(idx)
+        for label in link_stack:
+            _orphan_bracket(label)
 
         # Resolve all recorded runs using CommonMark matching rules.
         commonmark_match_emphasis(delimiters)
@@ -1379,19 +1439,66 @@ class NotifyTelegram(NotifyBase):
             # Decide open visibility from outermost to innermost.
             opens = [e for e in descriptor["events"] if e[0] == "open"]
             tagged = []
+            in_label = descriptor.get("in_label", False)
             for kind, is_strong in closes:
-                tagged.append((kind, is_strong, strict or depth == 1))
+                visible = strict or (depth == 1 and not in_label)
+                tagged.append((kind, is_strong, visible))
                 depth -= 1
             # Unmatched markers of this run sit between its closes and opens.
             descriptor["depth"] = depth
             for kind, is_strong in reversed(opens):
-                tagged.append((kind, is_strong, strict or depth == 0))
+                visible = strict or (depth == 0 and not in_label)
+                tagged.append((kind, is_strong, visible))
                 depth += 1
             descriptor["events"] = tagged
-            descriptor["depth_after"] = depth
 
-        # Span depth at the current position of the substitution pass.
-        span_depth = 0
+        # The v1 bold or italic marker open at the current position of the
+        # substitution pass, and the address of each link label open there.
+        # The address is None for a link inside a span, as v1 shows the whole
+        # link as plain text.
+        span = ""
+        labels = []
+        # Repeating a link address stops once it alone fills a message, as
+        # the text must then be split into smaller pieces anyway.
+        repeat_budget = cls.body_maxlen
+
+        def _v1_literal(char: str, count: int) -> str:
+            """Write a markup character so v1 shows it as plain text."""
+            nonlocal repeat_budget
+            if labels and labels[-1] is not None:
+                # A label ends at its first "]", so close the link around it
+                # and reopen it. Anything else is taken literally.
+                if char == "]" and repeat_budget > 0:
+                    repeat_budget -= len(labels[-1]) + 4
+                    return f"]({labels[-1]})]{sentinel}["
+                return char * count
+
+            if char == "]" or (span and char != span):
+                # Text inside a v1 span is taken literally.
+                return char * count
+
+            # A span must be closed around its own marker, then reopened.
+            return span + ("\\" + char) * count + span
+
+        def _v1_code(delim: str, content: str) -> str:
+            """Write a code span, which has no escapes in v1."""
+            if span or labels:
+                # Nested code is not supported, so its markers are plain text.
+                return "".join(
+                    _v1_literal(c, 1) for c in delim + content + delim
+                )
+
+            if delim == "`":
+                # Close the code around each backtick, then reopen it.
+                return "\\`".join(
+                    f"`{part}`" if part else "" for part in content.split("`")
+                )
+
+            if "```" in content or content.endswith("`"):
+                # Keep backticks apart so they cannot end the block early.
+                content = content.replace("`", "`" + cls._TELEGRAM_ZWSP)
+
+            return delim + content + delim
 
         # Pair spoiler delimiters from the left. MarkdownV2 does not nest
         # one spoiler inside another, so each opener takes the next closer.
@@ -1409,7 +1516,7 @@ class NotifyTelegram(NotifyBase):
                 opener = idx
 
         def _substitute(match: re.Match) -> str:
-            nonlocal span_depth
+            nonlocal span
             kind = match.group(1)
             if kind == "|":
                 # A paired "||" is a spoiler marker. An odd leftover is
@@ -1417,15 +1524,28 @@ class NotifyTelegram(NotifyBase):
                 if int(match.group(2)) in spoilers_matched:
                     return "||"
                 return "\\|\\|"
+            if kind == "c":
+                return _v1_code(*code_spans[int(match.group(2))])
+            if kind == "(":
+                # A v1 link label starts here.
+                labels.append(None if span else link_urls[int(match.group(2))])
+                return "[" if span else sentinel + "["
+            if kind == ")":
+                # The label ends, followed by its address.
+                target = f"]({link_urls[int(match.group(2))]})"
+                if labels.pop() is not None:
+                    return target
+                return "".join(_v1_literal(c, 1) for c in target)
+            if kind == "\\":
+                # v1 cannot escape a backslash. Outside a span, mark it so
+                # that it is kept apart from any markup that follows it.
+                return "\\" + sentinel if not (labels or span) else "\\"
             if kind:
-                # A literal v1 "`" or "[" opens an entity that never ends
-                # unless it is escaped. Text inside a v1 span is taken
-                # literally, so it stays as is there.
-                marker = ("\\" + kind) if span_depth == 0 else kind
-                return marker * int(match.group(2))
+                # A literal v1 marker opens an entity that never ends
+                # unless it is escaped.
+                return _v1_literal(kind, int(match.group(2)))
 
             descriptor = delimiters[int(match.group(2))]
-            span_depth = descriptor["depth_after"]
             char = descriptor["char"]
             close_part = "".join(
                 "*" if is_strong else "_"
@@ -1440,17 +1560,35 @@ class NotifyTelegram(NotifyBase):
             # Telegram rejects an unmatched marker as an entity that never
             # ends. MarkdownV2 escapes it everywhere; v1 recognizes the escape
             # only outside a span and reads text inside a span literally.
-            escape = strict or descriptor["depth"] == 0
-            marker = ("\\" + char) if escape else char
-            leftover = marker * descriptor["numdelims"]
+            if strict:
+                leftover = ("\\" + char) * descriptor["numdelims"]
+                return close_part + leftover + open_part
+
+            # Leftover markers sit after the closes and before the opens.
+            if descriptor["depth"] == 0:
+                span = ""
+            count = descriptor["numdelims"]
+            leftover = _v1_literal(char, count) if count else ""
+
+            # v1 only ever shows the outermost span.
+            span = open_part or span
             return close_part + leftover + open_part
 
-        marker_re = re.compile(
-            re.escape(sentinel) + r"([`[|]?)(\d+)" + re.escape(sentinel)
-        )
+        mark = re.escape(sentinel)
+        marker_re = re.compile(mark + r"([]`[|*_\\c()]?)(\d+)" + mark)
         text = marker_re.sub(_substitute, "".join(out))
+        if strict:
+            return text
 
-        return text
+        # Drop links left without a label, as v1 would show their address.
+        text = re.sub(mark + r"\[\]\([^)]*\)", "", text)
+
+        # A v1 backslash would escape markup placed right after it, so put an
+        # invisible character between them.
+        text = re.sub(
+            rf"\\(?:{mark})+(?=[`*_\[])", rf"\\{cls._TELEGRAM_ZWSP}", text
+        )
+        return text.replace(sentinel, "")
 
     def _attachment_send_index(self, total: int) -> int:
         """Place the attachment on the last call for content=before.

@@ -208,11 +208,7 @@ class NotifyILert(NotifyBase):
         # The integration key identifies the alert source we raise alerts on
         self.key = validate_regex(key, *self.template_tokens["key"]["regex"])
         if not self.key:
-            msg = (
-                "An invalid ilert integration key ({}) was specified.".format(
-                    key
-                )
-            )
+            msg = "An invalid ilert integration key was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

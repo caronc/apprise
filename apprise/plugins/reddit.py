@@ -297,7 +297,7 @@ class NotifyReddit(NotifyBase):
 
         self.password = validate_regex(self.password)
         if not self.password:
-            msg = f"An invalid Reddit Password ({self.password}) was specified"
+            msg = "An invalid Reddit Password was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 
@@ -305,7 +305,7 @@ class NotifyReddit(NotifyBase):
             app_id, *self.template_tokens["app_id"]["regex"]
         )
         if not self.client_id:
-            msg = f"An invalid Reddit App ID ({app_id}) was specified"
+            msg = "An invalid Reddit App ID was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 
@@ -313,7 +313,7 @@ class NotifyReddit(NotifyBase):
             app_secret, *self.template_tokens["app_secret"]["regex"]
         )
         if not self.client_secret:
-            msg = f"An invalid Reddit App Secret ({app_secret}) was specified"
+            msg = "An invalid Reddit App Secret was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

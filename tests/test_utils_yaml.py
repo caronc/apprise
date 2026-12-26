@@ -27,6 +27,9 @@
 
 """Tests for the small YAML/template inspection boundary."""
 
+import copy
+from unittest import mock
+
 import pytest
 import yaml
 
@@ -34,6 +37,8 @@ from apprise.exception import AppriseInvalidData
 from apprise.utils.parse import QSD_FULL_MODE_KEYS
 from apprise.utils.template import TemplatePlaceholderMap, TemplateSchema
 from apprise.utils.yaml import (
+    YAML_INT_DIGITS_MAX,
+    WrittenNumber,
     dropped_template,
     expanded_size,
     merged_size,
@@ -41,6 +46,8 @@ from apprise.utils.yaml import (
     template_in_schema,
     template_references,
     templated_tag,
+    text_size,
+    written_text,
 )
 
 
@@ -199,24 +206,101 @@ def test_yaml_safe_load():
         safe_load("a: [1")
 
 
+def test_yaml_written_number():
+    """A number keeps its YAML value, and remembers how it was written."""
+    for text, value in (
+        # Read as octal
+        ("0654", 0o654),
+        ("00666", 0o666),
+        ("-0666", -0o666),
+        ("015555550100", 0o15555550100),
+        ("01_555_555_0100", 0o15555550100),
+        # Read as hours and minutes
+        ("123:45", 7425),
+        ("-1001234:45", -60074085),
+        # Other ways to write a number
+        ("0", 0),
+        ("+15555550100", 15555550100),
+        ("-1001234", -1001234),
+        ("0x1F4A0", 0x1F4A0),
+        ("0b101010", 0b101010),
+    ):
+        number = safe_load(text)
+        assert isinstance(number, WrittenNumber)
+        assert number == value == yaml.safe_load(text)
+        assert written_text(number) == text
+        assert text_size(number) == len(text)
+
+        # A copy remembers it too
+        assert written_text(copy.deepcopy(number)) == text
+
+    # A plain number already matches its text
+    number = safe_load("15555550100")
+    assert type(number) is int
+    assert written_text(number) == "15555550100"
+
+    # A list or mapping can not be tagged as a number
+    for text in ("!!int [1]", "!!int {a: 1}"):
+        with pytest.raises(yaml.YAMLError):
+            safe_load(text)
+
+
+def test_yaml_longest_number():
+    """A sign or underscores do not count towards the most digits allowed."""
+    digits = "9" * YAML_INT_DIGITS_MAX
+    for sign in ("", "-", "+"):
+        assert written_text(safe_load(sign + digits)) == sign + digits
+        with pytest.raises(AppriseInvalidData, match="too large"):
+            safe_load(f"{sign}{digits}9")
+
+    # Underscores are only there to make it easier to read
+    assert safe_load(f"9_{digits[1:]}") == int(digits)
+
+
+def test_yaml_long_number():
+    """Refuse a very long number before working it out."""
+    with mock.patch.object(yaml.SafeLoader, "construct_yaml_int") as construct:
+        for text in ("1" + ":1" * 60000, "0" + "7" * 60000, "9" * 60000):
+            with pytest.raises(AppriseInvalidData, match="too large"):
+                safe_load(text)
+
+    # PyYAML was never asked to
+    construct.assert_not_called()
+
+
+def test_yaml_tagged_number_aliases():
+    """Refuse nested aliases tagged as a number without expanding them."""
+    # Every line doubles the one before it; written out in full this would
+    # take far more memory than any machine has
+    lines = ["a0: &a0 [1, 1]"]
+    lines += [f"a{i}: &a{i} [*a{i - 1}, *a{i - 1}]" for i in range(1, 60)]
+    lines.append("number: !!int [*a59]")
+    with pytest.raises(yaml.YAMLError):
+        safe_load("\n".join(lines))
+
+
 def test_yaml_expanded_size():
     """Count expanded values and depth while rejecting loops."""
-    assert expanded_size("text") == (1, 0)
-    assert expanded_size(None) == (1, 0)
-    assert expanded_size([]) == (1, 1)
+    assert expanded_size("text") == (1, 0, 4)
+    assert expanded_size(None) == (1, 0, 0)
+    assert expanded_size([]) == (1, 1, 0)
     # Every list or mapping counts as one, plus whatever it holds
-    assert expanded_size({"a": ["b", "c"], "d": ("e",), "f": {"g"}}) == (8, 2)
+    assert expanded_size({"a": ["b", "c"], "d": ("e",), "f": {"g"}}) == (
+        8,
+        2,
+        7,
+    )
 
     # Each level repeats the one below it twice
     shared = ["x"]
     for _ in range(80):
         shared = [shared, shared]
 
-    assert expanded_size({"tag": shared}) == (3 * 2**80, 82)
+    assert expanded_size({"tag": shared}) == (3 * 2**80, 82, 2**80 + 3)
 
     # Siblings that share one list are not mistaken for a loop
     common = ["y"]
-    assert expanded_size([common, {"to": common}, [common]]) == (9, 3)
+    assert expanded_size([common, {"to": common}, [common]]) == (9, 3, 5)
 
     loop = []
     loop.append(loop)
@@ -225,3 +309,29 @@ def test_yaml_expanded_size():
     looping_map = {}
     looping_map["self"] = [looping_map]
     assert expanded_size(looping_map) is None
+
+
+def test_yaml_text_size():
+    """Measure the text a value takes up, and refuse oversized numbers."""
+    assert text_size("text") == 4
+    assert text_size(b"abc") == 3
+    for value in (None, 1.5, ["text"], {"a": "b"}):
+        assert text_size(value) == 0
+
+    # A number is close to its real length, and never shorter
+    for value in (0, 7, 15555550100, -15555550100, 10**4000):
+        digits = len(str(abs(value)))
+        assert digits <= text_size(value) <= digits + 1
+
+    # The longest numbers allowed are accepted; one more digit is not
+    largest = 10**YAML_INT_DIGITS_MAX
+    for value in (largest - 1, 1 - largest):
+        assert text_size(value) >= YAML_INT_DIGITS_MAX
+    for value in (largest, -largest, largest * 100):
+        with pytest.raises(AppriseInvalidData):
+            text_size(value)
+
+    # Found inside of a list, or used as a name
+    for value in ([1 << 20000], {1 << 20000: "a"}):
+        with pytest.raises(AppriseInvalidData):
+            expanded_size(value)
