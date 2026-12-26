@@ -1274,6 +1274,14 @@ msgstr "発信元の電話番号"
 msgid "Template ID"
 msgstr "テンプレートの ID"
 
+#: apprise/plugins/herald.py:313
+msgid "Look"
+msgstr "外観"
+
+#: apprise/plugins/herald.py:340
+msgid "Wake Screen"
+msgstr "画面を起動"
+
 #: apprise/plugins/home_assistant.py:143
 msgid "Long-Lived Access Token"
 msgstr "長期間有効なアクセストークン"

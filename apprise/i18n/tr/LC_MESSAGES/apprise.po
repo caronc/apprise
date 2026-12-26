@@ -1273,6 +1273,14 @@ msgstr "Kaynak telefon numarası"
 msgid "Template ID"
 msgstr "Şablon kimliği"
 
+#: apprise/plugins/herald.py:313
+msgid "Look"
+msgstr "Görünüm"
+
+#: apprise/plugins/herald.py:340
+msgid "Wake Screen"
+msgstr "Ekranı Uyandır"
+
 #: apprise/plugins/home_assistant.py:143
 msgid "Long-Lived Access Token"
 msgstr "Uzun ömürlü erişim belirteci"

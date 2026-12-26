@@ -75,7 +75,7 @@ notification services. It supports sending alerts to platforms such as: \
 `Faraz SMS`, `FCM`, `Feishu`, `FireHydrant`, `Flock`, `Flowtriq`, `Fluxer`, \
 `Free Mobile`, `GitHub`, `GoAlert`, `Google Chat`, `Gorush`, `Gotify`, \
 `Groundmail`, `GroupMe`, \
-`Growl`, `Guilded`, `Gupshup`, `Home Assistant`, `hook2push`, \
+`Growl`, `Guilded`, `Gupshup`, `Herald`, `Home Assistant`, `hook2push`, \
 `httpSMS`, \
 `HumHub`, `IFTTT`, `ilert`, `incident.io`, `Infobip`, `Instagram`, `IPP`, \
 `IRC`, `Jellyfin`, `Jira`, `Join`, `KakaoTalk`, `Kaleyra`, `Kavenegar`, \

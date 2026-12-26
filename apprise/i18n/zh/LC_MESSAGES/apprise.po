@@ -1273,6 +1273,14 @@ msgstr "来源电话号码"
 msgid "Template ID"
 msgstr "模板标识"
 
+#: apprise/plugins/herald.py:313
+msgid "Look"
+msgstr "外观"
+
+#: apprise/plugins/herald.py:340
+msgid "Wake Screen"
+msgstr "唤醒屏幕"
+
 #: apprise/plugins/home_assistant.py:143
 msgid "Long-Lived Access Token"
 msgstr "长期访问令牌"

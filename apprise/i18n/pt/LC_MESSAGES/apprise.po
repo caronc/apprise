@@ -1273,6 +1273,14 @@ msgstr "Número de telefone de origem"
 msgid "Template ID"
 msgstr "Identificador do modelo"
 
+#: apprise/plugins/herald.py:313
+msgid "Look"
+msgstr "Aparência"
+
+#: apprise/plugins/herald.py:340
+msgid "Wake Screen"
+msgstr "Acordar tela"
+
 #: apprise/plugins/home_assistant.py:143
 msgid "Long-Lived Access Token"
 msgstr "Token de acesso de longa duração"

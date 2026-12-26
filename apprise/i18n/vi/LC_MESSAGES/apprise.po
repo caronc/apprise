@@ -1273,6 +1273,14 @@ msgstr "Số điện thoại nguồn"
 msgid "Template ID"
 msgstr "ID mẫu"
 
+#: apprise/plugins/herald.py:313
+msgid "Look"
+msgstr "Giao diện"
+
+#: apprise/plugins/herald.py:340
+msgid "Wake Screen"
+msgstr "Đánh thức màn hình"
+
 #: apprise/plugins/home_assistant.py:143
 msgid "Long-Lived Access Token"
 msgstr "Mã thông báo truy cập dài hạn"
