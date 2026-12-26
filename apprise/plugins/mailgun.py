@@ -416,8 +416,7 @@ class NotifyMailgun(NotifyBase):
                     files[f"attachment[{idx}]"] = (
                         filename,
                         # file handle is safely closed through this code
-                        # ignoring of SIM115 is intentional
-                        open(attachment.path, "rb"),  # noqa: SIM115
+                        attachment.open(),
                     )
 
                 except OSError as e:

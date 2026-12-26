@@ -591,14 +591,16 @@ class NotifyBlueSky(NotifyBase):
 
         # acquire our request mode
         fn = requests.post if method == "POST" else requests.get
+
+        # Track the attachment we open so it is always closed again
+        handle = None
         try:
+            if isinstance(payload, AttachBase):
+                handle = payload.open()
+
             r = fn(
                 url,
-                data=(
-                    payload
-                    if not isinstance(payload, AttachBase)
-                    else payload.open()
-                ),
+                data=handle if handle is not None else payload,
                 params=params,
                 headers=headers,
                 verify=self.verify_certificate,
@@ -700,6 +702,11 @@ class NotifyBlueSky(NotifyBase):
             )
             self.logger.debug(f"I/O Exception: {e!s}")
             return (False, content)
+
+        finally:
+            # Close our attachment if we opened one
+            if handle is not None:
+                handle.close()
 
         return (True, content)
 

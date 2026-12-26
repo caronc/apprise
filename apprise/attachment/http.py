@@ -31,7 +31,6 @@ import contextlib
 from email.message import Message
 import os
 from tempfile import NamedTemporaryFile
-import threading
 import time
 from typing import Any, Optional
 
@@ -101,10 +100,6 @@ class AttachHTTP(AttachBase):
 
         # Preserve storage failures for callers that need a detailed error.
         self.download_error = None
-
-        # thread safe loading; each attachment has its own lock so a slow
-        # download never holds up the download of another attachment
-        self._lock = threading.Lock()
 
         # Our Query String Dictionary; we use this to track arguments
         # specified that aren't otherwise part of this class

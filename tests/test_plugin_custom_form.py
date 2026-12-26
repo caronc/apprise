@@ -354,7 +354,7 @@ def test_plugin_custom_form_attachments(mock_request):
         )
 
     # Fail on the 2nd attempt (but not the first)
-    with mock.patch("builtins.open", side_effect=[None, OSError(), None]):
+    with mock.patch("builtins.open", side_effect=[mock.Mock(), OSError()]):
         # We can't send the message we can't open the attachment for reading
         assert (
             bool(

@@ -7540,6 +7540,9 @@ def test_plugin_matrix_e2ee_send_attachment_errors(
             name = "f.txt"
             mimetype = "text/plain"
 
+            def open(self):
+                return open(self.path, "rb")
+
             def __len__(self):
                 return 0
 
@@ -7646,6 +7649,9 @@ def test_plugin_matrix_e2ee_send_attachment_errors(
             path = tmp_path
             name = "photo.png"
             mimetype = "image/png"
+
+            def open(self):
+                return open(self.path, "rb")
 
             def __len__(self):
                 return 4

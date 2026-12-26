@@ -293,7 +293,12 @@ def test_attach_memory_shared_reads():
         assert mem.base64() == "MDEyMzQ1Njc4OQ=="
 
         # The first service carries on where it left off
+        assert fp2.closed
         assert fp1.read() == b"456789"
+
+    # Each copy is closed when its block ends; the content is kept
+    assert fp1.closed
+    assert mem
 
 
 def test_attach_memory_fill_with():

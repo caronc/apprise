@@ -346,7 +346,7 @@ class NotifyForm(NotifyBase):
                                 ),
                                 # file handle safely closed in
                                 # `finally`; inline open intentional
-                                open(attachment.path, "rb"),  # noqa: SIM115
+                                attachment.open(),
                                 attachment.mimetype,
                             ),
                         )

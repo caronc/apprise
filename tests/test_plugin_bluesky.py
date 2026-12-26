@@ -554,6 +554,9 @@ def test_plugin_bluesky_attachments_basic(
         == "https://example.pds.io/xrpc/com.atproto.repo.createRecord"
     )
 
+    # The uploaded file is closed again
+    assert mock_post.call_args_list[1][1]["data"].closed
+
 
 @patch("requests.post")
 @patch("requests.get")

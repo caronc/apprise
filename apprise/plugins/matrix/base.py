@@ -2067,7 +2067,7 @@ class NotifyMatrix(NotifyBase):
                 url += MATRIX_V2_MEDIA_PATH + path
 
             params.update({"filename": attachment.name})
-            with open(attachment.path, "rb") as fp:
+            with attachment.open() as fp:
                 payload = fp.read()
 
             # Update our content type
@@ -3215,7 +3215,7 @@ class NotifyMatrix(NotifyBase):
         """
         # Read file bytes
         try:
-            with open(attachment.path, "rb") as fh:
+            with attachment.open() as fh:
                 file_data = fh.read()
         except OSError as e:
             self.logger.warning(

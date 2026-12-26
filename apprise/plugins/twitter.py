@@ -402,7 +402,6 @@ class NotifyTwitter(NotifyBase):
                         # attachment details
                         "file_name": filename,
                         "file_mime": attachment.mimetype,
-                        "file_path": attachment.path,
                     }
                 )
 
@@ -737,7 +736,7 @@ class NotifyTwitter(NotifyBase):
                     payload.name,
                     # file handle is safely closed in `finally`; inline open is
                     # intentional
-                    open(payload.path, "rb"),  # noqa: SIM115
+                    payload.open(),
                 ),
             }
             # extra holds additional form fields (e.g. media_category)

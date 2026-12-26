@@ -121,8 +121,8 @@ class AttachMemory(AttachBase):
         """Support with clause."""
         if len(self):
             # Return our own copy so services sending in parallel never
-            # share one read position
-            return self.open()
+            # share one read position.  It is closed when the block ends.
+            return super().__enter__()
 
         # Return our object
         self._data.seek(0, 0)
