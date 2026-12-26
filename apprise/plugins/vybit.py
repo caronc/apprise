@@ -50,7 +50,7 @@ class NotifyVybit(NotifyBase):
     template_tokens = {
         **NotifyBase.template_tokens,
         "token": {
-            "name": _("Trigger Key"),
+            "name": _("Webhook Key"),
             "type": "string",
             "private": True,
             "required": True,
