@@ -440,6 +440,34 @@ def test_plugin_matrix_empty_mode(mock_post):
     assert obj.mode == NotifyMatrix.template_args["mode"]["default"]
 
 
+@mock.patch("requests.post")
+def test_plugin_matrix_t2bot_user(mock_post):
+    """NotifyMatrix() t2bot display name survives url()."""
+
+    mock_post.return_value = _Response(
+        status_code=requests.codes.ok, content=b"{}"
+    )
+
+    token = "a" * 64
+    obj = Apprise.instantiate(f"matrixs://Home%20%40%2F1@{token}?mode=t2bot")
+    assert isinstance(obj, NotifyMatrix)
+    assert obj.url().startswith(f"matrixs://Home%20%40%2F1@{token}/?")
+    assert token not in obj.url(privacy=True)
+
+    # The rebuilt URL posts to the same webhook under the same name
+    again = Apprise.instantiate(obj.url())
+    assert isinstance(again, NotifyMatrix)
+    assert again.url_id() == obj.url_id()
+    assert again.notify(body="body") is True
+    assert mock_post.call_args.args[0].endswith(f"/hook/{token}")
+    payload = loads(mock_post.call_args.kwargs["data"])
+    assert payload["displayName"] == "Home @/1"
+
+    # Without a user there is nothing to add to the URL
+    obj = Apprise.instantiate(f"matrixs://{token}?mode=t2bot")
+    assert obj.url().startswith(f"matrixs://{token}/?")
+
+
 @mock.patch("requests.put")
 @mock.patch("requests.get")
 @mock.patch("requests.post")

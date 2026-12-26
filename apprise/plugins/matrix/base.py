@@ -3593,6 +3593,12 @@ class NotifyMatrix(NotifyBase):
                     user=NotifyMatrix.quote(self.user, safe=""),
                 )
 
+        elif self.user:
+            # The display name of the message; the token is our hostname
+            auth = "{user}@".format(
+                user=NotifyMatrix.quote(self.user, safe=""),
+            )
+
         return "{schema}://{auth}{hostname}{port}/{rooms}?{params}".format(
             schema=(self.secure_protocol if self.secure else self.protocol),
             auth=auth,
