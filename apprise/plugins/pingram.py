@@ -588,13 +588,13 @@ class NotifyPingram(NotifyBase):
 
         targets = []
         for target in self.targets:
-            # A recipient id is always optional for a Pingram API key
-            if "id" in target:
-                targets.append(f"@{target['id']}")
-            if "number" in target:
-                targets.append(f"{target['number']}")
-            if "email" in target:
-                targets.append(f"{target['email']}")
+            # A recipient id is always optional for a Pingram API key.
+            # Details are written in the order they were read, so each one
+            # stays with the same recipient when this URL is loaded again.
+            targets.extend(
+                f"@{value}" if key == "id" else value
+                for key, value in target.items()
+            )
 
         mtype = (
             f"{self.message_type}@"
