@@ -2192,6 +2192,18 @@ msgstr "नाम"
 msgid "Identifier"
 msgstr "पहचानकर्ता"
 
+#: apprise/plugins/supabird.py
+msgid "Social Set"
+msgstr "सोशल सेट"
+
+#: apprise/plugins/supabird.py
+msgid "Networks"
+msgstr "नेटवर्क"
+
+#: apprise/plugins/supabird.py
+msgid "Schedule"
+msgstr "शेड्यूल"
+
 #: apprise/plugins/synology.py:128
 msgid "Upload"
 msgstr "अपलोड"

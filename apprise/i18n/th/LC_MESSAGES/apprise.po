@@ -2192,6 +2192,18 @@ msgstr "ชื่อ"
 msgid "Identifier"
 msgstr "ตัวระบุ"
 
+#: apprise/plugins/supabird.py
+msgid "Social Set"
+msgstr "ชุดโซเชียล"
+
+#: apprise/plugins/supabird.py
+msgid "Networks"
+msgstr "เครือข่าย"
+
+#: apprise/plugins/supabird.py
+msgid "Schedule"
+msgstr "กำหนดเวลา"
+
 #: apprise/plugins/synology.py:128
 msgid "Upload"
 msgstr "การอัปโหลด"

@@ -206,6 +206,7 @@ The table below identifies the services this tool supports and some example serv
 | [Stackfield](https://appriseit.com/services/stackfield/) | stackfield://  | (TCP) 443   | stackfield://WebhookToken
 | [Stoat (Formerly Revolt)](https://appriseit.com/services/revolt/) | stoat:// or stoats:// or revolt:// or revolts:// | (TCP) 80 or 443   |  stoat://bottoken/ChannelID<br />stoat://bottoken/ChannelID1/ChannelID2/ChannelIDN<br />stoats://hostname/bottoken/ChannelID |
 | [Streamlabs](https://appriseit.com/services/streamlabs/) | strmlabs:// | (TCP) 443 | strmlabs://AccessToken/<br/>strmlabs://AccessToken/?name=name&identifier=identifier&amount=0&currency=USD
+| [SupaBird](https://appriseit.com/services/supabird/) | supabird:// | (TCP) 443 | supabird://ApiKey<br />supabird://ApiKey/SocialSet<br />supabird://ApiKey?networks=x,linkedin<br />supabird://ApiKey?schedule=next_slot
 | [Synology Chat](https://appriseit.com/services/synology_chat/) | synology:// or synologys:// |  (TCP) 80 or 443 | synology://hostname/token<br />synology://hostname:port/token
 | [Syslog](https://appriseit.com/services/syslog/) | syslog://  | n/a | syslog://<br />syslog://Facility
 | [Taskade](https://appriseit.com/services/taskade/) | taskade:// | (TCP) 443 | taskade://AccessToken/ProjectID<br/>taskade://AccessToken/ProjectID1/ProjectID2/ProjectIDN
