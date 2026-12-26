@@ -43,6 +43,7 @@
 
 import hashlib
 from json import dumps, loads
+import re
 
 import requests
 
@@ -174,6 +175,19 @@ JIRA_PRIORITY_MAP = {
     "p4": JiraPriority.MODERATE,
     "p5": JiraPriority.LOW,
 }
+
+# Finds each target in a line of text:
+#  - A team (#), schedule (*) or escalation (^) may be a UUID, which is
+#    always complete on its own.
+#  - Their names may contain spaces instead.  A name ends where the next
+#    prefixed target, email address or UUID begins.
+#  - Anything else is a user, which never contains spaces.
+JIRA_TARGETS = re.compile(
+    r"[#*^][0-9a-f-]{36}(?!\S)"
+    r"|[#*^](?:\S| (?![#*^@]\S|\S+@\S|[0-9a-f-]{36}(?!\S)))*"
+    r"|\S+",
+    re.IGNORECASE,
+)
 
 
 class NotifyJira(NotifyBase):
@@ -448,8 +462,16 @@ class NotifyJira(NotifyBase):
         # Initialize our Targets
         self.targets = []
 
+        # Separate our targets without breaking up names that contain spaces
+        entries = [
+            JIRA_TARGETS.findall(entry)
+            for entry in parse_list(
+                targets, allow_whitespace=False, sort=False
+            )
+        ]
+
         # Sort our targets
-        for _target in parse_list(targets):
+        for _target in parse_list(entries, allow_whitespace=False):
             target = _target.strip()
             if len(target) < 2:
                 self.logger.debug("Ignoring Jira Entry: {}".format(target))
@@ -824,7 +846,8 @@ class NotifyJira(NotifyBase):
                         "{}{}".format(
                             __map[x["type"]],
                             x.get("id", x.get("name", x.get("username"))),
-                        )
+                        ),
+                        safe="",
                     )
                     for x in self.targets
                 ]
