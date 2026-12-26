@@ -47,6 +47,7 @@
 
 import hashlib
 from json import dumps, loads
+import re
 
 import requests
 
@@ -174,6 +175,19 @@ OPSGENIE_PRIORITY_MAP = {
     "p4": OpsgeniePriority.MODERATE,
     "p5": OpsgeniePriority.LOW,
 }
+
+# Finds each target in a line of text:
+#  - A team (#), schedule (*) or escalation (^) may be a UUID, which is
+#    always complete on its own.
+#  - Their names may contain spaces instead.  A name ends where the next
+#    prefixed target, email address or UUID begins.
+#  - Anything else is a user, which never contains spaces.
+OPSGENIE_TARGETS = re.compile(
+    r"[#*^][0-9a-f-]{36}(?!\S)"
+    r"|[#*^](?:\S| (?![#*^@]\S|\S+@\S|[0-9a-f-]{36}(?!\S)))*"
+    r"|\S+",
+    re.IGNORECASE,
+)
 
 
 class NotifyOpsgenie(NotifyBase):
@@ -440,8 +454,16 @@ class NotifyOpsgenie(NotifyBase):
         # Initialize our Targets
         self.targets = []
 
+        # Separate our targets without breaking up names that contain spaces
+        entries = [
+            OPSGENIE_TARGETS.findall(entry)
+            for entry in parse_list(
+                targets, allow_whitespace=False, sort=False
+            )
+        ]
+
         # Sort our targets
-        for target_ in parse_list(targets):
+        for target_ in parse_list(entries, allow_whitespace=False):
             target = target_.strip()
             if len(target) < 2:
                 self.logger.debug(f"Ignoring Opsgenie Entry: {target}")
