@@ -4314,6 +4314,46 @@ def test_markdown_overflow_keeps_escape_with_its_character():
     assert obj.sent[-1]["body"] == "x" * 18 + "\\\\"
 
 
+@pytest.mark.parametrize(
+    "overflow", [OverflowMode.SPLIT, OverflowMode.TRUNCATE]
+)
+@pytest.mark.parametrize("separator", [" ", "\n"])
+def test_markdown_overflow_preserves_literal_stars(overflow, separator):
+    """A star after whitespace cannot close emphasis in the previous piece."""
+    obj = _format_recorder(
+        NotifyFormat.MARKDOWN, body_maxlen=12, overflow=overflow
+    )
+    assert obj.notify(
+        body=f"see *.c and{separator}*.h", body_format=NotifyFormat.MARKDOWN
+    )
+    expected = [r"see \*.c and"]
+    if overflow == OverflowMode.SPLIT:
+        expected.append(r"\*.h")
+    assert [s["body"] for s in obj.sent] == expected
+
+
+def test_markdown_split_closes_emphasis_across_space():
+    """A real closing star after a word still closes the first piece."""
+    obj = _format_recorder(
+        NotifyFormat.MARKDOWN, body_maxlen=13, overflow=OverflowMode.SPLIT
+    )
+    assert obj.notify(
+        body="see *foo and bar*", body_format=NotifyFormat.MARKDOWN
+    )
+    assert [s["body"] for s in obj.sent] == ["see *foo and*", "bar"]
+
+
+def test_markdown_split_looks_past_an_intraword_underscore():
+    """An underscore at the lookahead limit may still be inside a word."""
+    obj = _format_recorder(
+        NotifyFormat.MARKDOWN, body_maxlen=7, overflow=OverflowMode.SPLIT
+    )
+    assert obj.notify(
+        body="_hi xx abcdef_ghi", body_format=NotifyFormat.MARKDOWN
+    )
+    assert obj.sent[0]["body"] == r"\_hi xx"
+
+
 def test_overflow_split_leading_whitespace():
     """Split mode does not send a piece that is only whitespace."""
 
