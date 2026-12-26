@@ -430,10 +430,9 @@ class NotifyPingram(NotifyBase):
 
                 result = is_phone_no(entry)
                 if result:
+                    number = ("+" if entry[0] == "+" else "") + result["full"]
                     if "number" not in current_target:
-                        current_target["number"] = (
-                            "+" if entry[0] == "+" else ""
-                        ) + result["full"]
+                        current_target["number"] = number
                         if not self.channels:
                             self.channels.add(PingramChannel.SMS)
                             self.logger.info(
@@ -445,7 +444,7 @@ class NotifyPingram(NotifyBase):
                     # Flush our current target and start a new one; a
                     # recipient id is never required to pair with it
                     self.targets.append(current_target)
-                    current_target = {"number": result["full"]}
+                    current_target = {"number": number}
                     continue
 
                 result = IS_VALID_ID_RE.match(entry)
