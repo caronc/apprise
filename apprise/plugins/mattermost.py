@@ -437,6 +437,14 @@ class NotifyMattermost(NotifyBase):
             )
             return False
 
+        if not self.targets and self._invalid_targets:
+            # Every channel given was refused, so never fall back to the
+            # webhook's own default channel
+            self.logger.warning(
+                "There are no valid Mattermost channels to notify."
+            )
+            return False
+
         # Initialize our error tracking
         has_error = False
 
