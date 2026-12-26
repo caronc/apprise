@@ -754,3 +754,47 @@ def test_plugin_signal_invalid_recipients_kept():
     for o in (obj, obj2):
         assert o.targets == []
         assert o.invalid_targets == ["abc"]
+
+
+def test_plugin_signal_url_keeps_invalid_targets():
+    """NotifySignalAPI() url() keeps invalid targets next to valid ones."""
+
+    # A valid and an invalid target
+    obj = Apprise.instantiate(
+        "signal://localhost/+11111111111/+22222222222/555"
+    )
+    assert isinstance(obj, NotifySignalAPI)
+    assert obj.targets == ["+22222222222"]
+    assert obj.invalid_targets == ["555"]
+
+    url = obj.url()
+    assert "/+22222222222/555" in url
+
+    obj2 = Apprise.instantiate(url)
+    assert isinstance(obj2, NotifySignalAPI)
+    assert obj2.targets == obj.targets
+    assert obj2.invalid_targets == obj.invalid_targets
+
+    # Our own number given as a target, next to an invalid one, is kept
+    # so the rebuilt URL still sends to it
+    obj = Apprise.instantiate(
+        "signal://localhost/+11111111111/+11111111111/555"
+    )
+    assert obj.targets == ["+11111111111"]
+    obj2 = Apprise.instantiate(obj.url())
+    assert obj2.targets == ["+11111111111"]
+    assert obj2.invalid_targets == ["555"]
+
+    # Only invalid targets
+    obj = Apprise.instantiate("signal://localhost/+11111111111/555")
+    assert obj.targets == []
+    obj2 = Apprise.instantiate(obj.url())
+    assert obj2.targets == []
+    assert obj2.invalid_targets == ["555"]
+
+    # No targets: we notify ourselves and the URL stays short
+    obj = Apprise.instantiate("signal://localhost/+11111111111")
+    assert obj.targets == ["+11111111111"]
+    assert obj.url().startswith("signal://localhost/+11111111111/?")
+    obj2 = Apprise.instantiate(obj.url())
+    assert obj2.targets == ["+11111111111"]
