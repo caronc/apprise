@@ -914,9 +914,10 @@ class NotifyNtfy(NotifyBase):
             results_ = NotifyBase.parse_url(results["attach"])
             if results_:
                 # Use the last element of the attachment path as our
-                # filename.
+                # filename.  The path is percent-encoded, so decode it
+                # to get the name a person would recognize.
                 results["filename"] = (
-                    basename(results_["fullpath"] or "") or None
+                    basename(NotifyNtfy.unquote(results_["fullpath"])) or None
                 )
 
             if "filename" in results["qsd"] and len(

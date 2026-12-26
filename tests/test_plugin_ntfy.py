@@ -797,6 +797,38 @@ def test_plugin_ntfy_attach_filename():
     assert obj.filename == "smoke.jpg"
 
 
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        ("my%20report.pdf", "my report.pdf"),
+        ("r%C3%A9sum%C3%A9.pdf", "r\u00e9sum\u00e9.pdf"),
+        ("100%25.pdf", "100%.pdf"),
+        ("folder%2Freport.pdf", "report.pdf"),
+    ],
+)
+@mock.patch("requests.post")
+def test_plugin_ntfy_attach_name_decoded(mock_post, path, expected):
+    """NotifyNtfy() decodes the filename it takes from the attach= url."""
+
+    mock_post.return_value = mock.Mock(
+        status_code=requests.codes.ok, content=b"{}"
+    )
+
+    obj = Apprise.instantiate(
+        f"ntfy://localhost/topic1/?attach=http://example.com/{path}"
+    )
+    assert isinstance(obj, NotifyNtfy)
+    assert obj.filename == expected
+
+    # The same name survives a url() round-trip
+    assert Apprise.instantiate(obj.url()).filename == expected
+
+    # The decoded name is what ntfy receives
+    assert obj.notify(body="test") is True
+    payload = json.loads(mock_post.call_args[1]["data"])
+    assert payload["filename"] == expected
+
+
 @mock.patch("requests.post")
 @mock.patch("requests.get")
 def test_plugin_ntfy_config_files(mock_post, mock_get):
