@@ -147,7 +147,7 @@ apprise_url_tests = (
     (
         "fcm://?apikey=abc123&to=device&image=yes",
         {
-            # Test image boolean
+            # An image= option is ignored
             "instance": NotifyFCM,
         },
     ),
@@ -181,7 +181,7 @@ apprise_url_tests = (
             "&image_url=http://example.com/interesting.jpg&image=no"
         ),
         {
-            # Test image_url but set to no
+            # Test image_url with an ignored image= option
             "instance": NotifyFCM
         },
     ),
@@ -373,6 +373,40 @@ def test_plugin_fcm_legacy_default(mock_post_legacy):
         data["notification"]["notification"]["image"]
         == "https://example.com/interesting.png"
     )
+
+
+@pytest.mark.skipif(
+    "cryptography" not in sys.modules, reason="Requires cryptography"
+)
+@pytest.mark.parametrize(
+    "query, image",
+    (
+        ("", None),
+        ("?image=yes", None),
+        ("?image_url=https://example.com/a.png", "https://example.com/a.png"),
+        (
+            "?image_url=https://example.com/a.png&image=no",
+            "https://example.com/a.png",
+        ),
+    ),
+)
+def test_plugin_fcm_image_url(mock_post_legacy, query, image):
+    """Only a given image_url is sent as the picture, before and after
+    a round trip."""
+
+    obj = Apprise.instantiate(f"fcm://abc123/device/{query}")
+
+    # The rebuilt URL writes no image= option and sends the same picture
+    assert "image=" not in obj.url()
+    again = Apprise.instantiate(obj.url())
+
+    for instance in (obj, again):
+        mock_post_legacy.reset_mock()
+        assert instance.notify(title="title", body="body") is True
+
+        # Only the user's own picture ever reaches the payload
+        data = json.loads(mock_post_legacy.call_args[1]["data"])
+        assert data["notification"]["notification"].get("image") == image
 
 
 @pytest.mark.skipif(
