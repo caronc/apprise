@@ -321,7 +321,11 @@ class AttachHTTP(AttachBase):
                     # call
                     self.download_path = self._temp_file.name
                     if not self.detected_name:
-                        self.detected_name = os.path.basename(self.fullpath)
+                        # The path is percent-encoded; decode it first so an
+                        # encoded slash can't leave a folder in the name
+                        self.detected_name = os.path.basename(
+                            self.unquote(self.fullpath)
+                        )
 
             except requests.RequestException as e:
                 if download.expired:
