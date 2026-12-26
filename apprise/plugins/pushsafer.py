@@ -535,10 +535,7 @@ class NotifyPushSafer(NotifyBase):
         #
         self.privatekey = validate_regex(privatekey)
         if not self.privatekey:
-            msg = (
-                "An invalid PushSafer Private Key "
-                f"({privatekey}) was specified."
-            )
+            msg = "An invalid PushSafer Private Key was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

@@ -118,7 +118,7 @@ class NotifyClickatell(NotifyBase):
 
         self.apikey = validate_regex(apikey)
         if not self.apikey:
-            msg = f"An invalid Clickatell API Token ({apikey}) was specified."
+            msg = "An invalid Clickatell API Token was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

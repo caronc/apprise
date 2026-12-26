@@ -101,7 +101,7 @@ class NotifyPushDeer(NotifyBase):
             pushkey, *self.template_tokens["pushkey"]["regex"]
         )
         if not self.push_key:
-            msg = f"An invalid PushDeer API Pushkey ({pushkey}) was specified."
+            msg = "An invalid PushDeer API Pushkey was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

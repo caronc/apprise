@@ -41,7 +41,7 @@ import zlib
 
 import pytest
 
-from apprise import Apprise, exception, persistent_store
+from apprise import Apprise, NotifyFormat, exception, persistent_store
 from apprise.asset import AppriseAsset
 from apprise.persistent_store import (
     CacheJSONEncoder,
@@ -80,6 +80,10 @@ def test_persistent_storage_bad_mode(tmpdir):
 
     with pytest.raises(exception.AppriseImproperlyConfigured):
         AppriseAsset(storage_mode="invalid")
+
+    # A value from an unrelated list of options is refused too
+    with pytest.raises(exception.AppriseImproperlyConfigured):
+        AppriseAsset(storage_mode=NotifyFormat.TEXT)
 
 
 def test_disabled_persistent_storage(tmpdir):

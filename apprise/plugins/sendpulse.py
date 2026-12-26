@@ -260,9 +260,7 @@ class NotifySendPulse(NotifyBase):
             client_id, *self.template_tokens["client_id"]["regex"]
         )
         if not self.client_id:
-            msg = "An invalid SendPulse Client ID ({}) was specified.".format(
-                client_id
-            )
+            msg = "An invalid SendPulse Client ID was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 
@@ -271,10 +269,7 @@ class NotifySendPulse(NotifyBase):
             client_secret, *self.template_tokens["client_secret"]["regex"]
         )
         if not self.client_secret:
-            msg = (
-                "An invalid SendPulse Client Secret "
-                "({}) was specified.".format(client_secret)
-            )
+            msg = "An invalid SendPulse Client Secret was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

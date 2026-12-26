@@ -372,20 +372,14 @@ class NotifyOffice365(NotifyBase):
             client_id, *self.template_tokens["client_id"]["regex"]
         )
         if not self.client_id:
-            msg = (
-                "An invalid Office 365 Client OAuth2 ID "
-                f"({client_id}) was specified."
-            )
+            msg = "An invalid Office 365 Client OAuth2 ID was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 
         # Client Secret (org) or seed Refresh Token (personal)
         self.secret = validate_regex(secret)
         if not self.secret:
-            msg = (
-                "An invalid Office 365 Client OAuth2 Secret "
-                f"({secret}) was specified."
-            )
+            msg = "An invalid Office 365 Client OAuth2 Secret was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 
@@ -395,7 +389,7 @@ class NotifyOffice365(NotifyBase):
                 tenant, *self.template_tokens["tenant"]["regex"]
             )
             if not self.tenant:
-                msg = f"An invalid Office 365 Tenant ({tenant}) was specified."
+                msg = "An invalid Office 365 Tenant was specified."
                 self.logger.warning(msg)
                 raise AppriseImproperlyConfigured(msg)
 

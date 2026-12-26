@@ -217,10 +217,42 @@ def test_hide_fields():
     hidden = hide_fields(obj, fields)
     assert hidden == obj.url_fields(privacy=True)
     assert hidden["password"] == "****"
-    assert hidden["headers"] == {"X-Token": "abc"}
+    # A header's name is shown, but its value may be an API key
+    assert hidden["headers"] == {"X-Token": "****"}
 
     # The fields given are left as they were
     assert fields["password"] == "pass"
+    assert fields["headers"] == {"X-Token": "abc"}
+
+    # Settings the privacy URL shows are kept
+    obj = Apprise.instantiate("ifttt://WebHookID@EventID/?+Value3=abc")
+    hidden = hide_fields(obj, obj.url_fields())
+    assert hidden["add_tokens"] == {"Value3": "abc"}
+
+
+def test_hide_fields_value_in_name():
+    """A masked value stays masked when its text is shown elsewhere."""
+    obj = Apprise.instantiate(
+        "json://localhost/?+demo123-Key=demo123&-id=json"
+    )
+    assert obj.url_fields()["headers"] == {"demo123-Key": "demo123"}
+
+    hidden = obj.url_fields(privacy=True)
+    assert hidden["headers"] == {"demo123-Key": "****"}
+    assert hidden["params"] == {"id": "****"}
+
+    # The same value can be hidden under one name and shown under another
+    obj = Apprise.instantiate(
+        "json://localhost/?+X-Key=fast&+X-Mode=fast&:key=fast&:mode=fast"
+    )
+    hidden = obj.url_fields(privacy=True)
+    assert hidden["headers"] == {"X-Key": "****", "X-Mode": "fast"}
+    assert hidden["payload"] == {"key": "****", "mode": "fast"}
+
+    # A value the privacy URL shows is kept, even one that needs quoting
+    obj = Apprise.instantiate("ifttt://WebHookID@EventID/?+Value3=a%20b%26c")
+    hidden = obj.url_fields(privacy=True)
+    assert hidden["add_tokens"] == {"Value3": "a b&c"}
 
 
 def test_privacy_fields_unloadable_url():

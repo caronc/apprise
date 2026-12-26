@@ -308,11 +308,7 @@ class NotifyRingCentral(NotifyBase):
             client_id, *self.template_tokens["client_id"]["regex"]
         )
         if not self.client_id:
-            msg = (
-                "An invalid RingCentral Client ID ({}) was specified.".format(
-                    client_id
-                )
-            )
+            msg = "An invalid RingCentral Client ID was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 
@@ -321,10 +317,7 @@ class NotifyRingCentral(NotifyBase):
             client_secret, *self.template_tokens["secret"]["regex"]
         )
         if not self.client_secret:
-            msg = (
-                "An invalid RingCentral Client Secret "
-                "({}) was specified.".format(client_secret)
-            )
+            msg = "An invalid RingCentral Client Secret was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 
@@ -332,10 +325,7 @@ class NotifyRingCentral(NotifyBase):
         if self.mode == RingCentralAuthMode.JWT:
             self.token = validate_regex(token, r"^[a-z0-9._-]+$", "i")
             if not self.token:
-                msg = (
-                    "An invalid RingCentral JWT Token "
-                    "({}) was specified.".format(token)
-                )
+                msg = "An invalid RingCentral JWT Token was specified."
                 self.logger.warning(msg)
                 raise AppriseImproperlyConfigured(msg)
         else:

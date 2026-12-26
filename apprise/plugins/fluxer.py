@@ -328,7 +328,7 @@ class NotifyFluxer(NotifyBase):
             webhook_id, *self.template_tokens["webhook_id"]["regex"]
         )
         if not self.webhook_id:
-            msg = f"An invalid Fluxer Webhook ID ({webhook_id}) was specified."
+            msg = "An invalid Fluxer Webhook ID was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 
@@ -337,10 +337,7 @@ class NotifyFluxer(NotifyBase):
             webhook_token, *self.template_tokens["webhook_token"]["regex"]
         )
         if not self.webhook_token:
-            msg = (
-                "An invalid Fluxer Webhook Token "
-                f"({webhook_token}) was specified."
-            )
+            msg = "An invalid Fluxer Webhook Token was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

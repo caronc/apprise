@@ -70,7 +70,7 @@ class NotifyAppriseAPI(NotifyBase):
     """A wrapper for Apprise (Persistent) API Notifications."""
 
     # The default descriptive name associated with the Notification
-    service_name = "Apprise API"
+    service_name = "Apprise Server"
 
     # The services URL
     service_url = "https://github.com/caronc/apprise-api"
@@ -87,7 +87,7 @@ class NotifyAppriseAPI(NotifyBase):
     # Support attachments
     attachment_support = True
 
-    # Relay content unchanged; the downstream Apprise server converts it.
+    # Relay content unchanged; the downstream Apprise Server converts it.
     notify_format = (
         NotifyFormat.TEXT,
         NotifyFormat.HTML,
@@ -211,7 +211,7 @@ class NotifyAppriseAPI(NotifyBase):
             token, *self.template_tokens["token"]["regex"]
         )
         if not self.token:
-            msg = f"The Apprise API token specified ({token}) is invalid."
+            msg = "An invalid Apprise API token was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 
@@ -261,7 +261,7 @@ class NotifyAppriseAPI(NotifyBase):
         params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
 
         # Append our headers into our parameters
-        params.update({f"+{k}": v for k, v in self.headers.items()})
+        params.update(self.url_kwargs("+", self.headers, privacy))
 
         if self.__tags:
             params["tags"] = ",".join(list(self.__tags))
@@ -304,7 +304,7 @@ class NotifyAppriseAPI(NotifyBase):
     ) -> NotifyFormat:
         """Keep the caller's format so this relay does not convert content.
 
-        The downstream Apprise server performs the required conversion. With
+        The downstream Apprise Server performs the required conversion. With
         no source format, normal passthrough rules apply.
         """
         if body_format in self._formats():

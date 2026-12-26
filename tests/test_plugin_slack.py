@@ -33,6 +33,7 @@ import logging
 import os
 from timeit import default_timer
 from unittest import mock
+from urllib.parse import urlparse
 
 from helpers import AppriseURLTester
 import pytest
@@ -45,6 +46,7 @@ from apprise import (
     NotifyFormat,
     NotifyType,
 )
+from apprise.config.base import ConfigBase
 from apprise.conversion import MAX_LINK_DEPTH
 from apprise.exception import AppriseImproperlyConfigured
 from apprise.plugins.base import _delivery_memo, _delivery_tracker
@@ -401,6 +403,16 @@ apprise_url_tests = (
     ),
     (
         "https://hooks.slack-gov.com/services/{}/{}/{}".format(
+            "A" * 9, "B" * 9, "c" * 24
+        ),
+        {
+            "instance": NotifySlack,
+            "requests_response_text": "ok",
+            "url_matches": "mode=gov-hook",
+        },
+    ),
+    (
+        "https://hooks.slack-gov.com/services/{}/{}/{}?footer=no".format(
             "A" * 9, "B" * 9, "c" * 24
         ),
         {
@@ -2301,6 +2313,36 @@ def test_plugin_slack_workflow_native_url(mock_request):
     )
     call_url2 = mock_request.call_args_list[0][0][1]
     assert "hooks.slack.com/triggers/T1JJ3T3L2" in call_url2
+
+
+@pytest.mark.parametrize("params", ["", "?footer=no", "?mode=hook&footer=no"])
+@pytest.mark.parametrize("setting", ["targets", "to"])
+@mock.patch("requests.request")
+def test_plugin_slack_gov_native_url(mock_request, setting, params):
+    """NotifySlack() - GovSlack URLs only ever reach the GovSlack host."""
+    mock_request.return_value = mock.Mock(
+        content=b"ok", text="ok", status_code=requests.codes.ok
+    )
+
+    # Load the URL with a channel set below it in YAML
+    services, _ = ConfigBase.config_parse_yaml(f"""
+urls:
+  - "https://hooks.slack-gov.com/services/T1JJ3T3L2/A1BRTD4JD/abc{params}":
+      - {setting}: "general"
+""")
+    assert len(services) == 1
+    obj = services[0]
+    assert obj.mode == SlackMode.WEBHOOK_GOV
+    assert obj.channels == ["general"]
+
+    # Options in the query string are kept
+    assert obj.include_footer is ("footer=no" not in params)
+
+    # The message goes to the government host
+    assert bool(obj.notify(body="body")) is True
+    assert mock_request.call_count == 1
+    call_url = mock_request.call_args_list[0][0][1]
+    assert urlparse(call_url).hostname == "hooks.slack-gov.com"
 
 
 def test_plugin_slack_parse_native_url_invalid():

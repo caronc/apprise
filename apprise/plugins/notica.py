@@ -165,7 +165,7 @@ class NotifyNotica(NotifyBase):
         # Token (associated with project)
         self.token = validate_regex(token)
         if not self.token:
-            msg = f"An invalid Notica Token ({token}) was specified."
+            msg = "An invalid Notica Token was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 
@@ -307,7 +307,7 @@ class NotifyNotica(NotifyBase):
         # If we reach here then we are assembling a self hosted URL
 
         # Append URL parameters from our headers
-        params.update({f"+{k}": v for k, v in self.headers.items()})
+        params.update(self.url_kwargs("+", self.headers, privacy))
 
         # Authorization can be used for self-hosted sollutions
 

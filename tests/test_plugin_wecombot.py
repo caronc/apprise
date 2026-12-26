@@ -26,11 +26,15 @@
 # POSSIBILITY OF SUCH DAMAGE.
 
 # Disable logging for a cleaner testing output
+from json import dumps, loads
 import logging
+from unittest import mock
 
 from helpers import AppriseURLTester
+import pytest
 import requests
 
+from apprise import Apprise
 from apprise.exception import AppriseImproperlyConfigured
 from apprise.plugins.wecombot import NotifyWeComBot
 
@@ -113,3 +117,58 @@ def test_plugin_wecombot_urls():
 
     # Run our general tests
     AppriseURLTester(tests=apprise_url_tests).run_all()
+
+
+@pytest.mark.parametrize("overflow,count", [("split", 3), ("truncate", 1)])
+def test_plugin_wecombot_message_limit_in_bytes(mocker, overflow, count):
+    """WeCom counts bytes; a Chinese character takes three of them."""
+    response = mock.Mock()
+    response.content = b""
+    response.status_code = requests.codes.ok
+    mock_post = mocker.patch("requests.post", return_value=response)
+
+    obj = Apprise.instantiate(f"wecombot://{'a' * 36}?overflow={overflow}")
+    assert isinstance(obj, NotifyWeComBot)
+    body = "备份已完成。" * 250
+    assert obj.notify(body=body) is True
+
+    messages = [
+        loads(call.kwargs["data"])["text"]["content"]
+        for call in mock_post.call_args_list
+    ]
+    assert len(messages) == count
+    assert all(len(message.encode("utf-8")) <= 2048 for message in messages)
+    # 682 characters of 3 bytes fit
+    assert messages[0] == body[:682]
+    if overflow == "split":
+        assert "".join(messages) == body
+
+
+@pytest.mark.parametrize(
+    "content,expected",
+    [
+        (
+            dumps({"errcode": 93000, "errmsg": "invalid webhook url"}).encode(
+                "utf-8"
+            ),
+            False,
+        ),
+        (dumps({"errcode": 0, "errmsg": "ok"}).encode("utf-8"), True),
+        (b"[]", True),
+        (b"not json", True),
+        # Nested too deeply to be read
+        pytest.param(b"[" * 200000, True, id="deep"),
+        (None, True),
+    ],
+)
+@mock.patch("requests.post")
+def test_plugin_wecombot_response_code(mock_post, content, expected):
+    """NotifyWeComBot(): a non-zero errcode in an HTTP 200 is a failure."""
+
+    response = requests.Response()
+    response.status_code = requests.codes.ok
+    response._content = content
+    mock_post.return_value = response
+
+    obj = Apprise.instantiate("wecombot://botkey")
+    assert obj.notify(body="body") is expected

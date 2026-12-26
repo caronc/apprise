@@ -166,10 +166,7 @@ class NotifySIGNL4(NotifyBase):
         # SIGNL4 team or integration secret
         self.secret = validate_regex(secret)
         if not self.secret:
-            msg = (
-                "An invalid SIGNL4 team or integration secret "
-                "({}) was specified.".format(secret)
-            )
+            msg = "An invalid SIGNL4 team or integration secret was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

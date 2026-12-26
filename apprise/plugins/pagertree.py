@@ -187,10 +187,7 @@ class NotifyPagerTree(NotifyBase):
             integration, r"^int_[a-zA-Z0-9\-_]{7,14}$"
         )
         if not self.integration:
-            msg = (
-                "An invalid PagerTree Integration ID "
-                f"({integration}) was specified."
-            )
+            msg = "An invalid PagerTree Integration ID was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 
@@ -401,7 +398,7 @@ class NotifyPagerTree(NotifyBase):
 
         # Headers prefixed with a '+' sign
         # Append our headers into our parameters
-        params.update({f"+{k}": v for k, v in self.headers.items()})
+        params.update(self.url_kwargs("+", self.headers, privacy))
 
         # Meta: {} prefixed with a '-' sign
         # Append our meta extras into our parameters

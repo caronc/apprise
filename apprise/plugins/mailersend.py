@@ -189,7 +189,7 @@ class NotifyMailerSend(NotifyBase):
             apikey, *self.template_tokens["apikey"]["regex"]
         )
         if not self.apikey:
-            msg = f"An invalid MailerSend API Key ({apikey}) was specified."
+            msg = "An invalid MailerSend API Key was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

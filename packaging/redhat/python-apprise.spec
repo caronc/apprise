@@ -61,8 +61,8 @@
 Apprise is a Python package that simplifies access to many popular \
 notification services. It supports sending alerts to platforms such as: \
 \
-`46elks`, `800.com`, `AfricasTalking`, `AMQP`, \
-`anypush`, `Apprise API`, `APRS`, \
+`46elks`, `800.com`, `AfricasTalking`, `Amonit`, `AMQP`, \
+`anypush`, `Apprise API`, `APRS`, `ArabyBot`, \
 `AWS End User Messaging Social`, `AWS SES`, `AWS SNS`, `Bale`, \
 `Azure Communication Services`, `Bark`, \
 `Better Stack`, `Blink(1)`, `BlueSky`, \
@@ -70,7 +70,8 @@ notification services. It supports sending alerts to platforms such as: \
 `CallMeMCP`, \
 `Chanify`, `ClawdCall`, `Clickatell`, `ClickSend`, `CM.com`, `CUPS`, \
 `DAPNET`, `Delta Chat`, `DingTalk`, `Discord`, \
-`Dot. (Quote/0)`, `E-Mail`, `EchoNotify`, `Emby`, `Evolution API`, `Exotel`, \
+`Dot. (Quote/0)`, `E-Mail`, `EasySendSMS`, `EchoNotify`, `Emby`, \
+`Evolution API`, `Exotel`, \
 `Faraz SMS`, `FCM`, `Feishu`, `FireHydrant`, `Flock`, `Flowtriq`, `Fluxer`, \
 `Free Mobile`, `GitHub`, `GoAlert`, `Google Chat`, `Gorush`, `Gotify`, \
 `Groundmail`, `GroupMe`, \
@@ -109,7 +110,7 @@ notification services. It supports sending alerts to platforms such as: \
 `Telesign`, `Telnyx`, `Teltonika`, `textbee`, \
 `Threema Gateway`, `Todoist Comms`, `Trigv`, `Twilio`, `Twitter`, \
 `Twist`, `Unlimited Messaging`, `Vapid`, \
-`Viber`, `VictorOps`, `Vikunja`, `VK`, `Voipms`, `Vonage`, `WAHA`, \
+`Viber`, `VictorOps`, `Vikunja`, `VK`, `Voipms`, `Vonage`, `WAHA`, `WAYVZ`, \
 `WebPush`, `WeChat (WeCom)`, `WeCom Bot`, `Whapi.Cloud`, \
 `WhatsApp`, `Webex Teams`, `WirePusher`, `Workflows`, `WPUSH`, \
 `WxPusher`, `XBMC`, `xMatters`, `XMPP`, `YouLMK`, `Zalo`, `Zoho Cliq`, \

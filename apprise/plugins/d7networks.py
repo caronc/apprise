@@ -177,7 +177,7 @@ class NotifyD7Networks(NotifyBase):
         # The token associated with the account
         self.token = validate_regex(token)
         if not self.token:
-            msg = f"The D7 Networks token specified ({token}) is invalid."
+            msg = "An invalid D7 Networks token was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

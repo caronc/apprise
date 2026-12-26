@@ -166,7 +166,7 @@ class NotifyGotify(NotifyBase):
         # Token (associated with project)
         self.token = validate_regex(token)
         if not self.token:
-            msg = f"An invalid Gotify Token ({token}) was specified."
+            msg = "An invalid Gotify Token was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

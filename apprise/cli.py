@@ -1623,12 +1623,17 @@ def main(
                 storage_prune_days = 0
 
             # Match disk-scan filtering when choosing prune namespaces:
-            # - URL and tag filters use resolved UIDs plus explicit prefixes.
+            # - URL filters use resolved UIDs plus explicit prefixes.
+            # - A tag filter uses resolved UIDs only, which the prefixes have
+            #   already narrowed.
             # - An empty filtered result prunes nothing.
             # - Otherwise, pass explicit prefixes or no filter through.
             if _had_url_filters or tags:
+                _prune_ns = list(uids.keys())
+                if not tags:
+                    _prune_ns += uid_filter_list
+
                 # Exit when filters resolve nothing because None prunes all.
-                _prune_ns = list(uids.keys()) + uid_filter_list
                 if not _prune_ns:
                     ctx.exit(0)
             else:

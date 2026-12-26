@@ -83,7 +83,7 @@ class NotifySpike(NotifyBase):
             token, *self.template_tokens["token"]["regex"]
         )
         if not self.token:
-            msg = f"The Spike.sh integration key ({token}) is invalid."
+            msg = "An invalid Spike.sh integration key was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

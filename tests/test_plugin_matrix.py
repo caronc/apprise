@@ -753,6 +753,9 @@ def test_plugin_matrix_shared_retry_budget(mock_post, mock_get, mock_put):
     obj = NotifyMatrix(host="host", user="user", password="passwd")
     obj.access_token = "token"
 
+    # Three attempts have two waits between them
+    obj.default_retries = 3
+
     waits = []
 
     def fake_throttle(wait=None):
@@ -765,7 +768,7 @@ def test_plugin_matrix_shared_retry_budget(mock_post, mock_get, mock_put):
             "apprise.plugins.matrix.base.monotonic",
             # retry_deadline anchor, then each 429 draws a remaining-wait
             # check before sleeping and a deadline recheck right after.
-            side_effect=[0, 0.5, 0.6, 1.8, 1.9],
+            side_effect=[0, 0.5, 0.6, 1.8, 1.9, 1.95],
         ),
     ):
         postokay, _response, _ = obj._fetch(
@@ -773,8 +776,7 @@ def test_plugin_matrix_shared_retry_budget(mock_post, mock_get, mock_put):
         )
     assert postokay is False
     # The two waits use the remaining portions of the same two-second budget.
-    assert waits[0] == pytest.approx(1.5)
-    assert waits[1] == pytest.approx(0.2)
+    assert waits == [pytest.approx(1.5), pytest.approx(0.2)]
 
     # Restore success so object cleanup does not honor the mocked long retry.
     request.status_code = requests.codes.ok
@@ -10222,3 +10224,481 @@ def test_plugin_matrix_target_with_slash_kept_whole():
     again = Apprise.instantiate(url)
     assert again.rooms == ["#team/red"]
     assert again.users == ["@ops/bot:localhost"]
+
+
+@mock.patch("requests.put")
+@mock.patch("requests.get")
+@mock.patch("requests.post")
+@pytest.mark.skipif(not CRYPTOGRAPHY_AVAILABLE, reason="Requires cryptography")
+def test_plugin_matrix_e2ee_session_shared(
+    mock_post, mock_get, mock_put, tmpdir
+):
+    """A second instance reuses the login, device and trust of a live one."""
+    from apprise.plugins.matrix.e2ee import MatrixOlmAccount
+    from apprise.plugins.matrix.sas import store_verified_binding
+
+    recipient = MatrixOlmAccount()
+    signed_dev = recipient.device_keys_payload("@other:localhost", "OTHERDEV")
+    signed_otk = _make_signed_otk(recipient, "@other:localhost", "OTHERDEV")
+
+    def _mk_resp(d):
+        r = _Response()
+        r.status_code = requests.codes.ok
+        r.content = dumps(d).encode()
+        return r
+
+    login_resp = {
+        "access_token": "tok_persist_1",
+        "user_id": "@sender:localhost",
+        "home_server": "localhost",
+        "device_id": "QdaGQVEmuf",
+    }
+    members_resp = {"joined": {"@other:localhost": {}}}
+    query_resp = {
+        "device_keys": {"@other:localhost": {"OTHERDEV": signed_dev}}
+    }
+    claim_resp = {
+        "one_time_keys": {
+            "@other:localhost": {
+                "OTHERDEV": {"signed_curve25519:KEYID": signed_otk}
+            }
+        }
+    }
+
+    mock_post.side_effect = [
+        _mk_resp(login_resp),  # 1st instance: /login
+        _mk_resp({}),  # 1st instance: /keys/upload
+        _mk_resp({"room_id": "!room:localhost"}),  # 1st instance: /join
+        _mk_resp(query_resp),  # 1st instance: /keys/query
+        _mk_resp(claim_resp),  # 1st instance: /keys/claim
+        # 2nd instance must NOT call /login or /keys/upload!
+        _mk_resp({"room_id": "!room:localhost"}),  # 2nd instance: /join
+        _mk_resp(query_resp),  # 2nd instance: /keys/query
+    ]
+    mock_get.return_value = _mk_resp(members_resp)
+    mock_put.return_value = _mk_resp({})
+
+    storage_dir = str(tmpdir.mkdir("matrix_store"))
+    asset1 = AppriseAsset(
+        storage_path=storage_dir,
+        storage_mode=PersistentStoreMode.AUTO,
+    )
+    ap1 = Apprise(asset=asset1)
+    assert ap1.add("matrixs://sender:pass@localhost/#room?discovery=no")
+    assert ap1.notify(body="first encrypted alert")
+
+    svc1 = ap1[0]
+    assert svc1.device_id == "QdaGQVEmuf"
+    assert store_verified_binding(svc1) is True
+
+    # Keep ap1 alive in memory (simulating an active worker) while a second
+    # independent Apprise instance loads from the same persistent store path.
+    asset2 = AppriseAsset(
+        storage_path=storage_dir,
+        storage_mode=PersistentStoreMode.AUTO,
+    )
+    ap2 = Apprise(asset=asset2)
+    assert ap2.add("matrixs://sender:pass@localhost/#room?discovery=no")
+    svc2 = ap2[0]
+
+    assert svc2.access_token == "tok_persist_1"
+    assert svc2.device_id == "QdaGQVEmuf"
+    assert svc2._e2ee_account.identity_key == svc1._e2ee_account.identity_key
+    assert svc2.store.get("e2ee_verified_binding") == svc1.store.get(
+        "e2ee_device_binding"
+    )
+    assert ap2.notify(body="second encrypted alert")
+
+    login_calls = [
+        c for c in mock_post.call_args_list if c.args[0].endswith("/login")
+    ]
+    upload_calls = [
+        c
+        for c in mock_post.call_args_list
+        if c.args[0].endswith("/keys/upload")
+    ]
+    assert len(login_calls) == 1
+    assert len(upload_calls) == 1
+
+
+@pytest.mark.parametrize("method", ["_login", "_register"])
+@mock.patch("requests.post")
+def test_plugin_matrix_sign_in_saved(mock_post, method, tmpdir):
+    """Signing in is saved right away for other instances to reuse."""
+    response = _Response()
+    response.status_code = requests.codes.ok
+    response.content = dumps(
+        {
+            "access_token": "abcd1234",
+            "user_id": "@user:localhost",
+            "home_server": "localhost",
+            "device_id": "DEVICE1",
+        }
+    ).encode()
+    mock_post.return_value = response
+
+    asset = AppriseAsset(
+        storage_path=str(tmpdir), storage_mode=PersistentStoreMode.AUTO
+    )
+    url = "matrix://user:pass@localhost/#room?discovery=no"
+
+    # The first instance stays in use while the second one loads
+    first = Apprise.instantiate(url, asset=asset)
+    assert getattr(first, method)() is True
+
+    second = Apprise.instantiate(url, asset=asset)
+    assert second.access_token == "abcd1234"
+    assert second.user_id == "@user:localhost"
+    assert second.home_server == "localhost"
+    assert second.device_id == "DEVICE1"
+
+
+def _matrix_shared_device(path):
+    """Return an instance signed in to a device others share through *path*."""
+    obj = Apprise.instantiate(
+        "matrixs://user:pass@localhost/#room?discovery=no",
+        asset=AppriseAsset(
+            storage_path=str(path), storage_mode=PersistentStoreMode.AUTO
+        ),
+    )
+    obj.access_token = "abcd1234"
+    obj.user_id = "@user:localhost"
+    obj.device_id = "DEVICE1"
+    return obj
+
+
+def _matrix_verified_device(path):
+    """Return a shared device that finished its E2EE setup and is trusted."""
+    obj = _matrix_shared_device(path)
+    with mock.patch.object(obj, "_fetch", return_value=(True, {}, 200)):
+        assert obj._e2ee_setup() is True
+
+    assert matrix_sas.store_verified_binding(obj) is True
+    return obj
+
+
+@pytest.mark.skipif(not CRYPTOGRAPHY_AVAILABLE, reason="Requires cryptography")
+def test_plugin_matrix_e2ee_setup_saved(tmpdir):
+    """E2EE keys are saved when created, uploaded and verified."""
+    # Every instance is kept in use so none of them save on their way out
+    first = _matrix_shared_device(tmpdir)
+    with mock.patch.object(first, "_fetch", return_value=(False, {}, 500)):
+        assert first._e2ee_setup() is False
+
+    # The keys are shared even though they could not be uploaded
+    second = _matrix_shared_device(tmpdir)
+    assert second._e2ee_account is not None
+    assert (
+        second._e2ee_account.identity_key == first._e2ee_account.identity_key
+    )
+    assert not second.store.get("e2ee_keys_uploaded")
+
+    with mock.patch.object(second, "_fetch", return_value=(True, {}, 200)):
+        assert second._e2ee_setup() is True
+
+    # A finished upload is not repeated
+    third = _matrix_shared_device(tmpdir)
+    with mock.patch.object(third, "_fetch") as mock_fetch:
+        assert third._e2ee_setup() is True
+
+    assert mock_fetch.call_count == 0
+
+    # Trust is shared once verified, and again once it is extended
+    assert matrix_sas.store_verified_binding(third) is True
+    fourth = _matrix_shared_device(tmpdir)
+    assert fourth.store.get("e2ee_verified_binding")
+    assert matrix_sas.refresh_verified_state(fourth) is True
+    assert _matrix_shared_device(tmpdir).store.get(
+        "e2ee_autoverify_refreshed_at"
+    )
+
+
+@pytest.mark.skipif(not CRYPTOGRAPHY_AVAILABLE, reason="Requires cryptography")
+def test_plugin_matrix_e2ee_setup_overlap(tmpdir):
+    """Instances setting up E2EE at the same time share one identity."""
+    # Both are loaded before either one has created any keys
+    first = _matrix_shared_device(tmpdir)
+    second = _matrix_shared_device(tmpdir)
+    assert first._e2ee_account is None
+    assert second._e2ee_account is None
+
+    def upload(*args, **kwargs):
+        """Set up the second instance while the first one is uploading."""
+        with mock.patch.object(second, "_fetch", return_value=(True, {}, 200)):
+            assert second._e2ee_setup() is True
+
+        return (True, {}, 200)
+
+    with mock.patch.object(first, "_fetch", side_effect=upload):
+        assert first._e2ee_setup() is True
+
+    # Both use the same identity and signing keys.  Their fallback keys may
+    # differ, which is harmless since we never receive encrypted messages.
+    assert first._e2ee_binding_key() == second._e2ee_binding_key()
+
+    # The identity that was saved is the same one
+    saved = _matrix_shared_device(tmpdir)
+    assert saved._e2ee_account.identity_key == first._e2ee_account.identity_key
+
+
+@pytest.mark.skipif(not CRYPTOGRAPHY_AVAILABLE, reason="Requires cryptography")
+def test_plugin_matrix_sas_refresh_save_failure(tmpdir):
+    """Extended trust that can not be saved is reported as a failure."""
+
+    def saved():
+        """Return when trust was last extended, as another sender sees it."""
+        store = _matrix_shared_device(tmpdir).store
+        assert store.get("e2ee_verified_binding")
+        return store.get("e2ee_autoverify_refreshed_at")
+
+    obj = _matrix_verified_device(tmpdir)
+
+    # Nothing can be written to the disk
+    with mock.patch(
+        "apprise.persistent_store.atomic_write", side_effect=OSError("full")
+    ) as write:
+        assert matrix_sas.refresh_verified_state(obj) is False
+
+    assert write.call_count > 0
+    assert saved() is None
+
+    # It is not counted as done, so the next send tries again
+    assert obj.store.get("e2ee_autoverify_refreshed_at") is None
+    assert matrix_sas.refresh_verified_state(obj) is True
+    assert saved()
+
+
+@pytest.mark.skipif(not CRYPTOGRAPHY_AVAILABLE, reason="Requires cryptography")
+def test_plugin_matrix_sas_refresh_without_lock(tmpdir):
+    """Trust is still extended when the storage can not be locked."""
+    obj = _matrix_verified_device(tmpdir)
+
+    # Some network shares never support locks, and trust must not run out
+    with mock.patch(
+        "apprise.persistent_store.FileLock.acquire", return_value=False
+    ):
+        assert matrix_sas.refresh_verified_state(obj) is True
+
+    assert obj.store.get("e2ee_autoverify_refreshed_at")
+
+
+@pytest.mark.skipif(not CRYPTOGRAPHY_AVAILABLE, reason="Requires cryptography")
+@pytest.mark.parametrize("key", ["device_id", "e2ee_device_binding"])
+def test_plugin_matrix_sas_refresh_keeps_newer_device(key, tmpdir):
+    """Extending trust never replaces a newer device another sender saved."""
+    first = _matrix_verified_device(tmpdir)
+
+    # Another sender moves on to a new device while the first is still in use
+    second = _matrix_shared_device(tmpdir)
+    second.store.set(key, "NEWER")
+    assert second.store.flush() is True
+
+    assert matrix_sas.refresh_verified_state(first) is False
+    first.store.flush()
+    assert _matrix_shared_device(tmpdir).store.get(key) == "NEWER"
+
+
+@pytest.mark.skipif(not CRYPTOGRAPHY_AVAILABLE, reason="Requires cryptography")
+def test_plugin_matrix_e2ee_setup_without_lock(tmpdir):
+    """Encryption is still set up when the storage can not be locked."""
+    obj = _matrix_shared_device(tmpdir)
+
+    # Setup must not fail here, or messages would be sent unencrypted
+    with (
+        mock.patch("apprise.persistent_store.FileLock.acquire") as acquire,
+        mock.patch.object(obj, "_fetch", return_value=(True, {}, 200)),
+    ):
+        acquire.return_value = False
+        assert obj._e2ee_setup() is True
+
+    assert acquire.call_count > 0
+    assert obj._e2ee_account is not None
+
+
+@pytest.mark.parametrize("method", ["_login", "_register"])
+@mock.patch("requests.post")
+def test_plugin_matrix_sign_in_private(mock_post, method):
+    """Signing in keeps the password and token out of logs and redirects."""
+    response = _Response()
+    response.status_code = requests.codes.ok
+    response.content = dumps(
+        {"access_token": "secret-token", "user_id": "@user:localhost"}
+    ).encode()
+    mock_post.return_value = response
+
+    obj = Apprise.instantiate(
+        "matrix://user:secret-pass@localhost/#room?discovery=no&redirect=yes"
+    )
+    with mock.patch.object(obj.logger, "debug") as debug:
+        assert getattr(obj, method)() is True
+
+    # The password was sent, but is never logged or passed on
+    assert "secret-pass" in mock_post.call_args.kwargs["data"]
+    assert mock_post.call_args.kwargs["allow_redirects"] is False
+    logged = str(debug.call_args_list)
+    assert "secret-pass" not in logged
+    assert "secret-token" not in logged
+
+    # A reply asking us to slow down is kept out of the logs too
+    obj.access_token = None
+    response.status_code = requests.codes.too_many_requests
+    response.content = dumps(
+        {"retry_after_ms": 1, "error": "secret-pass"}
+    ).encode()
+    with mock.patch.object(obj.logger, "debug") as debug:
+        assert getattr(obj, method)() is False
+
+    assert "secret-pass" not in str(debug.call_args_list)
+
+
+@pytest.mark.parametrize(
+    "reply, expected",
+    [
+        # No time given, along with the usual text explaining the error
+        ({"errcode": "M_LIMIT_EXCEEDED", "error": "Too many requests"}, 1.0),
+        # Long waits are respected
+        ({"retry_after_ms": 333000}, 333.0),
+        ({"error": {"retry_after_ms": 2500}}, 2.5),
+        # Unreasonable ones are cut down to our limit
+        ({"retry_after_ms": 86400000}, 600.0),
+        ({"retry_after_ms": 1e300}, 600.0),
+        ({"retry_after_ms": float("inf")}, 600.0),
+        # Anything that isn't a usable time falls back to our default
+        ({"retry_after_ms": "secret"}, 1.0),
+        ({"retry_after_ms": {"a": "secret"}}, 1.0),
+        ({"retry_after_ms": None}, 1.0),
+        ({"retry_after_ms": True}, 1.0),
+        ({"retry_after_ms": -1}, 1.0),
+        ({"retry_after_ms": float("nan")}, 1.0),
+    ],
+)
+@mock.patch("requests.post")
+def test_plugin_matrix_retry_wait(mock_post, reply, expected):
+    """A request is retried after the wait the server asked for."""
+    response = _Response()
+    response.status_code = requests.codes.too_many_requests
+    response.content = dumps(reply).encode()
+    mock_post.return_value = response
+
+    obj = Apprise.instantiate(
+        "matrix://user:pass@localhost/#room?discovery=no"
+    )
+    with (
+        mock.patch.object(obj, "throttle") as throttle,
+        mock.patch.object(obj.logger, "warning") as warning,
+    ):
+        assert obj._login() is False
+
+    # Every attempt was made, with the right wait between them.  Nothing is
+    # left to wait for after the last one.
+    assert mock_post.call_count == obj.default_retries
+    waits = [
+        c.kwargs["wait"] for c in throttle.call_args_list if "wait" in c.kwargs
+    ]
+    assert waits == [expected] * (obj.default_retries - 1)
+    assert "secret" not in str(warning.call_args_list)
+
+
+@mock.patch("requests.post")
+def test_plugin_matrix_logout_wait(mock_post):
+    """Cleaning up never waits long for a server asking us to slow down."""
+    response = _Response()
+    response.status_code = requests.codes.too_many_requests
+    response.content = dumps({"retry_after_ms": 333000}).encode()
+    mock_post.return_value = response
+
+    obj = Apprise.instantiate(
+        "matrix://user:pass@localhost/#room?discovery=no"
+    )
+    obj.access_token = "abcd1234"
+    with mock.patch("apprise.url.time.sleep") as sleep:
+        # Without storage, we log out as soon as we are no longer used
+        del obj
+        gc.collect()
+
+    assert mock_post.call_args.args[0].endswith("/logout")
+    assert sum(c.args[0] for c in sleep.call_args_list) <= 5.0
+
+
+@pytest.mark.parametrize("method", ["_login", "_register"])
+@pytest.mark.parametrize("token", [None, "", 5, ["abcd1234"]])
+@mock.patch("requests.post")
+def test_plugin_matrix_sign_in_bad_token(mock_post, token, method):
+    """Signing in fails when the reply has no token we can use."""
+    response = _Response()
+    response.status_code = requests.codes.ok
+    response.content = dumps(
+        {"access_token": token, "user_id": "@user:localhost"}
+    ).encode()
+    mock_post.return_value = response
+
+    obj = Apprise.instantiate(
+        "matrix://user:pass@localhost/#room?discovery=no"
+    )
+    with mock.patch.object(obj.logger, "warning") as warning:
+        assert getattr(obj, method)() is False
+
+    # We say why, and nothing from the reply is kept
+    assert warning.call_count == 1
+    assert obj.access_token is None
+    assert obj.user_id is None
+    assert obj.store.get("access_token") is None
+    assert obj.store.get("user_id") is None
+
+
+@pytest.mark.parametrize("method", ["_login", "_register"])
+@mock.patch("requests.post")
+def test_plugin_matrix_sign_in_bad_details(mock_post, method):
+    """Details that aren't text are ignored, and the sign in still works."""
+    response = _Response()
+    response.status_code = requests.codes.ok
+    response.content = dumps(
+        {
+            "access_token": "abcd1234",
+            "user_id": 5,
+            "device_id": {"a": 1},
+            "home_server": ["localhost"],
+        }
+    ).encode()
+    mock_post.return_value = response
+
+    obj = Apprise.instantiate(
+        "matrix://user:pass@localhost/#room?discovery=no"
+    )
+    assert getattr(obj, method)() is True
+    assert obj.access_token == "abcd1234"
+    assert obj.user_id is None
+    assert obj.device_id is None
+    assert obj.home_server is None
+
+    # Leave no login behind to log out of
+    obj.access_token = None
+
+
+@pytest.mark.parametrize("method", ["_login", "_register"])
+@mock.patch("requests.post")
+def test_plugin_matrix_sign_in_oversized(mock_post, method):
+    """Signing in refuses a reply that is too large."""
+    response = _Response()
+    response.status_code = requests.codes.ok
+    response.content = dumps(
+        {"access_token": "abcd1234", "user_id": "@user:localhost"}
+    ).encode()
+    mock_post.return_value = response
+
+    obj = Apprise.instantiate(
+        "matrix://user:pass@localhost/#room?discovery=no"
+    )
+    with mock.patch.object(obj, "max_response_bytes", 10):
+        assert getattr(obj, method)() is False
+
+    assert obj.access_token is None
+
+
+def test_plugin_matrix_sas_trust_save_failure():
+    """Trust that can not be saved is reported as a failure."""
+    plugin = mock.Mock(default_cache_expiry_sec=60)
+    plugin.store.get.return_value = "binding"
+    plugin.store.set.return_value = True
+    plugin.store.flush.return_value = False
+    assert matrix_sas.store_verified_binding(plugin) is False

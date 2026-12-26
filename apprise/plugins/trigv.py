@@ -226,7 +226,7 @@ class NotifyTrigv(NotifyBase):
         # Our workspace ingest API key is required
         self.api_key = validate_regex(api_key, *VALIDATE_API_KEY)
         if not self.api_key:
-            msg = f"An invalid Trigv API Key ({api_key}) was specified."
+            msg = "An invalid Trigv API Key was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

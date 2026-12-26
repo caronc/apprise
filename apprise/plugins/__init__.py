@@ -26,6 +26,7 @@
 # POSSIBILITY OF SUCH DAMAGE.
 
 import copy
+import logging
 import os
 
 from ..common import (
@@ -524,14 +525,6 @@ def url_to_dict(url, secure_logging=True):
             logger.error(f"Unparseable URL {loggable_url}")
             return None
 
-        logger.trace(
-            "URL {} unpacked as:{}{}".format(
-                url,
-                os.linesep,
-                os.linesep.join([f'{k}="{v}"' for k, v in results.items()]),
-            )
-        )
-
     else:
         # Parse the service URL into constructor arguments.
         results = N_MGR[schema].parse_url(url_)
@@ -541,13 +534,17 @@ def url_to_dict(url, secure_logging=True):
             )
             return None
 
+    if logger.isEnabledFor(logging.TRACE):
+        # Values may hold passwords and recipients, so only their names are
+        # shown unless secure logging is off
         logger.trace(
-            "{} URL {} unpacked as:{}{}".format(
-                N_MGR[schema].service_name,
-                url,
-                os.linesep,
-                os.linesep.join([f'{k}="{v}"' for k, v in results.items()]),
-            )
+            "URL %s unpacked as:%s%s",
+            loggable_url,
+            os.linesep,
+            os.linesep.join(
+                str(k) if secure_logging else f'{k}="{v}"'
+                for k, v in results.items()
+            ),
         )
 
     # Return our results

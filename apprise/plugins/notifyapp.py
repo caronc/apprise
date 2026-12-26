@@ -158,14 +158,14 @@ class NotifyNotifyApp(NotifyBase):
             device, *self.template_tokens["device"]["regex"]
         )
         if not self.device:
-            msg = f"An invalid Notify! Device ID ({device}) was specified."
+            msg = "An invalid Notify! Device ID was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 
         # The Token that goes with our Device (or Device Group) ID
         self.token = validate_regex(token)
         if not self.token:
-            msg = f"An invalid Notify! Token ({token}) was specified."
+            msg = "An invalid Notify! Token was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 
@@ -283,7 +283,7 @@ class NotifyNotifyApp(NotifyBase):
                 self.logger.warning(
                     "Notify! could not reach %s device(s) in group %s.",
                     failures,
-                    self.device,
+                    self.pprint(self.device, privacy=True),
                 )
 
                 # Retrying is only safe when no device received it

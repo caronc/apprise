@@ -148,7 +148,7 @@ class NotifyTelnyx(NotifyBase):
 
         self.apikey = validate_regex(apikey)
         if not self.apikey:
-            msg = f"An invalid Telnyx API Key ({apikey}) was specified."
+            msg = "An invalid Telnyx API Key was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

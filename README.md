@@ -33,14 +33,28 @@ Visit the [Official Documentation](https://appriseit.com/getting-started/) site 
 
 # How It Works
 
-Apprise provides one consistent URL format and notification interface for your apps, automation, and infrastructure. Use the CLI or core library directly, or relay through Apprise API, to deliver notifications to a very [large amount of supported services](https://appriseit.com/services/).
+Apprise provides one consistent URL format and notification interface for your apps, automation, and infrastructure. Use the CLI or core library directly, or relay through [Apprise Server](https://appriseit.com/server/), to deliver notifications to a very [large amount of supported services](https://appriseit.com/services/).
 
 <a href="https://appriseit.com/getting-started/#how-apprise-fits-together">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/caronc/apprise/master/Apprise-overview-dark.png">
-    <img alt="Apprise overview showing notification sources, entry points, and supported destinations" src="Apprise-overview.png">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/caronc/apprise/master/Apprise-overview-dark.svg">
+    <img alt="Apprise overview showing notification sources, entry points, and supported destinations" src="https://raw.githubusercontent.com/caronc/apprise/master/Apprise-overview.svg">
   </picture>
 </a>
+
+For example, one message to the `family` tag reaches everyone in the family, on the service each one already uses:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/caronc/apprise/master/Apprise-family-dark.svg">
+  <img alt="A person sends Dinner's ready! to the family tag. Apprise passes it on to the kids' Discord channel, a partner's email, the living room speaker in Home Assistant and Grandma's Signal" src="https://raw.githubusercontent.com/caronc/apprise/master/Apprise-family.svg">
+</picture>
+
+Many apps already use Apprise, such as Immich and Home Assistant, and so do the Apprise CLI and your own Python code. Point each one at your own [Apprise Server](https://github.com/caronc/apprise-api/) with one `apprise://` URL, and every password stays in one place:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/caronc/apprise/master/Apprise-apps-dark.svg">
+  <img alt="Immich, Home Assistant, the Apprise CLI and your own scripts each keep one apprise:// URL that points at a central Apprise Server, which delivers to Discord, email, ntfy and Telegram" src="https://raw.githubusercontent.com/caronc/apprise/master/Apprise-apps.svg">
+</picture>
 
 # Table of Contents
 <!--ts-->
@@ -74,9 +88,11 @@ The table below identifies the services this tool supports and some example serv
 
 | Notification Service | Service ID | Default Port | Example Syntax |
 | -------------------- | ---------- | ------------ | -------------- |
+| [Amonit](https://appriseit.com/services/amonit/) | amonit:// | (TCP) 443 | amonit://Token@Instance<br />amonit://Token@Instance?priority=P1<br />amonit://Token@Instance?alias=key
 | [AMQP](https://appriseit.com/services/amqp/) | amqp:// or amqps:// | (TCP) 5672 or 5671 | amqp://hostname/queue<br />amqp://user:pass@hostname/queue1/queue2<br />amqps://user:pass@hostname/?exchange=alerts<br />amqps://user:pass@hostname/?version=1.0&to=/queues/name
 | [anypush](https://appriseit.com/services/anypush/) | anypush:// | (TCP) 443 | anypush://Token
-| [Apprise API](https://appriseit.com/services/apprise_api/)  | apprise:// or apprises:// | (TCP) 80 or 443 | apprise://hostname/Token<br/>apprise://:password@hostname/Token<br/>apprise://user:password@hostname/Token
+| [Apprise Server](https://appriseit.com/services/apprise_api/) | apprise:// or apprises:// | (TCP) 80 or 443 | apprise://hostname/Token<br/>apprise://:password@hostname/Token<br/>apprise://user:password@hostname/Token
+| [ArabyBot](https://appriseit.com/services/arabybot/) | arabybot:// | (TCP) 443 | arabybot://ApiKey/ToPhoneNo<br/>arabybot://ApiKey/ToPhoneNo1/ToPhoneNo2/ToPhoneNoN<br/>arabybot://ApiKey/ToPhoneNo?template=TemplateName&lang=Language&:body=1
 | [AWS End User Messaging Social (WhatsApp)](https://appriseit.com/services/awswhatsapp/) | awswhatsapp:// | (TCP) 443 | awswhatsapp://AccessKeyID/AccessSecretKey/RegionName/FromPhoneID/ToPhoneNo<br/>awswhatsapp://AccessKeyID/AccessSecretKey/RegionName/FromPhoneID/ToPhoneNo1/ToPhoneNo2/ToPhoneNoN
 | [AWS SES](https://appriseit.com/services/ses/)  | ses://   | (TCP) 443   | ses://user@domain/AccessKeyID/AccessSecretKey/RegionName<br/>ses://user@domain/AccessKeyID/AccessSecretKey/RegionName/email1/email2/emailN
 | [Azure Communication Services](https://appriseit.com/services/acs/) | acs:// | (TCP) 443 | acs://FromEmail/AccessKey/Endpoint<br />acs://FromEmail/AccessKey/Endpoint/ToEmail<br />acs://FromEmail/AccessKey/Endpoint/ToEmail1/ToEmail2/ToEmailN
@@ -126,7 +142,7 @@ The table below identifies the services this tool supports and some example serv
 | [Jira](https://appriseit.com/services/jira/) | jira:// | (TCP) 443 | jira://APIKey<br/>jira://APIKey/@UserID<br/>jira://APIKey/#Team<br/>jira://APIKey/\*Schedule<br/>jira://APIKey/^Escalation
 | [Join](https://appriseit.com/services/join/) | join://   | (TCP) 443    | join://apikey/device<br />join://apikey/device1/device2/deviceN/<br />join://apikey/group<br />join://apikey/groupA/groupB/groupN<br />join://apikey/DeviceA/groupA/groupN/DeviceN/
 | [KakaoTalk](https://appriseit.com/services/kakaotalk/) | kakaotalk:// or kakao:// | (TCP) 443 | kakaotalk://ClientID/RefreshToken<br/>kakaotalk://ClientSecret@ClientID/RefreshToken<br/>kakaotalk://ClientID/RefreshToken/FriendUUID1/FriendUUID2/FriendUUIDN/me
-| [KODI](https://appriseit.com/services/kodi/) | kodi:// or kodis://    | (TCP) 8080 or 443   | kodi://hostname<br />kodi://user@hostname<br />kodi://user:password@hostname:port
+| [KODI](https://appriseit.com/services/kodi/) | kodi:// or kodis://    | (TCP) 80 or 443   | kodi://hostname<br />kodi://user@hostname<br />kodi://user:password@hostname:port
 | [Kook](https://appriseit.com/services/kook/) | kook:// | (TCP) 443 | kook://token/channel_id<br/>kook://token/channel1/channel2<br/>kook://token/@user_id<br/>kook://webhook_key?mode=webhook
 | [Kumulos](https://appriseit.com/services/kumulos/) | kumulos:// | (TCP) 443 | kumulos://apikey/serverkey
 | [LaMetric Time](https://appriseit.com/services/lametric/) | lametric:// | (TCP) 443 | lametric://apikey@device_ipaddr<br/>lametric://apikey@hostname:port<br/>lametric://client_id@client_secret
@@ -225,7 +241,7 @@ The table below identifies the services this tool supports and some example serv
 | [WirePusher](https://appriseit.com/services/wirepusher/) | wirepusher://  | (TCP) 443   | wirepusher://ID<br />wirepusher://ID1/ID2/IDN<br />wirepusher://ID?type=Alerts&priority=emergency
 | [WPUSH](https://appriseit.com/services/wpush/) | wpush://  | (TCP) 443   | wpush://APIKey<br/>wpush://APIKey/Topic1/Topic2/TopicN
 | [WxPusher](https://appriseit.com/services/wxpusher/) | wxpusher://  | (TCP) 443   | wxpusher://SPT_token<br/>wxpusher://AppToken/UserID1/UserID2/UserIDN<br/>wxpusher://AppToken/Topic1/Topic2/Topic3<br/>wxpusher://AppToken/UserID1/Topic1/
-| [XBMC](https://appriseit.com/services/xbmc/) | xbmc:// or xbmcs://    | (TCP) 8080 or 443   | xbmc://hostname<br />xbmc://user@hostname<br />xbmc://user:password@hostname:port
+| [XBMC](https://appriseit.com/services/xbmc/) | xbmc:// or xbmcs://    | (TCP) 8080   | xbmc://hostname<br />xbmc://user@hostname<br />xbmc://user:password@hostname:port
 | [xMatters](https://appriseit.com/services/xmatters/) | xmatters://  | (TCP) 443   | xmatters://apikey@company/integration_id<br />xmatters://apikey@company/integration_id/recipient1/recipient2<br />xmatters://user:password@company.xmatters.com/integration_id/recipient
 | [XMPP](https://appriseit.com/services/xmpp/) | xmpp:// or xmpps://    | (TCP) 5222 or 5223   | xmpp://user:pass@hostname<br />xmpps://user:pass@hostname/jid<br />xmpps://user:pass@hostname/jid1/jid2@example.ca
 | [YouLMK](https://appriseit.com/services/youlmk/) | youlmk://  | (TCP) 443   | youlmk://ylk_token<br/>youlmk://k_key<br/>youlmk://ylk_token?priority=critical<br/>youlmk://ylk_token?failure=critical&url=https://example.com/runs/1
@@ -253,6 +269,7 @@ SMS Notifications for the most part do not have a both a `title` and `body`.  Th
 | [DAPNET](https://appriseit.com/services/dapnet/) | dapnet://  | (TCP) 80   | dapnet://user:pass@callsign<br/>dapnet://user:pass@callsign1/callsign2/callsignN
 | [D7 Networks](https://appriseit.com/services/d7networks/) | d7sms://  | (TCP) 443   | d7sms://token@PhoneNo<br/>d7sms://token@ToPhoneNo1/ToPhoneNo2/ToPhoneNoN
 | [DingTalk](https://appriseit.com/services/dingtalk/)  | dingtalk://   | (TCP) 443   | dingtalk://token/<br />dingtalk://token/ToPhoneNo<br />dingtalk://token/ToPhoneNo1/ToPhoneNo2/ToPhoneNo1/
+| [EasySendSMS](https://appriseit.com/services/easysendsms/) | easysendsms:// | (TCP) 443 | easysendsms://ApiKey/SenderID/ToPhoneNo<br/>easysendsms://ApiKey/SenderID/ToPhoneNo1/ToPhoneNo2/ToPhoneNoN |
 | [Exotel](https://appriseit.com/services/exotel/) | exotel://  | (TCP) 443   | exotel://sid:token@FromPhoneNo<br/>exotel://sid:token@FromPhoneNo/ToPhoneNo<br/>exotel://sid:token@FromPhoneNo/ToPhoneNo1/ToPhoneNo2/ToPhoneNoN
 | [Faraz SMS](https://appriseit.com/services/farazsms/) | farazsms://  | (TCP) 443   | farazsms://ApiKey/FromPhoneNo/ToPhoneNo<br/>farazsms://ApiKey/FromPhoneNo/ToPhoneNo1/ToPhoneNo2/ToPhoneNoN
 | [Free-Mobile](https://appriseit.com/services/freemobile/)  | freemobile://   | (TCP) 443   | freemobile://user@password/
@@ -289,6 +306,7 @@ SMS Notifications for the most part do not have a both a `title` and `body`.  Th
 | [Unlimited Messaging](https://appriseit.com/services/unlimitedmessaging/) | umsg:// or unlimitedmessaging://  | (TCP) 443   | umsg://Token/ToPhoneNo<br/>umsg://Token/ToEmail<br/>umsg://AccountID@Token/ToPhoneNo1/ToEmail2/ToPhoneNoN/
 | [Voipms](https://appriseit.com/services/voipms/) | voipms://  | (TCP) 443   | voipms://password:email/FromPhoneNo<br/>voipms://password:email/FromPhoneNo/ToPhoneNo<br/>voipms://password:email/FromPhoneNo/ToPhoneNo1/ToPhoneNo2/ToPhoneNoN/
 | [Vonage](https://appriseit.com/services/vonage/) (formerly Nexmo) | vonage://  | (TCP) 443   | vonage://ApiKey:ApiSecret@FromPhoneNo<br/>vonage://ApiKey:ApiSecret@FromPhoneNo/ToPhoneNo<br/>vonage://ApiKey:ApiSecret@FromPhoneNo/ToPhoneNo1/ToPhoneNo2/ToPhoneNoN/
+| [WAYVZ SMS](https://appriseit.com/services/wayvz/) | wayvz://  | (TCP) 443   | wayvz://SenderID@ApiKey/ToPhoneNo<br/>wayvz://SenderID@ApiKey/ToPhoneNo1/ToPhoneNo2/ToPhoneNoN/
 
 ## Desktop Notifications
 
@@ -715,7 +733,7 @@ feature itself.
 
 ## API File Attachments
 
-Attachments are very easy to send using the Apprise API:
+Attachments are very easy to send from your own Python code:
 ```python
 import apprise
 
@@ -773,7 +791,7 @@ apobj.notify(
 
 ## API Loading Custom Notifications/Hooks
 
-By default, no custom plugins are loaded at all for those building from within the Apprise API.
+By default, no custom plugins are loaded at all for those using Apprise from their own Python code.
 It's at the developers discretion to load custom modules. But should you choose to do so, it's as easy
 as including the path reference in the `AppriseAsset()` object prior to the initialization of your `Apprise()`
 instance.
@@ -946,7 +964,7 @@ If you're interested in reading more about this and other methods on how to cust
 * 🛠️ [Development API](https://appriseit.com/library/)
 * ⚙️ [Configuration File Help](https://appriseit.com/getting-started/configuration/)
 * ⚡ [Create Your Own Custom Notifications](https://appriseit.com/library/extending/decorator/)
-* 🌎 [Apprise API/Web Interface](https://github.com/caronc/apprise-api/)
+* 🌎 [Apprise Server and Web Interface](https://github.com/caronc/apprise-api/)
 * 📖 [Apprise Documentation Source](https://github.com/caronc/apprise-docs/)
 * 🔧 [Troubleshooting](https://appriseit.com/qa/)
 * 🎉 [Showcase](https://appriseit.com/contributing/showcase/)

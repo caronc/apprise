@@ -214,7 +214,7 @@ class NotifyPinglet(NotifyBase):
         # Our API Key
         self.token = validate_regex(token)
         if not self.token:
-            msg = f"An invalid Pinglet API Key ({token}) was specified."
+            msg = "An invalid Pinglet API Key was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

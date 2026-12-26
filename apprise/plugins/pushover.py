@@ -482,14 +482,14 @@ class NotifyPushover(NotifyBase):
         # Access Token (associated with project)
         self.token = validate_regex(token)
         if not self.token:
-            msg = f"An invalid Pushover Access Token ({token}) was specified."
+            msg = "An invalid Pushover Access Token was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 
         # User Key (associated with project)
         self.user_key = validate_regex(user_key)
         if not self.user_key:
-            msg = f"An invalid Pushover User Key ({user_key}) was specified."
+            msg = "An invalid Pushover User Key was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

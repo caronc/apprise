@@ -91,12 +91,14 @@ class NotifyPlivo(NotifyBase):
             "auth_id": {
                 "name": _("Auth ID"),
                 "type": "string",
+                "private": True,
                 "required": True,
                 "regex": (r"^[a-z0-9]{20,30}$", "i"),
             },
             "token": {
                 "name": _("Auth Token"),
                 "type": "string",
+                "private": True,
                 "required": True,
                 "regex": (r"^[a-z0-9]{30,50}$", "i"),
             },
@@ -155,10 +157,7 @@ class NotifyPlivo(NotifyBase):
             auth_id, *self.template_tokens["auth_id"]["regex"]
         )
         if not self.auth_id:
-            msg = (
-                f"The Plivo authentication ID specified ({auth_id}) is "
-                "invalid."
-            )
+            msg = "An invalid Plivo authentication ID was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 
@@ -166,10 +165,7 @@ class NotifyPlivo(NotifyBase):
             token, *self.template_tokens["token"]["regex"]
         )
         if not self.token:
-            msg = (
-                f"The Plivo authentication token specified ({token}) is "
-                "invalid."
-            )
+            msg = "An invalid Plivo authentication token was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

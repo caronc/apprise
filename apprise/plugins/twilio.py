@@ -234,9 +234,7 @@ class NotifyTwilio(NotifyBase):
             account_sid, *self.template_tokens["account_sid"]["regex"]
         )
         if not self.account_sid:
-            msg = (
-                f"An invalid Twilio Account SID ({account_sid}) was specified."
-            )
+            msg = "An invalid Twilio Account SID was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 
@@ -245,10 +243,7 @@ class NotifyTwilio(NotifyBase):
             auth_token, *self.template_tokens["auth_token"]["regex"]
         )
         if not self.auth_token:
-            msg = (
-                "An invalid Twilio Authentication Token "
-                f"({auth_token}) was specified."
-            )
+            msg = "An invalid Twilio Authentication Token was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

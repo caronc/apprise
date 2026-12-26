@@ -219,9 +219,7 @@ class NotifyBetterStack(NotifyBase):
         # Our API or source token
         self.token = validate_regex(token)
         if not self.token:
-            msg = "An invalid Better Stack token ({}) was specified.".format(
-                token
-            )
+            msg = "An invalid Better Stack token was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

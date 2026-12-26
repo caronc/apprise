@@ -182,7 +182,7 @@ class NotifyPostmark(NotifyBase):
         # API Key (Server Token)
         self.apikey = validate_regex(apikey)
         if not self.apikey:
-            msg = f"An invalid Postmark API Key ({apikey}) was specified."
+            msg = "An invalid Postmark API Key was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

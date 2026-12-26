@@ -244,7 +244,7 @@ class NotifyWorkflows(NotifyBase):
             workflow, *self.template_tokens["workflow"]["regex"]
         )
         if not self.workflow:
-            msg = f"An invalid Workflows ID ({workflow}) was specified."
+            msg = "An invalid Workflows ID was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 
@@ -252,7 +252,7 @@ class NotifyWorkflows(NotifyBase):
             signature, *self.template_tokens["signature"]["regex"]
         )
         if not self.signature:
-            msg = f"An invalid Signature ({signature}) was specified."
+            msg = "An invalid Signature was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

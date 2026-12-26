@@ -111,8 +111,9 @@ class PluginManager(metaclass=Singleton):
         # Controls whether libraries are evicted from sys.modules when their
         # dep counter reaches zero.  Defaults to False so that third-party
         # projects embedding Apprise are not surprised by modules disappearing.
-        # The Apprise API sets this to True at startup to reclaim memory from
-        # optional libraries whose plugins are all disabled.
+        # Apprise Server (apprise-api) sets this to True at startup to
+        # reclaim memory from optional libraries whose plugins are all
+        # disabled.
         self.evict_on_disable = False
 
         # Hash of all paths previously scanned so we don't waste

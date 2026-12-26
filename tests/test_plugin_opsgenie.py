@@ -49,6 +49,11 @@ logging.disable(logging.CRITICAL)
 # a test UUID we can use
 UUID4 = "8b799edf-6f98-4d3a-9be7-2862fb4e5752"
 
+# Targets as they are sent to the service
+ALICE = {"type": "user", "username": "alice"}
+BOB = {"type": "user", "username": "bob"}
+OPS_TEAM = {"type": "team", "name": "Ops Team"}
+
 OPSGENIE_GOOD_RESPONSE = dumps(
     {
         "result": "Request will be processed",
@@ -559,6 +564,103 @@ def test_plugin_opsgenie_mapping_case():
     assert obj2.mapping == obj.mapping
 
 
+def test_plugin_opsgenie_target_slash_round_trip():
+    """NotifyOpsgenie() keeps a slash inside of a target name in its URL."""
+    obj = apprise.Apprise.instantiate(
+        "opsgenie://apikey/%23Ops%2FInfra/%2ANights%2FWeekends/%5ETier1%2F2"
+    )
+    assert isinstance(obj, NotifyOpsgenie)
+    assert obj.targets == [
+        {"type": "team", "name": "Ops/Infra"},
+        {"type": "schedule", "name": "Nights/Weekends"},
+        {"type": "escalation", "name": "Tier1/2"},
+    ]
+
+    # The slash must not split a target into two when the URL is loaded again
+    obj2 = apprise.Apprise.instantiate(obj.url())
+    assert isinstance(obj2, NotifyOpsgenie)
+    assert obj2.targets == obj.targets
+
+
+@mock.patch("requests.post")
+def test_plugin_opsgenie_target_spaces(mock_post):
+    """NotifyOpsgenie() keeps the spaces inside of a target name."""
+    mock_post.return_value = mock.Mock(
+        status_code=requests.codes.ok, content=OPSGENIE_GOOD_RESPONSE
+    )
+
+    # Both the path and to= accept names with spaces; a comma still separates
+    obj = apprise.Apprise.instantiate(
+        "opsgenie://apikey/%2AFirst%20Responders%20Schedule"
+        "?to=%23Ops%20Team,%20%5ENight%20Watch&batch=yes"
+    )
+    assert isinstance(obj, NotifyOpsgenie)
+    expected = [
+        {"type": "team", "name": "Ops Team"},
+        {"type": "schedule", "name": "First Responders Schedule"},
+        {"type": "escalation", "name": "Night Watch"},
+    ]
+    assert obj.targets == expected
+
+    # The names are unchanged when the URL is loaded again
+    obj2 = apprise.Apprise.instantiate(obj.url())
+    assert isinstance(obj2, NotifyOpsgenie)
+    assert obj2.targets == expected
+
+    # The alert is addressed to the full names
+    assert obj2.notify(body="body", notify_type=NotifyType.WARNING) is True
+    assert loads(mock_post.call_args[1]["data"])["responders"] == expected
+
+
+def test_plugin_opsgenie_space_separated():
+    """NotifyOpsgenie() accepts several targets separated by spaces."""
+    targets = (
+        "#Ops Team  @alice bob@example.com *Night Watch ^Tier 1 #Ops Team"
+    )
+    expected = [
+        {"type": "team", "name": "Ops Team"},
+        {"type": "schedule", "name": "Night Watch"},
+        {"type": "user", "username": "alice"},
+        {"type": "escalation", "name": "Tier 1"},
+        {"type": "user", "username": "bob@example.com"},
+    ]
+
+    # Each target is found once, however the list is provided
+    assert NotifyOpsgenie(apikey="abc", targets=targets).targets == expected
+    obj = apprise.Apprise.instantiate(
+        "opsgenie://apikey/?to=" + NotifyOpsgenie.quote(targets)
+    )
+    assert obj.targets == expected
+
+
+@pytest.mark.parametrize(
+    "targets,expected",
+    [
+        # Users never contain spaces, with or without their prefix
+        ("alice bob", [ALICE, BOB]),
+        ("@alice bob", [ALICE, BOB]),
+        (f"{UUID4} bob", [{"type": "user", "id": UUID4}, BOB]),
+        # A line break, tab or comma always separates, even after a name
+        ("alice\r\nbob", [ALICE, BOB]),
+        ("#Ops Team\nbob", [OPS_TEAM, BOB]),
+        ("#Ops Team\tbob", [OPS_TEAM, BOB]),
+        ("#Ops Team, bob", [OPS_TEAM, BOB]),
+        # A UUID is never part of a name
+        (f"#{UUID4} bob", [{"type": "team", "id": UUID4}, BOB]),
+        (f"#Ops Team {UUID4}", [OPS_TEAM, {"type": "user", "id": UUID4}]),
+    ],
+)
+def test_plugin_opsgenie_bare_users(targets, expected):
+    """NotifyOpsgenie() separates users that have no prefix."""
+    for obj in (
+        NotifyOpsgenie(apikey="abc", targets=targets),
+        apprise.Apprise.instantiate(
+            "opsgenie://apikey/?to=" + NotifyOpsgenie.quote(targets)
+        ),
+    ):
+        assert obj.targets == expected
+
+
 @mock.patch("requests.post")
 def test_plugin_opsgenie_priority_levels(mock_post):
     """NotifyOpsgenie() sends Opsgenie's P1 (critical) to P5 levels."""
@@ -597,3 +699,20 @@ def test_plugin_opsgenie_priority_levels(mock_post):
         # The level survives a url() round trip
         obj2 = apprise.Apprise.instantiate(obj.url())
         assert obj2.priority == obj.priority
+
+
+def test_plugin_opsgenie_user_round_trip():
+    """NotifyOpsgenie() keeps an email address as the user in its URL."""
+    obj = apprise.Apprise.instantiate(
+        "opsgenie://joe%40example.com@apikey/@user"
+    )
+    assert isinstance(obj, NotifyOpsgenie)
+    assert obj.user == "joe@example.com"
+    assert obj.apikey == "apikey"
+
+    # The @ in the user must not be taken as the end of the credentials
+    obj2 = apprise.Apprise.instantiate(obj.url())
+    assert isinstance(obj2, NotifyOpsgenie)
+    assert obj2.user == "joe@example.com"
+    assert obj2.apikey == "apikey"
+    assert obj2.url_identifier == obj.url_identifier
