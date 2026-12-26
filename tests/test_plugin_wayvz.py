@@ -264,3 +264,86 @@ def test_plugin_wayvz_edge_cases():
     obj = NotifyWAYVZ(apikey=APIKEY, source="WAYVZ", targets=["123"])
     assert len(obj) == 1
     assert obj.notify(body="test") is False
+
+    # Keys must be one unbroken sk_<kind>_ token
+    for key in ("abcdef", "sk_live_", "sk_live_abc def", 42):
+        with pytest.raises(AppriseImproperlyConfigured):
+            NotifyWAYVZ(apikey=key, source="WAYVZ")
+
+
+def test_plugin_wayvz_invalid_recipients_kept():
+    """NotifyWAYVZ() writes refused numbers back in url()."""
+
+    obj = NotifyWAYVZ(
+        apikey=APIKEY, source="WAYVZ", targets=["15551232000", "123"]
+    )
+    assert obj.targets == ["15551232000"]
+    assert obj.invalid_targets == ["123"]
+
+    obj2 = Apprise.instantiate(obj.url())
+    assert obj2.targets == ["15551232000"]
+    assert obj2.invalid_targets == ["123"]
+
+    # A list of only refused numbers still has nobody to send to
+    obj = NotifyWAYVZ(apikey=APIKEY, source="WAYVZ", targets=["123"])
+    obj2 = Apprise.instantiate(obj.url())
+    assert obj2.targets == []
+    assert obj2.invalid_targets == ["123"]
+
+
+def test_plugin_wayvz_key_not_logged(caplog):
+    """NotifyWAYVZ() never logs a refused API key."""
+
+    secret = "sk_live_secret value"
+    logging.disable(logging.NOTSET)
+    try:
+        with (
+            caplog.at_level(logging.DEBUG),
+            pytest.raises(AppriseImproperlyConfigured) as exc,
+        ):
+            NotifyWAYVZ(apikey=secret, source="WAYVZ")
+
+    finally:
+        logging.disable(logging.CRITICAL)
+
+    assert "secret" not in caplog.text
+    assert "secret" not in str(exc.value)
+
+
+@mock.patch("requests.post")
+def test_plugin_wayvz_retry_skips_delivered(mock_post):
+    """NotifyWAYVZ() retries only the number the API rejected."""
+
+    response = mock.Mock()
+    response.status_code = requests.codes.accepted
+    response.content = json.dumps(
+        {
+            "messages": [
+                {"to": "15551232000", "status": {"groupName": "PENDING"}},
+                {"to": "15551232001", "status": {"groupName": "REJECTED"}},
+            ],
+        }
+    ).encode()
+    mock_post.return_value = response
+
+    aobj = Apprise()
+    assert aobj.add(
+        f"wayvz://WAYVZ@{APIKEY}/15551232000/15551232001?retry=2&wait=0"
+    )
+    with mock.patch("apprise.apprise.time.sleep"):
+        assert bool(aobj.notify(body="test")) is False
+
+    # The first attempt carries both numbers; each retry only the refused one
+    assert mock_post.call_count == 3
+    sent = [
+        [
+            d["to"]
+            for d in json.loads(c[1]["data"])["messages"][0]["destinations"]
+        ]
+        for c in mock_post.call_args_list
+    ]
+    assert sent == [
+        ["15551232000", "15551232001"],
+        ["15551232001"],
+        ["15551232001"],
+    ]

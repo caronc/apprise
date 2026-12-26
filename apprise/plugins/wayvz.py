@@ -29,16 +29,22 @@
 # already have one, then create an API key in the dashboard. Keys that start
 # with sk_test_ are a sandbox: messages are simulated and never charged.
 #
+# Your Apprise URL is assembled as:
+#     wayvz://{sender}@{apikey}/{phone_no}
+#
 # API reference: https://api.wayvzgroup.com/docs
 #
+from __future__ import annotations
+
 import json
+from typing import Any, Optional, Union
 
 import requests
 
 from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
-from ..utils.parse import is_phone_no, parse_phone_no
+from ..utils.parse import is_phone_no, parse_phone_no, validate_regex
 from .base import NotifyBase
 
 
@@ -71,6 +77,9 @@ class NotifyWAYVZ(NotifyBase):
     # The API accepts up to 1,000 destinations in one request
     default_batch_size = 1000
 
+    # WAYVZ allows 50 requests a second per account
+    request_rate_per_sec = 0.02
+
     # Define object templates
     templates = (
         "{schema}://{source}@{apikey}/{targets}",
@@ -86,6 +95,9 @@ class NotifyWAYVZ(NotifyBase):
                 "type": "string",
                 "required": True,
                 "private": True,
+                # Live keys start with sk_live_ and sandbox keys with
+                # sk_test_
+                "regex": (r"^sk_[a-z]+_[^\s]{1,128}$", "i"),
             },
             "source": {
                 "name": _("Sender ID"),
@@ -114,19 +126,32 @@ class NotifyWAYVZ(NotifyBase):
             "from": {
                 "alias_of": "source",
             },
+            "source": {
+                "alias_of": "source",
+            },
             "to": {
                 "alias_of": "targets",
             },
         },
     )
 
-    def __init__(self, apikey, source=None, targets=None, **kwargs):
+    def __init__(
+        self,
+        apikey: Optional[str],
+        source: Optional[str] = None,
+        targets: Optional[Union[str, list[str]]] = None,
+        **kwargs: Any,
+    ) -> None:
         """Initialize WAYVZ Object."""
         super().__init__(**kwargs)
 
-        self.apikey = apikey.strip() if isinstance(apikey, str) else None
+        # Validate our API Key.  The key itself is never logged, since a
+        # real key with a typo in it is still a secret.
+        self.apikey = validate_regex(
+            apikey, *self.template_tokens["apikey"]["regex"]
+        )
         if not self.apikey:
-            msg = f"An invalid WAYVZ API Key ({apikey}) was specified."
+            msg = "An invalid WAYVZ API Key was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 
@@ -142,19 +167,24 @@ class NotifyWAYVZ(NotifyBase):
         # Parse our targets
         self.targets = []
 
+        # Phone numbers that are not valid, kept so url() writes them back
+        self.invalid_targets = []
+
         for target in parse_phone_no(targets):
             # Validate targets and drop bad ones:
             result = is_phone_no(target)
             if not result:
                 self.logger.warning(
-                    f"Dropped invalid phone # ({target}) specified.",
+                    "Dropped invalid phone # (%s) specified.", target
                 )
+                self.invalid_targets.append(target)
                 continue
+
             # store valid phone number
             self.targets.append(result["full"])
 
     @property
-    def url_identifier(self):
+    def url_identifier(self) -> tuple[str, str, str]:
         """Returns all of the identifiers that make this URL unique from
         another similar one.
 
@@ -162,9 +192,16 @@ class NotifyWAYVZ(NotifyBase):
         """
         return (self.secure_protocol, self.apikey, self.source)
 
-    def send(self, body, title="", notify_type=NotifyType.INFO, **kwargs):
+    def send(
+        self,
+        body: str,
+        title: str = "",
+        notify_type: NotifyType = NotifyType.INFO,
+        **kwargs: Any,
+    ) -> bool:
         """Perform WAYVZ Notification."""
 
+        # Skip numbers that already accepted this message on a retry
         targets = [t for t in self.targets if not self.is_delivered(t)]
         if not self.targets:
             # There were no services to notify
@@ -183,8 +220,10 @@ class NotifyWAYVZ(NotifyBase):
         }
 
         for index in range(0, len(targets), self.default_batch_size):
+            # Up to 1,000 numbers share one request
             batch = targets[index : index + self.default_batch_size]
 
+            # Prepare our payload
             payload = {
                 "messages": [
                     {
@@ -198,10 +237,11 @@ class NotifyWAYVZ(NotifyBase):
 
             # Some Debug Logging
             self.logger.debug(
-                "WAYVZ POST URL:"
-                f" {self.notify_url} (cert_verify={self.verify_certificate})"
+                "WAYVZ POST URL: %s (cert_verify=%r)",
+                self.notify_url,
+                self.verify_certificate,
             )
-            self.logger.debug(f"WAYVZ Payload: {payload}")
+            self.logger.debug("WAYVZ Payload: %s", payload)
 
             # Always call throttle before any remote server i/o is made
             self.throttle()
@@ -227,17 +267,16 @@ class NotifyWAYVZ(NotifyBase):
                         r.status_code
                     )
                     self.logger.warning(
-                        "Failed to send WAYVZ notification to {} target(s):"
-                        " {}{}error={}.".format(
-                            len(batch),
-                            status_str,
-                            ", " if status_str else "",
-                            r.status_code,
-                        )
+                        "Failed to send WAYVZ notification to %d target(s):"
+                        " %s%serror=%d.",
+                        len(batch),
+                        status_str,
+                        ", " if status_str else "",
+                        r.status_code,
                     )
-                    self.logger.debug(
-                        "Response Details:\r\n%r", (r.content or b"")[:2000]
-                    )
+                    self.logger.debug("Response Details:\r\n%r", r.content)
+
+                    # Mark our failure
                     has_error = True
                     continue
 
@@ -268,27 +307,31 @@ class NotifyWAYVZ(NotifyBase):
                 for target in batch:
                     if target in rejected:
                         self.logger.warning(
-                            f"WAYVZ rejected the number {target}."
+                            "WAYVZ rejected the number %s.", target
                         )
                         has_error = True
                         continue
 
-                    self.logger.info(f"Sent WAYVZ notification to {target}.")
+                    self.logger.info("Sent WAYVZ notification to %s.", target)
+
                     # Delivered; a retry can safely skip this target.
                     self.mark_delivered(target)
 
             except requests.RequestException as e:
                 self.logger.warning(
                     "A Connection error occurred sending WAYVZ notification"
-                    f" to {len(batch)} target(s)."
+                    " to %d target(s).",
+                    len(batch),
                 )
-                self.logger.debug(f"Socket Exception: {e!s}")
+                self.logger.debug("Socket Exception: %s", str(e))
+
+                # Mark our failure
                 has_error = True
                 continue
 
         return not has_error
 
-    def url(self, privacy=False, *args, **kwargs):
+    def url(self, privacy: bool = False, *args: Any, **kwargs: Any) -> str:
         """Returns the URL built dynamically based on specified arguments."""
 
         # Extend our parameters
@@ -298,23 +341,30 @@ class NotifyWAYVZ(NotifyBase):
             schema=self.secure_protocol,
             source=NotifyWAYVZ.quote(self.source, safe=""),
             apikey=self.pprint(self.apikey, privacy, safe=""),
+            # Refused numbers are written back after the valid ones
             targets="/".join(
-                [NotifyWAYVZ.quote(x, safe="") for x in self.targets]
+                [
+                    NotifyWAYVZ.quote(x, safe="")
+                    for x in self.targets + self.invalid_targets
+                ]
             ),
             params=NotifyWAYVZ.urlencode(params),
         )
 
-    def __len__(self):
+    def __len__(self) -> int:
         """Returns the number of outbound requests this notification makes."""
+        # Always count at least one so the notification is not skipped
         targets = len(self.targets)
         if targets == 0:
             return 1
+
+        # One request carries up to default_batch_size numbers
         return (targets + self.default_batch_size - 1) // (
             self.default_batch_size
         )
 
     @staticmethod
-    def parse_url(url):
+    def parse_url(url: str) -> Optional[dict[str, Any]]:
         """Parses the URL and returns enough arguments that can allow us to re-
         instantiate this object."""
 
