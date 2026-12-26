@@ -964,6 +964,10 @@ msgstr "Oś X"
 msgid "Y-Axis"
 msgstr "Oś Y"
 
+#: apprise/plugins/ibmnotifier.py:54
+msgid "Requires IBM Notifier in /Applications on macOS."
+msgstr "Wymaga aplikacji IBM Notifier w katalogu /Applications w systemie macOS."
+
 #: apprise/plugins/discord.py:171 apprise/plugins/fluxer.py:208
 #: apprise/plugins/ifttt.py:104 apprise/plugins/zoom.py:140
 msgid "Webhook ID"

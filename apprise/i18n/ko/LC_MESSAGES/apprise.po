@@ -963,6 +963,10 @@ msgstr "X축"
 msgid "Y-Axis"
 msgstr "Y축"
 
+#: apprise/plugins/ibmnotifier.py:54
+msgid "Requires IBM Notifier in /Applications on macOS."
+msgstr "macOS의 /Applications에 IBM Notifier가 필요합니다."
+
 #: apprise/plugins/discord.py:171 apprise/plugins/fluxer.py:208
 #: apprise/plugins/ifttt.py:104 apprise/plugins/zoom.py:140
 msgid "Webhook ID"

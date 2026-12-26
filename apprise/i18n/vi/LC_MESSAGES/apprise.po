@@ -963,6 +963,10 @@ msgstr "Trục X"
 msgid "Y-Axis"
 msgstr "Trục Y"
 
+#: apprise/plugins/ibmnotifier.py:54
+msgid "Requires IBM Notifier in /Applications on macOS."
+msgstr "Cần có IBM Notifier trong /Applications trên macOS."
+
 #: apprise/plugins/discord.py:171 apprise/plugins/fluxer.py:208
 #: apprise/plugins/ifttt.py:104 apprise/plugins/zoom.py:140
 msgid "Webhook ID"

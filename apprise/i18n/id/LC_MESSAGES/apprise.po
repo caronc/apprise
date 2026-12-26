@@ -963,6 +963,10 @@ msgstr "Sumbu X"
 msgid "Y-Axis"
 msgstr "Sumbu Y"
 
+#: apprise/plugins/ibmnotifier.py:54
+msgid "Requires IBM Notifier in /Applications on macOS."
+msgstr "Memerlukan IBM Notifier di /Applications pada macOS."
+
 #: apprise/plugins/discord.py:171 apprise/plugins/fluxer.py:208
 #: apprise/plugins/ifttt.py:104 apprise/plugins/zoom.py:140
 msgid "Webhook ID"

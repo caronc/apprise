@@ -963,6 +963,10 @@ msgstr "X 轴"
 msgid "Y-Axis"
 msgstr "Y 轴"
 
+#: apprise/plugins/ibmnotifier.py:54
+msgid "Requires IBM Notifier in /Applications on macOS."
+msgstr "需要在 macOS 的 /Applications 目录中安装 IBM Notifier。"
+
 #: apprise/plugins/discord.py:171 apprise/plugins/fluxer.py:208
 #: apprise/plugins/ifttt.py:104 apprise/plugins/zoom.py:140
 msgid "Webhook ID"
