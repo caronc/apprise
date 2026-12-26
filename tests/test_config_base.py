@@ -1483,6 +1483,66 @@ def test_yaml_vs_text_tagging():
     assert "mytag" in yaml_result[0]
 
 
+@pytest.mark.parametrize(
+    "parse, content",
+    [
+        (
+            ConfigBase.config_parse_text,
+            """
+    team = tagA
+    everyone = team
+
+    1:tagA = json://first
+    2:tagA = json://second
+    tagA = json://plain
+    2:other = json://other
+    """,
+        ),
+        (
+            ConfigBase.config_parse_yaml,
+            """
+groups:
+  - team: tagA
+  - everyone: team
+  - backup: "2:tagA"
+
+urls:
+  - json://first:
+      tag: "1:tagA"
+  - json://second:
+      tag: "2:tagA"
+  - json://plain:
+      tag: tagA
+  - json://other:
+      tag: "2:other"
+""",
+        ),
+    ],
+)
+def test_config_base_tag_groups_with_priority(parse, content):
+    """
+    API: ConfigBase tag groups include the tags that have a priority
+
+    """
+    services, _ = parse(content)
+    apobj = Apprise()
+    for service in services:
+        apobj.add(service)
+
+    def hosts(tag):
+        return [service.host for service in apobj.find(tag)]
+
+    assert hosts("team") == ["first", "second", "plain"]
+    assert hosts("everyone") == ["first", "second", "plain"]
+
+    # The priority of the tag itself is kept
+    assert hosts("2:tagA") == ["second"]
+
+    if parse is ConfigBase.config_parse_yaml:
+        # A group may still list a single priority
+        assert hosts("backup") == ["second"]
+
+
 def test_config_base_config_tag_groups_yaml_01():
     """
     API: ConfigBase.config_tag_groups_yaml #1 object
