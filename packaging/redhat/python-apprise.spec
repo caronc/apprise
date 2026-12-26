@@ -91,7 +91,8 @@ notification services. It supports sending alerts to platforms such as: \
 `Notifly`, `Notify!`, `Notifyre`, `Nowlark`, \
 `ntfy`, `Octopush`, `Office365`, `OneBot`, `OneSignal`, \
 `Opsgenie`, `OpsiMate`, `Opush`, `PagerDuty`, \
-`PagerTree`, `ParsePlatform`, `Pinglet`, `Pingram`, `Plivo`, `Prowl`, \
+`PagerTree`, `ParsePlatform`, `pingaling`, `Pinglet`, `Pingram`, \
+`Plivo`, `Prowl`, \
 `Postmark`, `Pushalot`, `PushBullet`, \
 `Pushjet`, `PushMe`, `Pushover`, `Pushplus`, `PushSafer`, `PushWard`, \
 `Pushy`, `PushDeer`, \
