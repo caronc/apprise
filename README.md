@@ -74,9 +74,11 @@ The table below identifies the services this tool supports and some example serv
 
 | Notification Service | Service ID | Default Port | Example Syntax |
 | -------------------- | ---------- | ------------ | -------------- |
+| [Amonit](https://appriseit.com/services/amonit/) | amonit:// | (TCP) 443 | amonit://Token@Instance<br />amonit://Token@Instance?priority=P1<br />amonit://Token@Instance?alias=key
 | [AMQP](https://appriseit.com/services/amqp/) | amqp:// or amqps:// | (TCP) 5672 or 5671 | amqp://hostname/queue<br />amqp://user:pass@hostname/queue1/queue2<br />amqps://user:pass@hostname/?exchange=alerts<br />amqps://user:pass@hostname/?version=1.0&to=/queues/name
 | [anypush](https://appriseit.com/services/anypush/) | anypush:// | (TCP) 443 | anypush://Token
 | [Apprise API](https://appriseit.com/services/apprise_api/)  | apprise:// or apprises:// | (TCP) 80 or 443 | apprise://hostname/Token<br/>apprise://:password@hostname/Token<br/>apprise://user:password@hostname/Token
+| [ArabyBot](https://appriseit.com/services/arabybot/) | arabybot:// | (TCP) 443 | arabybot://ApiKey/ToPhoneNo<br/>arabybot://ApiKey/ToPhoneNo1/ToPhoneNo2/ToPhoneNoN<br/>arabybot://ApiKey/ToPhoneNo?template=TemplateName&lang=Language&:body=1
 | [AWS End User Messaging Social (WhatsApp)](https://appriseit.com/services/awswhatsapp/) | awswhatsapp:// | (TCP) 443 | awswhatsapp://AccessKeyID/AccessSecretKey/RegionName/FromPhoneID/ToPhoneNo<br/>awswhatsapp://AccessKeyID/AccessSecretKey/RegionName/FromPhoneID/ToPhoneNo1/ToPhoneNo2/ToPhoneNoN
 | [AWS SES](https://appriseit.com/services/ses/)  | ses://   | (TCP) 443   | ses://user@domain/AccessKeyID/AccessSecretKey/RegionName<br/>ses://user@domain/AccessKeyID/AccessSecretKey/RegionName/email1/email2/emailN
 | [Azure Communication Services](https://appriseit.com/services/acs/) | acs:// | (TCP) 443 | acs://FromEmail/AccessKey/Endpoint<br />acs://FromEmail/AccessKey/Endpoint/ToEmail<br />acs://FromEmail/AccessKey/Endpoint/ToEmail1/ToEmail2/ToEmailN
@@ -93,6 +95,7 @@ The table below identifies the services this tool supports and some example serv
 | [Delta Chat](https://appriseit.com/services/deltachat/) | deltachat:// or deltachats:// | (TCP) 25 or 587 | deltachat://user:pass@smtp.example.com/friend@example.org<br />deltachats://user:pass@smtp.example.com/friend1@example.org/friend2@example.org
 | [Discord](https://appriseit.com/services/discord/)  | discord://   | (TCP) 443   | discord://webhook_id/webhook_token<br />discord://avatar@webhook_id/webhook_token
 | [Dot.](https://appriseit.com/services/dot/)  | dot:// | (TCP) 443 | dot://apikey@device_id/text/<br />dot://apikey@device_id/image/<br />**Note**: `device_id` is the Quote/0 hardware serial
+| [EchoNotify](https://appriseit.com/services/echonotify/)  | echonotify:// | (TCP) 443 | echonotify://push_id/<br />echonotify://push_id/?secret=signing_key
 | [Emby](https://appriseit.com/services/emby/)  | emby:// or embys:// | (TCP) 8096 | emby://user@hostname/<br />emby://user:password@hostname
 | [Enigma2](https://appriseit.com/services/enigma2/)  | enigma2:// or enigma2s:// | (TCP) 80 or 443 | enigma2://hostname
 | [Evolution API](https://appriseit.com/services/evolution/) | evolution:// or evolutions:// | (TCP) 80 or 443 | evolution://apikey@hostname/instance/ToPhoneNo<br/>evolution://apikey@hostname:port/instance/ToPhoneNo<br/>evolution://apikey@hostname/instance/ToPhoneNo1/ToPhoneNo2/ToPhoneNoN/
@@ -125,7 +128,7 @@ The table below identifies the services this tool supports and some example serv
 | [Jira](https://appriseit.com/services/jira/) | jira:// | (TCP) 443 | jira://APIKey<br/>jira://APIKey/@UserID<br/>jira://APIKey/#Team<br/>jira://APIKey/\*Schedule<br/>jira://APIKey/^Escalation
 | [Join](https://appriseit.com/services/join/) | join://   | (TCP) 443    | join://apikey/device<br />join://apikey/device1/device2/deviceN/<br />join://apikey/group<br />join://apikey/groupA/groupB/groupN<br />join://apikey/DeviceA/groupA/groupN/DeviceN/
 | [KakaoTalk](https://appriseit.com/services/kakaotalk/) | kakaotalk:// or kakao:// | (TCP) 443 | kakaotalk://ClientID/RefreshToken<br/>kakaotalk://ClientSecret@ClientID/RefreshToken<br/>kakaotalk://ClientID/RefreshToken/FriendUUID1/FriendUUID2/FriendUUIDN/me
-| [KODI](https://appriseit.com/services/kodi/) | kodi:// or kodis://    | (TCP) 8080 or 443   | kodi://hostname<br />kodi://user@hostname<br />kodi://user:password@hostname:port
+| [KODI](https://appriseit.com/services/kodi/) | kodi:// or kodis://    | (TCP) 80 or 443   | kodi://hostname<br />kodi://user@hostname<br />kodi://user:password@hostname:port
 | [Kook](https://appriseit.com/services/kook/) | kook:// | (TCP) 443 | kook://token/channel_id<br/>kook://token/channel1/channel2<br/>kook://token/@user_id<br/>kook://webhook_key?mode=webhook
 | [Kumulos](https://appriseit.com/services/kumulos/) | kumulos:// | (TCP) 443 | kumulos://apikey/serverkey
 | [LaMetric Time](https://appriseit.com/services/lametric/) | lametric:// | (TCP) 443 | lametric://apikey@device_ipaddr<br/>lametric://apikey@hostname:port<br/>lametric://client_id@client_secret
@@ -151,6 +154,7 @@ The table below identifies the services this tool supports and some example serv
 | [Notifico](https://appriseit.com/services/notifico/) | notifico:// or notificos://  | (TCP) 80 or 443   | notifico://ProjectID/MessageHook/<br />notifico://host/ProjectID/MessageHook/<br />notificos://host/ProjectID/MessageHook/
 | [Notifly](https://appriseit.com/services/notifly/) | notifly://  | (TCP) 443   | notifly://ApiKey/Workflow/Subscriber<br />notifly://ApiKey/Workflow/Subscriber1/Subscriber2/SubscriberN
 | [Notify!](https://appriseit.com/services/notifyapp/) | notifyapp:// | (TCP) 443 | notifyapp://DeviceID/Token<br />notifyapp://GroupID/Token
+| [Nowlark](https://appriseit.com/services/nowlark/) | nowlark:// | (TCP) 443 | nowlark://apikey<br />nowlark://apikey/source
 | [ntfy](https://appriseit.com/services/ntfy/) | ntfy://  | (TCP) 80 or 443   | ntfy://topic/<br/>ntfys://topic/
 | [Octopush](https://appriseit.com/services/octopush/) | octopush:// | (TCP) 443 | octopush://APILogin/APIKey/TargetPhoneNo<br />octopush://Sender:APILogin/APIKey/TargetPhoneNo<br />octopush://Sender:APILogin/APIKey/TargetPhoneNo1/TargetPhoneNo2/TargetPhoneNoN
 | [Office 365](https://appriseit.com/services/office365/) | o365://  | (TCP) 443   | o365://TenantID:AccountEmail/ClientID/ClientSecret<br />o365://TenantID:AccountEmail/ClientID/ClientSecret/TargetEmail<br />o365://TenantID:AccountEmail/ClientID/ClientSecret/TargetEmail1/TargetEmail2/TargetEmailN
@@ -185,6 +189,7 @@ The table below identifies the services this tool supports and some example serv
 | [Ryver](https://appriseit.com/services/ryver/) | ryver://  | (TCP) 443   | ryver://Organization/Token<br />ryver://botname@Organization/Token
 | [SendGrid](https://appriseit.com/services/sendgrid/) | sendgrid://  | (TCP) 443   | sendgrid://APIToken:FromEmail/<br />sendgrid://APIToken:FromEmail/ToEmail<br />sendgrid://APIToken:FromEmail/ToEmail1/ToEmail2/ToEmailN/
 | [SendPulse](https://appriseit.com/services/sendpulse/) | sendpulse://  | (TCP) 443   | sendpulse://user@host/ClientId/ClientSecret<br />sendpulse://user@host/ClientId/clientSecret/ToEmail<br />sendpulse://user@host/ClientId/ClientSecret/ToEmail1/ToEmail2/ToEmailN/
+| [Sequenzy](https://appriseit.com/services/sequenzy/) | sequenzy://  | (TCP) 443   | sequenzy://APIToken:FromEmail/<br />sequenzy://APIToken:FromEmail/ToEmail<br />sequenzy://APIToken:FromEmail/ToEmail1/ToEmail2/ToEmailN/
 | [ServerChan](https://appriseit.com/services/serverchan/) | schan://   | (TCP) 443    | schan://sendkey/
 | [Session Open Group Server](https://appriseit.com/services/sogs/) | session:// or sessions:// | (TCP) 80 or 443 | sessions://public_key:seed@hostname/room<br />sessions://public_key:seed@hostname/room1/room2<br />sessions://public_key:seed@hostname:port/room<br />session://public_key:seed@hostname/room
 | [Signal API](https://appriseit.com/services/signal/) | signal://  or signals:// | (TCP) 80 or 443  | signal://hostname:port/FromPhoneNo<br/>signal://hostname:port/FromPhoneNo/ToPhoneNo<br/>signal://hostname:port/FromPhoneNo/ToPhoneNo1/ToPhoneNo2/ToPhoneNoN/
@@ -205,6 +210,7 @@ The table below identifies the services this tool supports and some example serv
 | [Synology Chat](https://appriseit.com/services/synology_chat/) | synology:// or synologys:// |  (TCP) 80 or 443 | synology://hostname/token<br />synology://hostname:port/token
 | [Syslog](https://appriseit.com/services/syslog/) | syslog://  | n/a | syslog://<br />syslog://Facility
 | [Taskade](https://appriseit.com/services/taskade/) | taskade:// | (TCP) 443 | taskade://AccessToken/ProjectID<br/>taskade://AccessToken/ProjectID1/ProjectID2/ProjectIDN
+| [TeamPager](https://appriseit.com/services/teampager/) | teampager:// | (TCP) 443 | teampager://OrgID/WebhookSecret<br />teampager://OrgID/WebhookSecret/BoardID<br />teampager://OrgID/WebhookSecret?action=resolve&dedup=key
 | [Telegram](https://appriseit.com/services/telegram/) | tgram:// or telegram:// | (TCP) 443   | tgram://bottoken/ChatID<br />tgram://bottoken/ChatID1/ChatID2/ChatIDN
 | [Todoist Comms](https://appriseit.com/services/tdcomms/) | tdcomms:// | (TCP) 443 | tdcomms://APIToken/#ChannelID<br/>tdcomms://APIToken/+ThreadID<br/>tdcomms://APIToken/#ChannelID1/#ChannelID2/+ThreadIDN
 | [Twitter](https://appriseit.com/services/twitter/) | twitter://  | (TCP) 443   | twitter://CKey/CSecret/AKey/ASecret<br/>twitter://user@CKey/CSecret/AKey/ASecret<br/>twitter://CKey/CSecret/AKey/ASecret/User1/User2/User2<br/>twitter://CKey/CSecret/AKey/ASecret?mode=tweet
@@ -221,8 +227,8 @@ The table below identifies the services this tool supports and some example serv
 | [WhatsApp](https://appriseit.com/services/whatsapp/) | whatsapp://  | (TCP) 443   | whatsapp://AccessToken@FromPhoneID/ToPhoneNo<br/>whatsapp://Template:AccessToken@FromPhoneID/ToPhoneNo
 | [WirePusher](https://appriseit.com/services/wirepusher/) | wirepusher://  | (TCP) 443   | wirepusher://ID<br />wirepusher://ID1/ID2/IDN<br />wirepusher://ID?type=Alerts&priority=emergency
 | [WPUSH](https://appriseit.com/services/wpush/) | wpush://  | (TCP) 443   | wpush://APIKey<br/>wpush://APIKey/Topic1/Topic2/TopicN
-| [WxPusher](https://appriseit.com/services/wxpusher/) | wxpusher://  | (TCP) 443   | wxpusher://AppToken@UserID1/UserID2/UserIDN<br/>wxpusher://AppToken@Topic1/Topic2/Topic3<br/>wxpusher://AppToken@UserID1/Topic1/
-| [XBMC](https://appriseit.com/services/xbmc/) | xbmc:// or xbmcs://    | (TCP) 8080 or 443   | xbmc://hostname<br />xbmc://user@hostname<br />xbmc://user:password@hostname:port
+| [WxPusher](https://appriseit.com/services/wxpusher/) | wxpusher://  | (TCP) 443   | wxpusher://SPT_token<br/>wxpusher://AppToken/UserID1/UserID2/UserIDN<br/>wxpusher://AppToken/Topic1/Topic2/Topic3<br/>wxpusher://AppToken/UserID1/Topic1/
+| [XBMC](https://appriseit.com/services/xbmc/) | xbmc:// or xbmcs://    | (TCP) 8080   | xbmc://hostname<br />xbmc://user@hostname<br />xbmc://user:password@hostname:port
 | [xMatters](https://appriseit.com/services/xmatters/) | xmatters://  | (TCP) 443   | xmatters://apikey@company/integration_id<br />xmatters://apikey@company/integration_id/recipient1/recipient2<br />xmatters://user:password@company.xmatters.com/integration_id/recipient
 | [XMPP](https://appriseit.com/services/xmpp/) | xmpp:// or xmpps://    | (TCP) 5222 or 5223   | xmpp://user:pass@hostname<br />xmpps://user:pass@hostname/jid<br />xmpps://user:pass@hostname/jid1/jid2@example.ca
 | [YouLMK](https://appriseit.com/services/youlmk/) | youlmk://  | (TCP) 443   | youlmk://ylk_token<br/>youlmk://k_key<br/>youlmk://ylk_token?priority=critical<br/>youlmk://ylk_token?failure=critical&url=https://example.com/runs/1
@@ -250,7 +256,9 @@ SMS Notifications for the most part do not have a both a `title` and `body`.  Th
 | [DAPNET](https://appriseit.com/services/dapnet/) | dapnet://  | (TCP) 80   | dapnet://user:pass@callsign<br/>dapnet://user:pass@callsign1/callsign2/callsignN
 | [D7 Networks](https://appriseit.com/services/d7networks/) | d7sms://  | (TCP) 443   | d7sms://token@PhoneNo<br/>d7sms://token@ToPhoneNo1/ToPhoneNo2/ToPhoneNoN
 | [DingTalk](https://appriseit.com/services/dingtalk/)  | dingtalk://   | (TCP) 443   | dingtalk://token/<br />dingtalk://token/ToPhoneNo<br />dingtalk://token/ToPhoneNo1/ToPhoneNo2/ToPhoneNo1/
+| [EasySendSMS](https://appriseit.com/services/easysendsms/) | easysendsms:// | (TCP) 443 | easysendsms://ApiKey/SenderID/ToPhoneNo<br/>easysendsms://ApiKey/SenderID/ToPhoneNo1/ToPhoneNo2/ToPhoneNoN |
 | [Exotel](https://appriseit.com/services/exotel/) | exotel://  | (TCP) 443   | exotel://sid:token@FromPhoneNo<br/>exotel://sid:token@FromPhoneNo/ToPhoneNo<br/>exotel://sid:token@FromPhoneNo/ToPhoneNo1/ToPhoneNo2/ToPhoneNoN
+| [Faraz SMS](https://appriseit.com/services/farazsms/) | farazsms://  | (TCP) 443   | farazsms://ApiKey/FromPhoneNo/ToPhoneNo<br/>farazsms://ApiKey/FromPhoneNo/ToPhoneNo1/ToPhoneNo2/ToPhoneNoN
 | [Free-Mobile](https://appriseit.com/services/freemobile/)  | freemobile://   | (TCP) 443   | freemobile://user@password/
 | [httpSMS](https://appriseit.com/services/httpsms/) | httpsms://  | (TCP) 443   | httpsms://ApiKey@FromPhoneNo<br/>httpsms://ApiKey@FromPhoneNo/ToPhoneNo<br/>httpsms://ApiKey@FromPhoneNo/ToPhoneNo1/ToPhoneNo2/ToPhoneNoN/
 | [Infobip](https://appriseit.com/services/infobip/) | infobip://  | (TCP) 443   | infobip://ApiKey@BaseURL/ToPhoneNo<br/>infobip://ApiKey@BaseURL/ToPhoneNo1/ToPhoneNo2/ToPhoneNoN/?from=SenderID
@@ -282,6 +290,7 @@ SMS Notifications for the most part do not have a both a `title` and `body`.  Th
 | [Trigv](https://appriseit.com/services/trigv/) | trigv:// or trigvs:// | (TCP) 80 or 443 | trigvs://APIKey<br/>trigvs://APIKey/channel<br/>trigv://APIKey@hostname/channel
 | [Notifyre](https://appriseit.com/services/notifyre/) | notifyre://  | (TCP) 443   | notifyre://ApiKey/ToPhoneNo<br/>notifyre://ApiKey/ToPhoneNo1/ToPhoneNo2/ToPhoneNoN<br/>notifyre://ApiKey/ToFaxNo?mode=fax<br/>notifyre://ApiKey/ToFaxNo?mode=fax&from=+FromNo
 | [Twilio](https://appriseit.com/services/twilio/) | twilio://  | (TCP) 443   | twilio://AccountSid:AuthToken@FromPhoneNo<br/>twilio://AccountSid:AuthToken@FromPhoneNo/ToPhoneNo<br/>twilio://AccountSid:AuthToken@FromPhoneNo/ToPhoneNo1/ToPhoneNo2/ToPhoneNoN/<br/>twilio://AccountSid:AuthToken@FromPhoneNo/ToPhoneNo?apikey=Key<br/>twilio://AccountSid:AuthToken@ShortCode/ToPhoneNo<br/>twilio://AccountSid:AuthToken@ShortCode/ToPhoneNo1/ToPhoneNo2/ToPhoneNoN/<br/>twilio://AccountSid:AuthToken@FromPhoneNo/ToPhoneNo?method=call<br/>twilio://AccountSid:AuthToken@FromPhoneNo/ToPhoneNo1/ToPhoneNo2/ToPhoneNoN?method=call
+| [Unlimited Messaging](https://appriseit.com/services/unlimitedmessaging/) | umsg:// or unlimitedmessaging://  | (TCP) 443   | umsg://Token/ToPhoneNo<br/>umsg://Token/ToEmail<br/>umsg://AccountID@Token/ToPhoneNo1/ToEmail2/ToPhoneNoN/
 | [Voipms](https://appriseit.com/services/voipms/) | voipms://  | (TCP) 443   | voipms://password:email/FromPhoneNo<br/>voipms://password:email/FromPhoneNo/ToPhoneNo<br/>voipms://password:email/FromPhoneNo/ToPhoneNo1/ToPhoneNo2/ToPhoneNoN/
 | [Vonage](https://appriseit.com/services/vonage/) (formerly Nexmo) | vonage://  | (TCP) 443   | vonage://ApiKey:ApiSecret@FromPhoneNo<br/>vonage://ApiKey:ApiSecret@FromPhoneNo/ToPhoneNo<br/>vonage://ApiKey:ApiSecret@FromPhoneNo/ToPhoneNo1/ToPhoneNo2/ToPhoneNoN/
 
@@ -293,6 +302,7 @@ SMS Notifications for the most part do not have a both a `title` and `body`.  Th
 | [Linux DBus Notifications](https://appriseit.com/services/dbus/)  | dbus://<br />qt://<br />glib://<br />kde://  | n/a  | dbus://<br />qt://<br />glib://<br />kde://
 | [Linux Gnome Notifications](https://appriseit.com/services/gnome/) | gnome://    |        n/a          | gnome://
 | [MacOS X Notifications](https://appriseit.com/services/macosx/) | macosx://    |        n/a          | macosx://
+| [swiftDialog](https://appriseit.com/services/swiftdialog/) | swiftdialog:// | n/a | swiftdialog://<br />swiftdialog://?mode=dialog&timer=10
 | [Windows Notifications](https://appriseit.com/services/windows/) | windows://    |        n/a          | windows://
 
 ## Email Notifications

@@ -221,6 +221,30 @@ def test_smart_split_html_entity_exact_boundary() -> None:
     assert "".join(chunks) == text
 
 
+def test_smart_split_before_markdown_link_closer() -> None:
+    """Keep the closing parenthesis with its link in the next chunk."""
+    prefix = "See:"
+    link = "[docs](https://example.com)"
+    text = prefix + link
+    limit = len(text) - 1
+
+    chunks = smart_split(text, limit, body_format=NotifyFormat.MARKDOWN)
+
+    assert chunks == [prefix, link]
+
+
+def test_smart_split_keeps_image_bang() -> None:
+    """Keep an image's leading ``!`` in the same chunk as its label."""
+    prefix = "See:"
+    image = "![logo](https://example.com/a.png)"
+    text = prefix + image
+
+    # Split inside the address, and right before the closing parenthesis
+    for limit in (len(image), len(text) - 1):
+        chunks = smart_split(text, limit, body_format=NotifyFormat.MARKDOWN)
+        assert chunks == [prefix, image]
+
+
 def test_smart_split_markdown_link_exact_boundary() -> None:
     """
     Splitting exactly after a Markdown link should not cause any adjustment.
@@ -614,3 +638,24 @@ def test_smart_split_keeps_long_html_entity() -> None:
         chunks = smart_split(text, limit, NotifyFormat.HTML)
         assert any(entity in chunk for chunk in chunks)
         assert "".join(chunks) == text
+
+
+def test_smart_split_in_bytes():
+    """A limit in bytes never cuts a character in half."""
+    # Letters of 1, 2, 3 and 4 bytes
+    text = "aя备🎉" * 20
+    for limit in range(1, 30):
+        chunks = smart_split(text, limit, NotifyFormat.TEXT, in_bytes=True)
+        assert "".join(chunks) == text
+        # A limit below 4 still has to let one emoji through
+        assert all(len(c.encode("utf-8")) <= max(limit, 4) for c in chunks)
+
+    # Natural boundaries are still preferred
+    assert smart_split(
+        "один два три", 15, NotifyFormat.TEXT, in_bytes=True
+    ) == ["один ", "два три"]
+    # Plain ASCII is split as before
+    assert smart_split("a" * 7, 5, NotifyFormat.TEXT, in_bytes=True) == [
+        "a" * 5,
+        "aa",
+    ]

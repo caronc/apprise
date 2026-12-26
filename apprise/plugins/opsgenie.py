@@ -47,6 +47,7 @@
 
 import hashlib
 from json import dumps, loads
+import re
 
 import requests
 
@@ -174,6 +175,19 @@ OPSGENIE_PRIORITY_MAP = {
     "p4": OpsgeniePriority.MODERATE,
     "p5": OpsgeniePriority.LOW,
 }
+
+# Finds each target in a line of text:
+#  - A team (#), schedule (*) or escalation (^) may be a UUID, which is
+#    always complete on its own.
+#  - Their names may contain spaces instead.  A name ends where the next
+#    prefixed target, email address or UUID begins.
+#  - Anything else is a user, which never contains spaces.
+OPSGENIE_TARGETS = re.compile(
+    r"[#*^][0-9a-f-]{36}(?!\S)"
+    r"|[#*^](?:\S| (?![#*^@]\S|\S+@\S|[0-9a-f-]{36}(?!\S)))*"
+    r"|\S+",
+    re.IGNORECASE,
+)
 
 
 class NotifyOpsgenie(NotifyBase):
@@ -352,7 +366,7 @@ class NotifyOpsgenie(NotifyBase):
         # API Key (associated with project)
         self.apikey = validate_regex(apikey)
         if not self.apikey:
-            msg = f"An invalid Opsgenie API Key ({apikey}) was specified."
+            msg = "An invalid Opsgenie API Key was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 
@@ -440,8 +454,16 @@ class NotifyOpsgenie(NotifyBase):
         # Initialize our Targets
         self.targets = []
 
+        # Separate our targets without breaking up names that contain spaces
+        entries = [
+            OPSGENIE_TARGETS.findall(entry)
+            for entry in parse_list(
+                targets, allow_whitespace=False, sort=False
+            )
+        ]
+
         # Sort our targets
-        for target_ in parse_list(targets):
+        for target_ in parse_list(entries, allow_whitespace=False):
             target = target_.strip()
             if len(target) < 2:
                 self.logger.debug(f"Ignoring Opsgenie Entry: {target}")
@@ -813,7 +835,11 @@ class NotifyOpsgenie(NotifyBase):
 
         return "{schema}://{user}{apikey}/{targets}?{params}".format(
             schema=self.secure_protocol,
-            user=f"{self.user}@" if self.user else "",
+            user=(
+                f"{NotifyOpsgenie.quote(self.user, safe='')}@"
+                if self.user
+                else ""
+            ),
             apikey=self.pprint(self.apikey, privacy, safe=""),
             targets="/".join(
                 [
@@ -821,7 +847,8 @@ class NotifyOpsgenie(NotifyBase):
                         "{}{}".format(
                             map_[x["type"]],
                             x.get("id", x.get("name", x.get("username"))),
-                        )
+                        ),
+                        safe="",
                     )
                     for x in self.targets
                 ]

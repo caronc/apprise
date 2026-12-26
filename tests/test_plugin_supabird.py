@@ -240,7 +240,7 @@ def test_plugin_supabird_errors(mock_post):
         mock_post.return_value = response(402, {"error": "plan_required"})
         assert obj.send(body="Body") is False
         logger.warning.assert_called_with(
-            "The SupaBird API needs a Pro or trial account."
+            "The SupaBird API needs a paid or trial account."
         )
 
         mock_post.return_value = response(

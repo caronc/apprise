@@ -837,6 +837,10 @@ msgstr "Тайм-аут"
 msgid "Number"
 msgstr "Номер"
 
+#: apprise/plugins/farazsms.py:183
+msgid "Number Format"
+msgstr "Формат цифр"
+
 #: apprise/plugins/chanify.py:48
 msgid "Chanify"
 msgstr "Chanify"
@@ -1063,6 +1067,14 @@ msgstr "Ядро сглаживания"
 #: apprise/plugins/dot.py:203
 msgid "Task Key"
 msgstr "Ключ задачи"
+
+#: apprise/plugins/echonotify.py:113
+msgid "Push ID"
+msgstr "Идентификатор push-уведомлений"
+
+#: apprise/plugins/echonotify.py:127
+msgid "Signing Key"
+msgstr "Ключ подписи"
 
 #: apprise/plugins/emby.py:113
 msgid "Modal"
@@ -2597,3 +2609,19 @@ msgstr "Конечная точка"
 #: apprise/plugins/vapid/__init__.py:207
 msgid "VAPID Private Key"
 msgstr "Закрытый ключ VAPID"
+
+#: apprise/plugins/swiftdialog.py:64
+msgid "swiftDialog"
+msgstr "swiftDialog"
+
+#: apprise/plugins/swiftdialog.py:90
+msgid "Requires macOS and swiftDialog at /usr/local/bin/dialog."
+msgstr "Требуются macOS и swiftDialog по пути /usr/local/bin/dialog."
+
+#: apprise/plugins/swiftdialog.py:116
+msgid "Display Mode"
+msgstr "Режим отображения"
+
+#: apprise/plugins/swiftdialog.py:122
+msgid "Dialog Timer (seconds)"
+msgstr "Таймер диалогового окна (секунды)"

@@ -138,7 +138,7 @@ GET_EMAIL_RE = re.compile(
 
 # A simple verification check to make sure the content specified
 # rougly conforms to a phone number before we parse it further
-IS_PHONE_NO = re.compile(r"^\+?(?P<phone>[0-9\s)(+-]+)\s*$")
+IS_PHONE_NO = re.compile(r"^\+?(?P<phone>[0-9\s)(+-]+)$")
 
 # Regular expression used to destinguish between multiple phone numbers.
 PHONE_NO_DETECTION_RE = re.compile(
@@ -147,18 +147,20 @@ PHONE_NO_DETECTION_RE = re.compile(
     re.I,
 )
 
+# Checks the [domain.]service name of an entry.  Anything after the colon is
+# accepted, since only the service itself knows what a valid target is.
+#
+# re.ASCII keeps the name to plain a-z letters.  Without it, ignoring case
+# also lets look-alike letters through (such as the Kelvin sign for K).
 IS_DOMAIN_SERVICE_TARGET = re.compile(
     r"\s*((?P<domain>[a-z0-9_-]+)\.)?(?P<service>[a-z0-9_-]+)"
-    r"(:(?P<targets>[a-z0-9_,-]+))?",
-    re.I,
+    r"(:(?P<targets>\S*))?\s*\Z",
+    re.IGNORECASE | re.ASCII,
 )
 
-DOMAIN_SERVICE_TARGET_DETECTION_RE = re.compile(
-    r"\s*((?:[a-z0-9_-]+\.)?[a-z0-9_-]+"
-    r"(?::(?:[a-z0-9_-]+(?:,+[a-z0-9_-]+)+?))?)"
-    r"(?=$|[\s,]+(?:[a-z0-9_-]+\.)?[a-z0-9_-]+)",
-    re.I,
-)
+# Splits text into name[:target1,target2] entries.  A space always starts a new
+# entry.  A comma does too, unless it separates the targets after a colon.
+DOMAIN_SERVICE_TARGET_DETECTION_RE = re.compile(r"[^\s,;\[\]:]+(?::\S*)?")
 
 # Support for prefix: (string followed by colon) infront of phone no.
 PHONE_NO_WPREFIX_DETECTION_RE = re.compile(
@@ -220,7 +222,7 @@ EMAIL_DETECTION_RE = re.compile(
 
 # Used to prepare our UUID regex matching
 UUID4_RE = re.compile(
-    r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
+    r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\Z",
     re.IGNORECASE,
 )
 
@@ -387,7 +389,13 @@ def is_domain_service_target(entry, domain="notify"):
         entry (str): The string you want to check.
 
     Returns:
-        bool: Returns False if the entry specified is domain.service:target
+        bool: Returns False if the entry is not a domain.service:target and a
+              dictionary of the parsed entry if it is as:
+                {
+                    'domain': 'notify',
+                    'service': 'my_phone',
+                    'targets': [],
+                }
     """
 
     try:
@@ -401,13 +409,17 @@ def is_domain_service_target(entry, domain="notify"):
         # not parseable content
         return False
 
+    # Only a comma separates targets, so that any other punctuation stays part
+    # of the target it was typed in.  Repeated targets are only kept once
+    targets = dict.fromkeys((result.group("targets") or "").split(","))
+
     return {
         # Store domain or set default if not acquired
         "domain": result.group("domain") if result.group("domain") else domain,
         # store service
         "service": result.group("service"),
         # store targets if defined
-        "targets": parse_list(result.group("targets")),
+        "targets": [target for target in targets if target],
     }
 
 
@@ -1150,13 +1162,13 @@ def parse_domain_service_targets(
     result = []
     for arg in _flatten_values(*args):
         if isinstance(arg, str) and arg:
-            _result = DOMAIN_SERVICE_TARGET_DETECTION_RE.findall(arg)
-            if _result:
-                result += _result
+            for entry in DOMAIN_SERVICE_TARGET_DETECTION_RE.findall(arg):
+                # A comma left at the end does not name another target
+                entry = entry.rstrip(",")
 
-            elif not _result and store_unparseable:
                 # Keep invalid values so callers can report them to the user.
-                result += list(filter(bool, re.split(STRING_DELIMITERS, arg)))
+                if store_unparseable or is_domain_service_target(entry):
+                    result.append(entry)
 
     return result
 

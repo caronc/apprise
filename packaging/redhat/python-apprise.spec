@@ -61,8 +61,8 @@
 Apprise is a Python package that simplifies access to many popular \
 notification services. It supports sending alerts to platforms such as: \
 \
-`46elks`, `800.com`, `AfricasTalking`, `AMQP`, \
-`anypush`, `Apprise API`, `APRS`, \
+`46elks`, `800.com`, `AfricasTalking`, `Amonit`, `AMQP`, \
+`anypush`, `Apprise API`, `APRS`, `ArabyBot`, \
 `AWS End User Messaging Social`, `AWS SES`, `AWS SNS`, `Bale`, \
 `Azure Communication Services`, `Bark`, \
 `Better Stack`, `Blink(1)`, `BlueSky`, \
@@ -70,8 +70,9 @@ notification services. It supports sending alerts to platforms such as: \
 `CallMeMCP`, \
 `Chanify`, `ClawdCall`, `Clickatell`, `ClickSend`, `CM.com`, `CUPS`, \
 `DAPNET`, `Delta Chat`, `DingTalk`, `Discord`, \
-`Dot. (Quote/0)`, `E-Mail`, `Emby`, `Evolution API`, `Exotel`, \
-`FCM`, `Feishu`, `FireHydrant`, `Flock`, `Flowtriq`, `Fluxer`, \
+`Dot. (Quote/0)`, `E-Mail`, `EasySendSMS`, `EchoNotify`, `Emby`, \
+`Evolution API`, `Exotel`, \
+`Faraz SMS`, `FCM`, `Feishu`, `FireHydrant`, `Flock`, `Flowtriq`, `Fluxer`, \
 `Free Mobile`, `GitHub`, `GoAlert`, `Google Chat`, `Gorush`, `Gotify`, \
 `Groundmail`, `GroupMe`, \
 `Growl`, `Guilded`, `Gupshup`, `Home Assistant`, `hook2push`, \
@@ -87,7 +88,7 @@ notification services. It supports sending alerts to platforms such as: \
 `Microsoft Teams`, `Misskey`, `Mobile Message`, \
 `MQTT`, `MSG91`, `MyAndroid`, `Nexmo`, `Nextcloud`, \
 `NextcloudTalk`, `NextMsg`, `Nostr`, `Notica`, `Notifiarr`, `Notifico`, \
-`Notifly`, `Notify!`, `Notifyre`, \
+`Notifly`, `Notify!`, `Notifyre`, `Nowlark`, \
 `ntfy`, `Octopush`, `Office365`, `OneBot`, `OneSignal`, \
 `Opsgenie`, `OpsiMate`, `Opush`, `PagerDuty`, \
 `PagerTree`, `ParsePlatform`, `Pinglet`, `Pingram`, `Plivo`, `Prowl`, \
@@ -96,18 +97,19 @@ notification services. It supports sending alerts to platforms such as: \
 `Pushy`, `PushDeer`, \
 `QQ Push`, `Revolt`, `Reddit`, `Resend`, `RingCentral`, `Rocket.Chat`, \
 `RSyslog`, `SelfPing`, `SendGrid`, \
-`SendPulse`, `ServerChan`, `SerwerSMS`, `Session Open Group Server`, \
-`Seven`, `SFR`, \
+`SendPulse`, `Sequenzy`, `ServerChan`, `SerwerSMS`, \
+`Session Open Group Server`, `Seven`, `SFR`, \
 `Signal`, `Signalgrid`, `SIGNL4`, `Simplepush`, \
 `Sinch`, `Slack`, `SMPP`, `SMSC`, `SMSEagle`, `SMS Manager`, `SMSTunnel`, \
 `SMTP2Go`, \
 `Sparetext`, `SparkPost`, `Splunk`, `Spike`, `Spug Push`, `Squadcast`, \
 `Stackfield`, `Stoat`, `Super Toasty`, \
 `Streamlabs`, `Stride`, `SupaBird`, \
-`Synology Chat`, `Syslog`, `Taskade`, `Techulus Push`, `Telegram`, \
+`swiftDialog`, `Synology Chat`, `Syslog`, `Taskade`, `TeamPager`, \
+`Techulus Push`, `Telegram`, \
 `Telesign`, `Telnyx`, `Teltonika`, `textbee`, \
 `Threema Gateway`, `Todoist Comms`, `Trigv`, `Twilio`, `Twitter`, \
-`Twist`, `Vapid`, \
+`Twist`, `Unlimited Messaging`, `Vapid`, \
 `Viber`, `VictorOps`, `Vikunja`, `VK`, `Voipms`, `Vonage`, `WAHA`, \
 `WebPush`, `WeChat (WeCom)`, `WeCom Bot`, `Whapi.Cloud`, \
 `WhatsApp`, `Webex Teams`, `WirePusher`, `Workflows`, `WPUSH`, \

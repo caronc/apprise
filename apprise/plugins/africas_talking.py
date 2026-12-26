@@ -224,9 +224,7 @@ class NotifyAfricasTalking(NotifyBase):
             apikey, *self.template_tokens["apikey"]["regex"]
         )
         if not self.apikey:
-            msg = (
-                f"The Africas Talking apikey specified ({apikey}) is invalid."
-            )
+            msg = "An invalid Africas Talking apikey was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

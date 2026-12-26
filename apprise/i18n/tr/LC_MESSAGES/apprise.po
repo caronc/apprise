@@ -836,6 +836,10 @@ msgstr "Zaman aşımı"
 msgid "Number"
 msgstr "Numara"
 
+#: apprise/plugins/farazsms.py:183
+msgid "Number Format"
+msgstr "Sayı biçimi"
+
 #: apprise/plugins/chanify.py:48
 msgid "Chanify"
 msgstr "Chanify"
@@ -1062,6 +1066,14 @@ msgstr "Karıştırma çekirdeği"
 #: apprise/plugins/dot.py:203
 msgid "Task Key"
 msgstr "Görev anahtarı"
+
+#: apprise/plugins/echonotify.py:113
+msgid "Push ID"
+msgstr "Anlık bildirim kimliği"
+
+#: apprise/plugins/echonotify.py:127
+msgid "Signing Key"
+msgstr "İmzalama anahtarı"
 
 #: apprise/plugins/emby.py:113
 msgid "Modal"
@@ -2597,3 +2609,19 @@ msgstr "Uç nokta"
 #: apprise/plugins/vapid/__init__.py:207
 msgid "VAPID Private Key"
 msgstr "VAPID özel anahtarı"
+
+#: apprise/plugins/swiftdialog.py:64
+msgid "swiftDialog"
+msgstr "swiftDialog"
+
+#: apprise/plugins/swiftdialog.py:90
+msgid "Requires macOS and swiftDialog at /usr/local/bin/dialog."
+msgstr "macOS ve /usr/local/bin/dialog konumunda swiftDialog gereklidir."
+
+#: apprise/plugins/swiftdialog.py:116
+msgid "Display Mode"
+msgstr "Görüntüleme modu"
+
+#: apprise/plugins/swiftdialog.py:122
+msgid "Dialog Timer (seconds)"
+msgstr "İletişim kutusu zamanlayıcısı (saniye)"

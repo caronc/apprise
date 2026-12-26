@@ -125,6 +125,13 @@ FLEET = (
         {},
     ),
     (
+        "unlimitedmessaging",
+        "umsg://ak_token/12125550001/12125559999/",
+        "12125550001",
+        "12125559999",
+        {"__http__": requests.codes.created},
+    ),
+    (
         "teltonika",
         "teltonikas://admin:pass@router.local/12125550001/12125559999/"
         "?modem=1-1",
@@ -271,6 +278,13 @@ FLEET = (
         {},
     ),
     (
+        "sequenzy",
+        f"sequenzy://{TOKEN}:user@example.com/one@example.ca/nine@example.ca",
+        "one@example.ca",
+        "nine@example.ca",
+        {},
+    ),
+    (
         "postmark",
         f"postmark://{TOKEN}:user@example.com/one@example.ca/nine@example.ca",
         "one@example.ca",
@@ -376,6 +390,20 @@ FLEET = (
         "device0001",
         "device9999",
         {},
+    ),
+    (
+        "farazsms",
+        f"farazsms://{TOKEN}/90008361/09120000001/09120009999/",
+        "09120000001",
+        "09120009999",
+        {"status": "success"},
+    ),
+    (
+        "easysendsms",
+        f"easysendsms://{TOKEN}/Alert/12125550001/12125559999",
+        "12125550001",
+        "12125559999",
+        {"status": "OK", "messageIds": ["OK: 0001"]},
     ),
     (
         "kavenegar",
@@ -634,6 +662,22 @@ FLEET = (
         "team0001",
         "team9999",
         {"__http__": requests.codes.created},
+    ),
+    (
+        # Simple Push carries 10 SPTs per request, so 20 make two batches
+        "wxpusher",
+        "wxpusher://"
+        + "/".join(f"SPT_{p}{n:02d}" for p in "ab" for n in range(10)),
+        "SPT_a00",
+        "SPT_b00",
+        {"code": 1000, "data": [{"code": 1000}] * 10},
+    ),
+    (
+        "arabybot",
+        "arabybot://abk_" + "a" * 48 + "/12125550001/12125559999/",
+        "12125550001",
+        "12125559999",
+        {},
     ),
 )
 

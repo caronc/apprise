@@ -455,6 +455,7 @@ class NotifyLametric(NotifyBase):
             "app_token": {
                 "name": _("App Access Token"),
                 "type": "string",
+                "private": True,
                 "regex": (r"^[A-Z0-9]{80,}==$", "i"),
             },
             "host": {
@@ -567,10 +568,7 @@ class NotifyLametric(NotifyBase):
             try:
                 results = LAMETRIC_APP_ID_DETECTOR_RE.match(app_id)
             except TypeError:
-                msg = (
-                    "An invalid LaMetric Application ID "
-                    f"({app_id}) was specified."
-                )
+                msg = "An invalid LaMetric Application ID was specified."
                 self.logger.warning(msg)
                 raise AppriseImproperlyConfigured(msg) from None
 
@@ -580,8 +578,8 @@ class NotifyLametric(NotifyBase):
             )
             if not self.lametric_app_access_token:
                 msg = (
-                    "An invalid LaMetric Application Access Token "
-                    f"({app_token}) was specified."
+                    "An invalid LaMetric Application Access Token was "
+                    "specified."
                 )
                 self.logger.warning(msg)
                 raise AppriseImproperlyConfigured(msg)
@@ -614,10 +612,7 @@ class NotifyLametric(NotifyBase):
         if self.mode == LametricMode.DEVICE:
             self.lametric_apikey = validate_regex(apikey)
             if not self.lametric_apikey:
-                msg = (
-                    "An invalid LaMetric Device API Key "
-                    f"({apikey}) was specified."
-                )
+                msg = "An invalid LaMetric Device API Key was specified."
                 self.logger.warning(msg)
                 raise AppriseImproperlyConfigured(msg)
 
@@ -646,7 +641,7 @@ class NotifyLametric(NotifyBase):
             self.template_args["cycles"]["default"]
             if not (
                 isinstance(cycles, int)
-                and cycles > self.template_args["cycles"]["min"]
+                and cycles >= self.template_args["cycles"]["min"]
             )
             else cycles
         )

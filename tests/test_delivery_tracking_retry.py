@@ -283,6 +283,7 @@ TRACKED = {
     ),
     "twist": "twist://password:user1@example.com",
     "twitter": "twitter://consumer_key/consumer_secret/atoken2/asecret/user1",
+    "unlimitedmessaging": "umsg://ak_token/12125550001/12125559999",
     "vapid": "vapid://user@example.ca/abc123",
     "viber": "viber://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/t0001?from=Bot",
     "voipms": "voipms://pass:user@example.com/12125550000/12125550001",
@@ -350,6 +351,10 @@ class _Work:
         response.content = text
         response.text = text
         response.headers = {"Content-Type": "application/json"}
+
+        # Some services read their answer in pieces to limit its size
+        response.iter_content = lambda chunk_size=None: iter([text.encode()])
+        response.close = lambda: None
         return response
 
     def plain(self, *args, **kwargs):

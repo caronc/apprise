@@ -228,14 +228,14 @@ class NotifyOneSignal(NotifyBase):
         # The apikey associated with the account
         self.apikey = validate_regex(apikey)
         if not self.apikey:
-            msg = f"An invalid OneSignal API key ({apikey}) was specified."
+            msg = "An invalid OneSignal API key was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 
         # The App ID associated with the account
         self.app = validate_regex(app)
         if not self.app:
-            msg = f"An invalid OneSignal Application ID ({app}) was specified."
+            msg = "An invalid OneSignal Application ID was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

@@ -1649,6 +1649,15 @@ def test_is_uuid():
     assert utils.parse.is_uuid("591ed387-fa65-4c97-9712-b9d2a15e42a9") is True
     assert utils.parse.is_uuid("32b0b447-fe84-4df1-8368-81925e729265") is True
 
+    # A valid UUID4 followed (or preceded) by anything else is not a UUID4;
+    # the whole string has to be the UUID, not just a prefix of it
+    valid = "591ed387-fa65-4c97-9712-b9d2a15e42a9"
+    assert utils.parse.is_uuid(valid + "EXTRA") is False
+    assert utils.parse.is_uuid(valid + "-1234") is False
+    assert utils.parse.is_uuid(valid + " ") is False
+    assert utils.parse.is_uuid(valid + "\n") is False
+    assert utils.parse.is_uuid(" " + valid) is False
+
 
 def test_is_hostname():
     """
@@ -2143,6 +2152,39 @@ def test_is_domain_service_target():
     assert utils.parse.is_domain_service_target("+()") is False
     assert utils.parse.is_domain_service_target("+") is False
 
+    # The whole name must conform; its ending is not silently dropped
+    assert utils.parse.is_domain_service_target("a.b.c") is False
+    assert utils.parse.is_domain_service_target("service!") is False
+    assert utils.parse.is_domain_service_target("service!:target") is False
+
+    # Look-alike letters are not a-z (Kelvin sign, long s, dotted/dotless i)
+    for letter in ("\u212a", "\u017f", "\u0130", "\u0131"):
+        for entry in (f"notify.{letter}ey", f"{letter}ey.service"):
+            assert utils.parse.is_domain_service_target(entry) is False
+
+    # They are still fine in a target, which is passed along as typed
+    assert utils.parse.is_domain_service_target("service:\u212aey")[
+        "targets"
+    ] == ["\u212aey"]
+
+    # Targets are passed along exactly as they were typed
+    for target in (
+        "phone!!!",
+        "target:extra",
+        "+15551234567",
+        "user@example.com",
+        "#room:example.com",
+    ):
+        result = utils.parse.is_domain_service_target(
+            f"domain.service:{target}"
+        )
+        assert result["domain"] == "domain"
+        assert result["service"] == "service"
+        assert result["targets"] == [target]
+
+    # A colon with nothing after it is the same as having no targets
+    assert utils.parse.is_domain_service_target("service:")["targets"] == []
+
     # Valid entries
     result = utils.parse.is_domain_service_target("service")
     assert isinstance(result, dict)
@@ -2466,6 +2508,33 @@ def test_parse_domain_service_targets():
     assert len(results) == 1
     assert "service:target1,target2" in results
 
+    # One target, or more than two, all stay with their service
+    for entry in ("service:t1", "domain.service:t1", "service:t1,t2,t3"):
+        assert utils.parse.parse_domain_service_targets(entry) == [entry]
+
+    # Several entries in one string are still told apart
+    assert utils.parse.parse_domain_service_targets(
+        "service1:t1 domain.service2:t2,t3,t4, service3"
+    ) == ["service1:t1", "domain.service2:t2,t3,t4", "service3"]
+
+    # Entries are kept whole, whatever they hold
+    for entry in (
+        "a.b.c",
+        "service:target:extra",
+        "service:my.device",
+        "service:a@example.com,b@example.com",
+    ):
+        assert utils.parse.parse_domain_service_targets(entry) == [entry]
+
+    # A bad entry is kept for reporting, or left out if asked
+    assert utils.parse.parse_domain_service_targets("a.b.c service") == [
+        "a.b.c",
+        "service",
+    ]
+    assert utils.parse.parse_domain_service_targets(
+        "a.b.c service", store_unparseable=False
+    ) == ["service"]
+
     # Handle unparseables
     results = utils.parse.parse_domain_service_targets(
         ": %invalid ^entries%", store_unparseable=False
@@ -2476,6 +2545,7 @@ def test_parse_domain_service_targets():
     # Verify many separators complete in reasonable time.
     t0 = time.monotonic()
     utils.parse.parse_domain_service_targets("ha.smtp" + " , " * 30)
+    utils.parse.parse_domain_service_targets(" " * 20000 + "!")
     assert time.monotonic() - t0 < 5.0
 
 
@@ -4184,6 +4254,69 @@ def test_cwe312_url():
     )
 
 
+@pytest.mark.parametrize(
+    "name",
+    [
+        # The whole name matches
+        *("apikey", "auth", "id", "key", "pass", "password", "sid", "to"),
+        "webhook",
+        # Part of the name matches
+        *("token", "bot_token", "topic_auth_token", "tokens"),
+        *("secret", "oauth_secret", "secret_value"),
+        *("api_key", "api-key", "master_key", "app_id", "bot-id"),
+        *("x-apikey", "myapikey", "x-password", "x-auth", "smtp_auth"),
+        *("x-pin", "sim_pin", "x-pass", "smtp_pass"),
+        *("cookie", "set-cookie", "session_cookies"),
+    ],
+)
+def test_cwe312_url_secret_options(name):
+    """utils: cwe312_url() hides options named like a secret"""
+    assert (
+        utils.cwe312.cwe312_url(f"json://localhost?{name}=abcd")
+        == f"json://localhost?{name}=a...d"
+    )
+
+
+@pytest.mark.parametrize(
+    "option",
+    [
+        # Common options
+        *("format=text", "retry=3", "verify=no", "overflow=split"),
+        # Options of a service
+        *("mode=bot", "footer=yes", "priority=high", "method=PUT"),
+        *("from=Chris", "tags=warning"),
+        # Names that only contain a short secret name
+        *("video=yes", "width=wide", "keyword=abcd", "keepalive=yes"),
+        *("passive=yes", "topic=news", "author=Chris", "grid_idle=yes"),
+        *("x-spin=yes", "to_pine=yes", "by-pass-all=yes"),
+    ],
+)
+def test_cwe312_url_shown_options(option):
+    """utils: cwe312_url() keeps other options readable"""
+    url = f"json://localhost?{option}"
+    assert utils.cwe312.cwe312_url(url) == url
+
+
+@pytest.mark.parametrize("prefix", ["+", "-", ":"])
+def test_cwe312_url_custom_options(prefix):
+    """utils: cwe312_url() treats headers and custom options by name too"""
+    url = f"json://localhost?{prefix}{{}}={{}}"
+    for name in ("x-api-key", "authorization", "x-token", "key", "id"):
+        assert utils.cwe312.cwe312_url(url.format(name, "abcd")) == url.format(
+            name, "a...d"
+        )
+
+    # Any other name is readable
+    for name in ("x-mode", "color", "video"):
+        shown = url.format(name, "abcd")
+        assert utils.cwe312.cwe312_url(shown) == shown
+
+    # A value that looks like a secret is still hidden under any name
+    assert utils.cwe312.cwe312_url(
+        url.format("x-mode", "aB3dE5fG7hJ9kL1m")
+    ) == url.format("x-mode", "a...m")
+
+
 def test_cwe312_loggable():
     """utils: cwe312_loggable() testing"""
 
@@ -4218,6 +4351,14 @@ def test_cwe312_loggable():
     ):
         assert utils.cwe312.cwe312_loggable(path) == path
         assert utils.cwe312.cwe312_loggable(path, secure=False) == path
+
+    # A URL that follows other text is masked too
+    for text, expected in (
+        (" json://user:pass123@localhost", "json://user:p...3@localhost"),
+        ("ab json://user:pass123@localhost", "ab json://user:p...3@localhost"),
+        ("ab json://:pass123", "ab json://..."),
+    ):
+        assert utils.cwe312.cwe312_loggable(text) == expected
 
     # Nothing to print reads as a placeholder rather than 'None'
     assert utils.cwe312.cwe312_loggable(None) == "(none)"
@@ -4893,3 +5034,27 @@ def test_formataddr():
     assert (
         utils.parse.formataddr((False, "é@test.example")) == "é@test.example"
     )
+
+
+def test_parse_phone_no_long_digits():
+    """A very long run of digits is refused without slowing to a crawl."""
+    # This takes about a second.  Time that grew with the square of the
+    # length would take hours, so the limit is generous for slow machines.
+    start = time.monotonic()
+    result = utils.parse.parse_phone_no("0" * 500000)
+    assert time.monotonic() - start < 30.0
+
+    # None of what was found can be used as a phone number
+    assert not any(utils.parse.is_phone_no(entry) for entry in result)
+
+
+def test_is_phone_no_long_spaces():
+    """A very long run of spaces is checked without slowing to a crawl."""
+    spaces = " " * 500000
+
+    # This takes a fraction of a second.  Time that grew with the square of
+    # the length would take many minutes.
+    start = time.monotonic()
+    assert utils.parse.is_phone_no(f"15555550100{spaces}x") is False
+    assert utils.parse.is_phone_no(f"15555550100{spaces}")
+    assert time.monotonic() - start < 30.0

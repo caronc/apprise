@@ -211,7 +211,7 @@ class NotifyAppriseAPI(NotifyBase):
             token, *self.template_tokens["token"]["regex"]
         )
         if not self.token:
-            msg = f"The Apprise API token specified ({token}) is invalid."
+            msg = "An invalid Apprise API token was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 
@@ -261,7 +261,7 @@ class NotifyAppriseAPI(NotifyBase):
         params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
 
         # Append our headers into our parameters
-        params.update({f"+{k}": v for k, v in self.headers.items()})
+        params.update(self.url_kwargs("+", self.headers, privacy))
 
         if self.__tags:
             params["tags"] = ",".join(list(self.__tags))

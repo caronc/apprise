@@ -836,6 +836,10 @@ msgstr "超时"
 msgid "Number"
 msgstr "编号"
 
+#: apprise/plugins/farazsms.py:183
+msgid "Number Format"
+msgstr "数字格式"
+
 #: apprise/plugins/chanify.py:48
 msgid "Chanify"
 msgstr "Chanify"
@@ -1062,6 +1066,14 @@ msgstr "抖动核"
 #: apprise/plugins/dot.py:203
 msgid "Task Key"
 msgstr "任务密钥"
+
+#: apprise/plugins/echonotify.py:113
+msgid "Push ID"
+msgstr "推送 ID"
+
+#: apprise/plugins/echonotify.py:127
+msgid "Signing Key"
+msgstr "签名密钥"
 
 #: apprise/plugins/emby.py:113
 msgid "Modal"
@@ -2596,3 +2608,19 @@ msgstr "端点"
 #: apprise/plugins/vapid/__init__.py:207
 msgid "VAPID Private Key"
 msgstr "VAPID 私钥"
+
+#: apprise/plugins/swiftdialog.py:64
+msgid "swiftDialog"
+msgstr "swiftDialog"
+
+#: apprise/plugins/swiftdialog.py:90
+msgid "Requires macOS and swiftDialog at /usr/local/bin/dialog."
+msgstr "需要 macOS，并在 /usr/local/bin/dialog 安装 swiftDialog。"
+
+#: apprise/plugins/swiftdialog.py:116
+msgid "Display Mode"
+msgstr "显示模式"
+
+#: apprise/plugins/swiftdialog.py:122
+msgid "Dialog Timer (seconds)"
+msgstr "对话框计时器（秒）"

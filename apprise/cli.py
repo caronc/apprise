@@ -727,7 +727,7 @@ def _force_exit(apobj: Apprise, status: int) -> None:
 @click.option(
     "--storage-path",
     "-S",
-    default=DEFAULT_STORAGE_PATH,
+    default=None,
     type=str,
     metavar="PATH",
     help=(
@@ -1124,7 +1124,7 @@ def main(
         )
 
     plugin_paths_ = DEFAULT_PLUGIN_PATHS
-    if DEFAULT_ENV_APPRISE_PLUGIN_PATH in os.environ:
+    if os.environ.get(DEFAULT_ENV_APPRISE_PLUGIN_PATH, "").strip():
         logger.debug(
             f"Loading provided {DEFAULT_ENV_APPRISE_PLUGIN_PATH} environment "
             "variable"
@@ -1134,12 +1134,18 @@ def main(
             os.environ.get(DEFAULT_ENV_APPRISE_PLUGIN_PATH).strip(),
         )
 
-    if DEFAULT_ENV_APPRISE_STORAGE_PATH in os.environ:
-        logger.debug(
-            f"Loading provided {DEFAULT_ENV_APPRISE_STORAGE_PATH} environment "
-            "variable"
-        )
-        storage_path = os.environ.get(DEFAULT_ENV_APPRISE_STORAGE_PATH).strip()
+    # A --storage-path (-S) specified on the CLI always trumps.
+    if storage_path is None:
+        # Otherwise use the default storage location.
+        storage_path = DEFAULT_STORAGE_PATH
+
+        # A blank environment variable is treated as if it was not set.
+        if os.environ.get(DEFAULT_ENV_APPRISE_STORAGE_PATH, "").strip():
+            logger.debug(
+                "Loading provided %s environment variable",
+                DEFAULT_ENV_APPRISE_STORAGE_PATH,
+            )
+            storage_path = os.environ[DEFAULT_ENV_APPRISE_STORAGE_PATH].strip()
 
     #
     # Continue with initialization process
@@ -1150,7 +1156,13 @@ def main(
     plugin_paths = (
         plugin_path
         if plugin_path
-        else [path for path in plugin_paths_ if exists(path_decode(path))]
+        else [
+            path
+            for path in plugin_paths_
+            # An empty entry (such as one left behind by a trailing ;) would
+            # otherwise resolve to the current working directory
+            if path.strip() and exists(path_decode(path))
+        ]
     )
 
     if INVALID_ENV:

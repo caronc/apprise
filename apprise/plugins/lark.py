@@ -108,7 +108,7 @@ class NotifyLark(NotifyBase):
             token, *self.template_tokens["token"]["regex"]
         )
         if not self.token:
-            msg = f"The Lark Bot Token token specified ({token}) is invalid."
+            msg = "An invalid Lark Bot Token was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

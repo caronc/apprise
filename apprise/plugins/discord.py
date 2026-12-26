@@ -296,19 +296,14 @@ class NotifyDiscord(NotifyBase):
         # Webhook ID (associated with project)
         self.webhook_id = validate_regex(webhook_id)
         if not self.webhook_id:
-            msg = (
-                f"An invalid Discord Webhook ID ({webhook_id}) was specified."
-            )
+            msg = "An invalid Discord Webhook ID was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 
         # Webhook Token (associated with project)
         self.webhook_token = validate_regex(webhook_token)
         if not self.webhook_token:
-            msg = (
-                "An invalid Discord Webhook Token "
-                f"({webhook_token}) was specified."
-            )
+            msg = "An invalid Discord Webhook Token was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

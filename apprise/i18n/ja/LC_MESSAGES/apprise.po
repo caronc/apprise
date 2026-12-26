@@ -836,6 +836,10 @@ msgstr "タイムアウト"
 msgid "Number"
 msgstr "番号"
 
+#: apprise/plugins/farazsms.py:183
+msgid "Number Format"
+msgstr "数字の形式"
+
 #: apprise/plugins/chanify.py:48
 msgid "Chanify"
 msgstr "Chanify"
@@ -1062,6 +1066,14 @@ msgstr "ディザリングのカーネル"
 #: apprise/plugins/dot.py:203
 msgid "Task Key"
 msgstr "タスクキー"
+
+#: apprise/plugins/echonotify.py:113
+msgid "Push ID"
+msgstr "プッシュ ID"
+
+#: apprise/plugins/echonotify.py:127
+msgid "Signing Key"
+msgstr "署名キー"
 
 #: apprise/plugins/emby.py:113
 msgid "Modal"
@@ -2598,3 +2610,19 @@ msgstr "エンドポイント"
 #: apprise/plugins/vapid/__init__.py:207
 msgid "VAPID Private Key"
 msgstr "VAPID 秘密鍵"
+
+#: apprise/plugins/swiftdialog.py:64
+msgid "swiftDialog"
+msgstr "swiftDialog"
+
+#: apprise/plugins/swiftdialog.py:90
+msgid "Requires macOS and swiftDialog at /usr/local/bin/dialog."
+msgstr "macOS と /usr/local/bin/dialog にインストールされた swiftDialog が必要です。"
+
+#: apprise/plugins/swiftdialog.py:116
+msgid "Display Mode"
+msgstr "表示モード"
+
+#: apprise/plugins/swiftdialog.py:122
+msgid "Dialog Timer (seconds)"
+msgstr "ダイアログのタイマー（秒）"

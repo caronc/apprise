@@ -836,6 +836,10 @@ msgstr "Délai d'attente"
 msgid "Number"
 msgstr "Numéro"
 
+#: apprise/plugins/farazsms.py:183
+msgid "Number Format"
+msgstr "Format des chiffres"
+
 #: apprise/plugins/chanify.py:48
 msgid "Chanify"
 msgstr "Chanify"
@@ -1062,6 +1066,14 @@ msgstr "Noyau de tramage"
 #: apprise/plugins/dot.py:203
 msgid "Task Key"
 msgstr "Clé de la tâche"
+
+#: apprise/plugins/echonotify.py:113
+msgid "Push ID"
+msgstr "Identifiant de notification push"
+
+#: apprise/plugins/echonotify.py:127
+msgid "Signing Key"
+msgstr "Clé de signature"
 
 #: apprise/plugins/emby.py:113
 msgid "Modal"
@@ -2597,3 +2609,19 @@ msgstr "Endpoint"
 #: apprise/plugins/vapid/__init__.py:207
 msgid "VAPID Private Key"
 msgstr "Clé privée VAPID"
+
+#: apprise/plugins/swiftdialog.py:64
+msgid "swiftDialog"
+msgstr "swiftDialog"
+
+#: apprise/plugins/swiftdialog.py:90
+msgid "Requires macOS and swiftDialog at /usr/local/bin/dialog."
+msgstr "Nécessite macOS et swiftDialog installé dans /usr/local/bin/dialog."
+
+#: apprise/plugins/swiftdialog.py:116
+msgid "Display Mode"
+msgstr "Mode d’affichage"
+
+#: apprise/plugins/swiftdialog.py:122
+msgid "Dialog Timer (seconds)"
+msgstr "Minuterie de la boîte de dialogue (secondes)"

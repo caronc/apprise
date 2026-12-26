@@ -837,6 +837,10 @@ msgstr "المهلة"
 msgid "Number"
 msgstr "الرقم"
 
+#: apprise/plugins/farazsms.py:183
+msgid "Number Format"
+msgstr "تنسيق الأرقام"
+
 #: apprise/plugins/chanify.py:48
 msgid "Chanify"
 msgstr "Chanify"
@@ -1063,6 +1067,14 @@ msgstr "نواة التنقيط"
 #: apprise/plugins/dot.py:203
 msgid "Task Key"
 msgstr "مفتاح المهمة"
+
+#: apprise/plugins/echonotify.py:113
+msgid "Push ID"
+msgstr "معرّف الدفع"
+
+#: apprise/plugins/echonotify.py:127
+msgid "Signing Key"
+msgstr "مفتاح التوقيع"
 
 #: apprise/plugins/emby.py:113
 msgid "Modal"
@@ -2596,3 +2608,19 @@ msgstr "نقطة النهاية"
 #: apprise/plugins/vapid/__init__.py:207
 msgid "VAPID Private Key"
 msgstr "مفتاح VAPID الخاص"
+
+#: apprise/plugins/swiftdialog.py:64
+msgid "swiftDialog"
+msgstr "swiftDialog"
+
+#: apprise/plugins/swiftdialog.py:90
+msgid "Requires macOS and swiftDialog at /usr/local/bin/dialog."
+msgstr "يتطلب macOS ووجود swiftDialog في /usr/local/bin/dialog."
+
+#: apprise/plugins/swiftdialog.py:116
+msgid "Display Mode"
+msgstr "وضع العرض"
+
+#: apprise/plugins/swiftdialog.py:122
+msgid "Dialog Timer (seconds)"
+msgstr "مؤقت مربع الحوار (بالثواني)"

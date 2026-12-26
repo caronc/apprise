@@ -154,7 +154,7 @@ class NotifyIFTTT(NotifyBase):
         # Webhook ID (associated with project)
         self.webhook_id = validate_regex(webhook_id)
         if not self.webhook_id:
-            msg = f"An invalid IFTTT Webhook ID ({webhook_id}) was specified."
+            msg = "An invalid IFTTT Webhook ID was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 

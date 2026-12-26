@@ -26,6 +26,7 @@
 # POSSIBILITY OF SUCH DAMAGE.
 
 import copy
+import logging
 import os
 
 from ..common import (
@@ -142,6 +143,14 @@ def _sanitize_token(tokens, default_delimiter):
         if "private" not in tokens[key]:
             # Private flag defaults to False if not set
             tokens[key]["private"] = False
+
+    # A list must conceal private members regardless of declaration order.
+    for meta in tokens.values():
+        if any(
+            tokens.get(member, {}).get("private")
+            for member in meta.get("group", ())
+        ):
+            meta["private"] = True
     return
 
 
@@ -292,13 +301,52 @@ def details(plugin):
     _sanitize_token(template_kwargs, default_delimiter=(",", " "))
 
     # Argument/Option Handling
+    private_values = {
+        meta["map_to"]
+        for meta in template_tokens.values()
+        if meta.get("private")
+    }
+    # An option that fills a private token is private too; set before any
+    # alias is looked at, so the order options are declared in never matters
+    for meta in template_args.values():
+        if "alias_of" not in meta and meta["map_to"] in private_values:
+            meta["private"] = True
+
+    def is_private(name: str, seen: tuple = ()) -> bool:
+        """Whether a token or option is private, following aliases through
+        any number of steps; a loop of aliases ends as not private."""
+        meta = template_tokens.get(name, template_args.get(name, {}))
+        if meta.get("private"):
+            return True
+
+        if "alias_of" not in meta or name in seen:
+            return False
+
+        names = meta["alias_of"]
+        if isinstance(names, str):
+            names = (names,)
+
+        return any(is_private(target, (*seen, name)) for target in names)
+
     for key in list(template_args.keys()):
         if "alias_of" in template_args[key]:
             # Check if the mapped reference is a list; if it is, then
             # we need to store a different delimiter
-            alias_of = template_tokens.get(template_args[key]["alias_of"], {})
+            alias_names = template_args[key]["alias_of"]
+            if isinstance(alias_names, str):
+                alias_names = (alias_names,)
+            aliases = [
+                template_tokens.get(name, template_args.get(name, {}))
+                for name in alias_names
+            ]
+            # An alias is as private as what it stands for
+            template_args[key]["private"] = is_private(key)
+
             if (
-                alias_of.get("type", "").startswith("list")
+                any(
+                    alias.get("type", "").startswith("list")
+                    for alias in aliases
+                )
                 and "delim" not in template_args[key]
             ):
                 # Set a default delimiter of a comma and/or space if one
@@ -477,14 +525,6 @@ def url_to_dict(url, secure_logging=True):
             logger.error(f"Unparseable URL {loggable_url}")
             return None
 
-        logger.trace(
-            "URL {} unpacked as:{}{}".format(
-                url,
-                os.linesep,
-                os.linesep.join([f'{k}="{v}"' for k, v in results.items()]),
-            )
-        )
-
     else:
         # Parse the service URL into constructor arguments.
         results = N_MGR[schema].parse_url(url_)
@@ -494,13 +534,17 @@ def url_to_dict(url, secure_logging=True):
             )
             return None
 
+    if logger.isEnabledFor(logging.TRACE):
+        # Values may hold passwords and recipients, so only their names are
+        # shown unless secure logging is off
         logger.trace(
-            "{} URL {} unpacked as:{}{}".format(
-                N_MGR[schema].service_name,
-                url,
-                os.linesep,
-                os.linesep.join([f'{k}="{v}"' for k, v in results.items()]),
-            )
+            "URL %s unpacked as:%s%s",
+            loggable_url,
+            os.linesep,
+            os.linesep.join(
+                str(k) if secure_logging else f'{k}="{v}"'
+                for k, v in results.items()
+            ),
         )
 
     # Return our results

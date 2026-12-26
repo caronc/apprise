@@ -3917,10 +3917,12 @@ def test_notify_markdown_general():
         body_format=NotifyFormat.MARKDOWN,
     )
     assert len(chunks) == 1
-    assert chunks[0].get("body") == "**bold**"
+    # The closing marker counts towards the limit
+    assert chunks[0].get("body") == "**bo**"
 
     # Escape an unmatched opener when the discarded tail has no closer.
-    obj.body_maxlen = 4
+    # The added backslash counts towards the limit.
+    obj.body_maxlen = 5
     chunks = obj._apply_overflow(
         body="*_a_ and a literal * elsewhere",
         title="",
@@ -4383,3 +4385,198 @@ def test_direct_notify_accepts_plain_string_format():
 
     # No format at all falls back to send().
     assert obj._timed_send(body="x", title="", body_format=None) is False
+
+
+@pytest.mark.parametrize("amalgamate", [True, False])
+@pytest.mark.parametrize(
+    "overflow", [OverflowMode.SPLIT, OverflowMode.TRUNCATE]
+)
+def test_maxlen_in_bytes(overflow, amalgamate):
+    """Titles, counters and bodies are all sized in bytes when asked to."""
+
+    class ByteNotification(NotifyBase):
+        title_maxlen = 200
+        body_maxlen = 1000
+        maxlen_in_bytes = True
+        overflow_amalgamate_title = amalgamate
+
+    # Every letter takes two bytes
+    obj = ByteNotification()
+    chunks = obj._apply_overflow(
+        "я" * 1500, title="т" * 150, overflow=overflow
+    )
+
+    for chunk in chunks:
+        title = len(chunk["title"].encode("utf-8"))
+        body = len(chunk["body"].encode("utf-8"))
+        assert title <= 200
+        assert body + (title if amalgamate else 0) <= 1000
+
+    if overflow == OverflowMode.SPLIT:
+        # Nothing is lost, and the counter still fits in the title
+        assert "".join(chunk["body"] for chunk in chunks) == "я" * 1500
+        assert chunks[0]["title"].endswith(f"[1/{len(chunks)}]")
+
+
+@pytest.mark.parametrize(
+    "fmt", [NotifyFormat.TEXT, NotifyFormat.HTML, NotifyFormat.MARKDOWN]
+)
+@pytest.mark.parametrize(
+    "overflow", [OverflowMode.SPLIT, OverflowMode.TRUNCATE]
+)
+def test_maxlen_in_bytes_dialect(overflow, fmt):
+    """Text that grows in dialect_convert() is sized in bytes again."""
+    sent = []
+
+    class ByteDialectNotification(NotifyBase):
+        title_maxlen = 0
+        body_maxlen = 100
+        maxlen_in_bytes = True
+        notify_format = fmt
+
+        def dialect_convert(self, body, body_format=None, *args, **kwargs):
+            # Every letter becomes two
+            return body.replace("я", "яю")
+
+        def send(self, body, **kwargs):
+            sent.append(body)
+            return True
+
+    obj = ByteDialectNotification()
+    assert obj.notify(body="я" * 200, body_format=fmt, overflow=overflow)
+    assert all(len(body.encode("utf-8")) <= 100 for body in sent)
+
+    if overflow == OverflowMode.SPLIT:
+        assert "".join(sent) == "яю" * 200
+
+
+@pytest.mark.parametrize("amalgamate", [True, False])
+@pytest.mark.parametrize("overflow", list(OverflowMode))
+def test_maxlen_in_bytes_same_rules(overflow, amalgamate):
+    """Text of one byte per letter is handled the same either way."""
+
+    class CharNotification(NotifyBase):
+        title_maxlen = 200
+        body_maxlen = 1000
+        overflow_amalgamate_title = amalgamate
+
+    class ByteNotification(CharNotification):
+        maxlen_in_bytes = True
+
+    body = "The backup is done. " * 200
+    for title in ("", "Backup", "Backup " * 50):
+        assert ByteNotification()._apply_overflow(
+            body, title=title, overflow=overflow
+        ) == CharNotification()._apply_overflow(
+            body, title=title, overflow=overflow
+        )
+
+
+@pytest.mark.parametrize("in_bytes", [True, False])
+@pytest.mark.parametrize("title_once", [True, False])
+@pytest.mark.parametrize(
+    "overflow", [OverflowMode.SPLIT, OverflowMode.TRUNCATE]
+)
+@pytest.mark.parametrize(
+    "body",
+    [
+        # Bold text that is closed at the end of every piece
+        "**" + "\u044f" * 500 + "**",
+        # Several styles open at once
+        "**a _" + "word " * 100 + "_ b**",
+        # A code block, where repair adds a backslash to each symbol
+        "```\n" + "a_b*c " * 100 + "\n```",
+    ],
+)
+def test_markdown_repair_within_limit(body, overflow, title_once, in_bytes):
+    """Styles closed around a cut never push a piece past the limit."""
+
+    class MarkdownNotification(NotifyBase):
+        title_maxlen = 30
+        body_maxlen = 100
+        maxlen_in_bytes = in_bytes
+        overflow_amalgamate_title = True
+        overflow_display_title_once = title_once
+        notify_format = NotifyFormat.MARKDOWN
+
+    chunks = MarkdownNotification()._apply_overflow(
+        body,
+        title="Backup",
+        overflow=overflow,
+        body_format=NotifyFormat.MARKDOWN,
+        body_passthrough=False,
+    )
+    assert (len(chunks) > 1) is (overflow == OverflowMode.SPLIT)
+    for chunk in chunks:
+        text = chunk["title"] + chunk["body"]
+        assert len(text.encode("utf-8") if in_bytes else text) <= 100
+
+    if overflow == OverflowMode.SPLIT:
+        # Only the markup changed; every letter still arrives
+        sent = "".join(chunk["body"] for chunk in chunks)
+        assert [c for c in sent if c.isalpha()] == [
+            c for c in body if c.isalpha()
+        ]
+
+
+@pytest.mark.parametrize(
+    "overflow", [OverflowMode.SPLIT, OverflowMode.TRUNCATE]
+)
+def test_markdown_repair_tiny_limit(overflow):
+    """A limit too small for the markup still ends and sends the text."""
+
+    class TinyNotification(NotifyBase):
+        title_maxlen = 0
+        body_maxlen = 2
+        notify_format = NotifyFormat.MARKDOWN
+
+    chunks = TinyNotification()._apply_overflow(
+        "***abc***",
+        overflow=overflow,
+        body_format=NotifyFormat.MARKDOWN,
+        body_passthrough=False,
+    )
+    assert chunks
+
+
+@pytest.mark.parametrize("in_bytes", [True, False])
+@pytest.mark.parametrize(
+    "overflow", [OverflowMode.SPLIT, OverflowMode.TRUNCATE]
+)
+@pytest.mark.parametrize("title", ["", "Backup", "\u0442" * 20, "T" * 98])
+def test_dialect_title_within_limit(title, overflow, in_bytes):
+    """Text that grows in dialect_convert() still leaves the title room."""
+    sent = []
+
+    class DialectNotification(NotifyBase):
+        title_maxlen = 98
+        body_maxlen = 100
+        maxlen_in_bytes = in_bytes
+        overflow_amalgamate_title = True
+        notify_format = NotifyFormat.TEXT
+
+        def dialect_convert(self, body, body_format=None, *args, **kwargs):
+            # Every letter becomes two
+            return body.replace("a", "ab")
+
+        def send(self, body, title="", **kwargs):
+            sent.append((title, body))
+            return True
+
+    obj = DialectNotification()
+    assert obj.notify(
+        body="a" * 300,
+        title=title,
+        body_format=NotifyFormat.TEXT,
+        overflow=overflow,
+    )
+
+    for title_, body in sent:
+        # The title and body are joined by a line break
+        text = f"{title_}\r\n{body}" if title_ and body else title_ + body
+        size = len(text.encode("utf-8") if in_bytes else text)
+        # A title that fills the message leaves the body its own limit
+        assert size <= 100 or (len(title_) >= 98 and len(body) <= 100)
+
+    if overflow == OverflowMode.SPLIT:
+        assert "".join(body for _, body in sent) == "ab" * 300

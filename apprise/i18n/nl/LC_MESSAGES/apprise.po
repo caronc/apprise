@@ -836,6 +836,10 @@ msgstr "Time-out"
 msgid "Number"
 msgstr "Nummer"
 
+#: apprise/plugins/farazsms.py:183
+msgid "Number Format"
+msgstr "Getalnotatie"
+
 #: apprise/plugins/chanify.py:48
 msgid "Chanify"
 msgstr "Chanify"
@@ -1062,6 +1066,14 @@ msgstr "Kern voor rasteren"
 #: apprise/plugins/dot.py:203
 msgid "Task Key"
 msgstr "Taaksleutel"
+
+#: apprise/plugins/echonotify.py:113
+msgid "Push ID"
+msgstr "Push-ID"
+
+#: apprise/plugins/echonotify.py:127
+msgid "Signing Key"
+msgstr "Ondertekeningssleutel"
 
 #: apprise/plugins/emby.py:113
 msgid "Modal"
@@ -2596,3 +2608,19 @@ msgstr "Eindpunt"
 #: apprise/plugins/vapid/__init__.py:207
 msgid "VAPID Private Key"
 msgstr "VAPID-privésleutel"
+
+#: apprise/plugins/swiftdialog.py:64
+msgid "swiftDialog"
+msgstr "swiftDialog"
+
+#: apprise/plugins/swiftdialog.py:90
+msgid "Requires macOS and swiftDialog at /usr/local/bin/dialog."
+msgstr "Vereist macOS en swiftDialog op /usr/local/bin/dialog."
+
+#: apprise/plugins/swiftdialog.py:116
+msgid "Display Mode"
+msgstr "Weergavemodus"
+
+#: apprise/plugins/swiftdialog.py:122
+msgid "Dialog Timer (seconds)"
+msgstr "Timer voor dialoogvenster (seconden)"

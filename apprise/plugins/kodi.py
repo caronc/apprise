@@ -25,8 +25,11 @@
 # ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 # POSSIBILITY OF SUCH DAMAGE.
 
+from __future__ import annotations
+
 import contextlib
 from json import dumps
+from typing import Any
 
 import requests
 
@@ -316,7 +319,17 @@ class NotifyXBMC(NotifyBase):
         return True
 
     @property
-    def url_identifier(self):
+    def default_port(self) -> int:
+        """Returns the port used when the URL does not specify one."""
+        if self.protocol <= self.xbmc_remote_protocol:
+            # parse_url() applies this to both xbmc:// and xbmcs://
+            return self.xbmc_default_port
+
+        # kodi:// and kodis:// use the standard web ports
+        return 443 if self.secure else 80
+
+    @property
+    def url_identifier(self) -> tuple[Any, ...]:
         """Returns all of the identifiers that make this URL unique from
         another simliar one.
 
@@ -331,20 +344,15 @@ class NotifyXBMC(NotifyBase):
             # Append 's' to schema
             default_schema += "s"
 
-        port = (
-            self.port
-            if self.port
-            else (443 if self.secure else self.xbmc_default_port)
-        )
         return (
             default_schema,
             self.user,
             self.password,
             self.host,
-            port,
+            self.port if self.port else self.default_port,
         )
 
-    def url(self, privacy=False, *args, **kwargs):
+    def url(self, privacy: bool = False, *args: Any, **kwargs: Any) -> str:
         """Returns the URL built dynamically based on specified arguments."""
 
         # Define any URL parameters
@@ -364,7 +372,6 @@ class NotifyXBMC(NotifyBase):
             if (self.protocol <= self.xbmc_remote_protocol)
             else self.kodi_protocol
         )
-        default_port = 443 if self.secure else self.xbmc_default_port
         if self.secure:
             # Append 's' to schema
             default_schema += "s"
@@ -376,7 +383,7 @@ class NotifyXBMC(NotifyBase):
             hostname=self.host,
             port=(
                 ""
-                if not self.port or self.port == default_port
+                if not self.port or self.port == self.default_port
                 else f":{self.port}"
             ),
             params=NotifyXBMC.urlencode(params),

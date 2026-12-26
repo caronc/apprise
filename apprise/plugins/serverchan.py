@@ -29,7 +29,7 @@ from __future__ import annotations
 
 from json import loads
 import re
-from typing import Any, Optional, Union
+from typing import Any, Optional
 
 import requests
 
@@ -154,18 +154,6 @@ class NotifyServerChan(NotifyBase):
         # Everything else is a ServerChan Turbo key
         return self.notify_url.format(token=token)
 
-    def _redact(self, content: Union[str, bytes]) -> Union[str, bytes]:
-        """Return ``content`` with the SendKey masked."""
-        # The SendKey is part of the API address, so a response or an
-        # error message can quote it back to us
-        masked = self.pprint(self.token, privacy=True, safe="")
-        if isinstance(content, bytes):
-            return content.replace(
-                self.token.encode("utf-8"), masked.encode("utf-8")
-            )
-
-        return content.replace(self.token, masked)
-
     def send(
         self,
         body: str,
@@ -185,7 +173,7 @@ class NotifyServerChan(NotifyBase):
         # Some Debug Logging
         self.logger.debug(
             "ServerChan URL: %s (cert_verify=%r)",
-            self._redact(notify_url),
+            notify_url,
             self.verify_certificate,
         )
         self.logger.debug("ServerChan Payload: %s", payload)
@@ -217,7 +205,7 @@ class NotifyServerChan(NotifyBase):
 
                 self.logger.debug(
                     "Response Details:\r\n%r",
-                    self._redact(r.content or b"")[:2000],
+                    (r.content or b"")[:2000],
                 )
                 return False
 
@@ -238,24 +226,19 @@ class NotifyServerChan(NotifyBase):
                 content = {}
 
             # Every ServerChan edition replies with a code of 0 on success,
-            # so a reply without one is not a confirmed delivery
+            # so a reply without one is not a confirmed delivery. Python treats
+            # false as 0, so that is ruled out too
             api_code = content.get("code")
-            if api_code != 0:
-                # The service refused the message (e.g. an unknown SendKey)
+            if isinstance(api_code, bool) or api_code != 0:
+                # The service refused the message (e.g. an unknown SendKey).
+                # Its reply may quote the SendKey, so only a number is shown
                 self.logger.warning(
-                    "Failed to send ServerChan notification: code=%s: %s.",
-                    self._redact(str(api_code)),
-                    self._redact(
-                        str(
-                            content.get("error")
-                            or content.get("message")
-                            or "Unknown error"
-                        )
-                    ),
+                    "Failed to send ServerChan notification: code=%s.",
+                    api_code if isinstance(api_code, int) else "unknown",
                 )
                 self.logger.debug(
                     "Response Details:\r\n%r",
-                    self._redact(r.content or b"")[:2000],
+                    (r.content or b"")[:2000],
                 )
                 return False
 
@@ -265,7 +248,7 @@ class NotifyServerChan(NotifyBase):
             self.logger.warning(
                 "A Connection error occured sending ServerChan notification."
             )
-            self.logger.debug("Socket Exception: %s", self._redact(str(e)))
+            self.logger.debug("Socket Exception: %s", str(e))
             return False
 
         return True

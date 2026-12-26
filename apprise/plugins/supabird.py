@@ -30,7 +30,8 @@
 # Nothing is published.
 #
 # To get your API key:
-#  1. Sign in at https://x.supabird.io (the API needs a Pro or trial account).
+#  1. Sign in at https://x.supabird.io (a paid app with a free trial; no
+#     free plan).
 #  2. Open Profile -> API & Apps and create a key.  It is shown only once.
 #
 # Your Apprise URL is:
@@ -484,7 +485,7 @@ class NotifySupaBird(NotifyBase):
 
         if code == "plan_required":
             self.logger.warning(
-                "The SupaBird API needs a Pro or trial account."
+                "The SupaBird API needs a paid or trial account."
             )
 
         elif code == "social_set_required":

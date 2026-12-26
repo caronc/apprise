@@ -152,7 +152,7 @@ class NotifySynology(NotifyBase):
 
         self.token = token
         if not self.token:
-            msg = f"An invalid Synology Token ({token}) was specified."
+            msg = "An invalid Synology Token was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 
@@ -203,7 +203,7 @@ class NotifySynology(NotifyBase):
         params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
 
         # Append our headers into our parameters
-        params.update({f"+{k}": v for k, v in self.headers.items()})
+        params.update(self.url_kwargs("+", self.headers, privacy))
 
         # Determine Authentication
         auth = self.url_auth(privacy)

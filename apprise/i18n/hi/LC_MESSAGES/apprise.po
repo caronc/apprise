@@ -836,6 +836,10 @@ msgstr "समय सीमा"
 msgid "Number"
 msgstr "संख्या"
 
+#: apprise/plugins/farazsms.py:183
+msgid "Number Format"
+msgstr "संख्या प्रारूप"
+
 #: apprise/plugins/chanify.py:48
 msgid "Chanify"
 msgstr "Chanify"
@@ -1062,6 +1066,14 @@ msgstr "डिदरिंग कर्नेल"
 #: apprise/plugins/dot.py:203
 msgid "Task Key"
 msgstr "कार्य कुंजी"
+
+#: apprise/plugins/echonotify.py:113
+msgid "Push ID"
+msgstr "पुश आईडी"
+
+#: apprise/plugins/echonotify.py:127
+msgid "Signing Key"
+msgstr "हस्ताक्षर कुंजी"
 
 #: apprise/plugins/emby.py:113
 msgid "Modal"
@@ -2596,3 +2608,19 @@ msgstr "एंडपॉइंट"
 #: apprise/plugins/vapid/__init__.py:207
 msgid "VAPID Private Key"
 msgstr "VAPID निजी कुंजी"
+
+#: apprise/plugins/swiftdialog.py:64
+msgid "swiftDialog"
+msgstr "swiftDialog"
+
+#: apprise/plugins/swiftdialog.py:90
+msgid "Requires macOS and swiftDialog at /usr/local/bin/dialog."
+msgstr "macOS और /usr/local/bin/dialog पर swiftDialog आवश्यक हैं।"
+
+#: apprise/plugins/swiftdialog.py:116
+msgid "Display Mode"
+msgstr "प्रदर्शन मोड"
+
+#: apprise/plugins/swiftdialog.py:122
+msgid "Dialog Timer (seconds)"
+msgstr "संवाद टाइमर (सेकंड)"

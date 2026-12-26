@@ -181,7 +181,7 @@ class NotifySMTP2Go(NotifyBase):
         # API Key (associated with project)
         self.apikey = validate_regex(apikey)
         if not self.apikey:
-            msg = f"An invalid SMTP2Go API Key ({apikey}) was specified."
+            msg = "An invalid SMTP2Go API Key was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 
@@ -542,7 +542,7 @@ class NotifySMTP2Go(NotifyBase):
         }
 
         # Append our headers into our parameters
-        params.update({f"+{k}": v for k, v in self.headers.items()})
+        params.update(self.url_kwargs("+", self.headers, privacy))
 
         # Extend our parameters
         params.update(self.url_parameters(privacy=privacy, *args, **kwargs))

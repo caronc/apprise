@@ -374,7 +374,7 @@ class NotifyVapid(NotifyBase):
 
         result = is_email(subscriber)
         if not result:
-            msg = f"An invalid Vapid Subscriber({subscriber}) was specified."
+            msg = "An invalid Vapid Subscriber was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
         self.subscriber = result["full_email"]

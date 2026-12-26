@@ -295,9 +295,12 @@ class NotifyCallMeBot(NotifyBase):
         entries = []
         for entry in parse_list(targets, allow_whitespace=False, sort=False):
             words = entry.split()
-            if words and all(is_uuid(w) or IS_USER.match(w) for w in words):
-                # A UUID or a Telegram user is taken whole, so the digits
-                # inside one are never read as a phone number
+            if words and all(
+                is_uuid(w) or any(c.isalpha() for c in w) for w in words
+            ):
+                # A UUID, a Telegram user or anything else holding letters
+                # is taken whole, so the digits inside one are never read
+                # as a phone number (a mistyped UUID is reported as written)
                 entries += words
                 continue
 
