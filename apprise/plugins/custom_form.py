@@ -510,8 +510,11 @@ class NotifyForm(NotifyBase):
         params.update({f":{k}": v for k, v in self.payload_overrides.items()})
 
         if self.attach_as != self.attach_as_default:
-            # Provide Attach-As extension details
-            params["attach-as"] = self.attach_as
+            # Provide Attach-As extension details; our count is written as
+            # the wildcard it was read from so that it can be parsed again
+            params["attach-as"] = self.attach_as.replace(
+                self.attach_as_count, "*"
+            )
 
         # Determine Authentication
         auth = self.url_auth(privacy)
