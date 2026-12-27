@@ -36,10 +36,11 @@ from typing import Callable, Optional
 from ..common import NotifyFormat
 from ..utils.format import HTML_ENTITY_MAXLEN, html_tag_end, text_size
 from .commonmark import (
+    commonmark_bullet_start,
     commonmark_materialize_repair,
     commonmark_repair_chunk,
     commonmark_scan_closer_runs,
-    commonmark_scan_repair_region,
+    commonmark_scan_repair_sections,
 )
 
 # Only CommonMark markup can make a longer converted prefix fit again.
@@ -54,12 +55,19 @@ _VERIFY_SCAN_DOWNWARD_PROBES = 8
 
 
 def _longest_fitting_prefix(
-    body, offset, limit, dialect_convert, pending, in_bytes=False
+    body,
+    offset,
+    limit,
+    dialect_convert,
+    pending,
+    in_bytes=False,
+    bullet_start=0,
 ):
     """Return the longest fitting conversion, consumed length, and state.
 
     Search from ``offset`` while using the remaining body as repair lookahead.
     The consumed length is relative to ``offset`` for easy cursor advancement.
+    ``bullet_start`` is the ``commonmark_bullet_start()`` of ``offset``.
     """
     n = len(body) - offset
 
@@ -77,6 +85,7 @@ def _longest_fitting_prefix(
             pending,
             next_chunk=lookahead or None,
             next_chunk_boundary_ch=boundary_next_ch,
+            bullet_start=bullet_start,
         )
 
     def _fits(mid):
@@ -115,12 +124,17 @@ def _longest_fitting_prefix(
     # Scan once so every tested prefix can reuse the parsed sections.
     shared_span = verify_end
     shared_text = body[offset : offset + shared_span + lookahead_span]
-    scan_atoms, covered_end, sentinel = commonmark_scan_repair_region(
-        shared_text, pending, lookahead_span
+    scan_atoms, covered_end = commonmark_scan_repair_sections(
+        shared_text, pending, lookahead_span, bullet_start
     )
 
     # Index closing ``*`` and ``_`` runs once for the same repeated checks.
-    closer_index, closer_covered_end = commonmark_scan_closer_runs(shared_text)
+    shared_end = offset + len(shared_text)
+    closer_index, closer_covered_end = commonmark_scan_closer_runs(
+        shared_text,
+        boundary_next_ch=body[shared_end : shared_end + 1] or None,
+        bullet_start=bullet_start,
+    )
 
     def _repair_shared(mid):
         # Directly repair prefixes that cannot reuse the shared scan.
@@ -131,10 +145,11 @@ def _longest_fitting_prefix(
             pending,
             scan_atoms,
             covered_end,
-            sentinel,
+            None,
             lookahead_span,
             closer_index=closer_index,
             closer_covered_end=closer_covered_end,
+            bullet_start=bullet_start,
         )
 
     def _fits_shared(mid):
@@ -194,6 +209,23 @@ def _longest_fitting_prefix(
         best_len = 1
 
     return best_converted, best_len, best_pending
+
+
+def _next_markdown_piece(
+    body, offset, limit, dialect_convert, state, in_bytes=False
+):
+    """Return the next piece, consumed length, and state for the one after.
+
+    ``state`` holds the styles still open and where a bullet may begin.
+    """
+    pending, bullet_start = state
+    piece, consumed, pending = _longest_fitting_prefix(
+        body, offset, limit, dialect_convert, pending, in_bytes, bullet_start
+    )
+    bullet_start = commonmark_bullet_start(
+        body, offset + consumed, offset, bullet_start
+    )
+    return piece, consumed, (pending, bullet_start)
 
 
 def _html_safe_cuts(body: str) -> list[int]:
@@ -324,7 +356,7 @@ def split_dialect_chunk(
 
     else:
         # Carry repair state so later pieces consume real closing markers.
-        fit, state = _longest_fitting_prefix, {}
+        fit, state = _next_markdown_piece, ({}, 0)
 
     pieces = []
     # Advance a cursor to avoid copying the full remaining body per piece.

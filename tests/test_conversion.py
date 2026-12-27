@@ -45,6 +45,7 @@ from apprise.conversion import (
     HTMLMarkdownConverter,
     HTMLTagReducer,
     commonmark as commonmark_module,
+    commonmark_bullet_start,
     commonmark_can_close_emphasis,
     commonmark_can_open_emphasis,
     commonmark_decode_backslash_escapes,
@@ -4397,6 +4398,471 @@ def test_conversion_html_keeps_trailing_bare_ampersand_text():
 
     # Held-back text lands inside a tag that is still open at the end.
     assert html_to_markdown("<b>q&a") == "**q&a**"
+
+
+def test_dialect_chunk_keeps_bullets():
+    """Star bullets survive when a service's own markup is split."""
+
+    def identity(body):
+        return body
+
+    # Each cut falls between two items
+    body = "* item one\n* item two\n* item three"
+    assert split_dialect_chunk(body, 22, identity) == [
+        "* item one\n* item two\n",
+        "* item three",
+    ]
+    assert truncate_dialect_chunk(body, 22, identity) == (
+        "* item one\n* item two\n"
+    )
+
+    # A link in the item is repaired the same way
+    body = "* [a](http://b)\n* [c](http://d)"
+    assert split_dialect_chunk(body, 16, identity) == [
+        "* [a](http://b)\n",
+        "* [c](http://d)",
+    ]
+
+    # A star inside a sentence is not a bullet, even when a piece starts there
+    assert split_dialect_chunk("total 5 * 3 is", 8, identity) == [
+        "total 5 ",
+        "\\* 3 is",
+    ]
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        # A space, a tab or the end of the line makes a bullet
+        ("* a", "* a"),
+        ("*\ta", "*\ta"),
+        ("*", "*"),
+        ("*\n* a", "*\n* a"),
+        # Every kind of line break starts a new line
+        ("a\n* b", "a\n* b"),
+        ("a\r\n* b", "a\r\n* b"),
+        ("a\r* b", "a\r* b"),
+        # Other whitespace does not make a bullet
+        ("*\u00a0a", "\\*\u00a0a"),
+        # Neither does a star with text before it on the line
+        ("a * b", "a \\* b"),
+        ("1234567890. * a", "1234567890. \\* a"),
+        ("\\> * a", "\\> \\* a"),
+    ],
+)
+def test_repair_chunk_bullets(text, expected):
+    """Only a star that really is a bullet is left as it is."""
+    assert commonmark_repair_chunk(text, {}) == (expected, {})
+
+
+@pytest.mark.parametrize(
+    "body, limit",
+    [
+        # Cut inside the indentation of a nested bullet
+        ("* item\n  * item two", 8),
+        ("* item\n\t\t* item two", 8),
+        # Cut after, or just before, the space of a quote marker
+        ("> * item\n> * item two", 10),
+        ("> * item\n> * item two", 11),
+        # Cut after an outer bullet, and after a number
+        ("- a\n- * item two", 6),
+        ("a\n12. * item", 5),
+        ("a\n12. * item", 6),
+        # Cut inside a number, and between a number and what ends it
+        ("abc\n12345. * item", 8),
+        ("abc\n12345. * item", 9),
+        ("abc\n12) * item", 5),
+        ("abc\n12) * item", 6),
+        ("abc\n123456789. * item", 5),
+    ],
+)
+def test_split_keeps_bullet_inside_prefix(body, limit):
+    """A cut in the text that leads up to a bullet does not lose it."""
+    pieces = split_dialect_chunk(body, limit, lambda text: text)
+
+    # The cut really does fall partway through a line
+    assert pieces[0][-1] not in "\r\n"
+
+    # Every star is a bullet, so the pieces add up to the original text
+    assert "".join(pieces) == body
+
+
+@pytest.mark.parametrize(
+    "text, pos, expected",
+    [
+        # The start of the text, and of each kind of line
+        ("* a", 0, 0),
+        ("a\n* b", 2, 0),
+        ("a\r* b", 2, 0),
+        ("a\r\n* b", 3, 0),
+        # After indentation and other markers, however many there are
+        ("  * a", 1, 0),
+        ("> * a", 1, 0),
+        ("- * a", 1, 0),
+        ("1. * a", 2, 0),
+        ("> " * 1000 + "* a", 2000, 0),
+        # Inside a list number, or after its ending
+        ("123456789. * a", 1, 0),
+        ("12. * a", 3, 0),
+        # Between a list number and its ending
+        ("12. * a", 2, 1),
+        ("a\n> 1)\t* b", 5, 1),
+        ("123456789.\t* a", 9, 1),
+        # A new line that begins with "." has no number before it
+        ("5\n. * a", 2, 0),
+        # Too many digits, or nothing after the marker to make it one
+        ("1234567890. * a", 5, None),
+        ("1234567890. * a", 10, None),
+        ("12.* a", 1, None),
+        ("12.a", 2, None),
+        ("12", 2, None),
+        # Only plain digits number a list
+        ("\u0661. * a", 1, None),
+        # After ordinary text, or a number that is not a marker
+        ("a * b", 2, None),
+        ("-a * b", 1, None),
+        ("5 * 3", 2, None),
+        ("a 12. * b", 4, None),
+        ("a\nb * c", 4, None),
+    ],
+)
+def test_bullet_start(text, pos, expected):
+    """Only indentation and markers may come before a bullet on its line."""
+    assert commonmark_bullet_start(text, pos) == expected
+
+    # Working it out one cut at a time gives the same answer
+    for first in range(1, min(pos, 20)):
+        carried = commonmark_bullet_start(text, first)
+        assert (
+            commonmark_bullet_start(text, pos, first, carried) == expected
+        ), first
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "* one\n* two\n  * three\n\t* four",
+        "a\n> * one\n> > * two\n>* three",
+        "a\n- * one\n+ * two\n* * three",
+        "a\n1. * one\n123456789) * two\n> 12. - * three",
+        "a\r\n* one\r\n12. * two\r* three",
+    ],
+)
+def test_split_keeps_bullets_at_every_limit(body):
+    """No limit, however small, turns a bullet into a literal star."""
+    for limit in range(1, len(body) + 1):
+        pieces = split_dialect_chunk(body, limit, lambda text: text)
+        assert "".join(pieces) == body, limit
+
+
+def test_split_number_that_is_not_a_marker():
+    """A cut inside an ordinary number does not make a bullet."""
+    for body, limit in (
+        ("abc 12. * item", 5),
+        ("abc\n1234567890. * item", 8),
+    ):
+        pieces = split_dialect_chunk(body, limit, lambda text: text)
+        assert "\\*" in "".join(pieces)
+
+
+def test_repair_chunk_rest_of_number():
+    """The rest of a list number leads up to a bullet only when told so."""
+    for text in (". * a", ")\t* a"):
+        assert commonmark_repair_chunk(text, {}, bullet_start=1) == (
+            text,
+            {},
+        )
+        assert commonmark_repair_chunk(text, {}) == (
+            text.replace("*", "\\*"),
+            {},
+        )
+
+
+@pytest.mark.parametrize("ending", [".", ")"])
+def test_split_new_line_is_not_rest_of_number(ending):
+    """A new line that begins with "." or ")" still ends an open style."""
+    body = f"*hello\n{ending} >* tail"
+    assert split_dialect_chunk(body, 8, lambda text: text) == [
+        "*hello\n*",
+        f"{ending} > tail",
+    ]
+
+
+@pytest.mark.parametrize(
+    "item", [">* item", "> * item", "* item", "1. >* item", "*\titem"]
+)
+def test_list_item_ends_emphasis(item):
+    """A bullet does not close a style, and no style carries on past it."""
+    body = f"*hello world\n{item}\n*separate*"
+    rest = body[len("*hello world") :]
+
+    for limit in range(8, len(body)):
+        # The first star is never closed, so it is always literal
+        pieces = split_dialect_chunk(body, limit, lambda text: text)
+        assert pieces[0].startswith("\\*hello"), limit
+        assert truncate_dialect_chunk(
+            body, limit, lambda text: text
+        ).startswith("\\*hello"), limit
+
+    # The list item and the style after it are left as they were
+    assert commonmark_repair_chunk(rest, {}) == (rest, {})
+
+
+def test_lookahead_stops_at_list_item():
+    """Closing markers only count when they come before a list item."""
+    widths = commonmark_module.commonmark_lookahead_closer_widths
+    assert widths("a* b\n* c** d") == {"*": 1}
+    assert widths("a\n>* b* c") == {}
+
+    # The first line may begin partway through, unless told otherwise
+    assert widths("* b* c") == {"*": 1}
+    assert widths("* b* c", bullet_start=0) == {}
+    assert widths(". * b* c", bullet_start=1) == {}
+
+    # An empty bullet does not end the text around it
+    assert widths("a\n>*\nb* c") == {"*": 1}
+
+
+@pytest.mark.parametrize(
+    "between",
+    [
+        # Blank lines
+        "\n\n",
+        "\r\r",
+        "\r\n\r\n",
+        "\n \t\n",
+        "\n>\n",
+        "\n> \n> ",
+        "\n\n\n",
+        # List items
+        "\n- item\n",
+        "\n+\titem\n",
+        "\r\n  - item ",
+        "\n> - item\n",
+        "\n1. item\n",
+        "\n123456789) item\n",
+        # Headings
+        "\n# title\n",
+        "\r###### title\r",
+        "\n> ## title\n",
+        "\n#\n",
+    ],
+)
+def test_new_block_ends_emphasis(between):
+    """No style carries on past a new block, wherever the cut falls."""
+    body = f"*hello world{between}*separate*"
+    rest = body[len("*hello world") :]
+
+    for limit in range(8, len(body)):
+        # The first star is never closed, so it is always literal
+        pieces = split_dialect_chunk(body, limit, lambda text: text)
+        assert pieces[0].startswith("\\*hello"), limit
+        assert truncate_dialect_chunk(
+            body, limit, lambda text: text
+        ).startswith("\\*hello"), limit
+
+    # The new block and the style after it are left as they were
+    assert commonmark_repair_chunk(rest, {}) == (rest, {})
+
+
+@pytest.mark.parametrize(
+    "between",
+    [
+        "\n",
+        "\r",
+        "\r\n",
+        # These only look like a list item or a heading
+        "\n-5 ",
+        "\n+1 ",
+        "\n1.5 ",
+        "\n1234567890. ",
+        "\n#tag ",
+        "\n####### ",
+        " - ",
+        " # ",
+    ],
+)
+def test_ordinary_text_keeps_emphasis(between):
+    """Ordinary text does not end a style, wherever the cut falls."""
+    body = f"*hello{between}world* and more"
+    for limit in range(4, len(body)):
+        pieces = split_dialect_chunk(body, limit, lambda text: text)
+        assert pieces[0].startswith("*"), limit
+        assert "\\*" not in "".join(pieces), limit
+
+
+def test_blank_line_inside_code_is_passed_over():
+    """A blank line inside code does not affect the text after it."""
+    body = "`a\n\nb` *c"
+    assert commonmark_repair_chunk(body, {}, next_chunk="d* e") == (
+        "`a\n\nb` *c*",
+        {"*": 1},
+    )
+
+
+def test_split_long_quote_keeps_bullet():
+    """A bullet is kept however much leads up to it."""
+    body = "> " * 130 + "* item"
+    for limit in (7, 100, 260):
+        pieces = split_dialect_chunk(body, limit, lambda text: text)
+        assert "".join(pieces) == body, limit
+
+
+def test_split_does_not_pick_placeholder():
+    """Splitting does no work for a placeholder it has no use for."""
+    with mock.patch.object(
+        commonmark_module, "commonmark_pick_emphasis_sentinel"
+    ) as pick:
+        assert len(split_dialect_chunk("*a* " * 20, 10, lambda t: t)) > 1
+        assert pick.call_count == 0
+
+
+def test_repair_chunk_bullet_mid_line():
+    """Text that begins partway through a line needs a new line first."""
+    assert commonmark_repair_chunk("* a\n* b", {}, bullet_start=None) == (
+        "\\* a\n* b",
+        {},
+    )
+
+
+def test_repair_chunk_bullet_keeps_open_style():
+    """A bullet does not use up a style left open by an earlier piece."""
+    assert commonmark_repair_chunk("* a*", {"*": 1}) == ("* a", {"*": 0})
+
+
+def test_shared_repair_matches_bullets():
+    """The shared scan gives the same bullets as a direct repair."""
+    body = "x * y\n* a *b*\n  * c [d](e)\n> * f\n1. * g * h\r* i"
+    span = 16
+
+    for offset in range(len(body)):
+        bullet_start = commonmark_bullet_start(body, offset)
+        atoms, covered_end, sentinel = commonmark_scan_repair_region(
+            body[offset:], {}, span, bullet_start
+        )
+        for cut in range(len(body) - offset + 1):
+            end = offset + cut
+            assert commonmark_materialize_repair(
+                body,
+                offset,
+                cut,
+                {},
+                atoms,
+                covered_end,
+                sentinel,
+                span,
+                bullet_start=bullet_start,
+            ) == commonmark_repair_chunk(
+                body[offset:end],
+                {},
+                next_chunk=body[end : end + span] or None,
+                next_chunk_boundary_ch=body[end + span : end + span + 1]
+                or None,
+                bullet_start=bullet_start,
+            )
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "* " * 20,
+        "x * y _ z ** " * 4,
+        "*a *b* _c_ " * 4,
+        "**a** b*** _c " * 4,
+        # Characters set aside for private use are ordinary text here
+        "\ue0000\ue000 *a* * \ue000 " * 3,
+    ],
+)
+def test_shared_repair_with_closer_index(body):
+    """The index of closing marks agrees with a direct look at the text."""
+    span = 16
+    index, index_end = commonmark_scan_closer_runs(body)
+    atoms, covered_end, sentinel = commonmark_scan_repair_region(
+        body, {}, span
+    )
+
+    with mock.patch.object(
+        commonmark_module,
+        "commonmark_lookahead_closer_widths",
+        wraps=commonmark_module.commonmark_lookahead_closer_widths,
+    ) as lookahead:
+        # The last cuts have less text after them than the span asks for
+        result = commonmark_materialize_repair(
+            body,
+            0,
+            len(body) - 1,
+            {},
+            atoms,
+            covered_end,
+            sentinel,
+            span,
+            closer_index=index,
+            closer_covered_end=index_end,
+        )
+
+        # The index answered, so the text was not read again
+        assert lookahead.call_count == 0
+
+    assert result == commonmark_repair_chunk(
+        body[:-1], {}, next_chunk=body[-1]
+    )
+
+    for cut in range(1, len(body) + 1):
+        assert commonmark_materialize_repair(
+            body,
+            0,
+            cut,
+            {},
+            atoms,
+            covered_end,
+            sentinel,
+            span,
+            closer_index=index,
+            closer_covered_end=index_end,
+        ) == commonmark_repair_chunk(
+            body[:cut],
+            {},
+            next_chunk=body[cut : cut + span] or None,
+            next_chunk_boundary_ch=body[cut + span : cut + span + 1] or None,
+        )
+
+
+def test_repair_chunk_settles_plain_markers():
+    """Markers that can never be emphasis are left out of the matching."""
+    with mock.patch.object(
+        commonmark_module,
+        "commonmark_match_emphasis",
+        wraps=commonmark_module.commonmark_match_emphasis,
+    ) as match:
+        assert commonmark_repair_chunk("a * b _ c ** d *e*", {}) == (
+            "a \\* b \\_ c \\*\\* d *e*",
+            {},
+        )
+
+        # Only the two markers around the last word are looked at
+        assert len(match.call_args[0][0]) == 2
+
+
+def test_repair_chunk_bullet_performance():
+    """Text full of possible bullets takes time in line with its size."""
+
+    def elapsed(text):
+        # The fastest of three runs is the least affected by other work
+        best = None
+        for _ in range(3):
+            began = process_time()
+            commonmark_repair_chunk(text, {})
+            taken = process_time() - began
+            best = taken if best is None else min(best, taken)
+
+        return best
+
+    for unit in ("* ", "> ", "x * ", "\n* ", "1. "):
+        small = elapsed(unit * 5000 + "* x")
+        large = elapsed(unit * 40000 + "* x")
+
+        # 8 times the text; growing with its square would take 64 times longer
+        assert large < max(small, 0.005) * 32
 
 
 def test_split_dialect_chunk_never_cuts_inside_html_tag():
