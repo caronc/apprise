@@ -27,6 +27,8 @@
 
 """Offline Windows app notification tests."""
 
+from importlib.util import module_from_spec, spec_from_file_location
+import sys
 from unittest.mock import Mock
 from xml.etree import ElementTree as ET
 
@@ -34,6 +36,45 @@ import pytest
 
 import apprise
 from apprise.plugins import wintoast
+
+
+def test_winrt_available(monkeypatch):
+    """Load an isolated plugin with the optional Windows modules present."""
+    dom = Mock()
+    notifications = Mock()
+    monkeypatch.setitem(sys.modules, "winrt.windows.data.xml.dom", dom)
+    monkeypatch.setitem(
+        sys.modules, "winrt.windows.ui.notifications", notifications
+    )
+    spec = spec_from_file_location(wintoast.__name__, wintoast.__file__)
+    plugin = module_from_spec(spec)
+    spec.loader.exec_module(plugin)
+    assert plugin.NotifyWinToast.enabled
+    assert plugin.XmlDocument is dom.XmlDocument
+    assert plugin.ToastNotification is notifications.ToastNotification
+    assert (
+        plugin.ToastNotificationManager
+        is notifications.ToastNotificationManager
+    )
+
+
+def test_invalid_url():
+    """Propagate a failed base URL parse without reading query fields."""
+    assert wintoast.NotifyWinToast.parse_url(None) is None
+
+
+def test_missing_image(backend, tmp_path, monkeypatch):
+    """A missing icon must not prevent delivery of the message."""
+    obj = wintoast.NotifyWinToast()
+    missing = tmp_path / "missing.png"
+    monkeypatch.setattr(obj, "image_path", lambda *a, **kw: str(missing))
+    assert obj.send(body="Without an icon")
+    root = ET.fromstring(
+        wintoast.XmlDocument.return_value.load_xml.call_args.args[0]
+    )
+    assert root.find(".//image") is None
+    assert root.findtext(".//text") == "Without an icon"
+    backend.return_value.show.assert_called_once()
 
 
 @pytest.fixture
