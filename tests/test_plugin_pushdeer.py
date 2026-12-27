@@ -30,6 +30,7 @@ import logging
 from unittest import mock
 
 from helpers import AppriseURLTester
+import pytest
 import requests
 
 from apprise import Apprise, NotifyFormat
@@ -177,3 +178,31 @@ def test_plugin_pushdeer_url_options():
         assert obj2.redirects is False
         assert obj2.request_timeout == (8.0, 9.0)
         assert obj2.notify_format is NotifyFormat.MARKDOWN
+
+
+@pytest.mark.parametrize(
+    "content,expected",
+    [
+        (b'{"code": 0, "content": {"result": []}}', True),
+        (b'{"code": "0"}', True),
+        # Nothing to go on but the HTTP status
+        (b"{}", True),
+        (b"[]", True),
+        (b"not json", True),
+        (None, True),
+        # The answer to an invalid key
+        ('{"code": 80501, "error": "错误的Key"}'.encode(), False),
+        (b'{"code": "80501"}', False),
+    ],
+)
+@mock.patch("requests.post")
+def test_plugin_pushdeer_refused(mock_post, content, expected):
+    """NotifyPushDeer() reports messages refused with an HTTP 200."""
+
+    mock_post.return_value = mock.Mock(
+        content=content, status_code=requests.codes.ok
+    )
+
+    obj = Apprise.instantiate("pushdeer://pushKey")
+    assert isinstance(obj, NotifyPushDeer)
+    assert obj.send(body="test") is expected

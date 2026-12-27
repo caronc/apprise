@@ -163,6 +163,22 @@ class NotifyPushMe(NotifyBase):
                 return False
 
             else:
+                # PushMe answers a refused message with HTTP 200 as well.
+                # The body is "success" when the message was sent, and the
+                # reason of the failure in any other case.
+                content = r.content or b""
+                if isinstance(content, bytes):
+                    content = content.decode("utf-8", errors="replace")
+
+                content = content.strip()
+                if content and content != "success":
+                    self.logger.warning(
+                        "PushMe rejected our notification: %s", content[:2000]
+                    )
+
+                    # Return; we're done
+                    return False
+
                 self.logger.info("Sent PushMe notification.")
 
         except requests.RequestException as e:

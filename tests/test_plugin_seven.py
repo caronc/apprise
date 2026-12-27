@@ -189,3 +189,55 @@ def test_plugin_seven_edge_cases(mock_post):
     # No apikey specified
     with pytest.raises(AppriseImproperlyConfigured):
         NotifySeven(apikey=None, source=source)
+
+
+@pytest.mark.parametrize(
+    "content,expected",
+    [
+        (b'{"success": "100", "messages": []}', True),
+        (b'"100"', True),
+        (b"100", True),
+        # Nothing to go on but the HTTP status
+        (b"{}", True),
+        (b"[]", True),
+        (b"not json", True),
+        (None, True),
+        # The answer to an invalid API key
+        (b'"900"', False),
+        (b"900", False),
+        # Too little credit
+        (b'{"success": "500", "messages": []}', False),
+        # Sending to at least one recipient failed
+        (b'{"success": "101", "messages": []}', False),
+    ],
+)
+@mock.patch("requests.post")
+def test_plugin_seven_refused(mock_post, content, expected):
+    """NotifySeven() reports messages refused with an HTTP 200."""
+
+    mock_post.return_value = mock.Mock(
+        content=content, status_code=requests.codes.ok
+    )
+
+    obj = Apprise.instantiate("seven://{}/15551232000".format("a" * 25))
+    assert isinstance(obj, NotifySeven)
+    assert obj.send(body="test") is expected
+
+
+@mock.patch("requests.post")
+def test_plugin_seven_refused_target(mock_post):
+    """NotifySeven() carries on with the next number after a refused one."""
+
+    mock_post.side_effect = [
+        mock.Mock(content=b'"202"', status_code=requests.codes.ok),
+        mock.Mock(
+            content=b'{"success": "100"}', status_code=requests.codes.ok
+        ),
+    ]
+
+    obj = Apprise.instantiate(
+        "seven://{}/15551232000/15551232001".format("a" * 25)
+    )
+    assert isinstance(obj, NotifySeven)
+    assert obj.send(body="test") is False
+    assert mock_post.call_count == 2
