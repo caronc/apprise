@@ -46,9 +46,13 @@ HTML_ENTITY_MAXLEN = 1 + max(len(name) for name in html5)
 # Characters that end a tag or open a quoted attribute value
 HTML_TAG_STOP_RE = re.compile("[>\"']")
 
-# How line breaks and spaces are written in HTML
+# A line break in HTML
 HTML_BREAK_RE = re.compile(r"<br\s*/?>", re.IGNORECASE)
+
+# The spaces and tabs of plain text that was converted to HTML
 HTML_SPACE_RE = re.compile("&(?:nbsp|emsp);")
+
+# Everything that shows as blank at the start of an HTML message
 HTML_BLANK_RE = re.compile(r"(?:\s|&(?:nbsp|emsp);|<br\s*/?>)*", re.IGNORECASE)
 
 
@@ -298,6 +302,7 @@ def smart_split(
         # Only look for boundaries after the first visible character.
         visible = start
         if is_html:
+            # Blanks may also be written as tags and entities
             visible = HTML_BLANK_RE.match(text, start, window_end).end()
 
         else:

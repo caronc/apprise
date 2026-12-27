@@ -178,6 +178,15 @@ def test_smart_split_html_uses_converted_spaces_and_breaks() -> None:
     assert chunks == ["disk&nbsp;i", "s"]
 
 
+def test_smart_split_html_blanks_in_attribute() -> None:
+    """A tag stays whole when a quoted value holds a break or a space."""
+    tag = '<i title="one<br/>two&nbsp;three">'
+    chunks = smart_split(
+        f"some text {tag}end</i>", 41, body_format=NotifyFormat.HTML
+    )
+    assert chunks == ["some text ", f"{tag}end</i>"]
+
+
 def test_split_text_sent_as_html() -> None:
     """Plain text sent to an HTML service keeps its words whole."""
     sent = []
