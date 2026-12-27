@@ -661,10 +661,14 @@ class NotifyNtfy(NotifyBase):
         elif title:
             # A file's other details go in the URL, which servers often log,
             # so the title is sent as a header instead
-            headers["X-Title"] = self.header_text(title)
+            headers["X-Title"] = self.http_header_encode(title)
 
-        if body:
+        if body and attach is None:
             virt_payload["message"] = body
+
+        elif body:
+            # Keep the message out of access logs that record request URLs.
+            headers["X-Message"] = self.http_header_encode(body)
 
         if self.notify_format == NotifyFormat.MARKDOWN:
             # Support Markdown
@@ -787,7 +791,7 @@ class NotifyNtfy(NotifyBase):
         return False, response
 
     @staticmethod
-    def header_text(text: str) -> str:
+    def http_header_encode(text: str) -> str:
         """Return text in a form that is safe to send as a header.
 
         Plain English text is left as it is. Anything else is encoded in a

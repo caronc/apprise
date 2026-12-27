@@ -504,7 +504,8 @@ def test_plugin_ntfy_attachments(mock_post):
 
     assert mock_post.call_args_list[0][0][0] == "http://localhost:8084/topic"
 
-    assert mock_post.call_args_list[0][1]["params"]["message"] == "test"
+    assert "message" not in mock_post.call_args_list[0][1]["params"]
+    assert mock_post.call_args_list[0][1]["headers"]["X-Message"] == "test"
     assert "title" not in mock_post.call_args_list[0][1]["params"]
     assert (
         mock_post.call_args_list[0][1]["params"]["filename"]
@@ -527,7 +528,8 @@ def test_plugin_ntfy_attachments(mock_post):
     assert mock_post.call_count == 2
     # Image + Message sent
     assert mock_post.call_args_list[0][0][0] == "http://localhost:8084/topic"
-    assert mock_post.call_args_list[0][1]["params"]["message"] == "test"
+    assert "message" not in mock_post.call_args_list[0][1]["params"]
+    assert mock_post.call_args_list[0][1]["headers"]["X-Message"] == "test"
     assert "title" not in mock_post.call_args_list[0][1]["params"]
     assert mock_post.call_args_list[0][1]["headers"]["X-Title"] == "wonderful"
     assert (
@@ -539,6 +541,7 @@ def test_plugin_ntfy_attachments(mock_post):
     assert mock_post.call_args_list[1][0][0] == "http://localhost:8084/topic"
     assert "message" not in mock_post.call_args_list[1][1]["params"]
     assert "title" not in mock_post.call_args_list[1][1]["params"]
+    assert "X-Message" not in mock_post.call_args_list[1][1]["headers"]
     assert "X-Title" not in mock_post.call_args_list[1][1]["headers"]
     assert (
         mock_post.call_args_list[1][1]["params"]["filename"]
@@ -1112,10 +1115,34 @@ def test_plugin_ntfy_file_title_stays_out_of_url(mock_post, title):
         data=kwargs["data"],
     ).prepare()
     assert "title" not in request.url
+    assert "X-Message" not in request.headers
 
     # ntfy reads back the same title
     header = request.headers["X-Title"]
     assert str(make_header(decode_header(header))) == title
+
+
+@pytest.mark.parametrize("body", ["Backup done", "Café 😀", "two\nlines"])
+@mock.patch("requests.post")
+def test_plugin_ntfy_file_message_stays_out_of_url(mock_post, body):
+    """A message accompanying an uploaded file is sent as a header."""
+    mock_post.return_value = mock.Mock(content=b"", status_code=200)
+    obj = Apprise.instantiate("ntfy://localhost/topic")
+    attach = AttachMemory(content=b"file contents", name="report.txt")
+    assert obj.notify(body=body, attach=attach) is True
+
+    kwargs = mock_post.call_args.kwargs
+    request = requests.Request(
+        "POST",
+        mock_post.call_args.args[0],
+        params=kwargs["params"],
+        headers=kwargs["headers"],
+        data=kwargs["data"],
+    ).prepare()
+    assert urlparse(request.url).query == "filename=report.txt"
+    assert request.body == b"file contents"
+    header = request.headers["X-Message"]
+    assert str(make_header(decode_header(header))) == body
 
 
 def test_plugin_ntfy_xtags_no_apprise_tag_collision():
