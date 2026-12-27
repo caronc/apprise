@@ -626,9 +626,7 @@ class NotifyWebexTeams(NotifyBase):
 
         # Support ?to= for room IDs
         if "to" in results["qsd"] and results["qsd"]["to"]:
-            entries += NotifyWebexTeams.split_path(
-                NotifyWebexTeams.unquote(results["qsd"]["to"])
-            )
+            entries += NotifyWebexTeams.split_path(results["qsd"]["to"])
 
         # Support ?token= for the primary token/access_token
         if "token" in results["qsd"] and results["qsd"]["token"]:

@@ -752,8 +752,10 @@ class NotifyBlueSky(NotifyBase):
             # We're done early as we couldn't load the results
             return results
 
+        # The host is our password when no other was given. It is left encoded
+        # here since it is decoded when it is loaded
         if not results.get("password") and results["host"]:
-            results["password"] = NotifyBlueSky.unquote(results["host"])
+            results["password"] = results["host"]
 
         # Do not use host field
         results["host"] = None

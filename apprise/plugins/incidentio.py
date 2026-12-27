@@ -380,7 +380,7 @@ class NotifyIncidentIO(NotifyBase):
         params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
 
         # Our metadata is passed along as +key=value entries
-        params.update({"+{}".format(k): v for k, v in self.metadata.items()})
+        params.update(self.url_kwargs("+", self.metadata, privacy))
 
         return "{schema}://{source}/{token}/?{params}".format(
             schema=self.secure_protocol,

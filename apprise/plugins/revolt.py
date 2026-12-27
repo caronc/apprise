@@ -612,8 +612,8 @@ class NotifyRevolt(NotifyBase):
 
         # Mode override
         if "mode" in results["qsd"] and results["qsd"]["mode"]:
-            results["mode"] = NotifyRevolt.unquote(
-                results["qsd"]["mode"].strip().lower()
+            results["mode"] = (
+                NotifyRevolt.unquote(results["qsd"]["mode"]).strip().lower()
             )
 
         else:
@@ -643,9 +643,7 @@ class NotifyRevolt(NotifyBase):
         # A self-hosted API path is only ever set by path=; the URL's own
         # path holds the bot token and channels
         results["fullpath"] = (
-            NotifyRevolt.unquote(results["qsd"]["path"])
-            if results["qsd"].get("path")
-            else None
+            results["qsd"]["path"] if results["qsd"].get("path") else None
         )
 
         # Support the 'to' variable so that we can support rooms this way too

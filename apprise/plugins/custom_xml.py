@@ -499,7 +499,7 @@ class NotifyXML(NotifyBase):
 
         # Append our payload extra's into our parameters
         params.update(self.url_kwargs(":", self.payload_extras, privacy))
-        params.update({f":{k}": v for k, v in self.payload_overrides.items()})
+        params.update(self.url_kwargs(":", self.payload_overrides, privacy))
 
         # Determine Authentication
         auth = self.url_auth(privacy)

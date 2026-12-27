@@ -295,7 +295,7 @@ class NotifySendGrid(NotifyBase):
             params["template"] = self.template
 
         # Append our template_data into our parameter list
-        params.update({f"+{k}": v for k, v in self.template_data.items()})
+        params.update(self.url_kwargs("+", self.template_data, privacy))
 
         # a simple boolean check as to whether we display our target emails
         # or not

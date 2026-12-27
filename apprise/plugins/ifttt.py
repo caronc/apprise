@@ -320,8 +320,10 @@ class NotifyIFTTT(NotifyBase):
         params = self.url_parameters(privacy=privacy, *args, **kwargs)
 
         # Store any new key/value pairs added to our list
-        params.update({f"+{k}": v for k, v in self.add_tokens.items()})
-        params.update({f"-{k}": "" for k in self.del_tokens})
+        params.update(self.url_kwargs("+", self.add_tokens, privacy))
+        params.update(
+            self.url_kwargs("-", dict.fromkeys(self.del_tokens, ""), privacy)
+        )
 
         return "{schema}://{webhook_id}@{events}/?{params}".format(
             schema=self.secure_protocol,

@@ -584,7 +584,7 @@ class NotifyPingram(NotifyBase):
             )
 
         # Store any template entries if specified
-        params.update({f":{k}": v for k, v in self.tokens.items()})
+        params.update(self.url_kwargs(":", self.tokens, privacy))
 
         targets = []
         for target in self.targets:
@@ -1023,7 +1023,7 @@ class NotifyPingram(NotifyBase):
         results["from_addr"] = None
         if "from" in results["qsd"] and len(results["qsd"]["from"]):
             results["from_addr"] = NotifyPingram.unquote(
-                results["qsd"]["from"].rstrip()
+                results["qsd"]["from"]
             )
 
         # First element is the API Key; the rest are targets

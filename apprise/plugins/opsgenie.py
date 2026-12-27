@@ -808,10 +808,11 @@ class NotifyOpsgenie(NotifyBase):
             params["tags"] = ",".join(self.__tags)
 
         # Append our details into our parameters
-        params.update({f"+{k}": v for k, v in self.details.items()})
+        params.update(self.url_kwargs("+", self.details, privacy))
 
         # Append our assignment extra's into our parameters
-        params.update({f":{k.value}": v for k, v in self.mapping.items()})
+        mapping = {k.value: v for k, v in self.mapping.items()}
+        params.update(self.url_kwargs(":", mapping, privacy))
 
         # Extend our parameters
         params.update(self.url_parameters(privacy=privacy, *args, **kwargs))

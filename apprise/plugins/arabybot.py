@@ -518,7 +518,7 @@ class NotifyArabyBot(NotifyBase):
         params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
 
         # Our template values are prefixed with a colon
-        params.update({f":{k}": v for k, v in self.template_mapping.items()})
+        params.update(self.url_kwargs(":", self.template_mapping, privacy))
 
         return "{schema}://{apikey}/{targets}/?{params}".format(
             schema=self.secure_protocol,

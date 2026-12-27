@@ -1343,7 +1343,7 @@ class NotifyVikunja(NotifyBase):
                 # What sits in the host spot is really the token
                 results["token"] = NotifyVikunja.unquote(results["host"])
 
-            results["host"] = NotifyVikunja.unquote(results["qsd"]["host"])
+            results["host"] = results["qsd"]["host"]
 
         if results["qsd"].get("port"):
             results["port"] = NotifyVikunja.unquote(results["qsd"]["port"])

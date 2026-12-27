@@ -1190,6 +1190,15 @@ def test_plugin_email_url_escaping():
     # The password is escaped only 'once'
     assert obj.password == " %20"
 
+    # The same goes for a password given with pass= or password=
+    for key in ("pass", "password"):
+        obj = Apprise.instantiate(
+            f"mailto://user@gmail.com?{key}=a{passwd}&format=text",
+            suppress_exceptions=False,
+        )
+        assert isinstance(obj, email.NotifyEmail)
+        assert obj.password == "a %20"
+
 
 def test_plugin_email_url_variations():
     """NotifyEmail() Test URL variations to ensure parsing is correct."""

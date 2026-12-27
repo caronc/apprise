@@ -817,8 +817,8 @@ class NotifySparetext(NotifyBase):
         # The Sparetext server we send through
         if "mode" in results["qsd"] and results["qsd"]["mode"]:
             # Asked for by name, so no guessing is done
-            results["mode"] = NotifySparetext.unquote(
-                results["qsd"]["mode"].strip().lower()
+            results["mode"] = (
+                NotifySparetext.unquote(results["qsd"]["mode"]).strip().lower()
             )
 
         elif official or IS_SPARETEXT_APIKEY.match(host):
