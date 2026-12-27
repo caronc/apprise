@@ -45,7 +45,6 @@
 
 from __future__ import annotations
 
-from json import loads
 import re
 from typing import Any, Optional
 
@@ -55,7 +54,7 @@ from ..attachment.base import AttachBase
 from ..common import NotifyFormat, NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
-from ..utils.parse import validate_regex
+from ..utils.parse import parse_choice, validate_regex
 from .base import NotifyBase
 
 
@@ -65,12 +64,14 @@ class BeepoPriority:
     # Arrives without a sound
     LOW = "low"
 
+    # Arrives with a sound
     NORMAL = "normal"
 
     # Breaks through quiet hours
     HIGH = "high"
 
 
+# Define our Beepo priorities
 BEEPO_PRIORITIES = (
     BeepoPriority.LOW,
     BeepoPriority.NORMAL,
@@ -83,6 +84,17 @@ BEEPO_STATUS_MAP = {
     NotifyType.SUCCESS: "success",
     NotifyType.WARNING: "warning",
     NotifyType.FAILURE: "error",
+}
+
+# Extend HTTP Error Messages
+# Based on: https://docs.beepo.dev/guides/webhooks and
+#           https://docs.beepo.dev/guides/scripts
+BEEPO_HTTP_ERROR_MAP = {
+    404: "The key is unknown or was replaced",
+    413: "The message or file is too large",
+    423: "The chat is paused",
+    429: "The rate limit or monthly allowance was reached",
+    507: "The file storage is full",
 }
 
 
@@ -180,6 +192,7 @@ class NotifyBeepo(NotifyBase):
         # URL would otherwise have their tags shown as they are.
         self.notify_format = NotifyFormat.TEXT
 
+        # The key decides which chat the card is sent to
         self.key = validate_regex(key, *self.template_tokens["key"]["regex"])
         if not self.key:
             # The value is left out so a mistyped key is not logged
@@ -187,12 +200,13 @@ class NotifyBeepo(NotifyBase):
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 
+        # How loudly the card arrives
         self.priority = (
-            priority.strip().lower()
-            if isinstance(priority, str) and priority.strip()
+            parse_choice(priority, BEEPO_PRIORITIES)
+            if priority
             else self.template_args["priority"]["default"]
         )
-        if self.priority not in BEEPO_PRIORITIES:
+        if not self.priority:
             msg = f"The Beepo priority specified ({priority}) is invalid."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
@@ -227,7 +241,8 @@ class NotifyBeepo(NotifyBase):
         }
 
         if not attach:
-            return self._send(body, options)
+            # A message on its own only needs one request
+            return self.post_card(body, options)
 
         # Beepo takes one file per request, with the message in a header.  A
         # header can not hold line breaks, so such a message goes out first
@@ -235,7 +250,8 @@ class NotifyBeepo(NotifyBase):
         message = body.strip()
         sent = self.is_delivered("message")
         if not sent and ("\n" in message or "\r" in message):
-            if not self._send(body, options):
+            if not self.post_card(body, options):
+                # Mark our failure
                 return False
 
             # Delivered; a retry can safely skip the message.
@@ -245,6 +261,7 @@ class NotifyBeepo(NotifyBase):
         # The card that has the message is the one that makes a sound
         quiet = {**options, "Title": "", "Priority": BeepoPriority.LOW}
 
+        # Track our errors
         has_error = False
         for no, attachment in enumerate(attach):
             if self.is_delivered(("attachment", no)):
@@ -265,12 +282,15 @@ class NotifyBeepo(NotifyBase):
                 "Preparing Beepo attachment %s", attachment.url(privacy=True)
             )
 
-            headers = quiet if sent else {**options, "Message": message}
-            if not self._send(None, headers, attachment):
+            # The first card that arrives also has the message
+            card = quiet if sent else {**options, "Message": message}
+            if not self.post_card("", card, attachment):
+                # Mark our failure, but continue to the next file
                 has_error = True
                 continue
 
             if not sent:
+                # The message arrived with this file
                 self.mark_delivered("message")
                 sent = True
 
@@ -279,24 +299,29 @@ class NotifyBeepo(NotifyBase):
 
         return not has_error
 
-    def _send(
+    def post_card(
         self,
-        body: Optional[str],
+        body: str,
         options: dict[str, Optional[str]],
         attach: Optional[AttachBase] = None,
     ) -> bool:
         """Post a single card, either a message or a file."""
 
         if attach:
+            # The name shown for the file
             options = {**options, "Filename": attach.name}
 
         # Header values are sent as UTF-8.  They can not hold line breaks and
         # Beepo reads an empty one as if it was not there.
         headers: dict[str, Any] = {
-            name: " ".join(value.split()).encode("utf-8")
+            name: " ".join(value.strip().splitlines()).encode(
+                "utf-8", "replace"
+            )
             for name, value in options.items()
             if value and value.strip()
         }
+
+        # Merge in the headers every request has
         headers.update(
             {
                 "User-Agent": self.app_id,
@@ -316,18 +341,26 @@ class NotifyBeepo(NotifyBase):
             self.verify_certificate,
         )
         self.logger.debug("Beepo Options: %r", options)
+        if not attach:
+            self.logger.debug("Beepo Payload: %r", body)
 
         # Always call throttle before any remote server i/o is made
         self.throttle()
 
+        # The open file, when there is one to send
+        handle = None
         try:
             if attach:
-                with attach as fp:
-                    r = self._post(fp, headers)
+                handle = attach.open()
 
-            else:
-                self.logger.debug("Beepo Payload: %r", body)
-                r = self._post(body.encode("utf-8"), headers)
+            r = requests.post(
+                self.notify_url + self.key,
+                data=handle if attach else body.encode("utf-8", "replace"),
+                headers=headers,
+                verify=self.verify_certificate,
+                timeout=self.request_timeout,
+                allow_redirects=self.redirects,
+            )
 
         except requests.RequestException as e:
             self.logger.warning(
@@ -347,22 +380,22 @@ class NotifyBeepo(NotifyBase):
             self.logger.debug("I/O Exception: %s", str(e))
             return False
 
+        finally:
+            # Close the file whether or not it was sent
+            if handle:
+                handle.close()
+
         if r.status_code not in (requests.codes.ok, requests.codes.accepted):
-            # Every Beepo error is JSON shaped like {"error": "<sentence>"}
-            try:
-                error = loads(r.content)["error"]
-
-            except (AttributeError, KeyError, TypeError, ValueError):
-                error = "No details given."
-
-            status_str = NotifyBeepo.http_response_code_lookup(r.status_code)
+            # We had a problem
+            status_str = NotifyBeepo.http_response_code_lookup(
+                r.status_code, BEEPO_HTTP_ERROR_MAP
+            )
 
             self.logger.warning(
-                "Failed to send Beepo notification: %s%serror=%s: %s",
+                "Failed to send Beepo notification: %s%serror=%s.",
                 status_str,
                 ", " if status_str else "",
                 r.status_code,
-                error,
             )
 
             # Sent when requests arrive too quickly or the monthly allowance
@@ -380,17 +413,6 @@ class NotifyBeepo(NotifyBase):
 
         self.logger.info("Sent Beepo notification.")
         return True
-
-    def _post(self, data: Any, headers: dict[str, Any]) -> requests.Response:
-        """Perform the request itself."""
-        return requests.post(
-            self.notify_url + self.key,
-            data=data,
-            headers=headers,
-            verify=self.verify_certificate,
-            timeout=self.request_timeout,
-            allow_redirects=self.redirects,
-        )
 
     @property
     def url_identifier(self) -> tuple[Any, ...]:
@@ -439,8 +461,10 @@ class NotifyBeepo(NotifyBase):
             results["key"] = NotifyBeepo.unquote(results["qsd"]["key"])
 
         else:
+            # The key is where a hostname would normally be
             results["key"] = NotifyBeepo.unquote(results["host"])
 
+        # Read the options of our card
         for option in ("priority", "click", "group", "topic"):
             if option in results["qsd"] and results["qsd"][option]:
                 results[option] = NotifyBeepo.unquote(results["qsd"][option])
@@ -462,6 +486,7 @@ class NotifyBeepo(NotifyBase):
         )
 
         if result:
+            # Rebuild it as a beepo:// URL
             return NotifyBeepo.parse_url(
                 "{schema}://{key}/{params}".format(
                     schema=NotifyBeepo.secure_protocol,

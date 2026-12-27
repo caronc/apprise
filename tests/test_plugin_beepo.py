@@ -25,7 +25,6 @@
 # ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 # POSSIBILITY OF SUCH DAMAGE.
 
-# Beepo turns alerts from scripts, servers and apps into cards in a chat, with
 # Every request in this file is mocked; beepo.dev is never contacted
 
 import json
@@ -419,7 +418,11 @@ def test_plugin_beepo_invalid():
     # Not the address of a script chat
     assert NotifyBeepo.parse_native_url("https://in.beepo.dev/c/x") is None
 
-    assert NotifyBeepo(key=KEY, priority=" ").priority == "normal"
+    # A number is refused instead of being read as the default
+    with pytest.raises(AppriseImproperlyConfigured):
+        NotifyBeepo(key=KEY, priority=5)
+
+    assert NotifyBeepo(key=KEY, priority="").priority == "normal"
     assert NotifyBeepo(key=KEY, priority="Low").priority == "low"
 
 
@@ -453,3 +456,55 @@ def test_plugin_beepo_key_not_logged(caplog, outcome):
     assert "Beepo" in caplog.text
     assert KEY not in caplog.text
     assert KEY not in obj.url(privacy=True)
+
+
+@mock.patch("requests.post")
+def test_plugin_beepo_attachment_text(mock_post):
+    """NotifyBeepo() keeps the spacing of a message sent with a file."""
+    mock_post.return_value = mock_response(requests.codes.accepted)
+    attach = AppriseAttachment(os.path.join(TEST_VAR_DIR, "apprise-test.gif"))
+
+    obj = NotifyBeepo(key=KEY)
+    assert obj.notify(title="a   b\r\nX: y", body="c    d", attach=attach)
+
+    headers = mock_post.call_args.kwargs["headers"]
+    assert headers["Message"] == b"c    d"
+
+    # A line break can not start a header of its own
+    assert headers["Title"] == b"a   b X: y"
+
+    # The file is closed once it was sent
+    assert mock_post.call_args.kwargs["data"].closed is True
+
+
+@mock.patch("requests.post")
+def test_plugin_beepo_invalid_unicode(mock_post):
+    """NotifyBeepo() still sends text holding a broken character."""
+    mock_post.return_value = mock_response(requests.codes.accepted)
+    attach = AppriseAttachment(os.path.join(TEST_VAR_DIR, "apprise-test.gif"))
+
+    obj = NotifyBeepo(key=KEY)
+    assert obj.notify(body="a\udcffb") is True
+    assert mock_post.call_args.kwargs["data"] == b"a?b"
+
+    assert obj.notify(body="a\udcffb", attach=attach) is True
+    assert mock_post.call_args.kwargs["headers"]["Message"] == b"a?b"
+
+
+@mock.patch("requests.post")
+def test_plugin_beepo_error_reply(mock_post, caplog):
+    """NotifyBeepo() explains an error without repeating the reply."""
+    mock_post.return_value = mock_response(
+        requests.codes.too_many_requests, json.dumps({"error": KEY})
+    )
+
+    logging.disable(logging.NOTSET)
+    try:
+        with caplog.at_level(logging.WARNING):
+            assert NotifyBeepo(key=KEY).notify(body="test") is False
+
+    finally:
+        logging.disable(logging.CRITICAL)
+
+    assert "monthly allowance" in caplog.text
+    assert KEY not in caplog.text
