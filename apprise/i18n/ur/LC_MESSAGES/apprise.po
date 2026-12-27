@@ -2605,3 +2605,11 @@ msgstr "ڈسپلے موڈ"
 #: apprise/plugins/swiftdialog.py:122
 msgid "Dialog Timer (seconds)"
 msgstr "ڈائیلاگ ٹائمر (سیکنڈ)"
+
+#: apprise/plugins/wintoast.py:88 apprise/plugins/wintoast.py:174
+msgid "Progress"
+msgstr "پیش رفت"
+
+#: apprise/plugins/wintoast.py:180
+msgid "Open"
+msgstr "کھولیں"

@@ -2612,3 +2612,11 @@ msgstr "โหมดการแสดงผล"
 #: apprise/plugins/swiftdialog.py:122
 msgid "Dialog Timer (seconds)"
 msgstr "ตัวจับเวลากล่องโต้ตอบ (วินาที)"
+
+#: apprise/plugins/wintoast.py:88 apprise/plugins/wintoast.py:174
+msgid "Progress"
+msgstr "ความคืบหน้า"
+
+#: apprise/plugins/wintoast.py:180
+msgid "Open"
+msgstr "เปิด"

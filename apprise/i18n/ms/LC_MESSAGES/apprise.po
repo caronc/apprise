@@ -2613,3 +2613,11 @@ msgstr "Mod paparan"
 #: apprise/plugins/swiftdialog.py:122
 msgid "Dialog Timer (seconds)"
 msgstr "Pemasa dialog (saat)"
+
+#: apprise/plugins/wintoast.py:88 apprise/plugins/wintoast.py:174
+msgid "Progress"
+msgstr "Kemajuan"
+
+#: apprise/plugins/wintoast.py:180
+msgid "Open"
+msgstr "Buka"

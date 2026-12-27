@@ -84,7 +84,7 @@ notification services. It supports sending alerts to platforms such as: \
 `MailerSend`, \
 `Mastodon`, \
 `Mattermost`, `Matrix`, `MAX`, `MessageBird`, \
-`Microsoft Windows`, \
+`Microsoft Windows`, `Microsoft Windows Toast`, \
 `Microsoft Teams`, `Misskey`, `Mobile Message`, \
 `MQTT`, `MSG91`, `MyAndroid`, `Nexmo`, `Nextcloud`, \
 `NextcloudTalk`, `NextMsg`, `Nostr`, `Notica`, `Notifiarr`, `Notifico`, \

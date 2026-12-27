@@ -2612,3 +2612,11 @@ msgstr "Weergavemodus"
 #: apprise/plugins/swiftdialog.py:122
 msgid "Dialog Timer (seconds)"
 msgstr "Timer voor dialoogvenster (seconden)"
+
+#: apprise/plugins/wintoast.py:88 apprise/plugins/wintoast.py:174
+msgid "Progress"
+msgstr "Voortgang"
+
+#: apprise/plugins/wintoast.py:180
+msgid "Open"
+msgstr "Openen"

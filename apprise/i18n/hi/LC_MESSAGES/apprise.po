@@ -2612,3 +2612,11 @@ msgstr "प्रदर्शन मोड"
 #: apprise/plugins/swiftdialog.py:122
 msgid "Dialog Timer (seconds)"
 msgstr "संवाद टाइमर (सेकंड)"
+
+#: apprise/plugins/wintoast.py:88 apprise/plugins/wintoast.py:174
+msgid "Progress"
+msgstr "प्रगति"
+
+#: apprise/plugins/wintoast.py:180
+msgid "Open"
+msgstr "खोलें"

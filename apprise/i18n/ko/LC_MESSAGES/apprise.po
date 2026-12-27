@@ -2613,3 +2613,11 @@ msgstr "표시 모드"
 #: apprise/plugins/swiftdialog.py:122
 msgid "Dialog Timer (seconds)"
 msgstr "대화 상자 타이머(초)"
+
+#: apprise/plugins/wintoast.py:88 apprise/plugins/wintoast.py:174
+msgid "Progress"
+msgstr "진행률"
+
+#: apprise/plugins/wintoast.py:180
+msgid "Open"
+msgstr "열기"

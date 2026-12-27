@@ -319,6 +319,7 @@ SMS Notifications for the most part do not have a both a `title` and `body`.  Th
 | [MacOS X Notifications](https://appriseit.com/services/macosx/) | macosx://    |        n/a          | macosx://
 | [swiftDialog](https://appriseit.com/services/swiftdialog/) | swiftdialog:// | n/a | swiftdialog://<br />swiftdialog://?mode=dialog&timer=10
 | [Windows Notifications](https://appriseit.com/services/windows/) | windows://    |        n/a          | windows://
+| [Windows Toast](https://appriseit.com/services/wintoast/) | wintoast:// | n/a | wintoast://<br />wintoast://?sound=silent
 
 ## Email Notifications
 

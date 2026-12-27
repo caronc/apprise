@@ -2613,3 +2613,11 @@ msgstr "Mode d’affichage"
 #: apprise/plugins/swiftdialog.py:122
 msgid "Dialog Timer (seconds)"
 msgstr "Minuterie de la boîte de dialogue (secondes)"
+
+#: apprise/plugins/wintoast.py:88 apprise/plugins/wintoast.py:174
+msgid "Progress"
+msgstr "Progression"
+
+#: apprise/plugins/wintoast.py:180
+msgid "Open"
+msgstr "Ouvrir"
