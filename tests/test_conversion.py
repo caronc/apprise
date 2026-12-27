@@ -44,7 +44,6 @@ from apprise.conversion import (
     MAX_LINK_DEPTH,
     HTMLMarkdownConverter,
     HTMLTagReducer,
-    commonmark as commonmark_module,
     commonmark_bullet_start,
     commonmark_can_close_emphasis,
     commonmark_can_open_emphasis,
@@ -72,6 +71,12 @@ from apprise.conversion import (
     markdown_to_html,
     split_dialect_chunk,
     truncate_dialect_chunk,
+)
+from apprise.conversion.commonmark import (
+    blocks as commonmark_blocks,
+    inline as commonmark_inline,
+    repair as commonmark_repair,
+    shared_repair as commonmark_shared_repair,
 )
 from apprise.plugins.google_chat import NotifyGoogleChat
 from apprise.plugins.pushover import PushoverHTMLReducer
@@ -1980,13 +1985,13 @@ def test_conversion_html_block_spans():
 
     # Type 6 (a named block tag) closes at the next blank line.
     text = "<div>\ncontent\n</div>\n\nafter"
-    assert commonmark_module._commonmark_html_block_spans(text) == [
+    assert commonmark_blocks._commonmark_html_block_spans(text) == [
         (0, len("<div>\ncontent\n</div>\n"))
     ]
 
     # Without a blank line, the block runs to the end of the text.
     text = "<div>\ncontent\n</div>"
-    assert commonmark_module._commonmark_html_block_spans(text) == [
+    assert commonmark_blocks._commonmark_html_block_spans(text) == [
         (0, len(text))
     ]
 
@@ -1994,27 +1999,27 @@ def test_conversion_html_block_spans():
     # otherwise be a blank-line boundary.
     text = "<script>\nvar x = 1;\n\nmore\n</script>\nafter"
     close = text.index("</script>") + len("</script>")
-    assert commonmark_module._commonmark_html_block_spans(text) == [
+    assert commonmark_blocks._commonmark_html_block_spans(text) == [
         (0, close + 1)
     ]
 
     # A comment closes at its own terminator, wherever it appears.
     text = "<!-- start\nstill a comment -->\nafter"
     close = text.index("-->") + len("-->")
-    assert commonmark_module._commonmark_html_block_spans(text) == [
+    assert commonmark_blocks._commonmark_html_block_spans(text) == [
         (0, close + 1)
     ]
 
     # An unterminated comment runs to the end of the text.
     text = "<!-- never closes\nmore text"
-    assert commonmark_module._commonmark_html_block_spans(text) == [
+    assert commonmark_blocks._commonmark_html_block_spans(text) == [
         (0, len(text))
     ]
 
     # A processing instruction closes at "?>".
     text = "<?php\necho 1;\n?>\nafter"
     close = text.index("?>") + len("?>")
-    assert commonmark_module._commonmark_html_block_spans(text) == [
+    assert commonmark_blocks._commonmark_html_block_spans(text) == [
         (0, close + 1)
     ]
 
@@ -2022,48 +2027,48 @@ def test_conversion_html_block_spans():
     # end of the line containing it.
     text = "<!DOCTYPE html>\nafter"
     close = text.index(">", text.index("<!DOCTYPE"))
-    assert commonmark_module._commonmark_html_block_spans(text) == [
+    assert commonmark_blocks._commonmark_html_block_spans(text) == [
         (0, close + 2)
     ]
 
     # A CDATA section closes at "]]>".
     text = "<![CDATA[\ndata\n]]>\nafter"
     close = text.index("]]>") + len("]]>")
-    assert commonmark_module._commonmark_html_block_spans(text) == [
+    assert commonmark_blocks._commonmark_html_block_spans(text) == [
         (0, close + 1)
     ]
 
     # Lowercase "cdata" is not a valid opener at all -- case-sensitive.
     text = "<![cdata[\nnot a block\n\nafter"
-    assert commonmark_module._commonmark_html_block_spans(text) == []
+    assert commonmark_blocks._commonmark_html_block_spans(text) == []
 
     # Plain text with no HTML block start yields no spans.
-    assert commonmark_module._commonmark_html_block_spans("just text") == []
+    assert commonmark_blocks._commonmark_html_block_spans("just text") == []
 
     # A non-raw closing tag does not end a raw HTML block.
     text = "<script>\nvar x = 1;\n</div>\nmore\n</script>\nafter"
     close = text.rindex("</script>") + len("</script>")
-    assert commonmark_module._commonmark_html_block_spans(text) == [
+    assert commonmark_blocks._commonmark_html_block_spans(text) == [
         (0, close + 1)
     ]
 
     # A partial string like "</script nope" must not count as "</script>".
     text = "<script>\ncontent\n</script nope\nreal end\n</script>\nafter"
     close = text.rindex("</script>") + len("</script>")
-    assert commonmark_module._commonmark_html_block_spans(text) == [
+    assert commonmark_blocks._commonmark_html_block_spans(text) == [
         (0, close + 1)
     ]
 
     # Type 7: a complete tag for any other name, alone on its own line,
     # starts an HTML block too, when not interrupting an open paragraph.
     text = "<custom>\ncontent\n</custom>\n\nafter"
-    assert commonmark_module._commonmark_html_block_spans(text) == [
+    assert commonmark_blocks._commonmark_html_block_spans(text) == [
         (0, len("<custom>\ncontent\n</custom>\n"))
     ]
 
     # Type 7 cannot interrupt an already-open paragraph.
     text = "some text\n<custom>\nmore text"
-    assert commonmark_module._commonmark_html_block_spans(text) == []
+    assert commonmark_blocks._commonmark_html_block_spans(text) == []
 
 
 def test_conversion_leaf_block_spans_mutual_exclusion():
@@ -2071,32 +2076,32 @@ def test_conversion_leaf_block_spans_mutual_exclusion():
     # A fence-looking line inside a real (type 6) HTML block is not a
     # fence -- the HTML block's own span covers it.
     text = "<div>\n~~~\n</div>\n\nafter"
-    spans = commonmark_module._commonmark_leaf_block_spans(text)
+    spans = commonmark_blocks._commonmark_leaf_block_spans(text)
     assert spans == [(0, len("<div>\n~~~\n</div>\n"), "html")]
 
     # An HTML-looking line inside a real fence is not an HTML block --
     # the fence's own span covers it, and closes normally.
     text = "~~~\n<script>\n~~~\nafter"
-    spans = commonmark_module._commonmark_leaf_block_spans(text)
+    spans = commonmark_blocks._commonmark_leaf_block_spans(text)
     assert spans == [(0, len("~~~\n<script>\n~~~\n"), "fence")]
 
 
 def test_conversion_text_width_expands_tabs():
     """_text_width: a tab expands to the next four-column stop."""
-    assert commonmark_module._text_width("\t") == 4
-    assert commonmark_module._text_width("\t", 1) == 3
-    assert commonmark_module._text_width("a\tb") == 5
+    assert commonmark_blocks._text_width("\t") == 4
+    assert commonmark_blocks._text_width("\t", 1) == 3
+    assert commonmark_blocks._text_width("a\tb") == 5
 
 
 def test_conversion_chars_for_width_boundaries():
     """_chars_for_width: handle tabs and stop before ordinary text."""
-    assert commonmark_module._chars_for_width("\ttext", 4) == 1
-    assert commonmark_module._chars_for_width(" text", 2) == 1
+    assert commonmark_blocks._chars_for_width("\ttext", 4) == 1
+    assert commonmark_blocks._chars_for_width(" text", 2) == 1
 
 
 def test_conversion_missing_boundary_is_not_punctuation():
     """_cm_is_punctuation: a missing boundary is not punctuation."""
-    assert commonmark_module._cm_is_punctuation(None) is False
+    assert commonmark_inline._cm_is_punctuation(None) is False
 
 
 def test_conversion_html_block_end_bounded_by_quote_container():
@@ -2104,25 +2109,25 @@ def test_conversion_html_block_end_bounded_by_quote_container():
     # Type 2 (comment): the terminator search must not run past the
     # blockquote's own end into unquoted text below it.
     text = "> <!-- start\n\n# real"
-    spans = commonmark_module._commonmark_leaf_block_spans(text)
+    spans = commonmark_blocks._commonmark_leaf_block_spans(text)
     assert spans == [(0, len("> <!-- start\n"), "html")]
 
     # Type 6 (a named block tag): same boundary, via the blank-line rule.
     text = "> <div>\n\n# real"
-    spans = commonmark_module._commonmark_leaf_block_spans(text)
+    spans = commonmark_blocks._commonmark_leaf_block_spans(text)
     assert spans == [(0, len("> <div>\n"), "html")]
 
     # A properly quoted continuation line still satisfies the container,
     # so the terminator search continues through it and finds a closer
     # on a later line, rather than stopping early.
     text = "> <!-- comment\n> still comment -->\nafter"
-    spans = commonmark_module._commonmark_leaf_block_spans(text)
+    spans = commonmark_blocks._commonmark_leaf_block_spans(text)
     assert spans == [(0, len("> <!-- comment\n> still comment -->\n"), "html")]
 
     # When the quote holds all the way through and no terminator ever
     # appears, the block runs to the end of the text.
     text = "> <!-- never closes\n> more text"
-    spans = commonmark_module._commonmark_leaf_block_spans(text)
+    spans = commonmark_blocks._commonmark_leaf_block_spans(text)
     assert spans == [(0, len(text), "html")]
 
 
@@ -2132,11 +2137,11 @@ def test_conversion_html_block_end_blank_line_rule_differs_by_type():
     Lists may span blank lines, but that does not extend type-6/7 HTML.
     """
     text = "- <!-- start\n\nafter"
-    spans = commonmark_module._commonmark_leaf_block_spans(text)
+    spans = commonmark_blocks._commonmark_leaf_block_spans(text)
     assert spans == [(0, len("- <!-- start\n\n"), "html")]
 
     text = "- <div>\n\nafter"
-    spans = commonmark_module._commonmark_leaf_block_spans(text)
+    spans = commonmark_blocks._commonmark_leaf_block_spans(text)
     assert spans == [(0, len("- <div>\n"), "html")]
 
 
@@ -2144,7 +2149,7 @@ def test_conversion_fenced_code_spans_stay_within_text_bounds():
     """A fence with no trailing newline must not report an out-of-range end."""
 
     text = "```\nx\n```"
-    spans = commonmark_module._commonmark_fenced_code_spans(text)
+    spans = commonmark_blocks._commonmark_fenced_code_spans(text)
     assert spans == [(0, len(text))]
     for start, end in spans:
         assert 0 <= start <= len(text)
@@ -2161,16 +2166,16 @@ def test_conversion_code_spans_do_not_cross_block_boundaries():
     # A heading between two double-backtick runs ends the paragraph, so
     # neither run may pair with the other.
     text = "before ``\n# heading\nafter ``"
-    assert commonmark_module._commonmark_code_spans(text) == []
+    assert commonmark_blocks._commonmark_code_spans(text) == []
 
     # A blank line has the same effect.
     text = "before ``\n\nafter ``"
-    assert commonmark_module._commonmark_code_spans(text) == []
+    assert commonmark_blocks._commonmark_code_spans(text) == []
 
     # Without a boundary in between, pairing within one paragraph's
     # continuous lines still works as before.
     text = "before ``\nstill one paragraph`` after"
-    assert commonmark_module._commonmark_code_spans(text) == [
+    assert commonmark_blocks._commonmark_code_spans(text) == [
         (7, len(text) - len(" after"))
     ]
 
@@ -2187,8 +2192,8 @@ def test_conversion_headings_to_bold_repeated_fences_linear_time():
 
     # Create and reuse one scanner for the entire conversion.
     with mock.patch(
-        "apprise.conversion.commonmark._ContainerScanner",
-        wraps=commonmark_module._ContainerScanner,
+        "apprise.conversion.commonmark.blocks._ContainerScanner",
+        wraps=commonmark_blocks._ContainerScanner,
     ) as spy:
         commonmark_headings_to_bold(large)
     assert spy.call_count == 1
@@ -3592,7 +3597,7 @@ def test_conversion_lookahead_with_unfinished_angle_url():
 
     This covers the angle-bracket branch alongside the existing bare URL case.
     """
-    widths = commonmark_module.commonmark_lookahead_closer_widths(
+    widths = commonmark_repair.commonmark_lookahead_closer_widths(
         "](<https://example.com"
     )
     assert widths == {}
@@ -4610,7 +4615,7 @@ def test_list_item_ends_emphasis(item):
 
 def test_lookahead_stops_at_list_item():
     """Closing markers only count when they come before a list item."""
-    widths = commonmark_module.commonmark_lookahead_closer_widths
+    widths = commonmark_repair.commonmark_lookahead_closer_widths
     assert widths("a* b\n* c** d") == {"*": 1}
     assert widths("a\n>* b* c") == {}
 
@@ -4711,7 +4716,7 @@ def test_split_long_quote_keeps_bullet():
 def test_split_does_not_pick_placeholder():
     """Splitting does no work for a placeholder it has no use for."""
     with mock.patch.object(
-        commonmark_module, "commonmark_pick_emphasis_sentinel"
+        commonmark_shared_repair, "commonmark_pick_emphasis_sentinel"
     ) as pick:
         assert len(split_dialect_chunk("*a* " * 20, 10, lambda t: t)) > 1
         assert pick.call_count == 0
@@ -4782,9 +4787,9 @@ def test_shared_repair_with_closer_index(body):
     )
 
     with mock.patch.object(
-        commonmark_module,
+        commonmark_repair,
         "commonmark_lookahead_closer_widths",
-        wraps=commonmark_module.commonmark_lookahead_closer_widths,
+        wraps=commonmark_repair.commonmark_lookahead_closer_widths,
     ) as lookahead:
         # The last cuts have less text after them than the span asks for
         result = commonmark_materialize_repair(
@@ -4830,9 +4835,9 @@ def test_shared_repair_with_closer_index(body):
 def test_repair_chunk_settles_plain_markers():
     """Markers that can never be emphasis are left out of the matching."""
     with mock.patch.object(
-        commonmark_module,
+        commonmark_repair,
         "commonmark_match_emphasis",
-        wraps=commonmark_module.commonmark_match_emphasis,
+        wraps=commonmark_repair.commonmark_match_emphasis,
     ) as match:
         assert commonmark_repair_chunk("a * b _ c ** d *e*", {}) == (
             "a \\* b \\_ c \\*\\* d *e*",
