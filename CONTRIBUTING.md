@@ -189,11 +189,9 @@ GitHub Actions will run tests and lint checks on your PR automatically.
 
 ## 🧪 Need Help with Testing or Plugins?
 
-See [DEVELOPMENT.md](./DEVELOPMENT.md) for:
-- Full setup instructions
-- Tox environment descriptions
-- RPM testing
-- Plugin development guidance
+For setup and test commands, see Local Development Setup and Running Tests above.
+See [tox.ini](./tox.ini) for the full environment definitions, including
+`qa` for tests and `build-src-rpm` and `build-el9-rpm` for RPM builds.
 
 ---
 
