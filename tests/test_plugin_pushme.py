@@ -167,3 +167,33 @@ def test_plugin_pushme_refused(mock_post, content, expected):
     obj = Apprise.instantiate("pushme://abcdefgh")
     assert isinstance(obj, NotifyPushMe)
     assert obj.send(body="test") is expected
+
+
+@mock.patch("requests.post")
+def test_plugin_pushme_refused_log(mock_post, caplog):
+    """NotifyPushMe() keeps the reply to a refused message out of warnings."""
+
+    # A reply that repeats our key and tries to start a new log line
+    mock_post.return_value = mock.Mock(
+        content=b"my-secret-key\nfake", status_code=requests.codes.ok
+    )
+
+    obj = Apprise.instantiate("pushme://my-secret-key")
+    logging.disable(logging.NOTSET)
+    try:
+        with caplog.at_level(logging.DEBUG, logger="apprise"):
+            assert obj.send(body="test") is False
+
+    finally:
+        logging.disable(logging.CRITICAL)
+
+    # One warning, holding nothing that came from the service
+    warnings = [
+        r.getMessage() for r in caplog.records if r.levelno == logging.WARNING
+    ]
+    assert len(warnings) == 1
+    assert "my-secret-key" not in warnings[0]
+    assert "fake" not in warnings[0]
+
+    # The reply is still there for those who need to debug
+    assert "Response Details" in caplog.text

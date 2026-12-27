@@ -192,10 +192,20 @@ class NotifyPushDeer(NotifyBase):
 
                 # A code of 0 is a success
                 if code not in (None, 0, "0"):
+                    try:
+                        # Only a number is shown in our warning
+                        error = int(code)
+
+                    except (OverflowError, TypeError, ValueError):
+                        # Not a number; the debug output holds the full reply
+                        error = None
+
                     self.logger.warning(
-                        "PushDeer rejected our notification: code=%s error=%s",
-                        code,
-                        content.get("error"),
+                        "PushDeer refused the notification: error=%s.", error
+                    )
+
+                    self.logger.debug(
+                        "Response Details:\r\n%r", (r.content or b"")[:2000]
                     )
 
                     # Return; we're done
