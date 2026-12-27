@@ -62,6 +62,16 @@ URL_TOKEN_ALIASES = {
 }
 
 
+class DecodedStr(str):
+    """A string that is decoded already, so unquote() returns it as it is.
+
+    parse_url() decodes ?user= and ?pass=, but not a user and password in
+    front of the host.  __init__() has to decode only the latter.
+    """
+
+    __slots__ = ()
+
+
 class PrivacyMode:
     # Defines different privacy modes strings can be printed as
     # Astrisk sets 4 of them: e.g. ****
@@ -622,6 +632,9 @@ class URLBase:
         if not content:
             return ""
 
+        if isinstance(content, DecodedStr):
+            return str(content)
+
         return _unquote(content, encoding=encoding, errors=errors)
 
     @staticmethod
@@ -1002,16 +1015,16 @@ class URLBase:
 
         if qsd_exists:
             if "password" in results["qsd"]:
-                results["password"] = results["qsd"]["password"]
+                results["password"] = DecodedStr(results["qsd"]["password"])
 
             # Apply URL token aliases from query-string parameters
             for alias, canonical in URL_TOKEN_ALIASES.items():
                 if alias in results["qsd"]:
-                    results[canonical] = results["qsd"][alias]
+                    results[canonical] = DecodedStr(results["qsd"][alias])
 
             # User overrides
             if "user" in results["qsd"]:
-                results["user"] = results["qsd"]["user"]
+                results["user"] = DecodedStr(results["qsd"]["user"])
 
             # parse_url() always creates a 'password' and 'user' entry in the
             # results returned.  Entries are set to None if they weren't

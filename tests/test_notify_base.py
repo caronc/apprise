@@ -375,6 +375,17 @@ def test_notify_base_urls():
     assert "user" in results
     assert results["user"] == "newuser"
 
+    # user= and pass= are decoded once, like a user and password in front of
+    # the host.  Decoded twice, the password 5%20off would become "5 off".
+    for url in (
+        "https://m%2541e:5%2520off@localhost",
+        "https://localhost?user=m%2541e&pass=5%2520off",
+        "https://localhost?user=m%2541e&password=5%2520off",
+    ):
+        obj = NotifyBase(**NotifyBase.parse_url(url))
+        assert obj.user == "m%41e"
+        assert obj.password == "5%20off"
+
     # Test invalid urls
     assert NotifyBase.parse_url("https://:@/") is None
     assert NotifyBase.parse_url("http://:@") is None
