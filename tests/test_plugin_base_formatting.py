@@ -4354,6 +4354,184 @@ def test_markdown_split_looks_past_an_intraword_underscore():
     assert obj.sent[0]["body"] == r"\_hi xx"
 
 
+@pytest.mark.parametrize(
+    "body",
+    [
+        # A plain list
+        "* item one\n* item two\n* item three",
+        # Nested, quoted and numbered lists
+        "* item one\n  * item two\n  * item three",
+        "> * item one\n> * item two\n> * item three",
+        "1. * item one\n2. * item two\n3. * item three",
+        # A blank line between the items
+        "* item one\n\n* item two\n\n* item three",
+        # Emphasis inside an item
+        "* *item* one\n* **item** two\n* item *three*",
+    ],
+)
+def test_markdown_overflow_keeps_bullets(body):
+    """Bullets written with a star survive a split and a truncation."""
+    for overflow in (OverflowMode.SPLIT, OverflowMode.TRUNCATE):
+        obj = _format_recorder(
+            NotifyFormat.MARKDOWN, body_maxlen=28, overflow=overflow
+        )
+        assert obj.notify(body=body, body_format=NotifyFormat.MARKDOWN)
+        sent = [s["body"] for s in obj.sent]
+
+        # No star is escaped, and no text is lost by a split
+        assert "\\" not in "".join(sent)
+        assert body.startswith(sent[0])
+        if overflow == OverflowMode.SPLIT:
+            assert len(sent) > 1
+            assert " ".join(sent).split() == body.split()
+
+
+def test_markdown_split_bullet_inside_prefix():
+    """A cut between an outer marker and its bullet does not lose it."""
+    obj = _format_recorder(
+        NotifyFormat.MARKDOWN, body_maxlen=8, overflow=OverflowMode.SPLIT
+    )
+    assert obj.notify(
+        body="abcde\n> * longword", body_format=NotifyFormat.MARKDOWN
+    )
+    assert [s["body"] for s in obj.sent] == ["abcde", "> *", "longword"]
+
+    # The bullet itself is what comes after the cut here
+    obj = _format_recorder(
+        NotifyFormat.MARKDOWN, body_maxlen=3, overflow=OverflowMode.SPLIT
+    )
+    assert obj.notify(body="> * ab", body_format=NotifyFormat.MARKDOWN)
+    assert [s["body"] for s in obj.sent] == [">", "*", "ab"]
+
+
+@pytest.mark.parametrize(
+    "body, body_maxlen, expected",
+    [
+        # The number of a list is cut from its ending
+        ("ab\n12345. * c", 5, ["ab", "12345", ". * c"]),
+        ("ab\n12345) * c", 5, ["ab", "12345", ") * c"]),
+        # A new line that begins with "." still ends the open style
+        ("*hello\n. >* tail", 8, ["*hello*", ". >", "tail"]),
+    ],
+)
+def test_markdown_split_number_ending(body, body_maxlen, expected):
+    """A "." only leads up to a bullet when a list number came before it."""
+    obj = _format_recorder(
+        NotifyFormat.MARKDOWN,
+        body_maxlen=body_maxlen,
+        overflow=OverflowMode.SPLIT,
+    )
+    assert obj.notify(body=body, body_format=NotifyFormat.MARKDOWN)
+    assert [s["body"] for s in obj.sent] == expected
+
+
+@pytest.mark.parametrize(
+    "between",
+    [
+        "\n>* item\n",
+        "\n> * item\n",
+        "\n- item\n",
+        "\n2. item\n",
+        "\n# title\n",
+        "\n\n",
+    ],
+)
+def test_markdown_new_block_ends_emphasis(between):
+    """A list item, heading or blank line ends a style opened before it."""
+    body = f"*hello world{between}*separate*"
+    for body_maxlen in (14, 20):
+        for overflow in (OverflowMode.SPLIT, OverflowMode.TRUNCATE):
+            obj = _format_recorder(
+                NotifyFormat.MARKDOWN,
+                body_maxlen=body_maxlen,
+                overflow=overflow,
+            )
+            assert obj.notify(body=body, body_format=NotifyFormat.MARKDOWN)
+            sent = [s["body"] for s in obj.sent]
+            assert sent[0].startswith("\\*hello")
+
+            if overflow == OverflowMode.SPLIT:
+                # The style that follows keeps both of its markers
+                assert sent[-1].endswith("*separate*")
+
+
+def test_markdown_split_trimmed_line_break():
+    """A bullet is kept when the line break before it is trimmed."""
+    obj = _format_recorder(
+        NotifyFormat.MARKDOWN, body_maxlen=3, overflow=OverflowMode.SPLIT
+    )
+    assert obj.notify(body="a- \r*", body_format=NotifyFormat.MARKDOWN)
+    assert [s["body"] for s in obj.sent] == ["a-", "*"]
+
+
+def test_markdown_split_star_inside_line():
+    """A star inside a sentence does not become a bullet at a cut."""
+    obj = _format_recorder(
+        NotifyFormat.MARKDOWN, body_maxlen=8, overflow=OverflowMode.SPLIT
+    )
+    assert obj.notify(body="total 5 * 3 is", body_format=NotifyFormat.MARKDOWN)
+    assert [s["body"] for s in obj.sent] == ["total 5", r"\* 3 is"]
+
+
+@pytest.mark.parametrize(
+    "body, body_maxlen, expected",
+    [
+        # The cut lands between the backslash and the star it escapes
+        (r"*foo ba\* baz qux", 9, r"\*foo ba"),
+        (r"x **foo bar\*\* baz", 12, r"x \*\*foo ba"),
+        (r"_foo ba\_ baz qux", 9, r"\_foo ba"),
+        # A real closing star further along still closes the text
+        (r"*foo ba\* baz* qux", 9, "*foo ba*"),
+        # Only the first star is escaped, so the second one is real
+        (r"**foo ba\** baz", 10, r"\**foo ba*"),
+        # Two backslashes are a complete pair, so the star after them is real
+        (r"*foo ba\\* baz qux", 10, r"*foo ba\\*"),
+    ],
+)
+def test_markdown_truncate_escaped_marker(body, body_maxlen, expected):
+    """Only a real marker past the cut closes emphasis."""
+    obj = _format_recorder(
+        NotifyFormat.MARKDOWN,
+        body_maxlen=body_maxlen,
+        overflow=OverflowMode.TRUNCATE,
+    )
+    assert obj.notify(body=body, body_format=NotifyFormat.MARKDOWN)
+    assert [s["body"] for s in obj.sent] == [expected]
+
+
+@pytest.mark.parametrize(
+    "body, expected",
+    [
+        # Emphasis, a bullet, code and a link after a backslash line break
+        ("foo bar\\\n*baz qux*", ["foo bar\\", "*baz qux*"]),
+        ("foo bar\\\n* baz qux", ["foo bar\\", "* baz qux"]),
+        ("foo bar\\\n`baz qux`", ["foo bar\\", "`baz qux`"]),
+        ("foo bar\\\n[a](b)", ["foo bar\\", "[a](b)"]),
+        # A Windows line break, and a backslash before a space
+        ("foo bar\\\r\n*baz qux*", ["foo bar\\", "*baz qux*"]),
+        ("foo bar\\ *baz qux*", ["foo bar\\", "*baz qux*"]),
+        # An escaped star stays literal in the next piece
+        ("foo bar \\*baz qux", ["foo bar", "\\*baz qux"]),
+    ],
+)
+def test_markdown_split_after_backslash(body, expected):
+    """A backslash at a cut does not change how the next piece displays."""
+    obj = _format_recorder(
+        NotifyFormat.MARKDOWN, body_maxlen=10, overflow=OverflowMode.SPLIT
+    )
+    assert obj.notify(body=body, body_format=NotifyFormat.MARKDOWN)
+    assert [s["body"] for s in obj.sent] == expected
+
+
+def test_markdown_split_keeps_unfinished_escape():
+    """An escape cut in half still applies to the next piece."""
+    obj = _format_recorder(
+        NotifyFormat.MARKDOWN, body_maxlen=1, overflow=OverflowMode.SPLIT
+    )
+    assert obj.notify(body=r"\*a", body_format=NotifyFormat.MARKDOWN)
+    assert [s["body"] for s in obj.sent] == ["\\", "*", "a"]
+
+
 def test_overflow_split_leading_whitespace():
     """Split mode does not send a piece that is only whitespace."""
 

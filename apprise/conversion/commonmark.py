@@ -164,6 +164,150 @@ _AUTOLINK_SCHEME_RE = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]{1,31}:")
 _COMMONMARK_LITERAL_CHARS = "\\`*_[]()<>"
 
 
+# What may come before a bullet on its line: indentation, quote markers and
+# the markers of outer lists.
+_BULLET_PREFIX_RE = re.compile(
+    r"(?:[ \t>]|[-+*](?=[ \t])|[0-9]{1,9}[.)](?=[ \t]))*"
+)
+
+# The longest marker is nine digits, a "." or ")", and a space or a tab. This
+# is how far past a cut to read, in case the cut falls inside one.
+_BULLET_MARKER_MAX = 11
+
+
+# A line break, then the start of a line that ends the paragraph before it.
+# Quote markers may come first. The match ends just before the last character
+# of what makes it so, which is one of:
+#  - the line break that finishes a blank line
+#  - the marker of a list item, such as "-", "+" or "2."
+#  - the last "#" of a heading
+# A "*" list item is left out, as it is told apart from emphasis elsewhere.
+_NEW_BLOCK_RE = re.compile(
+    r"(?:\r\n|\r(?!\n)|\n)[ \t>]*(?:"
+    r"(?=[\r\n]|[-+][ \t])"
+    r"|[0-9]{1,9}(?=[.)][ \t])"
+    r"|\#{0,5}(?=\#[ \t\r\n])"
+    r")"
+)
+
+
+def _commonmark_paragraph_end(text, pos, start, end):
+    """Return where the paragraph at ``pos`` ends, or ``end`` if it goes on.
+
+    - A blank line, a list item or a heading ends a paragraph, and emphasis
+      cannot carry on past it.
+    - ``start`` and ``end`` limit how much of ``text`` is read.
+
+    Example: ``_commonmark_paragraph_end("ab\\n\\ncd", 1, 0, 6)`` returns
+    ``3``.
+    """
+    # The cut may fall partway through what ends the paragraph, so begin with
+    # the line break before it
+    newline = max(text.rfind("\n", start, pos), text.rfind("\r", start, pos))
+    if newline != -1:
+        match = _NEW_BLOCK_RE.match(text, newline, end)
+        if match and match.end() >= pos:
+            return match.end()
+
+    # Otherwise look at the lines that follow
+    match = _NEW_BLOCK_RE.search(text, pos, end)
+    return match.end() if match else end
+
+
+def commonmark_bullet_start(text, pos, start=0, bullet_start=0):
+    """Say where a bullet may begin in the piece of ``text`` cut at ``pos``.
+
+    - Pass the result to ``commonmark_repair_chunk()``, since a piece does
+      not show what came before it on its line. It is one of:
+
+      - ``0``: only indentation, quote markers and the markers of outer
+        lists came first, so a bullet may begin right away.
+      - ``1``: the same, but the cut split a list number from its ``.`` or
+        ``)``. That character is stepped over.
+      - ``None``: ordinary text came first, so there is no bullet before the
+        next line.
+
+    - ``start`` is where the piece before this one began, and
+      ``bullet_start`` is the result for that piece. Nothing before it is
+      read again, which keeps very long lines quick.
+
+    Example: for ``"12. * item"`` this is ``1`` at ``2``, ``0`` at ``4`` and
+    ``None`` at ``6``.
+    """
+    if pos == start:
+        # Nothing was read since the last cut
+        return bullet_start
+
+    # Find where the line holding this position begins
+    newline = max(text.rfind("\n", start, pos), text.rfind("\r", start, pos))
+    if newline != -1:
+        first = newline + 1
+    elif bullet_start is None:
+        # Still on a line that began with ordinary text
+        return None
+    else:
+        first = start + bullet_start
+
+    # Read a little further, so a marker the cut falls inside is seen whole
+    match = _BULLET_PREFIX_RE.match(text, first, pos + _BULLET_MARKER_MAX)
+    if match.end() < pos:
+        return None
+
+    # A digit here belongs to a list number, which may end just past the cut
+    after_number = (
+        first < pos
+        and text[pos - 1] in "0123456789"
+        and text[pos] in (".", ")")
+    )
+    return 1 if after_number else 0
+
+
+class _CmBulletFinder:
+    """Tell bullets from emphasis while reading ``text`` from left to right.
+
+    The repair and the checks of the text that follows a cut share this, so
+    they always agree on what is a bullet.
+    """
+
+    __slots__ = ("_newline_pos", "_prefix_pos", "_text")
+
+    def __init__(self, text, bullet_start):
+        self._text = text
+        # How much of the current line could still lead up to a bullet. Text
+        # that begins partway through a line has none before its next line.
+        self._prefix_pos = len(text) if bullet_start is None else bullet_start
+        # Where to look for the next line
+        self._newline_pos = 0
+
+    def found(self, i, next_ch):
+        """Return whether the lone ``*`` at ``i`` is a bullet.
+
+        ``next_ch`` is the character after it, or ``None`` at the end.
+        """
+        # A space, a tab or the end of the line must follow a bullet. Other
+        # kinds of whitespace do not make one.
+        if next_ch is not None and next_ch not in " \t\r\n":
+            return False
+
+        # Move to the current line if a new one has begun
+        newline = max(
+            self._text.rfind("\n", self._newline_pos, i),
+            self._text.rfind("\r", self._newline_pos, i),
+        )
+        self._newline_pos = i
+        if newline != -1:
+            self._prefix_pos = newline + 1
+
+        # Continue from the last position so nothing is read twice
+        if self._prefix_pos <= i:
+            self._prefix_pos = _BULLET_PREFIX_RE.match(
+                self._text, self._prefix_pos, i
+            ).end()
+
+        # Only indentation or other markers may come first
+        return self._prefix_pos == i
+
+
 def commonmark_index_backtick_runs(text):
     r"""List where every run of backticks starts, grouped by its length.
 
@@ -1594,13 +1738,18 @@ def commonmark_scan_delimiter_run(
 
 
 def commonmark_lookahead_closer_widths(
-    next_chunk, boundary_prev_ch=None, boundary_next_ch=None
+    next_chunk, boundary_prev_ch=None, boundary_next_ch=None, bullet_start=None
 ):
     """Find which emphasis runs could be closed by text that follows.
 
     - ``next_chunk`` is the start of the next piece of the message.
     - Returns ``{char: width}`` for each ``*`` or ``_`` closer found.
     - Markers inside code or links do not count.
+    - A ``*`` list item begins a new block of text, so nothing from its
+      bullet onwards counts either. The caller leaves out the text after any
+      other new block.
+    - ``bullet_start`` says where a bullet may begin on the first line (see
+      ``commonmark_bullet_start()``).
 
     Examples:
 
@@ -1617,6 +1766,8 @@ def commonmark_lookahead_closer_widths(
     n = len(next_chunk)
     # Index backticks so ``*`` and ``_`` inside code are not treated as markup.
     backtick_runs = commonmark_index_backtick_runs(next_chunk)
+    # Tells a bullet from a closing marker
+    bullets = _CmBulletFinder(next_chunk, bullet_start)
     while i < n:
         ch = next_chunk[i]
         # Skip escape pairs -- an escaped delimiter can never close a span.
@@ -1674,6 +1825,13 @@ def commonmark_lookahead_closer_widths(
                 boundary_next_ch=boundary_next_ch,
             )
             run = j - i
+            if ch == "*" and run == 1 and bullets.found(i, next_ch):
+                if next_ch in (" ", "\t"):
+                    # Emphasis cannot carry on into a list item
+                    break
+                # An empty bullet leaves the text around it as it was
+                i = j
+                continue
             if commonmark_can_close_emphasis(ch, prev_ch, next_ch):
                 width = min(run, 3)
                 if width > widths.get(ch, 0):
@@ -1801,6 +1959,7 @@ def commonmark_repair_chunk(
     next_chunk=None,
     next_chunk_boundary_ch=None,
     record_atoms=None,
+    bullet_start=0,
 ):
     """Fix one piece of a split Markdown message so it displays correctly.
 
@@ -1810,6 +1969,9 @@ def commonmark_repair_chunk(
       with ``{}`` and pass the returned state to the next call.
     - ``next_chunk`` is the text that comes next, used to check that a
       style really does close later.
+    - ``bullet_start`` says where a bullet may begin when ``text`` starts
+      partway through a line, so a ``*`` there is not mistaken for one. Use
+      ``commonmark_bullet_start()`` to work it out.
     - Returns ``(fixed_text, pending)``.
 
     Example: ``commonmark_repair_chunk("**hello", {}, " world**")``
@@ -1820,6 +1982,8 @@ def commonmark_repair_chunk(
 
     - ``"plain"``: ordinary text, safe to cut anywhere.
     - ``"literal"``: one escape, code span, or link that must stay whole.
+    - ``"block"``: where a list item, a heading or a blank line ends the
+      text before it. Emphasis cannot carry on past it.
     - ``"delimiter"``: a ``*`` or ``_`` run.
     - ``"consumed"``: markup already closed by an earlier piece.
     - ``"resume"``: text plus the updated ``pending`` state.
@@ -1847,10 +2011,6 @@ def commonmark_repair_chunk(
     n = len(text)
     # Index backtick runs for efficient matching.
     backtick_runs = commonmark_index_backtick_runs(text)
-
-    # Pick a placeholder character proven not to collide with this
-    # chunk's own real content before recording any delimiter runs.
-    sentinel = commonmark_pick_emphasis_sentinel(text)
 
     # Resume code, links, or escapes started in the previous chunk.
     # Keep these fragments together and save the resulting state so a later
@@ -1942,6 +2102,18 @@ def commonmark_repair_chunk(
             # Still nothing to consume; keep waiting for a real chunk.
             pending["in_escape"] = True
 
+    # Tells a bullet from emphasis
+    bullets = _CmBulletFinder(text, bullet_start)
+    # Where each new block of text begins, with the next one last. Include the
+    # character after the cut, since a marker needs a space after it.
+    new_blocks = [
+        match.end()
+        for match in _NEW_BLOCK_RE.finditer(text + (next_chunk or "")[:1])
+        if match.end() < n
+    ][::-1]
+    # How many delimiter runs came before the latest new block
+    block_start = 0
+
     # Scan the remainder of this chunk.
     while i < n:
         # Remember where this parsed section begins so it can be reused later.
@@ -2028,6 +2200,19 @@ def commonmark_repair_chunk(
             )
             run = j - i
 
+            if ch == "*" and run == 1 and bullets.found(i, next_ch):
+                # This is a bullet and not emphasis, so leave it as it is
+                out.append(ch)
+                i = j
+                if next_ch in (" ", "\t"):
+                    # Emphasis cannot carry on into a list item
+                    block_start = len(delimiters)
+                    _record(start, i, "block", ch)
+                else:
+                    # An empty bullet leaves the text around it as it was
+                    _record(start, i, "literal", ch)
+                continue
+
             # Consume closers already rendered in the previous chunk.
             # Save consumed markers so reused scans update state too.
             consumed_markers = []
@@ -2040,23 +2225,30 @@ def commonmark_repair_chunk(
                 else:
                     break
 
-            if run > 0:
+            # The characters on either side decide what this run can do
+            can_open = commonmark_can_open_emphasis(ch, prev_ch, next_ch)
+            can_close = commonmark_can_close_emphasis(ch, prev_ch, next_ch)
+
+            if not (can_open or can_close or consumed_markers):
+                # This run can never be emphasis, so it is escaped right away
+                # instead of being looked at again for every cut tried.
+                out.append(f"\\{ch}" * run)
+                _record(start, j, "literal", out[-1])
+
+            elif run > 0:
                 # Record remaining width for the chunk-wide matching pass.
                 descriptor = {
                     "char": ch,
                     "numdelims": run,
                     "origdelims": run,
-                    "can_open": commonmark_can_open_emphasis(
-                        ch, prev_ch, next_ch
-                    ),
-                    "can_close": commonmark_can_close_emphasis(
-                        ch, prev_ch, next_ch
-                    ),
+                    "can_open": can_open,
+                    "can_close": can_close,
                     "events": [],
+                    # Where its markers go once the matching is done
+                    "position": len(out),
                 }
                 delimiters.append(descriptor)
-                index = len(delimiters) - 1
-                out.append(f"{sentinel}{index}{sentinel}")
+                out.append("")
                 # Save a description before matching changes the live copy.
                 # Each reused prefix must begin with the same original values.
                 _record(
@@ -2181,13 +2373,28 @@ def commonmark_repair_chunk(
             _record(start, i, "literal", out[-1])
             continue
 
+        # Pass over any that were inside code or links read above
+        while new_blocks and new_blocks[-1] < i:
+            new_blocks.pop()
+
+        if new_blocks and new_blocks[-1] == i:
+            # Emphasis cannot carry on past this point
+            block_start = len(delimiters)
+            out.append(ch)
+            i += 1
+            _record(start, i, "block", ch)
+            continue
+
+        # Ordinary text goes no further than the next new block
+        plain_end = new_blocks[-1] if new_blocks else n
+
         # Group ordinary characters to reduce repeated append calls.
         # An unhandled markup-like character stands alone so the
         # following character is checked normally on the next pass.
         if ch in "\\`<*_[]":
             i += 1
         else:
-            while i < n and text[i] not in "\\`<*_[]":
+            while i < plain_end and text[i] not in "\\`<*_[]":
                 i += 1
         out.append(text[start:i])
         # Plain text can be safely shortened when rebuilding a smaller prefix.
@@ -2202,34 +2409,53 @@ def commonmark_repair_chunk(
         # Restore source order after adding delayed label records.
         record_atoms.sort(key=lambda atom: atom[0])
 
+    next_bullet_start = None
+    if next_chunk:
+        # Join both sides to see a marker or a blank line cut in two
+        joined = text + next_chunk
+        next_bullet_start = commonmark_bullet_start(joined, n, 0, bullet_start)
+
+        # Only the rest of this paragraph can close emphasis
+        paragraph_end = _commonmark_paragraph_end(joined, n, 0, len(joined))
+        if paragraph_end < len(joined):
+            next_chunk = joined[n:paragraph_end]
+            next_chunk_boundary_ch = joined[paragraph_end]
+
     return _commonmark_resolve_emphasis(
         out,
         delimiters,
-        sentinel,
         text_len=n,
         last_char=(text[-1] if text else None),
         pending=pending,
         next_chunk=next_chunk,
         next_chunk_boundary_ch=next_chunk_boundary_ch,
+        next_bullet_start=next_bullet_start,
+        block_start=block_start,
     )
 
 
 def _commonmark_resolve_emphasis(
     out,
     delimiters,
-    sentinel,
     text_len,
     last_char,
     pending,
     next_chunk,
     next_chunk_boundary_ch,
     closer_widths=None,
+    next_bullet_start=None,
+    block_start=0,
 ):
     """Resolve ``*`` and ``_`` runs and return ``(text, new_pending)``.
 
     ``text_len`` and ``last_char`` describe the requested prefix.
     ``closer_widths`` may supply precomputed closing-marker widths so the
-    function does not need to scan ``next_chunk`` again.
+    function does not need to scan ``next_chunk`` again. Otherwise
+    ``next_bullet_start`` is the ``commonmark_bullet_start()`` of
+    ``next_chunk``.
+    ``block_start`` is how many runs came before the latest list item,
+    heading or blank line. Those are not carried past the cut, as emphasis
+    ends there.
     """
     # Resolve emphasis after every run in the chunk is known.
     commonmark_match_emphasis(delimiters)
@@ -2241,9 +2467,7 @@ def _commonmark_resolve_emphasis(
     # Treat a final single marker as literal and a final empty pair as noise.
     last_index = len(delimiters) - 1
     trailing_empty = (
-        bool(delimiters)
-        and bool(out)
-        and out[-1] == f"{sentinel}{last_index}{sentinel}"
+        bool(delimiters) and delimiters[-1]["position"] == len(out) - 1
     )
 
     # Classify edge runs using the characters around the lookahead slice,
@@ -2253,6 +2477,7 @@ def _commonmark_resolve_emphasis(
             next_chunk,
             boundary_prev_ch=last_char,
             boundary_next_ch=next_chunk_boundary_ch,
+            bullet_start=next_bullet_start,
         )
     else:
         lookahead_closer_widths = closer_widths
@@ -2263,7 +2488,8 @@ def _commonmark_resolve_emphasis(
         # Carry an opener only when lookahead contains a possible closer.
         available_width = lookahead_closer_widths.get(descriptor["char"], 0)
         if (
-            not descriptor["can_open"]
+            index < block_start
+            or not descriptor["can_open"]
             or not descriptor["extendable"]
             or descriptor["numdelims"] <= 0
             or not available_width
@@ -2312,22 +2538,32 @@ def _commonmark_resolve_emphasis(
     for opened in reversed(forced_open_groups):
         out.extend(opened)
 
-    def _substitute(match):
-        descriptor = delimiters[int(match.group(1))]
-        if "_forced_text" in descriptor:
-            return descriptor["_forced_text"]
-        char = descriptor["char"]
-        # Escape unmatched width that cannot become emphasis.
-        leftover = _commonmark_escape_literal(char * descriptor["numdelims"])
-        close_part, open_part = commonmark_render_emphasis_events(
-            descriptor["events"], (char * 2, char * 2), (char, char)
-        )
-        return close_part + leftover + open_part
+    # Most runs share a few combinations of markers, so build each one once
+    markers = {}
 
-    marker_re = _commonmark_emphasis_marker_pattern(sentinel)
-    resolved_text = marker_re.sub(_substitute, "".join(out))
+    # Put the markers of every run in the place kept for them
+    for descriptor in delimiters:
+        rendered = descriptor.get("_forced_text")
+        if rendered is None:
+            # Escape unmatched width that cannot become emphasis.
+            char = descriptor["char"]
+            rendered = f"\\{char}" * descriptor["numdelims"]
+            if descriptor["events"]:
+                key = (char, *descriptor["events"])
+                if key not in markers:
+                    markers[key] = commonmark_render_emphasis_events(
+                        descriptor["events"],
+                        (char * 2, char * 2),
+                        (char, char),
+                    )
 
-    return resolved_text, new_pending
+                # Matched markers go on either side of what is left over
+                close_part, open_part = markers[key]
+                rendered = close_part + rendered + open_part
+
+        out[descriptor["position"]] = rendered
+
+    return "".join(out), new_pending
 
 
 # ---------------------------------------------------------------------------
@@ -2376,14 +2612,17 @@ class _CmCloserRunIndex:
     ``_`` so repeated prefix checks do not scan the same text again.
     """
 
-    __slots__ = ("_ends", "_starts", "_table")
+    __slots__ = ("_blocks", "_ends", "_starts", "_table")
 
-    def __init__(self, starts, ends, widths):
+    def __init__(self, starts, ends, widths, blocks):
         # Runs arrive in source order, so no sorting is needed. Keep every run
         # for boundary checks; a zero width means it cannot close markup.
         self._starts = starts
         self._ends = ends
         self._table = _cm_build_range_max_table(widths)
+        # Where each new block of text begins, in order. Emphasis cannot
+        # carry on past one.
+        self._blocks = blocks
 
     def widest_in_window(self, window_start, window_end):
         """Return the widest closing run visible in this range, up to 3.
@@ -2391,6 +2630,11 @@ class _CmCloserRunIndex:
         Partly visible runs are shortened to the visible width. Call
         ``straddles()`` first and use a direct scan when a boundary cuts a run.
         """
+        # Stop at the first new block in the range
+        block = bisect_left(self._blocks, window_start)
+        if block < len(self._blocks):
+            window_end = min(window_end, self._blocks[block])
+
         starts = self._starts
         ends = self._ends
         n = len(starts)
@@ -2428,12 +2672,14 @@ class _CmCloserRunIndex:
         return idx >= 0 and starts[idx] < position < self._ends[idx]
 
 
-def commonmark_scan_closer_runs(text, boundary_next_ch=None):
+def commonmark_scan_closer_runs(text, boundary_next_ch=None, bullet_start=0):
     """Index the ``*`` and ``_`` runs in ``text`` that could close emphasis.
 
     - Built once so the same text can be checked many times quickly.
     - Stops at the first escape, code span, or link, because those can
       change the meaning of text after them.
+    - ``bullet_start`` says where a bullet may begin on the first line (see
+      ``commonmark_bullet_start()``).
     - Returns ``(index_by_char, covered_end)``:
 
       - ``index_by_char`` has one index for ``*`` and one for ``_``.
@@ -2445,6 +2691,10 @@ def commonmark_scan_closer_runs(text, boundary_next_ch=None):
     starts = {"*": [], "_": []}
     ends = {"*": [], "_": []}
     widths = {"*": [], "_": []}
+    # Tells a bullet from a closing marker
+    bullets = _CmBulletFinder(text, bullet_start)
+    # Where each new block of text begins
+    blocks = [match.end() for match in _NEW_BLOCK_RE.finditer(text)]
 
     i = 0
     n = len(text)
@@ -2458,39 +2708,69 @@ def commonmark_scan_closer_runs(text, boundary_next_ch=None):
             j, prev_ch, next_ch = commonmark_scan_delimiter_run(
                 text, i, boundary_next_ch=boundary_next_ch
             )
+            is_bullet = ch == "*" and j - i == 1 and bullets.found(i, next_ch)
+            if is_bullet and next_ch in (" ", "\t"):
+                blocks.append(i)
+
             # Record every run so boundaries that split an unusable run are
             # detected too. Store zero when it cannot close markup.
             starts[ch].append(i)
             ends[ch].append(j)
             widths[ch].append(
                 min(j - i, 3)
-                if commonmark_can_close_emphasis(ch, prev_ch, next_ch)
+                if not is_bullet
+                and commonmark_can_close_emphasis(ch, prev_ch, next_ch)
                 else 0
             )
             i = j
             continue
         i += 1
 
+    # Bullets were added after the others, so put them in order
+    blocks.sort()
+
     index_by_char = {
-        ch: _CmCloserRunIndex(starts[ch], ends[ch], widths[ch])
+        ch: _CmCloserRunIndex(starts[ch], ends[ch], widths[ch], blocks)
         for ch in ("*", "_")
     }
     return index_by_char, i
 
 
-def commonmark_scan_repair_region(text, pending, lookahead_span):
+def commonmark_scan_repair_region(
+    text, pending, lookahead_span, bullet_start=0
+):
+    """Scan text once and return ``(sections, covered_end, sentinel)``.
+
+    - Does the same as ``commonmark_scan_repair_sections()``, which explains
+      the arguments and the first two values.
+    - ``sentinel`` is the marker from ``commonmark_pick_emphasis_sentinel()``.
+      The repair does not need it, but existing callers expect three values.
+    """
+    atoms, covered_end = commonmark_scan_repair_sections(
+        text, pending, lookahead_span, bullet_start
+    )
+    return (
+        atoms,
+        covered_end,
+        commonmark_pick_emphasis_sentinel(text[:covered_end]),
+    )
+
+
+def commonmark_scan_repair_sections(
+    text, pending, lookahead_span, bullet_start=0
+):
     """Scan text once so many shorter cuts of it can be repaired quickly.
 
     - Used when searching for the longest piece that fits a length limit.
     - Pass the results to ``commonmark_materialize_repair()``, with the
       same ``pending`` and ``lookahead_span``.
-    - Returns ``(recorded_sections, covered_end, sentinel)``:
+    - ``bullet_start`` says where a bullet may begin when ``text`` starts
+      partway through a line (see ``commonmark_repair_chunk()``).
+    - Returns ``(recorded_sections, covered_end)``:
 
       - ``recorded_sections``: ``(start, end, kind, payload)`` entries
         (see ``commonmark_repair_chunk()``).
       - ``covered_end``: how far the sections can be reused.
-      - ``sentinel``: the marker from
-        ``commonmark_pick_emphasis_sentinel()``.
 
     Example: ``"**hello world**"`` records a ``"delimiter"``, a
     ``"plain"`` section ``"hello world"``, and another ``"delimiter"``.
@@ -2512,6 +2792,7 @@ def commonmark_scan_repair_region(text, pending, lookahead_span):
         next_chunk=(lookahead or None),
         next_chunk_boundary_ch=lookahead_boundary_ch,
         record_atoms=atoms,
+        bullet_start=bullet_start,
     )
 
     # An unfinished ``<`` may become an autolink when more text is available.
@@ -2519,14 +2800,10 @@ def commonmark_scan_repair_region(text, pending, lookahead_span):
     for atom_index, (atom_start, _end, kind, payload) in enumerate(atoms):
         if kind == "plain" and payload == "<":
             covered_end = atom_start
-            region = text[:covered_end]
             atoms = atoms[:atom_index]
             break
 
-    # One unique placeholder is safe for every shorter prefix of this region.
-    sentinel = commonmark_pick_emphasis_sentinel(region)
-
-    return atoms, covered_end, sentinel
+    return atoms, covered_end
 
 
 def commonmark_materialize_repair(
@@ -2540,6 +2817,7 @@ def commonmark_materialize_repair(
     lookahead_span,
     closer_index=None,
     closer_covered_end=None,
+    bullet_start=0,
 ):
     """Repair the first ``cut`` characters of ``body`` from ``offset``,
     reusing a scan from ``commonmark_scan_repair_region()``.
@@ -2547,7 +2825,9 @@ def commonmark_materialize_repair(
     - Gives the same result as ``commonmark_repair_chunk()`` with
       ``next_chunk`` set to the next ``lookahead_span`` characters.
     - Pass the values from ``commonmark_scan_repair_region()`` with the
-      same ``pending`` state.
+      same ``pending`` state and ``bullet_start``.
+    - ``sentinel`` is not used and may be ``None``. It is accepted so that
+      existing calls keep working.
     - ``closer_index`` and ``closer_covered_end`` (from
       ``commonmark_scan_closer_runs()``) are optional but save a rescan.
 
@@ -2566,6 +2846,7 @@ def commonmark_materialize_repair(
             pending,
             next_chunk=lookahead or None,
             next_chunk_boundary_ch=boundary_next_ch,
+            bullet_start=bullet_start,
         )
 
     if cut <= 0:
@@ -2600,6 +2881,7 @@ def commonmark_materialize_repair(
     # each query replays carried-marker changes independently.
     out = []
     delimiters = []
+    block_start = 0
     working_pending = dict(pending)
     for _start, _end, kind, payload in included:
         if kind == "resume":
@@ -2616,11 +2898,16 @@ def commonmark_materialize_repair(
                     "can_open": payload["can_open"],
                     "can_close": payload["can_close"],
                     "events": [],
+                    "position": len(out),
                 }
             )
-            out.append(f"{sentinel}{len(delimiters) - 1}{sentinel}")
+            out.append("")
             for marker in payload["consumed_markers"]:
                 working_pending[marker] = working_pending.get(marker, 0) - 1
+        elif kind == "block":
+            # Runs before a new block are not carried onwards
+            out.append(payload)
+            block_start = len(delimiters)
         elif kind == "consumed":
             # This run produced no text, but its state change still applies.
             for marker in payload["consumed_markers"]:
@@ -2637,7 +2924,8 @@ def commonmark_materialize_repair(
 
     # Express this prefix's lookahead range relative to the shared scan.
     rel_start = cut
-    rel_end = cut + lookahead_span
+    # There is nothing to look at past the end of the message.
+    rel_end = min(cut + lookahead_span, len(body) - offset)
 
     closer_widths = None
     if closer_index is not None and rel_end <= closer_covered_end:
@@ -2657,27 +2945,34 @@ def commonmark_materialize_repair(
         return _commonmark_resolve_emphasis(
             out,
             delimiters,
-            sentinel,
             text_len=cut,
             last_char=last_char,
             pending=working_pending,
             next_chunk=None,
             next_chunk_boundary_ch=None,
             closer_widths=closer_widths,
+            block_start=block_start,
         )
 
+    # Only the rest of this paragraph can close emphasis
+    lookahead_end = _commonmark_paragraph_end(
+        body, abs_cut, offset, min(lookahead_end, len(body))
+    )
     lookahead = body[abs_cut:lookahead_end]
     boundary_next_ch = body[lookahead_end : lookahead_end + 1] or None
 
     return _commonmark_resolve_emphasis(
         out,
         delimiters,
-        sentinel,
         text_len=cut,
         last_char=last_char,
         pending=working_pending,
         next_chunk=(lookahead or None),
         next_chunk_boundary_ch=boundary_next_ch,
+        next_bullet_start=commonmark_bullet_start(
+            body, abs_cut, offset, bullet_start
+        ),
+        block_start=block_start,
     )
 
 

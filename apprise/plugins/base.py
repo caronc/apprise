@@ -50,6 +50,7 @@ from ..common import (
     PersistentStoreMode,
 )
 from ..conversion import (
+    commonmark_bullet_start,
     commonmark_repair_chunk,
     convert_between,
     split_dialect_chunk,
@@ -1357,20 +1358,25 @@ class NotifyBase(URLBase):
                     else room
                 )
                 prefix = body[:cut_at].rstrip()
+
+                # An odd run of trailing backslashes means the last one
+                # lost the character it escaped; drop it so it does not
+                # dangle at the end of the message. The text looked at below
+                # then begins with it, so the character it escapes is not
+                # mistaken for a closing marker.
+                if repair and (len(prefix) - len(prefix.rstrip("\\"))) % 2:
+                    prefix = prefix[:-1].rstrip()
+
+                # Leading spaces stay, since they may be indentation
                 truncated = prefix.lstrip("\r\n\x0b\x0c")
                 if not repair:
                     break
 
-                # An odd run of trailing backslashes means the last one
-                # lost the character it escaped; drop it so it does not
-                # dangle at the end of the message.
-                if (len(truncated) - len(truncated.rstrip("\\"))) % 2:
-                    truncated = truncated[:-1].rstrip()
-
                 # Repair truncated constructs before dialect conversion.
                 # Bounded discarded text can identify a possible closer.
                 lookahead_end = cut_at + body_maxlen * 8
-                # A marker after trimmed whitespace cannot close emphasis.
+                # Include trimmed whitespace, since a marker that follows it
+                # cannot close emphasis.
                 lookahead = body[len(prefix) : lookahead_end]
                 boundary_next_ch = (
                     body[lookahead_end : lookahead_end + 1] or None
@@ -1561,11 +1567,18 @@ class NotifyBase(URLBase):
 
         pieces: list[str] = []
         pending: dict[str, Any] = {}
+        # Where a bullet may begin in the next piece
+        bullet_start: int | None = 0
         start = 0
         while start < len(body):
             # The most this piece may hold, and how much text to give it
             piece_limit = limit if pieces else first_limit
             room = piece_limit
+
+            if body[start] in "\r\n":
+                # This line break is trimmed, so the piece opens a new line
+                bullet_start = 0
+
             while True:
                 text = cut(start, room)
                 end = start + len(text)
@@ -1581,11 +1594,17 @@ class NotifyBase(URLBase):
                     body[lookahead_end : lookahead_end + 1] or None
                 )
                 piece, carried = commonmark_repair_chunk(
-                    text.lstrip("\r\n\x0b\x0c"),
+                    tidy(text),
                     pending,
                     next_chunk=lookahead or None,
                     next_chunk_boundary_ch=boundary_next_ch,
+                    bullet_start=bullet_start,
                 )
+
+                # A backslash before trimmed whitespace has nothing left to
+                # escape, so the next piece starts as normal Markdown.
+                if start + len(text) < end:
+                    carried.pop("in_escape", None)
 
                 # Stop once it fits, or when there is nothing left to trim
                 size = text_size(piece, in_bytes)
@@ -1597,6 +1616,9 @@ class NotifyBase(URLBase):
 
             pieces.append(piece)
             pending = carried
+            bullet_start = commonmark_bullet_start(
+                body, end, start, bullet_start
+            )
             start = end
 
         return pieces
