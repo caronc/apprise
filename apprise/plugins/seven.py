@@ -266,13 +266,12 @@ class NotifySeven(NotifyBase):
                         r.status_code
                     )
                     self.logger.warning(
-                        "Failed to send seven notification to {}: "
-                        "{}{}error={}.".format(
-                            ",".join(target),
-                            status_str,
-                            ", " if status_str else "",
-                            r.status_code,
-                        )
+                        "Failed to send seven notification to %s: "
+                        "%s%serror=%s.",
+                        target,
+                        status_str,
+                        ", " if status_str else "",
+                        r.status_code,
                     )
                     self.logger.debug(
                         "Response Details:\r\n%r", (r.content or b"")[:2000]
@@ -281,8 +280,49 @@ class NotifySeven(NotifyBase):
                     # Mark our failure
                     has_error = True
                     continue
-                else:
-                    self.logger.info(f"Sent seven notification to {target}.")
+
+                # seven answers a refused message with HTTP 200 as well, so
+                # its return code needs inspecting too.
+                try:
+                    content = json.loads(r.content)
+
+                except (AttributeError, RecursionError, TypeError, ValueError):
+                    # Not JSON (or nested too deeply to read); the HTTP
+                    # status is all we have to go on
+                    content = None
+
+                # The code is either in the object shown above, or it is the
+                # whole response (such as "900" for an invalid API key)
+                code = (
+                    content.get("success")
+                    if isinstance(content, dict)
+                    else content
+                )
+
+                # Only 100 means that the message was accepted
+                if isinstance(code, (int, str)) and str(code) != "100":
+                    try:
+                        # Only a number is shown in our warning
+                        error = int(code)
+
+                    except ValueError:
+                        # Not a number; the debug output holds the full reply
+                        error = None
+
+                    self.logger.warning(
+                        "seven refused the notification to %s: error=%s.",
+                        target,
+                        error,
+                    )
+                    self.logger.debug(
+                        "Response Details:\r\n%r", (r.content or b"")[:2000]
+                    )
+
+                    # Mark our failure
+                    has_error = True
+                    continue
+
+                self.logger.info(f"Sent seven notification to {target}.")
             except requests.RequestException as e:
                 self.logger.warning(
                     f"A Connection error occurred sending seven:{target} "

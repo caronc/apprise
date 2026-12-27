@@ -25,6 +25,7 @@
 # ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 # POSSIBILITY OF SUCH DAMAGE.
 # Disable logging for a cleaner testing output
+from json import loads
 import logging
 from unittest import mock
 
@@ -189,3 +190,122 @@ def test_plugin_seven_edge_cases(mock_post):
     # No apikey specified
     with pytest.raises(AppriseImproperlyConfigured):
         NotifySeven(apikey=None, source=source)
+
+
+@pytest.mark.parametrize(
+    "content,expected",
+    [
+        (b'{"success": "100", "messages": []}', True),
+        (b'"100"', True),
+        (b"100", True),
+        # Nothing to go on but the HTTP status
+        (b"{}", True),
+        (b"[]", True),
+        (b"not json", True),
+        (None, True),
+        # The answer to an invalid API key
+        (b'"900"', False),
+        (b"900", False),
+        # Too little credit
+        (b'{"success": "500", "messages": []}', False),
+        # Sending to at least one recipient failed
+        (b'{"success": "101", "messages": []}', False),
+        # Not a number, but not a success either
+        (b'{"success": "refused"}', False),
+    ],
+)
+@mock.patch("requests.post")
+def test_plugin_seven_refused(mock_post, content, expected):
+    """NotifySeven() reports messages refused with an HTTP 200."""
+
+    mock_post.return_value = mock.Mock(
+        content=content, status_code=requests.codes.ok
+    )
+
+    obj = Apprise.instantiate("seven://{}/15551232000".format("a" * 25))
+    assert isinstance(obj, NotifySeven)
+    assert obj.send(body="test") is expected
+
+
+@mock.patch("requests.post")
+def test_plugin_seven_refused_target(mock_post):
+    """NotifySeven() carries on with the next number after a refused one."""
+
+    mock_post.side_effect = [
+        mock.Mock(content=b'"202"', status_code=requests.codes.ok),
+        mock.Mock(
+            content=b'{"success": "100"}', status_code=requests.codes.ok
+        ),
+    ]
+
+    obj = Apprise.instantiate(
+        "seven://{}/15551232000/15551232001".format("a" * 25)
+    )
+    assert isinstance(obj, NotifySeven)
+    assert obj.send(body="test") is False
+    assert mock_post.call_count == 2
+
+
+@mock.patch("requests.post")
+def test_plugin_seven_refused_retry(mock_post):
+    """NotifySeven() only retries the number that was refused."""
+
+    accepted = mock.Mock(
+        content=b'{"success": "100"}', status_code=requests.codes.ok
+    )
+    mock_post.side_effect = [
+        mock.Mock(content=b'"600"', status_code=requests.codes.ok),
+        accepted,
+        accepted,
+    ]
+
+    aobj = Apprise()
+    assert aobj.add(
+        "seven://{}/15551232000/15551232001?retry=1".format("a" * 25)
+    )
+    assert aobj.notify(body="test")
+
+    # The accepted number was not contacted a second time
+    assert [
+        loads(call[1]["data"])["to"] for call in mock_post.call_args_list
+    ] == ["+15551232000", "+15551232001", "+15551232000"]
+
+
+@pytest.mark.parametrize(
+    "status_code,content",
+    [
+        # Refused with an HTTP error
+        (requests.codes.internal_server_error, b"my-secret-key"),
+        # Refused with a reply that repeats our key and tries to start a new
+        # log line
+        (requests.codes.ok, b'{"success": "my-secret-key\\nfake"}'),
+    ],
+)
+@mock.patch("requests.post")
+def test_plugin_seven_refused_log(mock_post, status_code, content, caplog):
+    """NotifySeven() warns with the phone number, but not with the reply."""
+
+    mock_post.return_value = mock.Mock(
+        content=content, status_code=status_code
+    )
+
+    obj = Apprise.instantiate("seven://my-secret-key/15551232000")
+    logging.disable(logging.NOTSET)
+    try:
+        with caplog.at_level(logging.DEBUG, logger="apprise"):
+            assert obj.send(body="test") is False
+
+    finally:
+        logging.disable(logging.CRITICAL)
+
+    # One warning, holding nothing that came from the service
+    warnings = [
+        r.getMessage() for r in caplog.records if r.levelno == logging.WARNING
+    ]
+    assert len(warnings) == 1
+    assert "15551232000" in warnings[0]
+    assert "my-secret-key" not in warnings[0]
+    assert "fake" not in warnings[0]
+
+    # The reply is still there for those who need to debug
+    assert "Response Details" in caplog.text

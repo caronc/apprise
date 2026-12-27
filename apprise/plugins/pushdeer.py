@@ -25,6 +25,8 @@
 # ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 # POSSIBILITY OF SUCH DAMAGE.
 
+from json import loads
+
 import requests
 
 from ..common import NotifyType
@@ -172,6 +174,43 @@ class NotifyPushDeer(NotifyBase):
                 return False
 
             else:
+                # PushDeer answers a refused message with HTTP 200 and a
+                # non-zero code, so the response body needs inspecting:
+                # {"code": 80501, "error": "..."}
+                try:
+                    content = loads(r.content)
+
+                except (AttributeError, RecursionError, TypeError, ValueError):
+                    # Not JSON (or nested too deeply to read); the HTTP
+                    # status is all we have to go on
+                    content = {}
+
+                # Anything other than a JSON object has no code to check
+                code = (
+                    content.get("code") if isinstance(content, dict) else None
+                )
+
+                # A code of 0 is a success
+                if code not in (None, 0, "0"):
+                    try:
+                        # Only a number is shown in our warning
+                        error = int(code)
+
+                    except (OverflowError, TypeError, ValueError):
+                        # Not a number; the debug output holds the full reply
+                        error = None
+
+                    self.logger.warning(
+                        "PushDeer refused the notification: error=%s.", error
+                    )
+
+                    self.logger.debug(
+                        "Response Details:\r\n%r", (r.content or b"")[:2000]
+                    )
+
+                    # Return; we're done
+                    return False
+
                 self.logger.info("Sent PushDeer notification.")
 
         except requests.RequestException as e:

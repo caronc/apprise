@@ -30,6 +30,7 @@ import logging
 from unittest import mock
 
 from helpers import AppriseURLTester
+import pytest
 import requests
 
 from apprise import Apprise, NotifyFormat
@@ -177,3 +178,66 @@ def test_plugin_pushdeer_url_options():
         assert obj2.redirects is False
         assert obj2.request_timeout == (8.0, 9.0)
         assert obj2.notify_format is NotifyFormat.MARKDOWN
+
+
+@pytest.mark.parametrize(
+    "content,expected",
+    [
+        (b'{"code": 0, "content": {"result": []}}', True),
+        (b'{"code": "0"}', True),
+        # Nothing to go on but the HTTP status
+        (b"{}", True),
+        (b"[]", True),
+        (b"not json", True),
+        (None, True),
+        # The answer to an invalid key
+        ('{"code": 80501, "error": "错误的Key"}'.encode(), False),
+        (b'{"code": "80501"}', False),
+        # Not a number, but not a success either
+        (b'{"code": "refused"}', False),
+        (b'{"code": [1]}', False),
+        (b'{"code": Infinity}', False),
+    ],
+)
+@mock.patch("requests.post")
+def test_plugin_pushdeer_refused(mock_post, content, expected):
+    """NotifyPushDeer() reports messages refused with an HTTP 200."""
+
+    mock_post.return_value = mock.Mock(
+        content=content, status_code=requests.codes.ok
+    )
+
+    obj = Apprise.instantiate("pushdeer://pushKey")
+    assert isinstance(obj, NotifyPushDeer)
+    assert obj.send(body="test") is expected
+
+
+@mock.patch("requests.post")
+def test_plugin_pushdeer_refused_log(mock_post, caplog):
+    """NotifyPushDeer() only shows a number from a refusal in its warning."""
+
+    # A reply that repeats our key and tries to start a new log line
+    mock_post.return_value = mock.Mock(
+        content=b'{"code": "mySecretKey\\nfake", "error": "mySecretKey"}',
+        status_code=requests.codes.ok,
+    )
+
+    obj = Apprise.instantiate("pushdeers://mySecretKey")
+    logging.disable(logging.NOTSET)
+    try:
+        with caplog.at_level(logging.DEBUG, logger="apprise"):
+            assert obj.send(body="test") is False
+
+    finally:
+        logging.disable(logging.CRITICAL)
+
+    # One warning, holding nothing that came from the service
+    warnings = [
+        r.getMessage() for r in caplog.records if r.levelno == logging.WARNING
+    ]
+    assert len(warnings) == 1
+    assert "mySecretKey" not in warnings[0]
+    assert "fake" not in warnings[0]
+
+    # The reply is still there for those who need to debug
+    assert "Response Details" in caplog.text

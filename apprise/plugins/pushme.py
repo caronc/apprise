@@ -163,6 +163,24 @@ class NotifyPushMe(NotifyBase):
                 return False
 
             else:
+                # PushMe answers a refused message with HTTP 200 as well.
+                # The body is "success" when the message was sent, and the
+                # reason of the failure in any other case.  An empty body
+                # leaves us with only the HTTP status to go on.
+                if (r.content or b"").strip() not in (b"", b"success"):
+                    # The reason is free text, so it is kept out of our warning
+                    self.logger.warning(
+                        "PushMe refused the notification; "
+                        "the reason is in the debug output."
+                    )
+
+                    self.logger.debug(
+                        "Response Details:\r\n%r", (r.content or b"")[:2000]
+                    )
+
+                    # Return; we're done
+                    return False
+
                 self.logger.info("Sent PushMe notification.")
 
         except requests.RequestException as e:
