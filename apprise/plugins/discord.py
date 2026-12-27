@@ -634,7 +634,7 @@ class NotifyDiscord(NotifyBase):
                 # Posted; a retry can safely skip it
                 self.mark_delivered("message")
 
-        elif body:
+        elif body or title:
             # Track extra embed fields (if used)
             fields: list[dict[str, str]] = []
 

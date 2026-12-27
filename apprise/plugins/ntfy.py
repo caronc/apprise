@@ -34,6 +34,7 @@
 #   ntfy://ntfy.local.domain/my-topic
 #   ntfys://ntfy.local.domain:8080/my-topic
 #   ntfy://ntfy.local.domain/?priority=max
+from base64 import b64encode
 from json import dumps, loads
 from os.path import basename
 import re
@@ -41,12 +42,9 @@ from urllib.parse import quote
 
 import requests
 
-from ..attachment.base import AttachBase
-from ..attachment.memory import AttachMemory
-from ..common import NotifyFormat, NotifyImageSize, NotifyType
+from ..common import NotifyFormat, NotifyImageSize, NotifyType, OverflowMode
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
-from ..utils.format import text_size
 from ..utils.parse import (
     is_hostname,
     parse_bool,
@@ -166,8 +164,8 @@ class NotifyNtfy(NotifyBase):
     # Support attachments
     attachment_support = True
 
-    # Maximum title length
-    title_maxlen = 200
+    # Maximum title length; ntfy refuses a longer one
+    title_maxlen = 1024
 
     # Maximum body length; ntfy turns a longer message into an attachment, or
     # refuses it when the server does not accept attachments
@@ -180,13 +178,8 @@ class NotifyNtfy(NotifyBase):
     # ntfy counts the title and message in bytes
     maxlen_in_bytes = True
 
-    # Message size calculates title and body together
-    overflow_amalgamate_title = True
-
-    # Defines the number of bytes our JSON object can not exceed in size or we
-    # know the upstream server will reject it.  We convert these into
-    # attachments
-    ntfy_json_upstream_size_limit = 8000
+    # Send a longer message as a file by default, so it is not refused
+    overflow_mode = OverflowMode.ATTACH
 
     # Allows the user to specify the NotifyImageSize object
     image_size = NotifyImageSize.XY_256
@@ -476,6 +469,10 @@ class NotifyNtfy(NotifyBase):
         else:
             image_url = None
 
+        # A split message carries the attach= URL on its first piece only, the
+        # same as any other attachment
+        link = bool(self.attach) and not kwargs.get("index")
+
         # Create a copy of the topics
         topics = list(self.topics)
         while len(topics) > 0:
@@ -541,10 +538,23 @@ class NotifyNtfy(NotifyBase):
                     # Leave this topic unmarked so a retry tries again
                     continue
 
+                if link:
+                    # ntfy accepts one attachment per message, so the attach=
+                    # URL is sent in a message of its own
+                    okay, _response = self._send(topic, image_url=image_url)
+                    if not okay:
+                        # Mark our failure, but continue to move on
+                        has_error = True
+                        continue
+
             else:
                 # Send our Notification Message
                 okay, _response = self._send(
-                    topic, body=body, title=title, image_url=image_url
+                    topic,
+                    body=body,
+                    title=title,
+                    image_url=image_url,
+                    link=link,
                 )
                 if not okay:
                     # Mark our failure, but contiue to move on
@@ -563,9 +573,13 @@ class NotifyNtfy(NotifyBase):
         title=None,
         attach=None,
         image_url=None,
+        link=True,
         **kwargs,
     ):
-        """Wrapper to the requests (post) object."""
+        """Wrapper to the requests (post) object.
+
+        Set ``link`` to False to leave out the attach= URL.
+        """
 
         # Prepare our headers
         headers = {
@@ -603,13 +617,15 @@ class NotifyNtfy(NotifyBase):
             if isinstance(self.port, int):
                 notify_url += f":{self.port}"
 
-        if not attach:
+        # Only look at whether we were given an attachment. Asking it if its
+        # content is still there could change the answer part way through.
+        if attach is None:
             headers["Content-Type"] = "application/json"
 
             data["topic"] = topic
             virt_payload = data
 
-            if self.attach:
+            if self.attach and link:
                 virt_payload["attach"] = self.attach
 
                 if self.filename:
@@ -623,14 +639,29 @@ class NotifyNtfy(NotifyBase):
             # Prepare our Header
             virt_payload["filename"] = attach.name
 
-            with attach as fp:
-                data = fp.read()
+            try:
+                with attach as fp:
+                    data = fp.read()
+
+            except OSError as e:
+                # The file was removed, or could not be retrieved again
+                self.logger.warning(
+                    "Could not read ntfy attachment"
+                    f" {attach.url(privacy=True)}."
+                )
+                self.logger.debug(f"I/O Exception: {e!s}")
+                return False, None
 
         if image_url:
             headers["X-Icon"] = image_url
 
-        if title:
+        if title and attach is None:
             virt_payload["title"] = title
+
+        elif title:
+            # A file's other details go in the URL, which servers often log,
+            # so the title is sent as a header instead
+            headers["X-Title"] = self.header_text(title)
 
         if body:
             virt_payload["message"] = body
@@ -665,46 +696,11 @@ class NotifyNtfy(NotifyBase):
         # Default response type
         response = None
 
-        if not attach:
-            data = dumps(virt_payload)
-            if (
-                len(data) > self.ntfy_json_upstream_size_limit
-                and text_size(body or "", True) <= self.body_maxlen
-            ):
-                # The message fits, but writing its letters as \uXXXX made
-                # the JSON too big. Send the letters as they are instead.
-                data = dumps(virt_payload, ensure_ascii=False).encode(
-                    "utf-8", "replace"
-                )
-
-            if len(data) > self.ntfy_json_upstream_size_limit:
-                # Convert to an attachment
-
-                if self.notify_format == NotifyFormat.MARKDOWN:
-                    mimetype = "text/markdown"
-
-                elif self.notify_format == NotifyFormat.TEXT:
-                    mimetype = "text/plain"
-
-                else:  # self.notify_format == NotifyFormat.HTML:
-                    mimetype = "text/html"
-
-                attach = AttachMemory(
-                    mimetype=mimetype,
-                    content="{title}{body}".format(
-                        title=title + "\n" if title else "", body=body
-                    ),
-                )
-
-                # Recursively send the message body as an attachment instead
-                return self._send(
-                    topic=topic,
-                    body="",
-                    title="",
-                    attach=attach,
-                    image_url=image_url,
-                    **kwargs,
-                )
+        if attach is None:
+            # ntfy also limits the size of the whole JSON. Send letters as they
+            # are, since writing them as \uXXXX could push a message that fits
+            # over that limit.
+            data = dumps(data, ensure_ascii=False).encode("utf-8", "replace")
 
         self.logger.debug(f"ntfy Payload: {virt_payload!s}")
         self.logger.debug(f"ntfy Headers: {headers!s}")
@@ -780,16 +776,29 @@ class NotifyNtfy(NotifyBase):
             self.logger.debug(f"Socket Exception: {e!s}")
 
         except OSError as e:
+            # The message and its attach= URL can be private, so they are only
+            # shown when debugging
             self.logger.warning(
-                "An I/O error occurred while handling {}.".format(
-                    attach.name
-                    if isinstance(attach, AttachBase)
-                    else virt_payload
-                )
+                "An I/O error occurred while sending to ntfy topic '%s'.",
+                topic,
             )
             self.logger.debug(f"I/O Exception: {e!s}")
 
         return False, response
+
+    @staticmethod
+    def header_text(text: str) -> str:
+        """Return text in a form that is safe to send as a header.
+
+        Plain English text is left as it is. Anything else is encoded in a
+        way ntfy can read: https://docs.ntfy.sh/publish/
+        """
+        text = text.strip()
+        if text.isascii() and text.isprintable() and "=?" not in text:
+            return text
+
+        encoded = b64encode(text.encode("utf-8", "replace")).decode("ascii")
+        return f"=?UTF-8?B?{encoded}?="
 
     @property
     def request_rate_per_sec(self) -> float:

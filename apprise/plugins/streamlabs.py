@@ -40,7 +40,7 @@ from typing import Any
 
 import requests
 
-from ..common import NotifyType
+from ..common import NotifyType, OverflowMode
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
 from ..utils.parse import parse_choice, validate_regex
@@ -95,8 +95,10 @@ class NotifyStreamlabs(NotifyBase):
     # Streamlabs Api endpoint
     notify_url = "https://streamlabs.com/api/v1.0/"
 
-    # The maximum allowable characters allowed in the body per message
-    body_maxlen = 255
+    # body_maxlen is set below as a @property.
+
+    # Shorten long messages by default, so they are not refused
+    overflow_mode = OverflowMode.TRUNCATE
 
     # Streamlabs does not publish a rate limit; a short pause between
     # requests avoids flooding it
@@ -225,6 +227,10 @@ class NotifyStreamlabs(NotifyBase):
             self.logger.warning(msg)
             self.logger.debug(f"Socket Exception: {e!s}")
             raise AppriseImproperlyConfigured(msg) from None
+
+        if self.call == StrmlabsCall.DONATION:
+            # Donations have no title field, so the title joins the body
+            self.title_maxlen = 0
 
         # Store the alert_type
         # only applicable when calling /alerts
@@ -388,18 +394,14 @@ class NotifyStreamlabs(NotifyBase):
 
         if self.call == StrmlabsCall.DONATION:
             # Donations have no title field, so the title (when given)
-            # is placed on the first line of the message instead
-            message = f"{title}\r\n{body}" if title else body
-
+            # is already on the first line of the body
             data = {
                 "name": self.name,
                 "identifier": self.identifier,
                 "amount": self.amount,
                 "currency": self.currency,
                 "access_token": self.access_token,
-                # The donation message must be less than 255 characters
-                # See: https://dev.streamlabs.com/v1.0/reference/donations-1
-                "message": message[:254],
+                "message": body,
             }
 
             # Always call throttle before any remote server i/o is made
@@ -443,6 +445,20 @@ class NotifyStreamlabs(NotifyBase):
                 return False
 
         return True
+
+    @property
+    def body_maxlen(self) -> int:
+        """The maximum allowable characters allowed in the body per message.
+
+        A donation must be less than 255 characters. Streamlabs lists no limit
+        for alerts, so they use the Apprise default.
+        See: https://dev.streamlabs.com/v1.0/reference/donations-1
+        """
+        return (
+            254
+            if self.call == StrmlabsCall.DONATION
+            else NotifyBase.body_maxlen
+        )
 
     @property
     def url_identifier(self):

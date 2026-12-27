@@ -276,7 +276,7 @@ class NotifyPushBullet(NotifyBase):
                 )
 
             body_key = ("body", recipient)
-            if body and not self.is_delivered(body_key):
+            if (body or title) and not self.is_delivered(body_key):
                 okay, response = self._send(
                     self.notify_url.format("pushes"), payload
                 )

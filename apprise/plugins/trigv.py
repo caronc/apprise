@@ -49,7 +49,7 @@ from uuid import uuid4
 
 import requests
 
-from ..common import NotifyType
+from ..common import NotifyType, OverflowMode
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
 from ..utils.parse import parse_list, validate_regex
@@ -131,6 +131,9 @@ class NotifyTrigv(NotifyBase):
 
     # The maximum allowable characters allowed in the body per message
     body_maxlen = 1000
+
+    # Shorten long messages by default, so the event is not refused
+    overflow_mode = OverflowMode.TRUNCATE
 
     # Define object URL templates
     templates = (
@@ -320,7 +323,7 @@ class NotifyTrigv(NotifyBase):
             }
 
             if body:
-                payload["description"] = body[: self.body_maxlen]
+                payload["description"] = body
 
             if self.supplemental_url:
                 payload["url"] = self.supplemental_url

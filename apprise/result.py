@@ -86,6 +86,11 @@ class AppriseResultStatus(IntEnum):
     # The service did not finish before its service or call deadline.
     TIMEOUT = 5
 
+    # The service can not send this kind of notification, such as a file to a
+    # service without attachment support. The message was not delivered.
+    # Only NotifyResult.status and NotifyAttempt.status use UNSUPPORTED.
+    UNSUPPORTED = 6
+
 
 class NotifyAttempt:
     """The raw outcome of one service call or retry.
@@ -101,7 +106,8 @@ class NotifyAttempt:
         logs: Optional[Iterable[NotifyLogEntry]] = None,
     ) -> None:
         """Initialize the outcome, duration, and logs for one attempt."""
-        # The raw outcome of this one call: SUCCESS, FAILURE, or TIMEOUT.
+        # The raw outcome of this one call: SUCCESS, FAILURE, TIMEOUT, or
+        # UNSUPPORTED.
         # Never NOMATCH -- see the class docstring.
         self.status = status
 
@@ -243,6 +249,10 @@ class NotifyResult:
         ):
             # No confirmed failure happened before Apprise ran out of time.
             self.status = AppriseResultStatus.TIMEOUT
+
+        elif last_status == AppriseResultStatus.UNSUPPORTED:
+            # Nothing went wrong; the service just can not send this.
+            self.status = AppriseResultStatus.UNSUPPORTED
 
         else:
             # A confirmed failure is more useful than a later timeout.

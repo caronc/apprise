@@ -155,6 +155,17 @@ With \fB\-\-exit\-codes=sysexits\fR, \fBapprise\fR exits instead with a status o
 There are too many service URL and combinations to list here\. It's best to visit the Apprise GitHub page \fIhttps://appriseit\.com/services/\fR and see what's available\. Also try out the Apprise URL Builder \fIhttps://appriseit\.com/url\-builder/\fR to easily construct the URLS this tool supports and works with\.
 .P
 The \fBenvironment variable\fR of \fBAPPRISE_URLS\fR (comma/space delimited) can be specified to provide the default set of URLs you wish to notify if none are otherwise specified\.
+.SS "LONG MESSAGES"
+Some services limit how long a message can be\. Add \fBoverflow=\fR to a service URL to choose what happens to a longer one:
+.IP "\(bu" 4
+\fBupstream\fR sends the message as it is and lets the service decide\. This is the default for most services\.
+.IP "\(bu" 4
+\fBtruncate\fR sends the part that fits and discards the rest\.
+.IP "\(bu" 4
+\fBsplit\fR sends the whole message as several notifications\.
+.IP "\(bu" 4
+\fBattach\fR sends the whole message as a file, for services that accept attachments\. The title is still sent as the title\.
+.IP "" 0
 .SH "EXAMPLES"
 Send a notification to multiple services by chaining their URLs:
 .IP "" 4
@@ -170,6 +181,14 @@ If you don't specify a \fB\-\-body\fR (\fB\-b\fR) then stdin is used allowing yo
 .nf
 $ cat /proc/cpuinfo | apprise \-vv \-t "cpu info" \e
     "mailto://myemail:mypass@gmail\.com"
+.fi
+.IP "" 0
+.P
+Send a long log as a file when it does not fit in a message:
+.IP "" 4
+.nf
+$ cat backup\.log | apprise \-vv \-t "Nightly Backup" \e
+    "ntfy://ntfy\.sh/mytopic?overflow=attach"
 .fi
 .IP "" 0
 .P

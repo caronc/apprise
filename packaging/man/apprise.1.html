@@ -352,6 +352,24 @@ this tool supports and works with.</p>
 <p>The <strong>environment variable</strong> of <code>APPRISE_URLS</code> (comma/space delimited) can be specified to
 provide the default set of URLs you wish to notify if none are otherwise specified.</p>
 
+<h3 id="LONG-MESSAGES">LONG MESSAGES</h3>
+
+<p>Some services limit how long a message can be. Add <code>overflow=</code> to a service
+URL to choose what happens to a longer one:</p>
+
+<ul>
+  <li>
+<strong>upstream</strong> sends the message as it is and lets the service decide. This is
+the default for most services.</li>
+  <li>
+<strong>truncate</strong> sends the part that fits and discards the rest.</li>
+  <li>
+<strong>split</strong> sends the whole message as several notifications.</li>
+  <li>
+<strong>attach</strong> sends the whole message as a file, for services that accept
+attachments. The title is still sent as the title.</li>
+</ul>
+
 <h2 id="EXAMPLES">EXAMPLES</h2>
 
 <p>Send a notification to multiple services by chaining their URLs:</p>
@@ -366,6 +384,12 @@ use the tool as part of your every day administration:</p>
 
 <pre><code>$ cat /proc/cpuinfo | apprise -vv -t "cpu info" \
     "mailto://myemail:mypass@gmail.com"
+</code></pre>
+
+<p>Send a long log as a file when it does not fit in a message:</p>
+
+<pre><code>$ cat backup.log | apprise -vv -t "Nightly Backup" \
+    "ntfy://ntfy.sh/mytopic?overflow=attach"
 </code></pre>
 
 <p>Turn system mail (from cron, for example) into notifications. With
