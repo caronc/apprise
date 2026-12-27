@@ -28,11 +28,13 @@
 import base64
 from collections.abc import Iterator
 import contextlib
+from contextvars import ContextVar
 import mimetypes
 import os
 import threading
 import time
 from typing import IO, Any, Optional
+import weakref
 
 from .. import exception
 from ..common import ContentLocation
@@ -41,24 +43,13 @@ from ..locale import gettext_lazy as _
 from ..url import URLBase
 from ..utils.parse import parse_bool
 
-
-class AttachThreadState(threading.local):
-    """What one thread is doing with an attachment.
-
-    Services sending in parallel share the attachment, but each thread sees
-    only its own values here.
-    """
-
-    def __init__(self) -> None:
-        """Start empty; this runs once for every thread."""
-        # Files opened by a with statement, newest last
-        self.pointers: list[IO[Any]] = []
-
-        # The last path this thread was told is available
-        self.checked: Optional[str] = None
-
-        # The last path this thread opened
-        self.opened: Optional[str] = None
+# The files opened by with statements, newest last since they can be nested.
+# Every thread and async task has its own, so each only closes what it opened
+# itself.  Each entry is the attachment and its file, or None when there is
+# nothing to close.
+ATTACH_ENTERED: ContextVar[
+    tuple[tuple[weakref.ref, Optional[IO[Any]]], ...]
+] = ContextVar("apprise_attach_entered", default=())
 
 
 class AttachBase(URLBase):
@@ -91,9 +82,9 @@ class AttachBase(URLBase):
     # 1 GB = 1048576000 bytes
     max_file_size = 1048576000
 
-    # With caching off, the seconds a copy may wait to be opened after it was
-    # retrieved. This lets one upload check a file and then send that file.
-    max_unread_age = 10
+    # A copy is always kept for this many seconds, even with caching turned
+    # off. It is only worth setting where retrieving the content is slow.
+    min_cache_age = 0
 
     # By default all attachments types are inaccessible.
     # Developers of items identified in the attachment plugin directory
@@ -150,9 +141,10 @@ class AttachBase(URLBase):
         number of seconds the previously retrieved can exist for before it
         should be considered expired.
 
-        Content is only retrieved again when it is about to be used, such as
-        by open(), path or an if statement.  The name, mimetype and size
-        always describe the copy already held.
+        Web content is always kept for a few seconds (see min_cache_age), even
+        with caching turned off.  After that, it is retrieved again when it is
+        next used, such as by open(), path or an if statement.  The name,
+        mimetype and size always describe the copy already held.
         """
 
         super().__init__(**kwargs)
@@ -179,18 +171,15 @@ class AttachBase(URLBase):
         # Absolute path to attachment
         self.download_path = None
 
-        # Track open file pointers
-        self.__pointers = set()
+        # Track open file pointers.  A weak set does not keep a file open by
+        # itself, so one that is forgotten after an error is still closed.
+        # Replace it instead of adding to it, since exists() reads it without
+        # holding the lock.
+        self.__pointers = weakref.WeakSet()
 
-        # Track what each thread is doing with this attachment
-        self.__thread = AttachThreadState()
-
-        # The last path opened by any thread
-        self.__opened = None
-
-        # Held while content is replaced or opened, so a file is never
-        # removed just before it is opened.  Each attachment has its own, so
-        # a slow download never holds up another attachment.
+        # Held while content is retrieved, read or removed, so a file never
+        # disappears just before it is opened.  Each attachment has its own,
+        # so a slow download never holds up another attachment.
         self._lock = threading.RLock()
 
         # Set our cache flag; it can be True, False, None, or a (positive)
@@ -241,13 +230,9 @@ class AttachBase(URLBase):
         cache setting), then content is re-retrieved prior to returning.
         """
 
-        if not self.exists():
-            # we could not obtain our path
-            return None
-
-        with self._lock:
-            # Another thread may have replaced the copy while we waited
-            return self.download_path if self.exists() else None
+        with self.held(fresh=True) as path:
+            # None if we could not obtain our path
+            return path
 
     @property
     def name(self):
@@ -256,8 +241,8 @@ class AttachBase(URLBase):
             # return our fixed content
             return self._name
 
-        with self.details() as available:
-            if not available:
+        with self.held() as path:
+            if not path:
                 # we could not obtain our name
                 return None
 
@@ -278,14 +263,14 @@ class AttachBase(URLBase):
 
         Content is cached once determied to prevent overhead of future calls.
         """
-        with self.details() as available:
-            if not available:
+        if self._mimetype:
+            # return our pre-calculated cached content
+            return self._mimetype if self.available() else None
+
+        with self.held() as path:
+            if not path:
                 # we could not obtain our attachment
                 return None
-
-            if self._mimetype:
-                # return our pre-calculated cached content
-                return self._mimetype
 
             if not self.detected_mimetype:
                 # guess_type() returns: (type, encoding) and sets type to None
@@ -305,30 +290,32 @@ class AttachBase(URLBase):
                 else self.unknown_mimetype
             )
 
-    def retrieved(self) -> bool:
-        """True if a copy is held, even one too old to be opened again."""
-        # Read the path once, since another thread may replace it
+    def available(self) -> bool:
+        """True if any copy is held; content is only retrieved without one."""
+        # Read the path once, since another thread may clear it
         path = self.download_path
-
-        # Access can be turned off after the content was retrieved
-        return (
+        if (
+            # Access can be turned off after the content was retrieved
             self.location != ContentLocation.INACCESSIBLE
-            and bool(path)
+            and path
             and os.path.isfile(path)
-        )
+        ):
+            return True
+
+        return self.exists()
 
     @contextlib.contextmanager
-    def details(self) -> Iterator[bool]:
-        """Keep our copy in place while its name, type or size is read.
+    def held(self, fresh: bool = False) -> Iterator[Optional[str]]:
+        """Provide the path to our copy, which is kept until the block ends.
 
-        Content is only retrieved when no copy is held at all.
+        - The path is None if the content could not be retrieved.
+        - ``fresh`` retrieves the content again if it has expired.
         """
-        # Retrieve before taking the lock, so time spent waiting on another
-        # thread's download counts towards our own time limit
-        available = self.retrieved() or self.exists()
+        # Retrieve before waiting for the lock, so that time spent waiting
+        # for another thread counts toward the download's time limit
+        found = self.exists() if fresh else self.available()
         with self._lock:
-            # Another thread may have replaced the copy while we waited
-            yield available and (self.retrieved() or self.exists())
+            yield self.download_path if found else None
 
     def exists(self, retrieve_if_missing=True):
         """Simply returns true if the object has downloaded and stored the
@@ -337,29 +324,22 @@ class AttachBase(URLBase):
             # our content is inaccessible
             return False
 
-        available = self.usable() or (retrieve_if_missing and self.download())
-        if available:
-            # This thread may now open the copy it was told about
-            self.__thread.checked = self.download_path
-
-        return available
-
-    def usable(self) -> bool:
-        """True if the copy we hold does not need to be retrieved again."""
         cache = (
             self.template_args["cache"]["default"]
             if self.cache is None
             else self.cache
         )
 
-        # Read the path once, since another thread may replace it
-        path = self.download_path
-
-        try:
+        # Never wait for the lock here; download() has to start its time limit
+        # before it waits for another thread.  A missing file raises an
+        # OSError.
+        with contextlib.suppress(OSError):
+            # Read the path once, since another thread may replace it
+            path = self.download_path
             if path and os.path.isfile(path):
                 # Content that is open is being sent right now. Retrieving it
                 # again would close it, so keep it whatever the cache setting.
-                if any(not fp.closed for fp in self.__pointers.copy()):
+                if any(not fp.closed for fp in self.__pointers):
                     return True
 
                 # We have enough reason to look further into our cached content
@@ -368,30 +348,17 @@ class AttachBase(URLBase):
                     # return our fixed content as is; we will always cache it
                     return True
 
-                if not cache and (
-                    # Nobody has opened this copy yet
-                    path != self.__opened
-                    # Another thread has, but this one checked it beforehand
-                    # and is still to open it
-                    or (
-                        self.__thread.checked == path
-                        and self.__thread.opened != path
-                    )
-                ):
-                    # Use it for the upload it was retrieved for
-                    cache = self.max_unread_age
-
                 # Verify our cache time to determine whether we will get our
                 # content again.
+                max_age = max(cache, self.min_cache_age)
                 age_in_sec = time.time() - os.stat(path).st_mtime
-                if cache and age_in_sec <= cache:
+
+                # Without a cache the age is ignored, since a file dated in
+                # the future would always look new
+                if max_age and age_in_sec < max_age:
                     return True
 
-        except OSError:
-            # The file is not present
-            pass
-
-        return False
+        return False if not retrieve_if_missing else self.download()
 
     def base64(self, encoding="ascii"):
         """Returns the attachment object as a base64 string otherwise None is
@@ -441,17 +408,18 @@ class AttachBase(URLBase):
           - detected_mimetype: Should identify mimetype of content
         """
 
-        # Close every tracked pointer without letting cleanup errors escape
-        # from invalidate() or __del__().  Another thread may take the last
-        # pointer between the check and pop(), which raises KeyError.
-        while self.__pointers:
-            with contextlib.suppress(KeyError, OSError):
-                self.__pointers.pop().close()
+        with self._lock:
+            # Close every tracked pointer without letting cleanup errors
+            # escape from invalidate() or __del__().
+            for pointer in self.__pointers:
+                with contextlib.suppress(OSError):
+                    pointer.close()
 
-        self.detected_name = None
-        self.download_path = None
-        self.detected_mimetype = None
-        return
+            self.__pointers = weakref.WeakSet()
+
+            self.detected_name = None
+            self.download_path = None
+            self.detected_mimetype = None
 
     def download(self):
         """This function must be over-ridden by inheriting classes.
@@ -469,34 +437,15 @@ class AttachBase(URLBase):
 
     def open(self, mode: str = "rb") -> IO[Any]:
         """Return our file pointer and track it (we'll auto close later)"""
-        # Read the path once, since each read may retrieve the content again
-        path = self.path
-        if not path:
-            # The content could not be retrieved, so there is nothing to
-            # open.  This is an OSError, which callers already handle.
-            raise exception.AppriseFileNotFound("Attachment Missing")
-
-        with self._lock:
-            if not os.path.isfile(path):
-                # Another thread replaced the file before we could open it
-                path = self.path
-                if not path:
-                    raise exception.AppriseFileNotFound("Attachment Missing")
+        with self.held(fresh=True) as path:
+            if not path:
+                # The content could not be retrieved, so there is nothing to
+                # open.  This is an OSError, which callers already handle.
+                raise exception.AppriseFileNotFound("Attachment Missing")
 
             pointer = open(path, mode=mode)  # noqa: SIM115
-
-            # Stop tracking handles their callers already closed, so an
-            # attachment used for many notifications does not keep them all
-            for tracked in self.__pointers.copy():
-                if tracked.closed:
-                    self.__pointers.discard(tracked)
-
-            self.__pointers.add(pointer)
-
-            # With caching off, the next use retrieves a new copy
-            self.__opened = self.__thread.opened = path
-
-        return pointer
+            self.__pointers = weakref.WeakSet((*self.__pointers, pointer))
+            return pointer
 
     def chunk(self, size=5242880):
         """A Generator that yield chunks of a file with the specified size.
@@ -515,13 +464,27 @@ class AttachBase(URLBase):
     def __enter__(self):
         """Support with keyword."""
         pointer = self.open()
-        self.__thread.pointers.append(pointer)
+        self.remember_entered(pointer)
         return pointer
+
+    def remember_entered(self, pointer: Optional[IO[Any]]) -> None:
+        """Track a file for __exit__() to close; None closes nothing."""
+        ATTACH_ENTERED.set(
+            (*ATTACH_ENTERED.get(), (weakref.ref(self), pointer))
+        )
 
     def __exit__(self, value_type, value, traceback):
         """Close the file opened by our with statement."""
-        if self.__thread.pointers:
-            self.__thread.pointers.pop().close()
+        entered = ATTACH_ENTERED.get()
+        owner, pointer = entered[-1] if entered else (None, None)
+        if owner is None or owner() is not self:
+            # Another thread entered this with statement, so its file is not
+            # ours to find; it is closed along with the attachment
+            return
+
+        ATTACH_ENTERED.set(entered[:-1])
+        if pointer is not None:
+            pointer.close()
 
     @staticmethod
     def parse_url(url, verify_host=True, mimetype_db=None, sanitize=True):
@@ -581,9 +544,12 @@ class AttachBase(URLBase):
 
     def __len__(self):
         """Returns the filesize of the attachment."""
-        with self.details() as available:
+        with self.held() as path:
+            if not path:
+                return 0
+
             try:
-                return os.path.getsize(self.download_path) if available else 0
+                return os.path.getsize(path)
 
             except OSError:
                 # OSError can occur if the file is inaccessible

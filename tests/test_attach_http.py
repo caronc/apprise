@@ -26,9 +26,13 @@
 # POSSIBILITY OF SUCH DAMAGE.
 
 # Disable logging for a cleaner testing output
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import (
+    ThreadPoolExecutor,
+    TimeoutError as FutureTimeoutError,
+)
 import contextlib
 import errno
+import gc
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import logging
 import mimetypes
@@ -1233,11 +1237,47 @@ def fake_download(*bodies):
     return mock.patch("requests.Session.get", return_value=response)
 
 
-@pytest.mark.parametrize("cache", [False, 0])
-def test_attach_http_without_cache_fetches_every_time(cache):
-    """With no cache, each use downloads the file again."""
+def expire(attach):
+    """Make the downloaded copy look too old to be used again."""
+    os.utime(attach.download_path, (0, 0))
+
+
+@pytest.mark.parametrize("cache", [False, 0, 1])
+def test_attach_http_without_cache(cache):
+    """With no cache, a copy is only shared for a few seconds."""
+    with fake_download(b"one", b"three") as get:
+        attach = AttachHTTP(host="localhost", fullpath="/a.txt", cache=cache)
+
+        # Checking, naming and sending the file takes a single download, no
+        # matter how many services do so
+        for _ in range(3):
+            assert attach
+            assert attach.name == "a.txt"
+            assert attach.mimetype == "text/plain"
+            assert len(attach) == 3
+            with attach.open() as fp:
+                assert fp.read() == b"one"
+
+        assert get.call_count == 1
+
+        # The details still come from the copy we have once it is too old
+        expire(attach)
+        assert attach.name == "a.txt"
+        assert attach.mimetype == "text/plain"
+        assert len(attach) == 3
+        assert get.call_count == 1
+
+        # Using it gets a new copy, and the details follow
+        assert attach.base64() == "dGhyZWU="
+        assert len(attach) == 5
+        assert get.call_count == 2
+
+
+def test_attach_http_min_cache_age():
+    """An application can ask for a new copy on every use."""
     with fake_download(b"one", b"two", b"three") as get:
-        attach = AttachHTTP(host="localhost", cache=cache)
+        attach = AttachHTTP(host="localhost", cache=False)
+        attach.min_cache_age = 0
         for no, body in enumerate((b"one", b"two", b"three"), start=1):
             with attach.open() as fp:
                 assert fp.read() == body
@@ -1276,7 +1316,10 @@ def test_attach_http_cache_in_the_url(query, cache, expected):
             with attach[0] as fp:
                 assert fp.read() == b"hello"
 
-        assert get.call_count == (1 if expected else 3)
+            # Let more than a few seconds go by
+            expire(attach[0])
+
+        assert get.call_count == (1 if expected is True else 3)
 
 
 def test_attach_http_open_file_is_not_replaced():
@@ -1284,8 +1327,10 @@ def test_attach_http_open_file_is_not_replaced():
     with fake_download(b"one", b"two") as get:
         attach = AttachHTTP(host="localhost", cache=False)
         fp = attach.open()
+        expire(attach)
 
-        # Asking for details does not download the file again
+        # It is still being sent, so nothing downloads the file again
+        assert attach
         assert attach.mimetype == "text/plain"
         assert attach.name
         assert len(attach) == 3
@@ -1309,6 +1354,7 @@ def test_attach_http_with_statement_closes_the_file():
     """A with statement closes its file, so the next one is a new copy."""
     with fake_download(b"one", b"two"):
         attach = AttachHTTP(host="localhost", cache=False)
+        attach.min_cache_age = 0
         with attach as first:
             # The same copy is shared until everyone is done with it
             with attach as second:
@@ -1334,95 +1380,105 @@ def test_attach_http_expired_file_is_kept_while_open():
         assert get.call_count == 1
 
 
-def test_attach_http_details_never_refetch():
-    """The name, type and size describe the copy already held."""
-    with fake_download(b"one", b"three") as get:
-        attach = AttachHTTP(host="localhost", fullpath="/a.txt", cache=False)
-
-        # A single download answers the check, the details and the read
-        assert attach
-        assert attach.name == "a.txt"
-        assert attach.mimetype == "text/plain"
-        assert len(attach) == 3
-        with attach.open() as fp:
-            assert fp.read() == b"one"
-
-        assert get.call_count == 1
-
-        # Details still come from the copy that was read, however old
-        os.utime(attach.download_path, (0, 0))
-        assert attach.name == "a.txt"
-        assert attach.mimetype == "text/plain"
-        assert len(attach) == 3
-        assert get.call_count == 1
-
-        # Using it again gets a new copy, and the details follow
-        assert attach.base64() == "dGhyZWU="
-        assert len(attach) == 5
-        assert get.call_count == 2
-
-
-@pytest.mark.parametrize("cache", [False, 60])
-def test_attach_http_old_copy_not_opened(cache):
-    """A copy held too long is replaced when it is opened."""
-    with fake_download(b"old", b"new") as get:
-        attach = AttachHTTP(host="localhost", cache=cache)
-        assert attach.mimetype == "text/plain"
-
-        # Time passes before the file is wanted
-        os.utime(attach.download_path, (0, 0))
-        assert attach.mimetype == "text/plain"
-        assert get.call_count == 1
-
-        with attach.open() as fp:
-            assert fp.read() == b"new"
-
-        assert get.call_count == 2
-
-
-def test_attach_http_checked_copy_is_kept():
-    """A service still opens the copy it checked after another used it."""
-
-    def other():
-        with attach.open() as fp:
-            assert fp.read() == b"one"
-
-    with fake_download(b"one", b"three") as get, ThreadPoolExecutor() as pool:
-        attach = AttachHTTP(host="localhost", cache=False)
-        assert attach
-        size = len(attach)
-
-        # Another service sends the file first
-        pool.submit(other).result()
-
-        # The size given earlier still matches what is sent
-        with attach.open() as fp:
-            assert len(fp.read()) == size
-
-        assert get.call_count == 1
-        with attach.open() as fp:
-            assert fp.read() == b"three"
-
-
-def test_attach_http_replaced_before_open():
-    """A file replaced just before it is opened is looked up again."""
+def test_attach_http_invalidate_closes_before_removing():
+    """Files are closed before removal, which Windows requires."""
     with fake_download(b"one"):
+        attach = AttachHTTP(host="localhost")
+        fp = attach.open()
+        path = attach.path
+        remove = os.unlink
+
+        def windows_unlink(name):
+            """Refuse to remove a file that is still open."""
+            if not fp.closed:
+                raise PermissionError()
+            remove(name)
+
+        with mock.patch("os.unlink", side_effect=windows_unlink):
+            attach.invalidate()
+
+        assert fp.closed
+        assert not os.path.exists(path)
+
+
+@pytest.mark.parametrize("cache", [-10, "invalid"])
+def test_attach_http_refused_cache_cleans_up(cache):
+    """A refused cache value causes no second error during cleanup."""
+    with mock.patch("sys.unraisablehook") as hook:
+        with pytest.raises(exception.AppriseImproperlyConfigured):
+            AttachHTTP(host="localhost", cache=cache)
+        gc.collect()
+
+    assert hook.call_count == 0
+
+
+def test_attach_http_invalidate_waits():
+    """Content is not removed while it is being downloaded."""
+    downloading = threading.Event()
+    finish = threading.Event()
+
+    def body(**kwargs):
+        # Pause part way through the download
+        downloading.set()
+        assert finish.wait(10)
+        yield b"hello"
+
+    with fake_download() as get, ThreadPoolExecutor() as pool:
+        get.return_value.iter_content.side_effect = body
         attach = AttachHTTP(host="localhost", cache=False)
-        current = attach.path
+        download = pool.submit(attach.download)
+        assert downloading.wait(10)
 
-    # The first path is gone by the time it is opened
-    with mock.patch.object(
-        AttachHTTP,
-        "path",
-        new_callable=mock.PropertyMock,
-        side_effect=["/no/longer/here", current, "/no/longer/here", None],
-    ):
-        with attach.open() as fp:
-            assert fp.read() == b"one"
+        # Another thread asks for the content to be removed
+        removal = pool.submit(attach.invalidate)
+        with pytest.raises(FutureTimeoutError):
+            removal.result(timeout=0.5)
 
-        # It is reported as missing when there is no new copy
-        with pytest.raises(exception.AppriseFileNotFound):
-            attach.open()
+        # The download finishes normally, then its content is removed
+        finish.set()
+        assert download.result(timeout=10) is True
+        removal.result(timeout=10)
+        assert attach.download_path is None
+
+
+@pytest.mark.parametrize(
+    "use, expected",
+    [
+        (bool, False),
+        (len, 0),
+        (lambda attach: attach.path, None),
+        (lambda attach: attach.name, None),
+        (lambda attach: attach.mimetype, None),
+        (lambda attach: attach.open(), exception.AppriseFileNotFound),
+    ],
+    ids=["bool", "len", "path", "name", "mimetype", "open"],
+)
+def test_attach_http_waiting_uses_the_time_limit(use, expected):
+    """Time spent waiting on another download counts toward the limit."""
+    asset = AppriseAsset(service_timeout=0.2)
+    counting = threading.Event()
+    with fake_download(b"hello") as get, ThreadPoolExecutor() as pool:
+        attach = AttachHTTP(host="localhost", asset=asset)
+
+        # This is called once the time limit has started
+        attach.throttle = counting.set
+
+        # Act as a download that takes longer than the limit, then fails
+        with attach._lock:
+            waiting = pool.submit(use, attach)
+            assert counting.wait(10)
+            time.sleep(0.3)
+
+        # The waiting service has no time left to try again
+        if expected is exception.AppriseFileNotFound:
+            with pytest.raises(expected):
+                waiting.result(timeout=10)
+
+        else:
+            assert waiting.result(timeout=10) == expected
+
+        # The server is not contacted at all
+        assert get.call_count == 0
 
 
 def test_attach_http_parallel_without_cache():
@@ -1440,6 +1496,10 @@ def test_attach_http_parallel_without_cache():
         ThreadPoolExecutor(max_workers=8) as pool,
     ):
         attach = AttachHTTP(host="localhost", fullpath="/a.txt", cache=False)
+
+        # Replace the file as often as possible
+        attach.min_cache_age = 0
+
         # Reading the results raises anything that went wrong
         list(pool.map(send, range(8)))
 

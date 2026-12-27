@@ -61,6 +61,10 @@ class AttachHTTP(AttachBase):
     # Web based requests are remote/external to our current location
     location = ContentLocation.HOSTED
 
+    # A notification checks, names and opens a file, and may go to many
+    # services at once; this lets all of that share a single download.
+    min_cache_age = 5
+
     def __init__(
         self,
         headers: Optional[dict[str, str]] = None,
@@ -73,6 +77,10 @@ class AttachHTTP(AttachBase):
         ``headers`` adds request headers. ``download_dir`` selects the
         temporary-file directory and defaults to the system location.
         """
+        # Where our content is written to upon a call to download.  Set first,
+        # since __del__() needs it even when an argument below is refused.
+        self._temp_file = None
+
         super().__init__(**kwargs)
 
         self.schema = "https" if self.secure else "http"
@@ -94,9 +102,6 @@ class AttachHTTP(AttachBase):
 
         # Applications may store downloads outside the system temp directory.
         self.download_dir = download_dir
-
-        # Where our content is written to upon a call to download.
-        self._temp_file = None
 
         # Preserve storage failures for callers that need a detailed error.
         self.download_error = None
@@ -179,6 +184,10 @@ class AttachHTTP(AttachBase):
             )
 
             try:
+                if download.expired:
+                    # Our time was spent waiting for another thread
+                    raise requests.Timeout()
+
                 with (
                     download.track(),
                     download.session.get(
@@ -392,21 +401,28 @@ class AttachHTTP(AttachBase):
 
     def invalidate(self):
         """Close our temporary file."""
-        if self._temp_file:
-            self.logger.trace("Attachment cleanup of %s", self._temp_file.name)
-            # Do not let temporary-file cleanup errors escape from __del__().
-            with contextlib.suppress(OSError):
-                self._temp_file.close()
+        # A download that is still running is left to finish first
+        with self._lock:
+            # Close everything reading the file first, since Windows can not
+            # remove a file that is still open
+            super().invalidate()
 
-            with contextlib.suppress(OSError):
-                # Ensure our file is removed (if it exists)
-                os.unlink(self._temp_file.name)
+            if self._temp_file:
+                self.logger.trace(
+                    "Attachment cleanup of %s", self._temp_file.name
+                )
+                # Do not let temporary-file cleanup errors escape from
+                # __del__().
+                with contextlib.suppress(OSError):
+                    self._temp_file.close()
 
-            # Reset our temporary file to prevent from entering
-            # this block again
-            self._temp_file = None
+                with contextlib.suppress(OSError):
+                    # Ensure our file is removed (if it exists)
+                    os.unlink(self._temp_file.name)
 
-        super().invalidate()
+                # Reset our temporary file to prevent from entering
+                # this block again
+                self._temp_file = None
 
     def __del__(self):
         """Tidy memory if open."""

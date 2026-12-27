@@ -124,6 +124,9 @@ class AttachMemory(AttachBase):
             # share one read position.  It is closed when the block ends.
             return super().__enter__()
 
+        # What is written has to stay, so there is nothing to close afterwards
+        self.remember_entered(None)
+
         # Return our object
         self._data.seek(0, 0)
         return self._data

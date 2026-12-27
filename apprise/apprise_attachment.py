@@ -80,6 +80,9 @@ class AppriseAttachment:
         number of seconds the previously retrieved can exist for before it
         should be considered expired.
 
+        Web content is always kept for at least 5 seconds, even with caching
+        turned off, so sending to many services does not fetch it each time.
+
         A cache value given here is used instead of a ?cache= found in an
         attachment's URL.
 
@@ -158,6 +161,9 @@ class AppriseAttachment:
         You can alternatively set the cache value to an int identifying the
         number of seconds the previously retrieved can exist for before it
         should be considered expired.
+
+        Web content is always kept for at least 5 seconds, even with caching
+        turned off, so sending to many services does not fetch it each time.
 
         A cache value given here is used instead of a ?cache= found in an
         attachment's URL.

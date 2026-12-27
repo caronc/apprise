@@ -4766,7 +4766,9 @@ class TestServiceTimeout:
             asset = AppriseAsset(async_mode=True, service_timeout=0.05)
             a = Apprise(asset=asset)
             for i in range(n_services):
-                service = _SlowNotify(host=f"host{i}", asset=asset, delay=0.3)
+                # Far longer than the time limit, so that no service can
+                # finish first when the computer running this is slow
+                service = _SlowNotify(host=f"host{i}", asset=asset, delay=2.0)
                 a.add(service)
 
             result = a.notify(body="test")
@@ -4775,7 +4777,8 @@ class TestServiceTimeout:
             # Queued futures are cancelled before they ever touch the tracked
             # abandoned-call list; any running work should settle quickly.
             wait_until(
-                lambda: not apprise_module.any_abandoned_calls_still_running()
+                lambda: not apprise_module.any_abandoned_calls_still_running(),
+                timeout=15.0,
             )
             assert apprise_module.any_abandoned_calls_still_running() is False
         finally:

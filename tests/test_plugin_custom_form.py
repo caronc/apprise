@@ -497,6 +497,34 @@ def test_plugin_custom_form_attachments(mock_request):
 
 
 @mock.patch("requests.request")
+def test_plugin_custom_form_closes_files_on_failure(mock_request):
+    """Files already opened are closed when a later attachment fails."""
+
+    obj = Apprise.instantiate("form://localhost")
+    path = os.path.join(TEST_VAR_DIR, "apprise-test.gif")
+
+    # The second attachment is missing
+    attach = AppriseAttachment([path, "/invalid/missing.gif"])
+    handle = attach[0].open()
+    with mock.patch.object(attach[0], "open", return_value=handle):
+        assert not obj.notify(body="body", attach=attach)
+    assert handle.closed
+
+    # The second attachment can not be opened
+    attach = AppriseAttachment([path, path])
+    handle = attach[0].open()
+    with (
+        mock.patch.object(attach[0], "open", return_value=handle),
+        mock.patch.object(attach[1], "open", side_effect=OSError()),
+    ):
+        assert not obj.notify(body="body", attach=attach)
+    assert handle.closed
+
+    # Nothing was sent
+    assert mock_request.call_count == 0
+
+
+@mock.patch("requests.request")
 def test_plugin_custom_form_edge_cases(mock_request):
     """NotifyForm() Edge Cases."""
 

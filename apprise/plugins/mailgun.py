@@ -398,6 +398,13 @@ class NotifyMailgun(NotifyBase):
                         "Could not access attachment"
                         f" {attachment.url(privacy=True)}."
                     )
+
+                    # tidy up any open files before we make our early
+                    # return
+                    for entry in files.values():
+                        self.logger.trace(f"Closing attachment {entry[0]}")
+                        entry[1].close()
+
                     return False
 
                 self.logger.debug(
