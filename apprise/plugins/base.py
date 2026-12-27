@@ -1356,7 +1356,8 @@ class NotifyBase(URLBase):
                     if room > 0
                     else room
                 )
-                truncated = body[:cut_at].lstrip("\r\n\x0b\x0c").rstrip()
+                prefix = body[:cut_at].rstrip()
+                truncated = prefix.lstrip("\r\n\x0b\x0c")
                 if not repair:
                     break
 
@@ -1369,7 +1370,8 @@ class NotifyBase(URLBase):
                 # Repair truncated constructs before dialect conversion.
                 # Bounded discarded text can identify a possible closer.
                 lookahead_end = cut_at + body_maxlen * 8
-                lookahead = body[cut_at:lookahead_end]
+                # A marker after trimmed whitespace cannot close emphasis.
+                lookahead = body[len(prefix) : lookahead_end]
                 boundary_next_ch = (
                     body[lookahead_end : lookahead_end + 1] or None
                 )
@@ -1568,10 +1570,21 @@ class NotifyBase(URLBase):
                 text = cut(start, room)
                 end = start + len(text)
 
-                # The next piece shows which styles really continue
-                following = tidy(cut(end, limit)) if end < len(body) else None
+                # Check closing markers in context, including the whitespace
+                # trimmed from this piece and the character after the next.
+                lookahead_end = end
+                if end < len(body):
+                    lookahead_end += len(cut(end, limit))
+                text = text.rstrip()
+                lookahead = body[start + len(text) : lookahead_end]
+                boundary_next_ch = (
+                    body[lookahead_end : lookahead_end + 1] or None
+                )
                 piece, carried = commonmark_repair_chunk(
-                    tidy(text), pending, next_chunk=following
+                    text.lstrip("\r\n\x0b\x0c"),
+                    pending,
+                    next_chunk=lookahead or None,
+                    next_chunk_boundary_ch=boundary_next_ch,
                 )
 
                 # Stop once it fits, or when there is nothing left to trim
