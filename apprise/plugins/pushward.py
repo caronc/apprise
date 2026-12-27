@@ -865,8 +865,8 @@ class NotifyPushWard(NotifyBase):
 
         # A blank key= is passed on so that it is refused, not ignored
         if "key" in results["qsd"]:
-            results["encryption_key"] = NotifyPushWard.unquote_saved(
-                results["qsd"]["key"]
+            results["encryption_key"] = NotifyPushWard.unquote(
+                results["qsd"]["key"], normalize=True
             )
 
         # Allow encryption to be turned off even though a key is set

@@ -764,8 +764,8 @@ class NotifyReddit(NotifyBase):
 
         # Kind override
         if "kind" in results["qsd"] and results["qsd"]["kind"]:
-            results["kind"] = NotifyReddit.unquote(
-                results["qsd"]["kind"].strip().lower()
+            results["kind"] = (
+                NotifyReddit.unquote(results["qsd"]["kind"]).strip().lower()
             )
         else:
             results["kind"] = RedditMessageKind.AUTO

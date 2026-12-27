@@ -751,8 +751,8 @@ class NotifyWorkflows(NotifyBase):
 
         # Template Handling
         if "template" in results["qsd"] and results["qsd"]["template"]:
-            results["template"] = NotifyWorkflows.unquote_saved(
-                results["qsd"]["template"]
+            results["template"] = NotifyWorkflows.unquote(
+                results["qsd"]["template"], normalize=True
             )
 
         if "workflow" in results["qsd"] and results["qsd"]["workflow"]:

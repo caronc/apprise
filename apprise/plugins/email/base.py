@@ -1062,14 +1062,14 @@ class NotifyEmail(NotifyBase):
 
         # Get PGP Public Key Override (canonical name: pgppub=)
         if "pgppub" in results["qsd"] and results["qsd"]["pgppub"]:
-            results["pgp_key"] = NotifyEmail.unquote_saved(
-                results["qsd"]["pgppub"], safe=":\\/"
+            results["pgp_key"] = NotifyEmail.unquote(
+                results["qsd"]["pgppub"], safe=":\\/", normalize=True
             )
 
         # Get PGP Private Key Override (canonical name: pgpprv=)
         if "pgpprv" in results["qsd"] and results["qsd"]["pgpprv"]:
-            results["pgp_privkey"] = NotifyEmail.unquote_saved(
-                results["qsd"]["pgpprv"], safe=":\\/"
+            results["pgp_privkey"] = NotifyEmail.unquote(
+                results["qsd"]["pgpprv"], safe=":\\/", normalize=True
             )
 
         # Get inline attachment flag

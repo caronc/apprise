@@ -1191,8 +1191,8 @@ class NotifyDiscord(NotifyBase):
 
         # Template Handling
         if "template" in results["qsd"] and results["qsd"]["template"]:
-            results["template"] = NotifyDiscord.unquote_saved(
-                results["qsd"]["template"]
+            results["template"] = NotifyDiscord.unquote(
+                results["qsd"]["template"], normalize=True
             )
 
         # Store our template tokens

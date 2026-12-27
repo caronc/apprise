@@ -539,9 +539,7 @@ class NotifyXMPP(NotifyBase):
 
         # Support to= alias
         if "to" in qd and qd.get("to"):
-            results["targets"] += NotifyXMPP.parse_list(
-                NotifyXMPP.unquote(qd.get("to"))
-            )
+            results["targets"] += NotifyXMPP.parse_list(qd.get("to"))
 
         if "mode" in results["qsd"] and len(results["qsd"]["mode"]):
             # Extract the secure mode to over-ride the default

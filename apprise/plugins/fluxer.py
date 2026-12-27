@@ -997,8 +997,8 @@ class NotifyFluxer(NotifyBase):
 
         # Mode override
         if "mode" in results["qsd"] and results["qsd"]["mode"]:
-            results["mode"] = NotifyFluxer.unquote(
-                results["qsd"]["mode"].strip().lower()
+            results["mode"] = (
+                NotifyFluxer.unquote(results["qsd"]["mode"]).strip().lower()
             )
 
         else:

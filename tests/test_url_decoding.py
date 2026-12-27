@@ -446,6 +446,48 @@ def test_typed_options_kept(schema, param, key, safe, value):
     assert results[key] == value
 
 
+@pytest.mark.parametrize(
+    "url, param, key",
+    [
+        ("amqp://localhost", "to", "targets"),
+        ("apprise://localhost/token", "tags", "tags"),
+        ("ircs://localhost", "to", "targets"),
+        ("opush://token", "to", "targets"),
+        ("sendgrid://key:me@example.com", "to", "targets"),
+        ("sendgrid://key:me@example.com", "cc", "cc"),
+        ("sendgrid://key:me@example.com", "bcc", "bcc"),
+        ("xmpps://me:pass@localhost", "to", "targets"),
+    ],
+)
+def test_lists_decoded_once(url, param, key):
+    """Each entry of a list is decoded once too."""
+    schema = url.split(":", 1)[0]
+    entries = quote(f"abc,{TEXT}", safe="")
+    results = N_MGR[schema].parse_url(f"{url}?{param}={entries}")
+    assert {"abc", TEXT} <= set(results[key])
+
+
+def test_amqp_address_kept():
+    """RabbitMQ needs the names in an AMQP 1.0 address to be encoded."""
+    address = "/exchanges/amq.direct/my-routing_key%2F123"
+    results = N_MGR["amqp"].parse_url(
+        f"amqp://localhost?version=1.0&to={quote(address)}"
+    )
+    assert results["targets"] == [address]
+
+
+def test_saved_mattermost_targets_restored():
+    """url() encodes some entries of ?to= twice; they are read back."""
+    targets = ["#general", "50%25"]
+    obj = N_MGR["mmost"](token="a" * 24, host="localhost", targets=targets)
+    assert "to=%23general%2C50%252525&" in f"{obj.url()}&"
+
+    # The URL does not change if it is read and written again
+    again = Apprise.instantiate(obj.url())
+    assert again.targets == obj.targets
+    assert again.url() == obj.url()
+
+
 @pytest.mark.parametrize("value", [" left right ", "a+w/d=", TEXT])
 def test_options_round_trip(value):
     """A password or key path is the same after a URL is written and read."""
@@ -534,3 +576,67 @@ def test_template_address_masked(url):
     # The full URL still holds them
     assert "mypass" in obj.url()
     assert "mytoken" in obj.url()
+
+
+# The options that may be decoded again:
+#  - url() encodes them twice, or did in an older release
+#  - Home Assistant splits ?to= on a slash, so a slash that belongs to a
+#    target is encoded twice
+DECODED_AGAIN = {
+    *((N_MGR[schema], param) for schema, param, _, _ in SAVED_OPTIONS),
+    *(
+        (N_MGR[schema], param)
+        for schema, param in (
+            ("deltachat", "pgppub"),
+            ("deltachat", "pgpprv"),
+            ("exotel", "key"),
+            ("discord", "template"),
+            ("guilded", "template"),
+            ("hassio", "to"),
+            ("mmost", "to"),
+            ("slack", "template"),
+            ("workflows", "template"),
+        )
+    ),
+}
+
+
+def collect_text(value):
+    """Returns every string found in the results of parse_url()."""
+    if isinstance(value, str):
+        return [value.lower()]
+
+    if isinstance(value, dict):
+        # The query string is only what the plugin was given to read
+        value = [v for k, v in value.items() if not k.startswith("qsd")]
+
+    elif not isinstance(value, (list, tuple, set)):
+        return []
+
+    return [text for entry in value for text in collect_text(entry)]
+
+
+def test_every_option_decoded_once():
+    """No option of any service is decoded a second time."""
+    failed = set()
+    for schema in N_MGR.schemas():
+        plugin = N_MGR[schema]
+        for param in {*plugin.template_args, "to"}:
+            if (plugin, param) in DECODED_AGAIN:
+                continue
+
+            # ab%41cd turns into abAcd if it is decoded again
+            results = plugin.parse_url(
+                f"{schema}://localhost/a/b/c?{param}=ab%2541cd"
+            )
+            if "abacd" in "\n".join(collect_text(results)):
+                failed.add(f"{schema}://?{param}=")
+
+    assert not failed
+
+
+def test_split_path_decoded_once():
+    """A path is decoded once, whether or not it was decoded already."""
+    assert URLBase.split_path(f"/a/{ENCODED}") == ["a", TEXT]
+    assert URLBase.split_path(URLDecodedStr(f"/a/{TEXT}")) == ["a", TEXT]
+    assert URLBase.split_path(ENCODED, unquote=False) == [ENCODED]

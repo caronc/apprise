@@ -1980,8 +1980,8 @@ class NotifySlack(NotifyBase):
 
         # Template Handling
         if "template" in results["qsd"] and results["qsd"]["template"]:
-            results["template"] = NotifySlack.unquote_saved(
-                results["qsd"]["template"]
+            results["template"] = NotifySlack.unquote(
+                results["qsd"]["template"], normalize=True
             )
 
         # Store our tokens

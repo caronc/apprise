@@ -1001,26 +1001,30 @@ class NotifyLametric(NotifyBase):
 
         # Priority Handling
         if "priority" in results["qsd"] and results["qsd"]["priority"]:
-            results["priority"] = NotifyLametric.unquote(
-                results["qsd"]["priority"].strip().lower()
+            results["priority"] = (
+                NotifyLametric.unquote(results["qsd"]["priority"])
+                .strip()
+                .lower()
             )
 
         # Icon Type
         if "icon" in results["qsd"] and results["qsd"]["icon"]:
-            results["icon"] = NotifyLametric.unquote(
-                results["qsd"]["icon"].strip().lower()
+            results["icon"] = (
+                NotifyLametric.unquote(results["qsd"]["icon"]).strip().lower()
             )
 
         # Icon Type
         if "icon_type" in results["qsd"] and results["qsd"]["icon_type"]:
-            results["icon_type"] = NotifyLametric.unquote(
-                results["qsd"]["icon_type"].strip().lower()
+            results["icon_type"] = (
+                NotifyLametric.unquote(results["qsd"]["icon_type"])
+                .strip()
+                .lower()
             )
 
         # Sound
         if "sound" in results["qsd"] and results["qsd"]["sound"]:
-            results["sound"] = NotifyLametric.unquote(
-                results["qsd"]["sound"].strip().lower()
+            results["sound"] = (
+                NotifyLametric.unquote(results["qsd"]["sound"]).strip().lower()
             )
 
         # API Key (Device Mode)
@@ -1054,8 +1058,8 @@ class NotifyLametric(NotifyBase):
 
         # Mode override
         if "mode" in results["qsd"] and results["qsd"]["mode"]:
-            results["mode"] = NotifyLametric.unquote(
-                results["qsd"]["mode"].strip().lower()
+            results["mode"] = (
+                NotifyLametric.unquote(results["qsd"]["mode"]).strip().lower()
             )
         else:
             # We can try to detect the mode based on the validity of the

@@ -982,7 +982,9 @@ class NotifyVapid(NotifyBase):
 
         # Our signing key; url() writes this one encoded twice
         if results["qsd"].get("key"):
-            results["key"] = NotifyVapid.unquote_saved(results["qsd"]["key"])
+            results["key"] = NotifyVapid.unquote(
+                results["qsd"]["key"], normalize=True
+            )
 
         # Get our mode
         results["mode"] = results["qsd"].get("mode")

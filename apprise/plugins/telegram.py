@@ -2631,8 +2631,8 @@ class NotifyTelegram(NotifyBase):
 
         # Rich Message Template Handling
         if "template" in results["qsd"] and results["qsd"]["template"]:
-            results["template"] = NotifyTelegram.unquote_saved(
-                results["qsd"]["template"]
+            results["template"] = NotifyTelegram.unquote(
+                results["qsd"]["template"], normalize=True
             )
 
         # Store our Rich Message template tokens

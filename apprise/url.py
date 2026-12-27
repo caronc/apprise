@@ -599,7 +599,13 @@ class URLBase:
         return escaped
 
     @staticmethod
-    def unquote(content, encoding="utf-8", errors="replace"):
+    def unquote(
+        content: Optional[str],
+        encoding: str = "utf-8",
+        errors: str = "replace",
+        normalize: bool = False,
+        safe: str = "",
+    ) -> str:
         """Replace %xx escapes by their single-character equivalent. The
         optional encoding and errors parameters specify how to decode percent-
         encoded sequences.
@@ -611,11 +617,23 @@ class URLBase:
         Note: errors set to 'replace' means that invalid sequences are
               replaced by a placeholder character.
 
+        A value that was already decoded, such as one from results["qsd"], is
+        returned as it is. Set normalize only for an option that url() encodes
+        twice (such as ?secret=), or did in an older release (such as
+        ?keyfile=). Both of these then give a+b:
+
+            a%2Bb   was written by url(); it is decoded again
+            a+b     was typed by hand; it is kept
+
         Args:
             content (str): The quoted URI string you wish to unquote
             encoding (:obj:`str`, optional): encoding type
             errors (:obj:`str`, errors): how to handle invalid character found
                 in encoded string (defined by encoding)
+            normalize (bool, optional): Decode the content again if it looks
+                like url() encoded it twice.
+            safe (str, optional): Only used with normalize. The characters
+                url() does not quote for the same option.
 
         Returns:
             str: The unquoted URI string
@@ -623,35 +641,18 @@ class URLBase:
         if not content:
             return ""
 
+        if normalize:
+            # Decode it, then quote it again. If that gives back what we
+            # started with, then url() wrote it. Otherwise it was typed by
+            # hand.
+            text = _unquote(content, encoding=encoding, errors=errors)
+            return text if _quote(text, safe=safe) == content else str(content)
+
         # Decoding this again would change a value such as 5%20off
         if isinstance(content, URLDecodedStr):
             return str(content)
 
         return _unquote(content, encoding=encoding, errors=errors)
-
-    @staticmethod
-    def unquote_saved(content: str, safe: str = "") -> str:
-        """Decodes an option that a saved URL may hold encoded twice.
-
-        Some options (such as ?secret=) are quoted by url() and then encoded
-        again with the rest of the URL. Others were typed by hand and encoded
-        only once. After parse_qsd() has decoded them once:
-
-            a%2Bb   was written by url(); decode it again to get a+b
-            a+b     was typed by hand; keep it
-
-        Args:
-            content (str): The option, as found in results["qsd"].
-            safe (str, optional): The characters that were not quoted. This
-                must match what url() uses for the same option.
-
-        Returns:
-            str: The original value.
-        """
-        # Decode it, then quote it again. If that gives back what we started
-        # with, then url() wrote it. Otherwise it was typed by hand.
-        text = _unquote(content)
-        return text if _quote(text, safe=safe) == content else str(content)
 
     @staticmethod
     def quote(content, safe="/", encoding=None, errors=None):
@@ -759,24 +760,31 @@ class URLBase:
         )
 
     @staticmethod
-    def split_path(path, unquote=True):
+    def split_path(path: Optional[str], unquote: bool = True) -> list[str]:
         """Splits a URL up into a list object.
 
         Parses a specified URL and breaks it into a list.
 
         Args:
             path (str): The path to split up into a list.
-            unquote (:obj:`bool`, optional): call unquote on each element
-                 added to the returned list.
+            unquote (:obj:`bool`, optional): decode each element added to the
+                 returned list. A path that was already decoded, such as a
+                 value from results["qsd"], is never decoded again.
 
         Returns:
             list: A list containing all of the elements in the path
         """
 
+        # The elements of a decoded path are decoded too
+        decoded = isinstance(path, URLDecodedStr)
+
         try:
             paths = PATHSPLIT_LIST_DELIM.split(path.lstrip("/"))
             if unquote:
-                paths = [URLBase.unquote(x) for x in filter(bool, paths)]
+                paths = [
+                    x if decoded else URLBase.unquote(x)
+                    for x in filter(bool, paths)
+                ]
 
         except AttributeError:
             # path is not useable, we still want to gracefully return an
@@ -786,27 +794,35 @@ class URLBase:
         return paths
 
     @staticmethod
-    def parse_list(content, allow_whitespace=True, unquote=True):
+    def parse_list(
+        content: Any,
+        allow_whitespace: bool = True,
+        unquote: bool = True,
+    ) -> list[str]:
         """A wrapper to utils.parse_list() with unquoting support.
 
         Parses a specified set of data and breaks it into a list.
 
         Args:
-            content (str): The path to split up into a list. If a list is
+            content (str): The text to split up into a list. If a list is
                  provided, then it's individual entries are processed.
 
             allow_whitespace (:obj:`bool`, optional): whitespace is to be
                  treated as a delimiter
 
-            unquote (:obj:`bool`, optional): call unquote on each element
-                 added to the returned list.
+            unquote (:obj:`bool`, optional): decode each element added to the
+                 returned list. Text that was already decoded, such as a
+                 value from results["qsd"], is never decoded again.
 
         Returns:
-            list: A unique list containing all of the elements in the path
+            list: A sorted list of each unique element found in the text
         """
 
+        # The entries of a decoded string are decoded too
+        decoded = isinstance(content, URLDecodedStr)
+
         content = parse_list(content, allow_whitespace=allow_whitespace)
-        if unquote:
+        if unquote and not decoded:
             content = [URLBase.unquote(x) for x in filter(bool, content)]
 
         return content

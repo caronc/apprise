@@ -620,8 +620,8 @@ class NotifyFCM(NotifyBase):
 
         # Our Keyfile (JSON)
         if "keyfile" in results["qsd"] and results["qsd"]["keyfile"]:
-            results["keyfile"] = NotifyFCM.unquote_saved(
-                results["qsd"]["keyfile"]
+            results["keyfile"] = NotifyFCM.unquote(
+                results["qsd"]["keyfile"], normalize=True
             )
 
         # The host is the project in OAuth2 mode and the API key in legacy

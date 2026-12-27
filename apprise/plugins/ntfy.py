@@ -1008,8 +1008,8 @@ class NotifyNtfy(NotifyBase):
 
         # Auth override
         if "auth" in results["qsd"] and results["qsd"]["auth"]:
-            results["auth"] = NotifyNtfy.unquote(
-                results["qsd"]["auth"].strip().lower()
+            results["auth"] = (
+                NotifyNtfy.unquote(results["qsd"]["auth"]).strip().lower()
             )
 
         if (
@@ -1043,8 +1043,8 @@ class NotifyNtfy(NotifyBase):
 
         # Mode override
         if "mode" in results["qsd"] and results["qsd"]["mode"]:
-            results["mode"] = NotifyNtfy.unquote(
-                results["qsd"]["mode"].strip().lower()
+            results["mode"] = (
+                NotifyNtfy.unquote(results["qsd"]["mode"]).strip().lower()
             )
 
         else:

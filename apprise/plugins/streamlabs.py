@@ -499,8 +499,10 @@ class NotifyStreamlabs(NotifyBase):
 
         # call
         if "call" in results["qsd"] and results["qsd"]["call"]:
-            results["call"] = NotifyStreamlabs.unquote(
-                results["qsd"]["call"].strip().upper()
+            results["call"] = (
+                NotifyStreamlabs.unquote(results["qsd"]["call"])
+                .strip()
+                .upper()
             )
         # donation - amount
         if "amount" in results["qsd"] and results["qsd"]["amount"]:
@@ -509,8 +511,10 @@ class NotifyStreamlabs(NotifyBase):
             )
         # donation - currency
         if "currency" in results["qsd"] and results["qsd"]["currency"]:
-            results["currency"] = NotifyStreamlabs.unquote(
-                results["qsd"]["currency"].strip().upper()
+            results["currency"] = (
+                NotifyStreamlabs.unquote(results["qsd"]["currency"])
+                .strip()
+                .upper()
             )
         # donation - name
         if "name" in results["qsd"] and results["qsd"]["name"]:
@@ -547,8 +551,10 @@ class NotifyStreamlabs(NotifyBase):
             "special_text_color" in results["qsd"]
             and results["qsd"]["special_text_color"]
         ):
-            results["special_text_color"] = NotifyStreamlabs.unquote(
-                results["qsd"]["special_text_color"].strip().upper()
+            results["special_text_color"] = (
+                NotifyStreamlabs.unquote(results["qsd"]["special_text_color"])
+                .strip()
+                .upper()
             )
 
         return results

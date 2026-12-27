@@ -575,7 +575,9 @@ class NotifyWirePusher(NotifyBase):
         # used first when ?pass= is given too
         password = results["qsd"].get("password") or results["qsd"].get("pass")
         if password:
-            results["password"] = NotifyWirePusher.unquote_saved(password)
+            results["password"] = NotifyWirePusher.unquote(
+                password, normalize=True
+            )
 
         return results
 

@@ -1085,8 +1085,8 @@ class NotifySimplePush(NotifyBase):
 
         # Our topic token; url() writes this one encoded twice
         if results["qsd"].get("topic_auth_token"):
-            results["topic_auth_token"] = NotifySimplePush.unquote_saved(
-                results["qsd"]["topic_auth_token"]
+            results["topic_auth_token"] = NotifySimplePush.unquote(
+                results["qsd"]["topic_auth_token"], normalize=True
             )
 
         for arg in ("broadcast", "shared"):

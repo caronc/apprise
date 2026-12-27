@@ -838,9 +838,10 @@ class NotifyMattermost(NotifyBase):
 
         # Support both 'to' (for yaml configuration) and channel(s)=
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            # Allow the user to specify the channel to post to
+            # Allow the user to specify the channel to post to.  url() writes
+            # each of these encoded twice, so they are decoded again
             results["targets"].extend(
-                NotifyMattermost.parse_list(results["qsd"]["to"])
+                NotifyMattermost.parse_list(str(results["qsd"]["to"]))
             )
 
         if "channel" in results["qsd"] and len(results["qsd"]["channel"]):

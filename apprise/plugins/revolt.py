@@ -612,8 +612,8 @@ class NotifyRevolt(NotifyBase):
 
         # Mode override
         if "mode" in results["qsd"] and results["qsd"]["mode"]:
-            results["mode"] = NotifyRevolt.unquote(
-                results["qsd"]["mode"].strip().lower()
+            results["mode"] = (
+                NotifyRevolt.unquote(results["qsd"]["mode"]).strip().lower()
             )
 
         else:

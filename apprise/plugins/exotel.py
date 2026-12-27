@@ -628,14 +628,14 @@ class NotifyExotel(NotifyBase):
         # API Key
         if "apikey" in results["qsd"] and len(results["qsd"]["apikey"]):
             # Extract the API Key from an argument
-            results["apikey"] = NotifyExotel.unquote_saved(
-                results["qsd"]["apikey"]
+            results["apikey"] = NotifyExotel.unquote(
+                results["qsd"]["apikey"], normalize=True
             )
 
         elif "key" in results["qsd"] and len(results["qsd"]["key"]):
             # Extract the API Key from an argument
-            results["apikey"] = NotifyExotel.unquote_saved(
-                results["qsd"]["key"]
+            results["apikey"] = NotifyExotel.unquote(
+                results["qsd"]["key"], normalize=True
             )
 
         # Support the 'from'  and 'source' variable so that we can support
