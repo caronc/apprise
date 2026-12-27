@@ -660,7 +660,6 @@ class NotifyMastodon(NotifyBase):
                         # attachment details
                         "file_name": attachment.name,
                         "file_mime": attachment.mimetype,
-                        "file_path": attachment.path,
                     }
                 )
 
@@ -1082,7 +1081,7 @@ class NotifyMastodon(NotifyBase):
                     payload.name,
                     # file handle is safely closed in `finally`; inline open
                     # is intentional
-                    open(payload.path, "rb"),  # noqa: SIM115
+                    payload.open(),
                     "application/octet-stream",
                 )
             }

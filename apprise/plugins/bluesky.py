@@ -535,13 +535,9 @@ class NotifyBlueSky(NotifyBase):
         headers = {
             "User-Agent": self.app_id,
             "Content-Type": (
-                payload.mimetype
-                if isinstance(payload, AttachBase)
-                else (
-                    "application/x-www-form-urlencoded; charset=utf-8"
-                    if method == "GET"
-                    else "application/json"
-                )
+                "application/x-www-form-urlencoded; charset=utf-8"
+                if method == "GET"
+                else "application/json"
             ),
         }
 
@@ -591,14 +587,20 @@ class NotifyBlueSky(NotifyBase):
 
         # acquire our request mode
         fn = requests.post if method == "POST" else requests.get
+
+        # Track the attachment we open so it is always closed again
+        handle = None
         try:
+            if isinstance(payload, AttachBase):
+                handle = payload.open()
+
+                # Read the type once the file is open, so it always
+                # describes what is sent, however long we waited above
+                headers["Content-Type"] = payload.mimetype
+
             r = fn(
                 url,
-                data=(
-                    payload
-                    if not isinstance(payload, AttachBase)
-                    else payload.open()
-                ),
+                data=handle if handle is not None else payload,
                 params=params,
                 headers=headers,
                 verify=self.verify_certificate,
@@ -700,6 +702,11 @@ class NotifyBlueSky(NotifyBase):
             )
             self.logger.debug(f"I/O Exception: {e!s}")
             return (False, content)
+
+        finally:
+            # Close our attachment if we opened one
+            if handle is not None:
+                handle.close()
 
         return (True, content)
 

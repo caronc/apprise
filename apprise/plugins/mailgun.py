@@ -398,6 +398,13 @@ class NotifyMailgun(NotifyBase):
                         "Could not access attachment"
                         f" {attachment.url(privacy=True)}."
                     )
+
+                    # tidy up any open files before we make our early
+                    # return
+                    for entry in files.values():
+                        self.logger.trace(f"Closing attachment {entry[0]}")
+                        entry[1].close()
+
                     return False
 
                 self.logger.debug(
@@ -416,8 +423,7 @@ class NotifyMailgun(NotifyBase):
                     files[f"attachment[{idx}]"] = (
                         filename,
                         # file handle is safely closed through this code
-                        # ignoring of SIM115 is intentional
-                        open(attachment.path, "rb"),  # noqa: SIM115
+                        attachment.open(),
                     )
 
                 except OSError as e:

@@ -361,7 +361,7 @@ class NotifyPushBullet(NotifyBase):
                         payload.name,
                         # file handle is safely closed in `finally`; inline
                         # open is intentional
-                        open(payload.path, "rb"),  # noqa: SIM115
+                        payload.open(),
                     )
                 }
 

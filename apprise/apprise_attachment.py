@@ -58,7 +58,7 @@ class AppriseAttachment:
             ]
         ] = None,
         asset: Optional[AppriseAsset] = None,
-        cache: Union[bool, int] = True,
+        cache: Optional[Union[bool, int]] = None,
         # Deprecated: use the asset's allow_path and allow_url instead
         location: Optional[Union[str, ContentLocation]] = None,
         **kwargs: Any,
@@ -79,6 +79,12 @@ class AppriseAttachment:
         You can alternatively set the cache value to an int identifying the
         number of seconds the previously retrieved can exist for before it
         should be considered expired.
+
+        Web content is always kept for at least 5 seconds, even with caching
+        turned off, so sending to many services does not fetch it each time.
+
+        A cache value given here is used instead of a ?cache= found in an
+        attachment's URL.
 
         It's also worth nothing that the cache value is only set to elements
         that are not already of subclass AttachBase()
@@ -156,6 +162,12 @@ class AppriseAttachment:
         number of seconds the previously retrieved can exist for before it
         should be considered expired.
 
+        Web content is always kept for at least 5 seconds, even with caching
+        turned off, so sending to many services does not fetch it each time.
+
+        A cache value given here is used instead of a ?cache= found in an
+        attachment's URL.
+
         It's also worth nothing that the cache value is only set to elements
         that are not already of subclass AttachBase()
         """
@@ -199,6 +211,10 @@ class AppriseAttachment:
                 if not isinstance(instance, AttachBase):
                     return_status = False
                     continue
+
+                if instance.cache is None:
+                    # Neither the caller nor the URL chose; keep the content
+                    instance.cache = True
 
                 # A file or web address named as text must pass the asset's
                 # allow and reject lists.  An attachment object the program

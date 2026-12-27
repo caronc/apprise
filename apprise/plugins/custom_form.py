@@ -328,6 +328,11 @@ class NotifyForm(NotifyBase):
                         "Could not access attachment"
                         f" {attachment.url(privacy=True)}."
                     )
+
+                    # Close the files we already opened
+                    for file in files:
+                        file[1][1].close()
+
                     return False
 
                 try:
@@ -346,7 +351,7 @@ class NotifyForm(NotifyBase):
                                 ),
                                 # file handle safely closed in
                                 # `finally`; inline open intentional
-                                open(attachment.path, "rb"),  # noqa: SIM115
+                                attachment.open(),
                                 attachment.mimetype,
                             ),
                         )
@@ -359,6 +364,11 @@ class NotifyForm(NotifyBase):
                         )
                     )
                     self.logger.debug(f"I/O Exception: {e!s}")
+
+                    # Close the files we already opened
+                    for file in files:
+                        file[1][1].close()
+
                     return False
 
             if not self.attach_multi_support and no > 1:

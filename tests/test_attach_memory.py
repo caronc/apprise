@@ -293,7 +293,12 @@ def test_attach_memory_shared_reads():
         assert mem.base64() == "MDEyMzQ1Njc4OQ=="
 
         # The first service carries on where it left off
+        assert fp2.closed
         assert fp1.read() == b"456789"
+
+    # Each copy is closed when its block ends; the content is kept
+    assert fp1.closed
+    assert mem
 
 
 def test_attach_memory_fill_with():
@@ -325,3 +330,21 @@ def test_attach_memory_read_while_filling():
         fp.write(b"def")
 
     assert mem.base64(encoding=None) == b"YWJjZGVm"
+
+
+def test_attach_memory_nested_after_invalidate():
+    """A nested with block only closes its own reader."""
+    mem = AttachMemory(content=b"content")
+
+    with mem as outer:
+        # The content is removed while it is still being read
+        mem.invalidate()
+
+        with mem as inner:
+            inner.write(b"new")
+
+        # The first reader still has its own copy
+        assert outer.read() == b"content"
+
+    assert outer.closed
+    assert mem.base64(encoding=None) == b"bmV3"

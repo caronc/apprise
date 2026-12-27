@@ -345,6 +345,11 @@ class NotifyAppriseAPI(NotifyBase):
                         "Could not access Apprise API attachment"
                         f" {attachment.url(privacy=True)}."
                     )
+
+                    # Close the files we already opened
+                    for file in files:
+                        file[1][1].close()
+
                     return False
 
                 try:
@@ -374,7 +379,7 @@ class NotifyAppriseAPI(NotifyBase):
                                     filename,
                                     # file handle safely closed in
                                     # `finally`; inline open intentional
-                                    open(attachment.path, "rb"),  # noqa: SIM115
+                                    attachment.open(),
                                     attachment.mimetype,
                                 ),
                             )
@@ -386,6 +391,11 @@ class NotifyAppriseAPI(NotifyBase):
                         "Could not access AppriseAPI attachment"
                         f" {attachment.url(privacy=True)}."
                     )
+
+                    # Close the files we already opened
+                    for file in files:
+                        file[1][1].close()
+
                     return False
 
                 self.logger.debug(

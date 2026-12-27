@@ -537,7 +537,7 @@ class NotifySES(NotifyBase):
                         f" {attachment.url(privacy=True)}"
                     )
 
-                    with open(attachment.path, "rb") as abody:
+                    with attachment.open() as abody:
                         app = MIMEApplication(abody.read())
                         app.set_type(attachment.mimetype)
 
