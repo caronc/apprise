@@ -1135,9 +1135,7 @@ class NotifyPushover(NotifyBase):
 
         # Get the supplementary url
         if "url" in results["qsd"] and len(results["qsd"]["url"]):
-            results["supplemental_url"] = NotifyPushover.unquote(
-                results["qsd"]["url"]
-            )
+            results["supplemental_url"] = results["qsd"]["url"]
         if "url_title" in results["qsd"] and len(results["qsd"]["url_title"]):
             results["supplemental_url_title"] = NotifyPushover.unquote(
                 results["qsd"]["url_title"]

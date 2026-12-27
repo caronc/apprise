@@ -1174,10 +1174,10 @@ class NotifyDiscord(NotifyBase):
 
         # Extract url if it was specified
         if "href" in results["qsd"]:
-            results["href"] = NotifyDiscord.unquote(results["qsd"]["href"])
+            results["href"] = results["qsd"]["href"]
 
         elif "url" in results["qsd"]:
-            results["href"] = NotifyDiscord.unquote(results["qsd"]["url"])
+            results["href"] = results["qsd"]["url"]
             # Markdown is implied
             results["format"] = NotifyFormat.MARKDOWN
 

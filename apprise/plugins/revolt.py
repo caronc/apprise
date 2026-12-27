@@ -671,7 +671,7 @@ class NotifyRevolt(NotifyBase):
             )
 
         if "url" in results["qsd"]:
-            results["link"] = NotifyRevolt.unquote(results["qsd"]["url"])
+            results["link"] = results["qsd"]["url"]
 
         if "format" not in results["qsd"] and (
             "url" in results or "icon_url" in results

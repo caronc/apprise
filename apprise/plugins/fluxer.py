@@ -1056,11 +1056,11 @@ class NotifyFluxer(NotifyBase):
             )
 
         if "href" in results["qsd"]:
-            results["href"] = NotifyFluxer.unquote(results["qsd"]["href"])
+            results["href"] = results["qsd"]["href"]
             results["format"] = NotifyFormat.MARKDOWN
 
         elif "url" in results["qsd"]:
-            results["href"] = NotifyFluxer.unquote(results["qsd"]["url"])
+            results["href"] = results["qsd"]["url"]
             results["format"] = NotifyFormat.MARKDOWN
 
         # Update Avatar Icon

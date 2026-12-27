@@ -577,7 +577,7 @@ class NotifyKakaoTalk(NotifyBase):
 
         # Support ?link= for where a tap on the message goes
         if results["qsd"].get("link"):
-            results["link"] = NotifyKakaoTalk.unquote(results["qsd"]["link"])
+            results["link"] = results["qsd"]["link"]
 
         # Support ?to= for targets
         if results["qsd"].get("to"):

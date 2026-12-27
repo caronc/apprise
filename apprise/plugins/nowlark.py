@@ -388,6 +388,6 @@ class NotifyNowlark(NotifyBase):
 
         # The link the notification opens
         if "url" in results["qsd"] and len(results["qsd"]["url"]):
-            results["click"] = NotifyNowlark.unquote(results["qsd"]["url"])
+            results["click"] = results["qsd"]["url"]
 
         return results

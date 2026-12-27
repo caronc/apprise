@@ -427,9 +427,7 @@ class NotifyIncidentIO(NotifyBase):
             )
 
         if "click" in results["qsd"] and results["qsd"]["click"]:
-            results["click"] = NotifyIncidentIO.unquote(
-                results["qsd"]["click"]
-            )
+            results["click"] = results["qsd"]["click"]
 
         # Store our +key=value metadata entries
         results["metadata"] = {

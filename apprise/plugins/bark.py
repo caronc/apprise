@@ -939,9 +939,7 @@ class NotifyBark(NotifyBase):
 
         # Click (URL)
         if "click" in results["qsd"] and results["qsd"]["click"]:
-            results["click"] = NotifyBark.unquote(
-                results["qsd"]["click"].strip()
-            )
+            results["click"] = results["qsd"]["click"].strip()
 
         # Sound
         if "sound" in results["qsd"] and results["qsd"]["sound"]:

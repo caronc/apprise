@@ -575,7 +575,7 @@ class NotifyOpsiMate(NotifyBase):
 
         # A link back to wherever the alert came from
         if "click" in results["qsd"] and results["qsd"]["click"]:
-            results["click"] = NotifyOpsiMate.unquote(results["qsd"]["click"])
+            results["click"] = results["qsd"]["click"]
 
         # A fixed severity
         if "severity" in results["qsd"] and results["qsd"]["severity"]:

@@ -562,14 +562,12 @@ class NotifyWirePusher(NotifyBase):
         # click= is the name other plugins use for a tap link; read it
         # first so action= (WirePusher's own name) wins when both are set
         if "click" in results["qsd"] and results["qsd"]["click"]:
-            results["action"] = NotifyWirePusher.unquote(
-                results["qsd"]["click"]
-            )
+            results["action"] = results["qsd"]["click"]
 
         # The remaining options are passed through as given
         for key in ("priority", "callback", "action", "image_url", "password"):
             if key in results["qsd"] and results["qsd"][key]:
-                results[key] = NotifyWirePusher.unquote(results["qsd"][key])
+                results[key] = results["qsd"][key]
 
         return results
 

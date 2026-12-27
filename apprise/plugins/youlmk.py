@@ -496,7 +496,7 @@ class NotifyYouLMK(NotifyBase):
         # The primary button's address; "url" in the results is the Apprise
         # URL itself, so the link is stored under its own name
         if "url" in results["qsd"] and results["qsd"]["url"]:
-            results["link"] = NotifyYouLMK.unquote(results["qsd"]["url"])
+            results["link"] = results["qsd"]["url"]
 
         # The wording on that button
         if "url_label" in results["qsd"] and results["qsd"]["url_label"]:

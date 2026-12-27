@@ -530,7 +530,7 @@ class NotifyWPush(NotifyBase):
 
         # Extract the optional click-through link from ?url=
         if "url" in results["qsd"] and results["qsd"]["url"]:
-            results["click_url"] = NotifyWPush.unquote(results["qsd"]["url"])
+            results["click_url"] = results["qsd"]["url"]
 
         return results
 

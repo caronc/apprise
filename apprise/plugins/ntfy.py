@@ -947,7 +947,7 @@ class NotifyNtfy(NotifyBase):
                 )
 
         if "click" in results["qsd"] and len(results["qsd"]["click"]):
-            results["click"] = NotifyNtfy.unquote(results["qsd"]["click"])
+            results["click"] = results["qsd"]["click"]
 
         if "delay" in results["qsd"] and len(results["qsd"]["delay"]):
             results["delay"] = NotifyNtfy.unquote(results["qsd"]["delay"])

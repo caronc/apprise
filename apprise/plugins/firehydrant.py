@@ -507,9 +507,7 @@ class NotifyFireHydrant(NotifyBase):
             )
 
         if "click" in results["qsd"] and results["qsd"]["click"]:
-            results["click"] = NotifyFireHydrant.unquote(
-                results["qsd"]["click"]
-            )
+            results["click"] = results["qsd"]["click"]
 
         if "tags" in results["qsd"] and results["qsd"]["tags"]:
             results["tags"] = parse_list(

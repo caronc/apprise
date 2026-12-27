@@ -485,7 +485,7 @@ class NotifyILert(NotifyBase):
             )
 
         if "click" in results["qsd"] and results["qsd"]["click"]:
-            results["click"] = NotifyILert.unquote(results["qsd"]["click"])
+            results["click"] = results["qsd"]["click"]
 
         # Include images with our message
         results["include_image"] = parse_bool(

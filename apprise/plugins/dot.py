@@ -587,7 +587,7 @@ class NotifyDot(NotifyBase):
 
         # Link
         if results["qsd"].get("link"):
-            results["link"] = NotifyDot.unquote(results["qsd"]["link"].strip())
+            results["link"] = results["qsd"]["link"].strip()
 
         # Border
         if results["qsd"].get("border"):

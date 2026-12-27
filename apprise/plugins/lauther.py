@@ -378,7 +378,7 @@ class NotifyLauther(NotifyBase):
 
         # Get our click-through URL (if defined)
         if "click" in results["qsd"] and len(results["qsd"]["click"]):
-            results["click"] = NotifyLauther.unquote(results["qsd"]["click"])
+            results["click"] = results["qsd"]["click"]
 
         # Get our icon URL (if defined)
         if "icon" in results["qsd"] and len(results["qsd"]["icon"]):

@@ -432,7 +432,7 @@ class NotifyMacOSX(NotifyBase):
 
         # Support 'click'
         if "click" in results["qsd"] and len(results["qsd"]["click"]):
-            results["click"] = NotifyMacOSX.unquote(results["qsd"]["click"])
+            results["click"] = results["qsd"]["click"]
 
         # Support 'sound'
         if "sound" in results["qsd"] and len(results["qsd"]["sound"]):

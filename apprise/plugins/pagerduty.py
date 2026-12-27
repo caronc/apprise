@@ -622,7 +622,7 @@ class NotifyPagerDuty(NotifyBase):
             )
 
         if "click" in results["qsd"] and len(results["qsd"]["click"]):
-            results["click"] = NotifyPagerDuty.unquote(results["qsd"]["click"])
+            results["click"] = results["qsd"]["click"]
 
         if "group" in results["qsd"] and len(results["qsd"]["group"]):
             results["group"] = NotifyPagerDuty.unquote(results["qsd"]["group"])

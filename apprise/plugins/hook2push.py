@@ -370,7 +370,7 @@ class NotifyHook2Push(NotifyBase):
             results["secret"] = NotifyHook2Push.unquote(results["user"])
 
         if "click" in results["qsd"] and results["qsd"]["click"]:
-            results["click"] = NotifyHook2Push.unquote(results["qsd"]["click"])
+            results["click"] = results["qsd"]["click"]
 
         if "urgent" in results["qsd"] and results["qsd"]["urgent"]:
             results["urgent"] = parse_bool(results["qsd"]["urgent"])
