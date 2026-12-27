@@ -940,7 +940,7 @@ def test_notify_dot_parse_url_with_all_params():
     assert result["signature"] == "sig"
     assert result["icon"] == "icon_b64"
     assert result["link"] == "https://example.com"
-    assert result["border"] == 1
+    assert result["border"] == "1"
     assert result["dither_type"] == "ORDERED"
     assert result["dither_kernel"] == "ATKINSON"
     assert result["image_data"] == "img_b64"
@@ -1274,7 +1274,7 @@ def test_notify_dot_debug_logging_branch():
 
 
 def test_notify_dot_image_mode_dither_and_border_values():
-    """Dither values are matched in any case; bad values are not sent."""
+    """Dither values are sent in upper case; a bad border is not sent."""
     # Lower case dither values (e.g. from a YAML config) are accepted
     obj = apprise.Apprise.instantiate(
         "dot://token@device/image/?image=aW1n&dither_type=ordered"
@@ -1302,35 +1302,56 @@ def test_notify_dot_image_mode_dither_and_border_values():
     assert obj.dither_kernel == "ATKINSON"
     assert obj.border == 1
 
-    # Unknown dither values and an out of range border are dropped,
-    # so the Dot. API applies its own defaults
+    # Dither values we do not know of are left for the Dot. API to judge
     obj = apprise.Apprise.instantiate(
-        "dot://token@device/image/?image=aW1n&dither_type=invalid"
-        "&dither_kernel=invalid&border=2"
+        "dot://token@device/image/?image=aW1n&dither_type=future"
+        "&dither_kernel=new_kernel"
     )
     assert isinstance(obj, NotifyDot)
-    assert obj.dither_type is None
-    assert obj.dither_kernel is None
-    assert obj.border is None
 
     with mock.patch("requests.post", return_value=resp) as mock_post:
         assert obj.notify(body="test")
 
     payload = json.loads(mock_post.call_args[1]["data"])
-    assert "ditherType" not in payload
-    assert "ditherKernel" not in payload
-    assert "border" not in payload
+    assert payload["ditherType"] == "FUTURE"
+    assert payload["ditherKernel"] == "NEW_KERNEL"
 
-    for border in (-1, "abc", None):
+    # The defaults are left out of the URL however they were typed
+    obj = apprise.Apprise.instantiate(
+        "dot://token@device/?dither_type=diffusion"
+        "&dither_kernel=floyd_steinberg"
+    )
+    assert "dither_" not in obj.url()
+
+    # Blank dither values, and anything that is not text, are ignored
+    for value in ("", " ", 42, None):
         dot = NotifyDot(
             apikey="token",
             device_id="device",
-            mode="image",
-            image_data="aW1n",
-            border=border,
-            dither_type=42,
-            dither_kernel=42,
+            dither_type=value,
+            dither_kernel=value,
         )
-        assert dot.border is None
         assert dot.dither_type is None
         assert dot.dither_kernel is None
+
+    # A bad border in a URL is dropped with a warning, so the Dot. API
+    # applies its own default
+    for border in ("-1", "2", "abc", "inf", "9" * 5000):
+        with mock.patch.object(NotifyDot.logger, "warning") as mock_warn:
+            obj = apprise.Apprise.instantiate(
+                f"dot://token@device/?mode=image&image=aW1n&border={border}"
+            )
+
+        assert isinstance(obj, NotifyDot)
+        assert mock_warn.call_count == 1
+
+        with mock.patch("requests.post", return_value=resp) as mock_post:
+            assert obj.notify(body="test")
+
+        payload = json.loads(mock_post.call_args[1]["data"])
+        assert "border" not in payload
+
+    # Numbers that can not be used never raise an error
+    for border in (-1, 2, float("inf"), float("nan"), None):
+        dot = NotifyDot(apikey="token", device_id="device", border=border)
+        assert dot.border is None
