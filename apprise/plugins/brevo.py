@@ -145,6 +145,9 @@ class NotifyBrevo(NotifyBase):
     # The default subject to use if one isn't specified.
     default_empty_subject = "<no subject>"
 
+    # Brevo limits sender and reply-to display names to 70 characters.
+    display_name_max_length = 70
+
     # Define object templates
     templates = (
         "{schema}://{apikey}:{from_email}",
@@ -233,6 +236,19 @@ class NotifyBrevo(NotifyBase):
         # Store email address
         self.from_email = result["full_email"]
 
+        # Optional sender display name
+        self.from_name = result["name"] if result["name"] else False
+        if (
+            self.from_name
+            and len(self.from_name) > self.display_name_max_length
+        ):
+            msg = (
+                f"Brevo sender name exceeds {self.display_name_max_length} "
+                "characters."
+            )
+            self.logger.warning(msg)
+            raise AppriseImproperlyConfigured(msg)
+
         # Reply-to
         self.reply_to = None
         if reply_to:
@@ -248,6 +264,16 @@ class NotifyBrevo(NotifyBase):
                 result["name"] if result["name"] else False,
                 result["full_email"],
             )
+            if (
+                self.reply_to[0]
+                and len(self.reply_to[0]) > self.display_name_max_length
+            ):
+                msg = (
+                    "Brevo reply-to name exceeds "
+                    f"{self.display_name_max_length} characters."
+                )
+                self.logger.warning(msg)
+                raise AppriseImproperlyConfigured(msg)
 
         # Acquire Targets (To Emails)
         self.targets = []
@@ -407,6 +433,10 @@ class NotifyBrevo(NotifyBase):
             "to": [{"email": None}],
             "subject": title if title else self.default_empty_subject,
         }
+
+        if self.from_name:
+            payload_["sender"]["name"] = self.from_name
+
         # Resolve the requested delivery representation for this send.
         # Brevo still wants both htmlContent and textContent, so the
         # resolved format decides which one is the original body and

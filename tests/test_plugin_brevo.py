@@ -97,6 +97,17 @@ apprise_url_tests = (
         },
     ),
     (
+        "brevo://abcd:Sender%20%3Csender@mail.org/recipient@example.com",
+        {
+            # A good email with a sender display name
+            "instance": NotifyBrevo,
+            "self": {
+                "from_email": "sender@mail.org",
+                "from_name": "Sender",
+            },
+        },
+    ),
+    (
         (
             "brevo://abcd:user@example.com/newuser@example.com"
             "?reply=user@example.ca"
@@ -214,6 +225,36 @@ def test_plugin_brevo_edge_cases(mock_post, mock_get):
         ),
         NotifyBrevo,
     )
+
+    # Display names at Brevo's limit are valid
+    name = "a" * NotifyBrevo.display_name_max_length
+    assert isinstance(
+        NotifyBrevo(apikey="abcd", from_email=f"{name} <sender@mail.org>"),
+        NotifyBrevo,
+    )
+    assert isinstance(
+        NotifyBrevo(
+            apikey="abcd",
+            from_email="sender@mail.org",
+            reply_to=f"{name} <reply@mail.org>",
+        ),
+        NotifyBrevo,
+    )
+
+    # Sender display names over Brevo's limit are refused
+    with pytest.raises(AppriseImproperlyConfigured):
+        NotifyBrevo(
+            apikey="abcd",
+            from_email=f"{name}a <sender@mail.org>",
+        )
+
+    # Reply-To display names over Brevo's limit are refused
+    with pytest.raises(AppriseImproperlyConfigured):
+        NotifyBrevo(
+            apikey="abcd",
+            from_email="sender@mail.org",
+            reply_to=f"{name}a <reply@mail.org>",
+        )
 
 
 @mock.patch("requests.post")
