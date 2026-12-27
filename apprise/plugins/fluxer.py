@@ -510,7 +510,7 @@ class NotifyFluxer(NotifyBase):
         elif self.ping:
             payload.update(self.ping_payload(" ".join(self.ping)))
 
-        if body:
+        if body or title:
             fields: list[dict[str, str]] = []
 
             if self.notify_format == NotifyFormat.MARKDOWN:

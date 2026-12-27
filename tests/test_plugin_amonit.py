@@ -215,7 +215,7 @@ def test_plugin_amonit_payload(mock_post):
     )
     assert sent()["message"] == "db01 is down"
 
-    # A message that is too long is cut instead of being refused
+    # A message that is too long is cut by default
     mock_post.reset_mock()
     assert obj.notify(title="Disk full", body="x" * 2000)
     assert mock_post.call_count == 1

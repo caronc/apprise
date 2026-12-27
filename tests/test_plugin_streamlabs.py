@@ -263,10 +263,38 @@ def test_plugin_streamlabs_donation_payload(mock_post):
     assert obj.notify(body="the body") is True
     assert mock_post.call_args[1]["data"]["message"] == "the body"
 
-    # The message always stays under 255 characters
+    # The message stays under 255 characters by default
     mock_post.reset_mock()
     assert obj.notify(body="b" * 255, title="t" * 20) is True
     assert len(mock_post.call_args[1]["data"]["message"]) == 254
+
+    # Splitting keeps every character
+    mock_post.reset_mock()
+    assert obj.notify(body="b" * 300, overflow="split") is True
+    sent = [c[1]["data"]["message"] for c in mock_post.call_args_list]
+    assert [len(message) for message in sent] == [254, 46]
+
+    # The URL can choose too
+    mock_post.reset_mock()
+    obj = apprise.Apprise.instantiate(
+        "strmlabs://IcIcArukDQtuC1is1X1UdKZjTg118Lag2vScOmso/"
+        "?call=donations&overflow=upstream"
+    )
+    assert obj.notify(body="b" * 300) is True
+    assert mock_post.call_args[1]["data"]["message"] == "b" * 300
+
+
+@mock.patch("requests.post")
+def test_plugin_streamlabs_long_alert_is_kept(mock_post):
+    """The donation limit does not shorten an alert."""
+    mock_post.return_value = mock.Mock(status_code=requests.codes.ok)
+    obj = apprise.Apprise.instantiate(
+        "strmlabs://IcIcArukDQtuC1is1X1UdKZjTg118Lag2vScOmso/"
+    )
+    assert obj.notify(body="b" * 5000, title="the title") is True
+    data = mock_post.call_args[1]["data"]
+    assert data["message"] == "the title"
+    assert data["user_message"] == "b" * 5000
 
 
 @mock.patch("requests.post")

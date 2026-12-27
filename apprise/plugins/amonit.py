@@ -48,7 +48,7 @@ from typing import Any, Optional, Union
 
 import requests
 
-from ..common import NotifyType
+from ..common import NotifyType, OverflowMode
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
 from ..utils.parse import validate_regex
@@ -96,6 +96,9 @@ class NotifyAmonit(NotifyBase):
 
     # Amonit refuses messages that are longer than this
     body_maxlen = 1000
+
+    # Shorten long messages by default, so the alert is not refused
+    overflow_mode = OverflowMode.TRUNCATE
 
     # Define object URL templates
     templates = ("{schema}://{token}@{instance}",)
@@ -217,10 +220,9 @@ class NotifyAmonit(NotifyBase):
                 "alias; only one with the same message is resolved."
             )
 
-        # Prepare our payload.  A message that is too long is cut, as
-        # Amonit would otherwise refuse the alert and page nobody.
+        # Prepare our payload
         payload = {
-            "message": body[: self.body_maxlen],
+            "message": body,
             "action": "resolve" if resolve else "trigger",
             "details": {"source": self.app_id},
         }

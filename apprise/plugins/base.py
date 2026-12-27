@@ -29,8 +29,9 @@ import asyncio
 from collections.abc import Generator
 import contextlib
 import contextvars
-from datetime import timezone, tzinfo
+from datetime import datetime, timezone, tzinfo
 from functools import partial
+import io
 import math
 import re
 import time
@@ -38,6 +39,7 @@ from typing import Any, ClassVar, Optional, TypedDict, Union
 from zoneinfo import ZoneInfo
 
 from ..apprise_attachment import AppriseAttachment
+from ..attachment.memory import AttachMemory
 from ..common import (
     APPRISE_MAX_SERVICE_RETRY,
     APPRISE_MAX_SERVICE_WAIT,
@@ -101,6 +103,13 @@ _delivery_memo: contextvars.ContextVar[Optional[dict[Any, Any]]] = (
     contextvars.ContextVar("apprise_delivery_memo", default=None)
 )
 
+# Lets a service report that it can not send this kind of notification, so the
+# result can say UNSUPPORTED instead of FAILURE. It is unset when a plugin is
+# called directly.
+_delivery_unsupported: contextvars.ContextVar[Optional[list[str]]] = (
+    contextvars.ContextVar("apprise_delivery_unsupported", default=None)
+)
+
 # Identifies the current message piece so split messages are tracked one piece
 # at a time.
 _delivery_index: contextvars.ContextVar[int] = contextvars.ContextVar(
@@ -110,6 +119,39 @@ _delivery_index: contextvars.ContextVar[int] = contextvars.ContextVar(
 # Marks a whole message piece as accepted. A private object is used so it
 # can never match a key a plugin tracks its own targets under.
 _PIECE_DELIVERED = object()
+
+# The file extension and type used when overflow=attach sends text as a file.
+OVERFLOW_ATTACH_TYPES: dict[str, tuple[str, str]] = {
+    NotifyFormat.TEXT.value: (".txt", "text/plain"),
+    NotifyFormat.HTML.value: (".html", "text/html"),
+    NotifyFormat.MARKDOWN.value: (".md", "text/markdown"),
+}
+
+# With overflow=attach, Markdown more than this many times over the service's
+# limit becomes a file without checking if conversion would make it fit.
+OVERFLOW_ATTACH_MAX_RATIO = 10
+
+# Remembers that a service read the file made by overflow=attach, so a retry
+# does not mistake it for one that was ignored.
+_OVERFLOW_FILE_USED = object()
+
+
+class OverflowFile(AttachMemory):
+    """The file made by overflow=attach from text that was too long."""
+
+    # Becomes True once the content is read. A service that reports success
+    # without reading it did not deliver the text.
+    used = False
+
+    def open(self, *args: Any, **kwargs: Any) -> io.BytesIO:
+        """Return a handle to the content and record that it was read."""
+        self.used = True
+        return super().open(*args, **kwargs)
+
+    def base64(self, *args: Any, **kwargs: Any) -> Union[str, bytes]:
+        """Return the encoded content and record that it was read."""
+        self.used = True
+        return super().base64(*args, **kwargs)
 
 
 class NotifyBase(URLBase):
@@ -245,7 +287,7 @@ class NotifyBase(URLBase):
     # Set this to True if the service counts body_maxlen and title_maxlen in
     # UTF-8 bytes instead of characters. A Cyrillic letter then counts as 2,
     # a Chinese character as 3 and an emoji as 4 when Apprise splits or
-    # truncates a message.
+    # truncates a message, or checks if it fits for overflow=attach.
     maxlen_in_bytes = False
 
     # Set the maximum line count; if this is set to anything larger then zero
@@ -940,6 +982,30 @@ class NotifyBase(URLBase):
                 return True
 
             result = send_fn(**kwargs)
+
+            # Find the file made by overflow=attach, if there is one
+            overflow_file = next(
+                (
+                    entry
+                    for entry in kwargs.get("attach") or ()
+                    if isinstance(entry, OverflowFile)
+                ),
+                None,
+            )
+            if overflow_file is not None:
+                if overflow_file.used:
+                    self.remember(_OVERFLOW_FILE_USED, True)
+
+                elif result and not self.recall(_OVERFLOW_FILE_USED):
+                    # Some services only take files in one of their modes, or
+                    # only take images. The text was left out, so this can
+                    # not count as a success.
+                    self._report_unsupported(
+                        f"{self.service_name} did not accept the message as "
+                        "an attachment; its text was not delivered"
+                    )
+                    result = False
+
             if result:
                 # Remember the accepted piece so a retry can skip it.
                 self.mark_delivered(_PIECE_DELIVERED)
@@ -1105,12 +1171,7 @@ class NotifyBase(URLBase):
             # Knowing this, if the plugin itself doesn't support sending
             # attachments, there is nothing further to do here, just move
             # along.
-            msg = (
-                f"{self.service_name} does not support "
-                "attachments; service skipped"
-            )
-            self.logger.warning(msg)
-            raise AppriseImproperlyConfigured(msg)
+            self._attachment_not_supported()
 
         # Handle situations where the title is None
         title = title if title else ""
@@ -1140,21 +1201,82 @@ class NotifyBase(URLBase):
             # Reuse the original attachment collection.
             attach_ = attach
 
+        def size_text(
+            text: str, mode: Union[str, OverflowMode]
+        ) -> list[list[dict[str, str]]]:
+            """Return the title and text sized for the service."""
+            return [
+                self._apply_dialect_overflow(
+                    chunk, mode, body_format, body_passthrough
+                )
+                for chunk in self._apply_overflow(
+                    body=text,
+                    title=title,
+                    overflow=mode,
+                    body_format=body_format,
+                    body_passthrough=body_passthrough,
+                    _payload_precapped=_payload_precapped,
+                )
+            ]
+
         # Apply overflow and dialect resizing to every chunk first so plugins
         # receive the final call count before delivery begins.
-        all_pieces = [
-            self._apply_dialect_overflow(
-                chunk, overflow, body_format, body_passthrough
-            )
-            for chunk in self._apply_overflow(
+        if overflow == OverflowMode.ATTACH:
+            # An attachment can be sent without a body
+            body = body if body else ""
+
+            if _payload_precapped is not _PAYLOAD_PRECAPPED:
+                # The file must respect the source-size cap too
+                title, body = self._enforce_payload_cap(title, body)
+                _payload_precapped = _PAYLOAD_PRECAPPED
+
+            # Prepare the text as the single message it would be sent as
+            message = self._apply_overflow(
                 body=body,
                 title=title,
                 overflow=overflow,
                 body_format=body_format,
                 body_passthrough=body_passthrough,
                 _payload_precapped=_payload_precapped,
+            )[0]
+
+            # Converting text for the service can make it shorter or longer,
+            # so only the result is checked. Markdown far over the limit goes
+            # straight to a file, since converting it can be very slow.
+            fits = (
+                body_format != NotifyFormat.MARKDOWN
+                or self.body_maxlen <= 0
+                or len(message["body"])
+                <= self.body_maxlen * OVERFLOW_ATTACH_MAX_RATIO
             )
-        ]
+            if fits:
+                all_pieces = [
+                    self._apply_dialect_overflow(
+                        message, overflow, body_format, body_passthrough
+                    )
+                ]
+                fits = self._fits_one_message(all_pieces[0][0])
+
+            if not fits:
+                if body:
+                    # Move the text into a file, ahead of the user's
+                    # attachments
+                    attach_ = self._overflow_attachment(
+                        body,
+                        attach_,
+                        None if body_passthrough else body_format,
+                    )
+
+                    # The title is sent along with the file, where characters
+                    # that can not be stored would stop the upload
+                    title = title.encode("utf-8", "replace").decode("utf-8")
+
+                # The title still travels with the message
+                all_pieces = size_text("", OverflowMode.SPLIT)
+
+        else:
+            all_pieces = size_text(body, overflow)
+
         total = sum(len(pieces) for pieces in all_pieces)
 
         # Select one attachment-bearing call before split delivery begins.
@@ -1180,6 +1302,89 @@ class NotifyBase(URLBase):
                     "total": total,
                 }
                 index += 1
+
+    def _fits_one_message(self, message: dict[str, str]) -> bool:
+        """Return True if a prepared message is within the service limits."""
+        body = message["body"]
+
+        # Check our line count
+        if 0 < self.body_max_line_count < body.count("\n") + 1:
+            return False
+
+        size = text_size(body, self.maxlen_in_bytes)
+        if self.overflow_amalgamate_title:
+            # The title takes its share of the same limit
+            size += self.overflow_buffer
+            size += text_size(message["title"], self.maxlen_in_bytes)
+
+        return self.body_maxlen <= 0 or size <= self.body_maxlen
+
+    def _report_unsupported(self, reason: str) -> None:
+        """Log ``reason`` and mark this delivery as UNSUPPORTED."""
+        self.logger.warning(reason)
+
+        # Only set while Apprise is collecting results
+        unsupported = _delivery_unsupported.get()
+        if unsupported is not None:
+            unsupported.append(reason)
+
+    def _attachment_not_supported(self) -> None:
+        """Refuse a notification that only an attachment could deliver."""
+        msg = (
+            f"{self.service_name} does not support "
+            "attachments; service skipped"
+        )
+        self._report_unsupported(msg)
+        raise AppriseImproperlyConfigured(msg)
+
+    def _overflow_attachment(
+        self,
+        body: str,
+        attach: Optional[AppriseAttachment] = None,
+        body_format: Optional[Union[str, NotifyFormat]] = None,
+    ) -> AppriseAttachment:
+        """Return ``body`` as a file, followed by any other attachments.
+
+        ``body_format`` sets the file's type; unknown content is plain text.
+        """
+        if not self.attachment_support:
+            # The text can not be delivered as a file
+            self._attachment_not_supported()
+
+        # Match the file's type to the format of its content
+        extension, mimetype = OVERFLOW_ATTACH_TYPES.get(
+            getattr(body_format, "value", body_format),
+            OVERFLOW_ATTACH_TYPES[NotifyFormat.TEXT.value],
+        )
+
+        # Start the name with the local date and time, so many files are easy
+        # to sort and tell apart (such as 20261225143005-message.txt)
+        name = "{:%Y%m%d%H%M%S}-message{}".format(
+            datetime.now(self.tzinfo), extension
+        )
+
+        self.logger.info(
+            "The message is too long for %s; sending it as %s (%s) because "
+            "overflow=attach is set.",
+            self.service_name,
+            name,
+            mimetype,
+        )
+
+        # Characters that can not be stored, such as half of a broken emoji,
+        # are replaced so the rest of the text still goes out
+        content = OverflowFile(
+            content=body.encode("utf-8", "replace"),
+            name=name,
+            mimetype=mimetype,
+            asset=self.asset,
+        )
+
+        # Build a new collection, since other services share the original
+        return AppriseAttachment(
+            [content, *(attach or [])],
+            asset=attach.asset if attach else self.asset,
+        )
 
     def _enforce_payload_cap(self, title: str, body: str) -> tuple[str, str]:
         """Apply the asset's payload_max_size to a title and body.
@@ -1276,11 +1481,25 @@ class NotifyBase(URLBase):
 
         # Enforce line count
         if self.body_max_line_count > 0:
-            lines = re.split(r"\r*\n", body)
-            body = "\r\n".join(lines[0 : self.body_max_line_count])
+            # The (?<!\r) keeps this fast on a long run of \r characters
+            lines = re.split(r"(?<!\r)\r*\n", body)
+            if overflow != OverflowMode.ATTACH:
+                # ATTACH keeps every line so the caller can tell if they fit
+                lines = lines[0 : self.body_max_line_count]
+
+            body = "\r\n".join(lines)
 
         # UPSTREAM mode: do not touch content
         if overflow == OverflowMode.UPSTREAM:
+            response.append({"body": body, "title": title})
+            return response
+
+        # ATTACH mode: the caller moves the body to a file if it is too long
+        if overflow == OverflowMode.ATTACH:
+            end = text_chunk_end(
+                title, 0, max(0, self.title_maxlen), self.maxlen_in_bytes
+            )
+            title = title[:end].rstrip()
             response.append({"body": body, "title": title})
             return response
 
