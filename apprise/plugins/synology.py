@@ -25,7 +25,7 @@
 # ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 # POSSIBILITY OF SUCH DAMAGE.
 
-from json import dumps
+from json import dumps, loads
 from typing import Any
 
 import requests
@@ -327,6 +327,27 @@ class NotifySynology(NotifyBase):
                 return False
 
             else:
+                # A refused message also comes back as HTTP 200, e.g.
+                # {"error": {"code": 404, "errors": "invalid token"},
+                #  "success": false}
+                try:
+                    content = loads(r.content)
+
+                except (AttributeError, RecursionError, TypeError, ValueError):
+                    # Not JSON (or nested too deeply to read); the HTTP
+                    # status is all we have to go on
+                    content = {}
+
+                if (
+                    isinstance(content, dict)
+                    and content.get("success") is False
+                ):
+                    self.logger.warning(
+                        "Synology Chat rejected our notification: error=%s",
+                        content.get("error"),
+                    )
+                    return False
+
                 self.logger.info("Sent Synology Chat notification.")
 
         except requests.RequestException as e:

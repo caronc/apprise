@@ -333,3 +333,38 @@ def test_plugin_synology_token_without_path(mock_post):
     assert mock_post.call_args_list[1][0][0] == (
         "http://localhost//webapi/entry.cgi"
     )
+
+
+@mock.patch("requests.post")
+def test_plugin_synology_refused_message(mock_post):
+    """NotifySynology() reports a message the server refused."""
+
+    response = mock.Mock()
+    response.status_code = requests.codes.ok
+    mock_post.return_value = response
+
+    instance = NotifySynology(
+        **NotifySynology.parse_url("synology://localhost/token")
+    )
+
+    # Synology Chat answers HTTP 200 even when it refuses a message
+    for content in (
+        b'{"error":{"code":404,"errors":"invalid token"},"success":false}',
+        b'{"error":{"code":411,"errors":"create post too fast"},'
+        b'"success":false}',
+    ):
+        response.content = content
+        assert instance.send(body="body") is False
+
+    # An accepted message, or a reply we can't read, still counts as sent
+    # (the last one is nested too deeply to parse)
+    for content in (
+        b'{"success":true}',
+        b"",
+        b"ok",
+        b"[]",
+        None,
+        b"[" * 200000,
+    ):
+        response.content = content
+        assert instance.send(body="body") is True
