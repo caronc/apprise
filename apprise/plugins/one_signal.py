@@ -590,10 +590,10 @@ class NotifyOneSignal(NotifyBase):
         custom_data, needs_decoding = encode_b64_dict(self.custom_data)
         # custom_data, needs_decoding = self.custom_data, False
         # Save our template data
-        params.update({f":{k}": v for k, v in custom_data.items()})
+        params.update(self.url_kwargs(":", custom_data, privacy))
 
         # Save our postback data
-        params.update({f"+{k}": v for k, v in self.postback_data.items()})
+        params.update(self.url_kwargs("+", self.postback_data, privacy))
 
         if self.use_contents != self.template_args["contents"]["default"]:
             params["contents"] = "yes" if self.use_contents else "no"

@@ -208,7 +208,7 @@ class NotifyNotifly(NotifyBase):
         params = self.url_parameters(privacy=privacy, *args, **kwargs)
 
         # Payload body extras prefixed with a ':' sign
-        params.update({f":{k}": v for k, v in self.payload_extras.items()})
+        params.update(self.url_kwargs(":", self.payload_extras, privacy))
 
         return "{schema}://{apikey}/{workflow}/{targets}?{params}".format(
             schema=self.secure_protocol,

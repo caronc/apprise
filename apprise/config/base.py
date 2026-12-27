@@ -51,6 +51,7 @@ from ..utils.disk import path_decode
 from ..utils.parse import (
     GET_SCHEMA_RE,
     QSD_FULL_MODE_KEYS,
+    URLDecodedStr,
     parse_bool,
     parse_list,
     parse_urls,
@@ -1871,6 +1872,13 @@ class ConfigBase(URLBase):
                             if k not in YAML_REAPPLY_SKIP
                         }
                     )
+
+                    # Only a URL is encoded. These are decoded when a service
+                    # is loaded, so mark those written in YAML to be kept
+                    # exactly as they are.
+                    for k in ("host", "user", "password", "fullpath"):
+                        if isinstance(yaml_tokens_.get(k), str):
+                            results_[k] = URLDecodedStr(results_[k])
 
                 # Keep the original query mapping available downstream.
                 if orig_qsd is not None:

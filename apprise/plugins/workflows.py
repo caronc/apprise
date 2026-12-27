@@ -672,9 +672,7 @@ class NotifyWorkflows(NotifyBase):
             params["route"] = self.routing_id
 
         if self.template:
-            params["template"] = NotifyWorkflows.quote(
-                self.template[0].url(), safe=""
-            )
+            params["template"] = self.template[0].url(privacy=privacy)
 
         # Store our version if it differs from default
         if (
@@ -690,7 +688,7 @@ class NotifyWorkflows(NotifyBase):
         # Extend our parameters
         params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
         # Store any template entries if specified
-        params.update({f":{k}": v for k, v in self.tokens.items()})
+        params.update(self.url_kwargs(":", self.tokens, privacy))
 
         return (
             "{schema}://{host}{port}/{workflow}/{signature}/?{params}".format(
@@ -753,7 +751,7 @@ class NotifyWorkflows(NotifyBase):
 
         # Template Handling
         if "template" in results["qsd"] and results["qsd"]["template"]:
-            results["template"] = NotifyWorkflows.unquote(
+            results["template"] = NotifyWorkflows.unquote_saved(
                 results["qsd"]["template"]
             )
 

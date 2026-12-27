@@ -1002,7 +1002,7 @@ class NotifyBark(NotifyBase):
 
         # Encryption Key
         if "key" in results["qsd"] and results["qsd"]["key"]:
-            results["encryption_key"] = NotifyBark.unquote(
+            results["encryption_key"] = NotifyBark.unquote_saved(
                 results["qsd"]["key"]
             )
 

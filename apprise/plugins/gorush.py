@@ -480,7 +480,7 @@ class NotifyGorush(NotifyBase):
         params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
 
         # Append our data entries
-        params.update({f"+{k}": v for k, v in self.data_kwargs.items()})
+        params.update(self.url_kwargs("+", self.data_kwargs, privacy))
 
         # Determine Authentication
         auth = self.url_auth(privacy)

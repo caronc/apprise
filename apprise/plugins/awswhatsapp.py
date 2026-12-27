@@ -905,7 +905,7 @@ class NotifyAWSWhatsApp(NotifyBase):
 
         # Payload body extras prefixed with a ':' sign
         # Append our payload extras into our parameters
-        params.update({f":{k}": v for k, v in self.template_mapping.items()})
+        params.update(self.url_kwargs(":", self.template_mapping, privacy))
 
         # Prepare session token prefix when using temporary credentials;
         # + and = are RFC 3986 sub-delimiters safe in the userinfo position

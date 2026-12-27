@@ -42,6 +42,7 @@ from .tag import AppriseTag
 from .utils.cwe312 import cwe312_word, is_secret_option
 from .utils.parse import (
     URL_PATH_SAFE_CHARS,
+    URLDecodedStr,
     parse_bool,
     parse_list,
     parse_phone_no,
@@ -60,16 +61,6 @@ URL_TOKEN_ALIASES = {
     # 'pass' is the conventional URL shorthand for 'password'
     "pass": "password",
 }
-
-
-class DecodedStr(str):
-    """A string that is decoded already, so unquote() returns it as it is.
-
-    parse_url() decodes ?user= and ?pass=, but not a user and password in
-    front of the host.  __init__() has to decode only the latter.
-    """
-
-    __slots__ = ()
 
 
 class PrivacyMode:
@@ -632,10 +623,35 @@ class URLBase:
         if not content:
             return ""
 
-        if isinstance(content, DecodedStr):
+        # Decoding this again would change a value such as 5%20off
+        if isinstance(content, URLDecodedStr):
             return str(content)
 
         return _unquote(content, encoding=encoding, errors=errors)
+
+    @staticmethod
+    def unquote_saved(content: str, safe: str = "") -> str:
+        """Decodes an option that a saved URL may hold encoded twice.
+
+        Some options (such as ?secret=) are quoted by url() and then encoded
+        again with the rest of the URL. Others were typed by hand and encoded
+        only once. After parse_qsd() has decoded them once:
+
+            a%2Bb   was written by url(); decode it again to get a+b
+            a+b     was typed by hand; keep it
+
+        Args:
+            content (str): The option, as found in results["qsd"].
+            safe (str, optional): The characters that were not quoted. This
+                must match what url() uses for the same option.
+
+        Returns:
+            str: The original value.
+        """
+        # Decode it, then quote it again. If that gives back what we started
+        # with, then url() wrote it. Otherwise it was typed by hand.
+        text = _unquote(content)
+        return text if _quote(text, safe=safe) == content else str(content)
 
     @staticmethod
     def quote(content, safe="/", encoding=None, errors=None):
@@ -1015,16 +1031,16 @@ class URLBase:
 
         if qsd_exists:
             if "password" in results["qsd"]:
-                results["password"] = DecodedStr(results["qsd"]["password"])
+                results["password"] = results["qsd"]["password"]
 
             # Apply URL token aliases from query-string parameters
             for alias, canonical in URL_TOKEN_ALIASES.items():
                 if alias in results["qsd"]:
-                    results[canonical] = DecodedStr(results["qsd"][alias])
+                    results[canonical] = results["qsd"][alias]
 
             # User overrides
             if "user" in results["qsd"]:
-                results["user"] = DecodedStr(results["qsd"]["user"])
+                results["user"] = results["qsd"]["user"]
 
             # parse_url() always creates a 'password' and 'user' entry in the
             # results returned.  Entries are set to None if they weren't

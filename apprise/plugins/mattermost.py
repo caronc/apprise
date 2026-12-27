@@ -867,14 +867,12 @@ class NotifyMattermost(NotifyBase):
 
         # Team support (bot mode lookup). This maps to `user`.
         if "team" in results["qsd"] and results["qsd"]["team"]:
-            results["user"] = NotifyMattermost.unquote(results["qsd"]["team"])
+            results["user"] = results["qsd"]["team"]
             if "mode" not in results:
                 results["mode"] = MattermostMode.BOT
 
         elif "botname" in results["qsd"] and results["qsd"]["botname"]:
-            results["user"] = NotifyMattermost.unquote(
-                results["qsd"]["botname"]
-            )
+            results["user"] = results["qsd"]["botname"]
 
         if "icon_url" in results["qsd"]:
             results["icon_url"] = NotifyMattermost.unquote(

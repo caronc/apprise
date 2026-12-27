@@ -3697,8 +3697,9 @@ class NotifyMatrix(NotifyBase):
             results["mode"]
             and results["mode"].lower() == MatrixWebhookMode.T2BOT
         ):
-            # unquote our hostname and pass it in as the password/token
-            results["password"] = NotifyMatrix.unquote(results["host"])
+            # pass our hostname in as the password/token, which is unquoted
+            # when this object is created
+            results["password"] = results["host"]
 
             # t2bot has no host of our own; reporting one would read the
             # webhook token twice
@@ -3712,7 +3713,7 @@ class NotifyMatrix(NotifyBase):
 
         # Support the use of the token= keyword
         if "token" in results["qsd"] and len(results["qsd"]["token"]):
-            results["password"] = NotifyMatrix.unquote(results["qsd"]["token"])
+            results["password"] = results["qsd"]["token"]
 
         elif not results["password"] and results["user"]:
             # swap

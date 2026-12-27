@@ -976,9 +976,13 @@ class NotifyVapid(NotifyBase):
 
         # The query string wins over the path; its values are already
         # decoded, so an endpoint's own %XX escapes are kept as given
-        for name in ("label", "p256dh", "auth", "endpoint", "key"):
+        for name in ("label", "p256dh", "auth", "endpoint"):
             if results["qsd"].get(name):
                 results[name] = results["qsd"][name]
+
+        # Our signing key; url() writes this one encoded twice
+        if results["qsd"].get("key"):
+            results["key"] = NotifyVapid.unquote_saved(results["qsd"]["key"])
 
         # Get our mode
         results["mode"] = results["qsd"].get("mode")

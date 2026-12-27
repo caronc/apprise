@@ -229,8 +229,16 @@ UUID4_RE = re.compile(
 # Validate if we're a loadable Python file or not
 VALID_PYTHON_FILE_RE = re.compile(r".+\.py(o|c)?$", re.IGNORECASE)
 
+# Where full-mode (simple=False) parse_qsd() calls store each kind of custom
+# argument. To support a new prefix, add it here.
+QSD_CUSTOM_TOKENS = {
+    "qsd+": NOTIFY_CUSTOM_ADD_TOKENS,
+    "qsd-": NOTIFY_CUSTOM_DEL_TOKENS,
+    "qsd:": NOTIFY_CUSTOM_COLON_TOKENS,
+}
+
 # Keys created exclusively by full-mode (simple=False) parse_qsd() calls.
-QSD_FULL_MODE_KEYS = ("qsd+", "qsd-", "qsd:")
+QSD_FULL_MODE_KEYS = tuple(QSD_CUSTOM_TOKENS)
 
 # validate_regex() utilizes this mapping to track and re-use pre-complied
 # regular expressions
@@ -632,6 +640,43 @@ def is_email(address):
     return False
 
 
+class URLDecodedStr(str):
+    """A string that does not need to be URL decoded.
+
+    It works like any other string, except that URLBase.unquote() returns it
+    unchanged. This prevents a value from being decoded twice. For example,
+    the password `5%20off` is written as `?pass=5%2520off` in a URL:
+
+        parse_qsd() decodes it once:       5%20off   (correct)
+        decoding it again would give us:   5 off     (wrong password)
+
+    parse_qsd() returns all of its values this way. It is also used for
+    values that were never encoded, such as a password set in a YAML file.
+
+    Only strip() keeps the result protected. Others, such as lower() and
+    split(), return a normal string that unquote() will decode. Wrap the
+    result in URLDecodedStr() if that is not what you want.
+
+    Args:
+        value (str): The text to protect; it is stored exactly as provided.
+    """
+
+    __slots__ = ()
+
+    def strip(self, chars: Optional[str] = None) -> "URLDecodedStr":
+        """Strip the string as usual, but keep it protected.
+
+        Args:
+            chars (str, optional): The characters to remove from both ends.
+                Whitespace is removed if this is not set.
+
+        Returns:
+            URLDecodedStr: The stripped string.
+        """
+        # str.strip() returns plain text, which would be decoded again
+        return URLDecodedStr(super().strip(chars))
+
+
 def parse_qsd(qs, simple=False, plus_to_space=False, sanitize=True):
     """Query String Dictionary Builder.
 
@@ -688,7 +733,8 @@ def parse_qsd(qs, simple=False, plus_to_space=False, sanitize=True):
 
         val = nv[1].replace("+", " ") if plus_to_space else nv[1]
         val = unquote(val)
-        val = "" if not val else val.strip()
+        # Mark the value as decoded so a plugin does not decode it again
+        val = URLDecodedStr("" if not val else val.strip())
 
         # Always Query String Dictionary (qsd) for every entry we have
         # content is always made lowercase for easy indexing
@@ -698,23 +744,12 @@ def parse_qsd(qs, simple=False, plus_to_space=False, sanitize=True):
             # move along
             continue
 
-        # Check for tokens that start with a addition/plus symbol (+)
-        k = NOTIFY_CUSTOM_ADD_TOKENS.match(key)
-        if k is not None:
-            # Store content 'as-is'
-            result["qsd+"][k.group("key")] = val
-
-        # Check for tokens that start with a subtraction/hyphen symbol (-)
-        k = NOTIFY_CUSTOM_DEL_TOKENS.match(key)
-        if k is not None:
-            # Store content 'as-is'
-            result["qsd-"][k.group("key")] = val
-
-        # Check for tokens that start with a colon symbol (:)
-        k = NOTIFY_CUSTOM_COLON_TOKENS.match(key)
-        if k is not None:
-            # Store content 'as-is'
-            result["qsd:"][k.group("key")] = val
+        # Check for tokens that start with one of our symbols (+, - or :)
+        for store, pattern in QSD_CUSTOM_TOKENS.items():
+            k = pattern.match(key)
+            if k is not None:
+                # Store content 'as-is'; the name is decoded already too
+                result[store][URLDecodedStr(k.group("key"))] = val
 
     return result
 
@@ -833,9 +868,7 @@ def parse_url(
             # Detected Entries that start with +, - or : are additionally
             # stored in these values (un-touched).  The +, -, and : however
             # are stripped from their name before they are stored here.
-            "qsd+": {},
-            "qsd-": {},
-            "qsd:": {},
+            **{k: {} for k in QSD_FULL_MODE_KEYS},
         }
         if not simple
         else {}

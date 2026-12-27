@@ -407,9 +407,7 @@ class NotifySendPulse(NotifyBase):
             params["from"] = self.names[self.from_addr]
 
         # Append our template_data into our parameter list
-        params.update(
-            {"+{}".format(k): v for k, v in self.template_data.items()}
-        )
+        params.update(self.url_kwargs("+", self.template_data, privacy))
 
         # a simple boolean check as to whether we display our target emails
         # or not
@@ -824,7 +822,7 @@ class NotifySendPulse(NotifyBase):
         #                -from addr-
         if "from" in results["qsd"]:
             results["from_addr"] = NotifySendPulse.unquote(
-                results["qsd"]["from"].rstrip()
+                results["qsd"]["from"]
             )
 
             if is_email(results["from_addr"]):

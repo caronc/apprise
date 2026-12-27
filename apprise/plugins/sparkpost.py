@@ -735,7 +735,7 @@ class NotifySparkPost(NotifyBase):
         params.update(self.url_kwargs("+", self.headers, privacy))
 
         # Append our template tokens into our parameters
-        params.update({f":{k}": v for k, v in self.tokens.items()})
+        params.update(self.url_kwargs(":", self.tokens, privacy))
 
         # Extend our parameters
         params.update(self.url_parameters(privacy=privacy, *args, **kwargs))

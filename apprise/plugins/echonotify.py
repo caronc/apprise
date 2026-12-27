@@ -354,7 +354,7 @@ class NotifyEchoNotify(NotifyBase):
 
         # Get our signing key if one was given
         if "secret" in results["qsd"]:
-            results["secret"] = NotifyEchoNotify.unquote(
+            results["secret"] = NotifyEchoNotify.unquote_saved(
                 results["qsd"]["secret"]
             )
 

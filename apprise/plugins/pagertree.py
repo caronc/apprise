@@ -402,11 +402,11 @@ class NotifyPagerTree(NotifyBase):
 
         # Meta: {} prefixed with a '-' sign
         # Append our meta extras into our parameters
-        params.update({f"-{k}": v for k, v in self.meta_extras.items()})
+        params.update(self.url_kwargs("-", self.meta_extras, privacy))
 
         # Payload body extras prefixed with a ':' sign
         # Append our payload extras into our parameters
-        params.update({f":{k}": v for k, v in self.payload_extras.items()})
+        params.update(self.url_kwargs(":", self.payload_extras, privacy))
 
         return "{schema}://{integration}?{params}".format(
             schema=self.secure_protocol,

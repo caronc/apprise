@@ -444,7 +444,7 @@ class NotifyILert(NotifyBase):
         params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
 
         # Our labels are passed along as +key=value entries
-        params.update({"+{}".format(k): v for k, v in self.labels.items()})
+        params.update(self.url_kwargs("+", self.labels, privacy))
 
         return "{schema}://{key}/?{params}".format(
             schema=self.secure_protocol,

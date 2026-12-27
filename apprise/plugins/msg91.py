@@ -351,7 +351,7 @@ class NotifyMSG91(NotifyBase):
 
         # Payload body extras prefixed with a ':' sign
         # Append our payload extras into our parameters
-        params.update({f":{k}": v for k, v in self.template_mapping.items()})
+        params.update(self.url_kwargs(":", self.template_mapping, privacy))
 
         return "{schema}://{template}@{authkey}/{targets}/?{params}".format(
             schema=self.secure_protocol,

@@ -558,9 +558,7 @@ class NotifyFCM(NotifyBase):
 
         if self.keyfile:
             # Include our keyfile if specified
-            params["keyfile"] = NotifyFCM.quote(
-                self.keyfile[0].url(privacy=privacy), safe=""
-            )
+            params["keyfile"] = self.keyfile[0].url(privacy=privacy)
 
         if self.image_src:
             # Include our image path as part of our URL payload
@@ -570,7 +568,7 @@ class NotifyFCM(NotifyBase):
         params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
 
         # Add our data keyword/args into our URL response
-        params.update({f"+{k}": v for k, v in self.data_kwargs.items()})
+        params.update(self.url_kwargs("+", self.data_kwargs, privacy))
 
         reference = (
             NotifyFCM.quote(self.project)
@@ -622,7 +620,9 @@ class NotifyFCM(NotifyBase):
 
         # Our Keyfile (JSON)
         if "keyfile" in results["qsd"] and results["qsd"]["keyfile"]:
-            results["keyfile"] = NotifyFCM.unquote(results["qsd"]["keyfile"])
+            results["keyfile"] = NotifyFCM.unquote_saved(
+                results["qsd"]["keyfile"]
+            )
 
         # The host is the project in OAuth2 mode and the API key in legacy
         # mode. Work the mode out the way __init__() does, and keep only

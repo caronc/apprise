@@ -444,7 +444,7 @@ class NotifyTelesign(NotifyBase):
 
         # Allow the API Key to be given as ?key= instead
         if results["qsd"].get("key"):
-            results["password"] = NotifyTelesign.unquote(results["qsd"]["key"])
+            results["password"] = results["qsd"]["key"]
 
         # Support ?to= for targets
         if results["qsd"].get("to"):

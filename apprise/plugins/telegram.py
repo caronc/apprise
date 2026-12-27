@@ -2476,15 +2476,13 @@ class NotifyTelegram(NotifyBase):
             params["topic"] = self.topic
 
         if self.template:
-            params["template"] = NotifyTelegram.quote(
-                self.template[0].url(), safe=""
-            )
+            params["template"] = self.template[0].url(privacy=privacy)
 
         # Extend our parameters
         params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
 
         # Store any Rich Message template token entries if specified
-        params.update({f":{k}": v for k, v in self.tokens.items()})
+        params.update(self.url_kwargs(":", self.tokens, privacy))
 
         targets = []
         for chat_id, topic_ in self.targets:
@@ -2633,7 +2631,7 @@ class NotifyTelegram(NotifyBase):
 
         # Rich Message Template Handling
         if "template" in results["qsd"] and results["qsd"]["template"]:
-            results["template"] = NotifyTelegram.unquote(
+            results["template"] = NotifyTelegram.unquote_saved(
                 results["qsd"]["template"]
             )
 

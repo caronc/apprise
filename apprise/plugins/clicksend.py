@@ -348,9 +348,7 @@ class NotifyClickSend(NotifyBase):
         # API Key
         if "key" in results["qsd"] and len(results["qsd"]["key"]):
             # Extract the API Key from an argument
-            results["password"] = NotifyClickSend.unquote(
-                results["qsd"]["key"]
-            )
+            results["password"] = results["qsd"]["key"]
 
         # Support the 'to' variable so that we can support rooms this way too
         # The 'to' makes it easier to use yaml configuration
