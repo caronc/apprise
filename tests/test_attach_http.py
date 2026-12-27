@@ -686,6 +686,35 @@ def test_attach_http_content_disposition(mock_get, disposition, expected):
     assert attachment.name == expected
 
 
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        ("report.pdf", "report.pdf"),
+        ("my%20report.pdf", "my report.pdf"),
+        ("my report.pdf", "my report.pdf"),
+        ("r%C3%A9sum%C3%A9.pdf", "r\u00e9sum\u00e9.pdf"),
+        ("100%25.pdf", "100%.pdf"),
+        ("folder%2Freport.pdf", "report.pdf"),
+    ],
+)
+@mock.patch("requests.Session.get")
+def test_attach_http_name_from_url(mock_get, path, expected):
+    """AttachHTTP decodes the filename it takes from the URL."""
+
+    mock_get.return_value = SizedResponse()
+
+    results = AttachHTTP.parse_url(f"http://localhost/{path}")
+    assert isinstance(results, dict)
+    attachment = AttachHTTP(**results)
+    assert attachment
+    assert attachment.name == expected
+
+    # The address itself stays encoded
+    assert mock_get.call_args[0][0] == "http://localhost/{}".format(
+        path.replace(" ", "%20")
+    )
+
+
 @mock.patch("requests.Session.get")
 def test_attach_http_size_limit(mock_get):
     """AttachHTTP never writes more than max_file_size bytes."""

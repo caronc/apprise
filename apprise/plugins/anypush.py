@@ -49,7 +49,7 @@ from __future__ import annotations
 
 from json import dumps
 import re
-from typing import Any, Optional, Union
+from typing import Any, Optional
 from uuid import uuid4
 
 import requests
@@ -254,7 +254,7 @@ class NotifyAnypush(NotifyBase):
 
         self.logger.debug(
             "anypush POST URL: %s (cert_verify=%r)",
-            self._redact(url),
+            url,
             self.verify_certificate,
         )
         self.logger.debug("anypush Payload: %s", payload)
@@ -290,7 +290,7 @@ class NotifyAnypush(NotifyBase):
 
                 self.logger.debug(
                     "Response Details:\r\n%r",
-                    self._redact(r.content or b"")[:2000],
+                    (r.content or b"")[:2000],
                 )
 
                 # Mark our failure
@@ -303,23 +303,12 @@ class NotifyAnypush(NotifyBase):
             self.logger.warning(
                 "A Connection error occurred sending anypush notification."
             )
-            # The error names the address it could not reach
-            self.logger.debug("Socket Exception: %s", self._redact(str(e)))
+            self.logger.debug("Socket Exception: %s", str(e))
 
             # Mark our failure
             return False
 
         return True
-
-    def _redact(self, content: Union[str, bytes]) -> Union[str, bytes]:
-        """Returns the content with the channel token masked."""
-        masked = self.pprint(self.token, privacy=True, safe="")
-        if isinstance(content, bytes):
-            return content.replace(
-                self.token.encode("utf-8"), masked.encode("utf-8")
-            )
-
-        return content.replace(self.token, masked)
 
     @property
     def url_identifier(self) -> tuple[Any, ...]:

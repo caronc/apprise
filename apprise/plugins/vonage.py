@@ -31,6 +31,8 @@
 #   - https://dashboard.nexmo.com/getting-started-guide
 #
 import contextlib
+from json import loads
+from typing import Any
 
 import requests
 
@@ -40,6 +42,28 @@ from ..locale import gettext_lazy as _
 from ..url import PrivacyMode
 from ..utils.parse import is_phone_no, parse_phone_no, validate_regex
 from .base import NotifyBase
+
+# Why Vonage refused a message.  These codes are found in the reply itself
+# and are not HTTP status codes.
+# Based on: https://developer.vonage.com/en/api-errors/sms
+VONAGE_ERROR_MAP = {
+    1: "Throttled; sending faster than the account allows",
+    2: "A required parameter is missing",
+    3: "A parameter is invalid",
+    4: "Invalid API Key and/or API Secret",
+    5: "An internal Vonage error occurred",
+    6: "The message could not be processed",
+    7: "The phone number is barred from receiving messages",
+    8: "The account is suspended",
+    9: "The account does not have enough credit",
+    10: "Too many connections are open",
+    11: "The account can not use the SMS API",
+    12: "The message is too long",
+    15: "The From Phone No is not authorized",
+    17: "The message was blocked by the provider",
+    29: "The account is in demo mode and can not reach this phone number",
+    33: "The phone number is no longer active",
+}
 
 
 class NotifyVonage(NotifyBase):
@@ -216,7 +240,13 @@ class NotifyVonage(NotifyBase):
 
         return
 
-    def send(self, body, title="", notify_type=NotifyType.INFO, **kwargs):
+    def send(
+        self,
+        body: str,
+        title: str = "",
+        notify_type: NotifyType = NotifyType.INFO,
+        **kwargs: Any,
+    ) -> bool:
         """Perform Vonage Notification."""
 
         # We only message ourselves when no phone numbers were given.
@@ -308,8 +338,70 @@ class NotifyVonage(NotifyBase):
                     has_error = True
                     continue
 
-                else:
-                    self.logger.info(f"Sent Vonage notification to {target}.")
+                # Vonage answers a refused message with HTTP 200 as well, so
+                # the status of each message needs inspecting too.
+                try:
+                    content = loads(r.content)
+
+                except (AttributeError, RecursionError, TypeError, ValueError):
+                    # Not JSON (or nested too deeply to read); the HTTP
+                    # status is all we have to go on
+                    content = {}
+
+                # Anything other than a JSON object has no messages to check
+                messages = (
+                    content.get("messages")
+                    if isinstance(content, dict)
+                    else None
+                )
+
+                # A long body is sent in several parts, and each of them has
+                # a status of its own.  Find the first one that was refused.
+                # Only "0" means that it was accepted:
+                # {
+                #   "message-count": "2",
+                #   "messages": [
+                #     {"to": "15551234567", "message-id": "a", "status": "0"},
+                #     {"status": "9", "error-text": "Quota Exceeded"}
+                #   ]
+                # }
+                status = next(
+                    (
+                        message["status"]
+                        for message in (
+                            messages if isinstance(messages, list) else ()
+                        )
+                        if isinstance(message, dict)
+                        and message.get("status") not in (None, 0, "0")
+                    ),
+                    None,
+                )
+
+                if status is not None:
+                    try:
+                        # Only a number is shown in our warning
+                        code = int(status)
+
+                    except (OverflowError, TypeError, ValueError):
+                        # Not a number; the debug output holds the full reply
+                        code = None
+
+                    self.logger.warning(
+                        "Vonage refused the notification to %s: %s, error=%s.",
+                        target,
+                        VONAGE_ERROR_MAP.get(code, "Unknown reason"),
+                        code,
+                    )
+
+                    self.logger.debug(
+                        "Response Details:\r\n%r", (r.content or b"")[:2000]
+                    )
+
+                    # Mark our failure
+                    has_error = True
+                    continue
+
+                self.logger.info("Sent Vonage notification to %s.", target)
 
             except requests.RequestException as e:
                 self.logger.warning(

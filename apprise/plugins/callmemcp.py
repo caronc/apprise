@@ -45,7 +45,7 @@ from __future__ import annotations
 
 from json import dumps, loads
 import re
-from typing import Any, Optional, Union
+from typing import Any, Optional
 
 import requests
 
@@ -205,7 +205,7 @@ class NotifyCallMeMCP(NotifyBase):
                 )
                 self.logger.debug(
                     "Response Details:\r\n%r",
-                    self._redact(r.content or b"")[:2000],
+                    (r.content or b"")[:2000],
                 )
                 return False
 
@@ -213,7 +213,7 @@ class NotifyCallMeMCP(NotifyBase):
             self.logger.warning(
                 "A Connection error occurred sending CallMeMCP notification."
             )
-            self.logger.debug("Socket Exception: %s", self._redact(str(e)))
+            self.logger.debug("Socket Exception: %s", str(e))
             return False
 
         try:
@@ -237,24 +237,12 @@ class NotifyCallMeMCP(NotifyBase):
             # The server explains why in its notice
             notice = result.get("notice")
             if notice:
-                self.logger.debug(
-                    "CallMeMCP notice: %s", self._redact(str(notice))
-                )
+                self.logger.debug("CallMeMCP notice: %s", notice)
 
             return False
 
         self.logger.info("Sent CallMeMCP notification.")
         return True
-
-    def _redact(self, content: Union[str, bytes]) -> Union[str, bytes]:
-        """Returns the content with the number masked."""
-        masked = self.pprint(self.number, privacy=True, safe="")
-        if isinstance(content, bytes):
-            return content.replace(
-                self.number.encode("utf-8"), masked.encode("utf-8")
-            )
-
-        return content.replace(self.number, masked)
 
     @property
     def url_identifier(self) -> tuple[Any, ...]:

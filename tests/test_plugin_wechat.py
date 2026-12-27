@@ -1000,3 +1000,15 @@ def test_plugin_wechat_token_unknown_api_error(mock_post, mock_get):
         targets=["@all"],
     )
     assert obj.send(body="Hello") is False
+
+
+def test_plugin_wechat_message_limit_in_bytes():
+    """WeCom counts bytes; a Chinese character takes three of them."""
+    obj = Apprise.instantiate(
+        "wechat://corp_id:corp_secret@1000002/user1?overflow=split"
+    )
+    assert isinstance(obj, NotifyWeChat)
+    body = "备份已完成。" * 250
+    chunks = [entry["body"] for entry in obj._apply_overflow(body)]
+    assert "".join(chunks) == body
+    assert [len(chunk) for chunk in chunks] == [682, 682, 136]

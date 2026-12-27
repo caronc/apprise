@@ -358,3 +358,154 @@ def test_plugin_vonage_invalid_recipients_kept(mock_post):
     obj = Apprise.instantiate(obj.url())
     assert obj.notify("body") is False
     assert mock_post.call_count == 0
+
+
+# Vonage answers a refused message with HTTP 200 as well; the outcome is held
+# in the status of each message, and only "0" means it was accepted
+VONAGE_ACCEPTED = {"to": "15551232001", "message-id": "abc", "status": "0"}
+VONAGE_NO_CREDIT = {"status": "9", "error-text": "Quota Exceeded - rejected"}
+
+
+def _vonage_response(*messages):
+    """Prepare the HTTP 200 response Vonage gives for these messages."""
+    response = mock.Mock()
+    response.status_code = requests.codes.ok
+    response.content = dumps(
+        {"message-count": str(len(messages)), "messages": messages}
+    ).encode("utf-8")
+    return response
+
+
+@pytest.mark.parametrize(
+    "messages",
+    [
+        # Our account is out of credit
+        (VONAGE_NO_CREDIT,),
+        # The status is documented as a string, but accept a number too
+        ({"status": 4, "error-text": "Bad Credentials"},),
+        # There is not always a reason given
+        ({"status": "5"},),
+        # A long message is sent in parts; the last one was refused
+        (VONAGE_ACCEPTED, {"status": "1", "error-text": "Throttled"}),
+        # ... or the first one was
+        ({"status": "1", "error-text": "Throttled"}, VONAGE_ACCEPTED),
+    ],
+)
+@mock.patch("requests.post")
+def test_plugin_vonage_refused(mock_post, messages):
+    """A message refused with an HTTP 200 is a failure."""
+
+    mock_post.return_value = _vonage_response(*messages)
+
+    aobj = Apprise()
+    assert aobj.add(f"vonage://AC{'a' * 8}:{'b' * 16}@15551232000/15551232001")
+    assert bool(aobj.notify(title="Backup failed", body="disk full")) is False
+    assert mock_post.call_count == 1
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        # A message sent in one part, and one sent in two
+        dumps({"message-count": "1", "messages": [VONAGE_ACCEPTED]}),
+        dumps({"message-count": "2", "messages": [VONAGE_ACCEPTED] * 2}),
+        dumps({"messages": [{"status": 0}]}),
+        # Nothing to read a refusal from; the HTTP status is all we have
+        None,
+        "",
+        "{",
+        "<html>OK</html>",
+        "null",
+        "[]",
+        "{}",
+        dumps({"messages": None}),
+        dumps({"messages": {"status": "9"}}),
+        dumps({"messages": []}),
+        dumps({"messages": [None, "9", {}]}),
+        # Nested too deeply to be read
+        pytest.param("[" * 200000, id="deep"),
+    ],
+)
+@mock.patch("requests.post")
+def test_plugin_vonage_accepted(mock_post, content):
+    """An HTTP 200 without a refused message is a success."""
+
+    response = mock.Mock()
+    response.status_code = requests.codes.ok
+    response.content = content
+    mock_post.return_value = response
+
+    aobj = Apprise()
+    assert aobj.add(f"vonage://AC{'a' * 8}:{'b' * 16}@15551232000/15551232001")
+    assert bool(aobj.notify("body")) is True
+    assert mock_post.call_count == 1
+
+
+@mock.patch("requests.post")
+def test_plugin_vonage_refused_target(mock_post):
+    """A refused target is retried; those that accepted are left alone."""
+
+    called = []
+
+    def post(*args, **kwargs):
+        # The payload is reused between targets; note each number as we go
+        target = kwargs["data"]["to"]
+        called.append(target)
+        # Our second target is refused the first time only
+        refused = target == "15551232002" and called.count(target) == 1
+        return _vonage_response(
+            VONAGE_NO_CREDIT if refused else VONAGE_ACCEPTED
+        )
+
+    mock_post.side_effect = post
+
+    targets = ["15551232001", "15551232002", "15551232003"]
+    url = f"vonage://AC{'a' * 8}:{'b' * 16}@15551232000/{'/'.join(targets)}"
+
+    # Without a retry, the remaining targets are still notified
+    aobj = Apprise()
+    assert aobj.add(url)
+    assert bool(aobj.notify("body")) is False
+    assert called == targets
+
+    # With one, only the refused target is notified again
+    called.clear()
+    aobj = Apprise()
+    assert aobj.add(f"{url}?retry=1&wait=0")
+    assert bool(aobj.notify("body")) is True
+    assert called == [*targets, "15551232002"]
+
+
+@pytest.mark.parametrize(
+    "status, expected",
+    [
+        # A documented code is explained
+        ("9", "The account does not have enough credit, error=9."),
+        # A code we do not know is still shown
+        ("99", "Unknown reason, error=99."),
+        # Anything else is not repeated
+        ("private", "Unknown reason, error=None."),
+        (["private"], "Unknown reason, error=None."),
+        (float("inf"), "Unknown reason, error=None."),
+    ],
+)
+@mock.patch("requests.post")
+def test_plugin_vonage_refused_warning(mock_post, status, expected):
+    """The warning explains the refusal without repeating Vonage's text."""
+
+    mock_post.return_value = _vonage_response(
+        {"status": status, "error-text": "private"}
+    )
+
+    obj = Apprise.instantiate(
+        f"vonage://AC{'a' * 8}:{'b' * 16}@15551232000/15551232001"
+    )
+    with mock.patch.object(obj.logger, "warning") as warning:
+        assert obj.send("body") is False
+
+    # Build the text the way the logger would
+    assert warning.call_count == 1
+    template, *args = warning.call_args[0]
+    message = template % tuple(args)
+    assert message.endswith(expected)
+    assert "private" not in message

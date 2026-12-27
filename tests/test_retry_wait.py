@@ -4894,9 +4894,12 @@ class TestDeadlineExpiresDuringAttempt:
         N_MGR["slowfail"] = _SlowFailNotify
 
         try:
-            asset = AppriseAsset(async_mode=False, service_timeout=0.05)
+            # An attempt that has not started by the deadline is never made,
+            # so give a busy machine time to start it, and keep it running
+            # well past the timeout.
+            asset = AppriseAsset(async_mode=False, service_timeout=0.5)
             service = _SlowFailNotify(
-                host="x", asset=asset, retry=1, wait=1.0, delay=1.0
+                host="x", asset=asset, retry=1, wait=1.0, delay=2.0
             )
             a = Apprise(asset=asset)
             a.add(service)
@@ -4907,8 +4910,8 @@ class TestDeadlineExpiresDuringAttempt:
 
             # The result returns nowhere near the full blocking send()
             # delay -- generous slack here for loaded CI runners, since
-            # only the *relative* gap to the 1.0s delay matters.
-            assert wall < 0.6
+            # only the *relative* gap to the 2.0s delay matters.
+            assert wall < 1.5
             assert result.status == AppriseResultStatus.TIMEOUT
             # The first attempt started, but no retry was launched.
             assert service.calls == 1

@@ -26,7 +26,7 @@
 # POSSIBILITY OF SUCH DAMAGE.
 
 # Disable logging for a cleaner testing output
-from json import dumps
+from json import dumps, loads
 import logging
 from unittest import mock
 
@@ -117,6 +117,31 @@ def test_plugin_wecombot_urls():
 
     # Run our general tests
     AppriseURLTester(tests=apprise_url_tests).run_all()
+
+
+@pytest.mark.parametrize("overflow,count", [("split", 3), ("truncate", 1)])
+def test_plugin_wecombot_message_limit_in_bytes(mocker, overflow, count):
+    """WeCom counts bytes; a Chinese character takes three of them."""
+    response = mock.Mock()
+    response.content = b""
+    response.status_code = requests.codes.ok
+    mock_post = mocker.patch("requests.post", return_value=response)
+
+    obj = Apprise.instantiate(f"wecombot://{'a' * 36}?overflow={overflow}")
+    assert isinstance(obj, NotifyWeComBot)
+    body = "备份已完成。" * 250
+    assert obj.notify(body=body) is True
+
+    messages = [
+        loads(call.kwargs["data"])["text"]["content"]
+        for call in mock_post.call_args_list
+    ]
+    assert len(messages) == count
+    assert all(len(message.encode("utf-8")) <= 2048 for message in messages)
+    # 682 characters of 3 bytes fit
+    assert messages[0] == body[:682]
+    if overflow == "split":
+        assert "".join(messages) == body
 
 
 @pytest.mark.parametrize(

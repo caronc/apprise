@@ -34,7 +34,7 @@ import re
 from typing import Callable, Optional
 
 from ..common import NotifyFormat
-from ..utils.format import HTML_ENTITY_MAXLEN, html_tag_end
+from ..utils.format import HTML_ENTITY_MAXLEN, html_tag_end, text_size
 from .commonmark import (
     commonmark_materialize_repair,
     commonmark_repair_chunk,
@@ -53,7 +53,9 @@ _VERIFY_SCAN_UPWARD_PROBES = 24
 _VERIFY_SCAN_DOWNWARD_PROBES = 8
 
 
-def _longest_fitting_prefix(body, offset, limit, dialect_convert, pending):
+def _longest_fitting_prefix(
+    body, offset, limit, dialect_convert, pending, in_bytes=False
+):
     """Return the longest fitting conversion, consumed length, and state.
 
     Search from ``offset`` while using the remaining body as repair lookahead.
@@ -80,7 +82,8 @@ def _longest_fitting_prefix(body, offset, limit, dialect_convert, pending):
     def _fits(mid):
         candidate, candidate_pending = _repair(mid)
         candidate = dialect_convert(candidate)
-        return len(candidate) <= limit, candidate, candidate_pending
+        fits = text_size(candidate, in_bytes) <= limit
+        return fits, candidate, candidate_pending
 
     best_converted, best_len, best_pending = "", 0, pending
 
@@ -137,7 +140,8 @@ def _longest_fitting_prefix(body, offset, limit, dialect_convert, pending):
     def _fits_shared(mid):
         candidate, candidate_pending = _repair_shared(mid)
         candidate = dialect_convert(candidate)
-        return len(candidate) <= limit, candidate, candidate_pending
+        fits = text_size(candidate, in_bytes) <= limit
+        return fits, candidate, candidate_pending
 
     # Bisect between the largest fit and first overflow. Dialect repair can
     # occasionally make a longer prefix shorter, so verify that case below.
@@ -236,6 +240,7 @@ def _longest_fitting_cut(
     limit: int,
     dialect_convert: Callable[[str], str],
     cuts: Sequence[int],
+    in_bytes: bool = False,
 ) -> tuple[str, int, Sequence[int]]:
     """Return the longest converted prefix ending at one of ``cuts``.
 
@@ -253,7 +258,7 @@ def _longest_fitting_cut(
         # Use the last cut within the probed length (at least one cut)
         probe = max(lo, bisect_right(cuts, offset + span, lo) - 1)
         candidate = dialect_convert(body[offset : cuts[probe]])
-        if len(candidate) > limit:
+        if text_size(candidate, in_bytes) > limit:
             # Too long; the answer lies below this cut
             hi = probe - 1
             break
@@ -267,7 +272,7 @@ def _longest_fitting_cut(
     while lo <= hi:
         mid = (lo + hi) // 2
         candidate = dialect_convert(body[offset : cuts[mid]])
-        if len(candidate) <= limit:
+        if text_size(candidate, in_bytes) <= limit:
             # This prefix fits. Try a longer one.
             best = (candidate, cuts[mid] - offset, cuts)
             lo = mid + 1
@@ -292,18 +297,21 @@ def split_dialect_chunk(
     limit: int,
     dialect_convert: Callable[[str], str],
     body_format: Optional[NotifyFormat] = None,
+    in_bytes: bool = False,
 ) -> list[str]:
     """Split converted content into pieces within ``limit``.
 
     The converter must be deterministic and generally preserve input order.
     CommonMark is repaired around cuts; HTML keeps tags and entities whole;
     plain text is cut as it is.
+
+    ``limit`` counts characters, or UTF-8 bytes if ``in_bytes`` is set.
     """
     if not body:
         return [dialect_convert(body)]
 
     converted = dialect_convert(body)
-    if len(converted) <= limit:
+    if text_size(converted, in_bytes) <= limit:
         return [converted]
 
     if body_format == NotifyFormat.HTML:
@@ -324,7 +332,7 @@ def split_dialect_chunk(
     offset = 0
     while offset < n:
         piece, consumed, state = fit(
-            body, offset, limit, dialect_convert, state
+            body, offset, limit, dialect_convert, state, in_bytes
         )
         # Skip redundant empty closers, but always return at least one piece.
         if piece or not pieces:
@@ -339,33 +347,38 @@ def truncate_dialect_chunk(
     limit: int,
     dialect_convert: Callable[[str], str],
     body_format: Optional[NotifyFormat] = None,
+    in_bytes: bool = False,
 ) -> str:
     """Return the longest converted prefix within ``limit``.
 
     HTML cuts keep tags and entities whole. Plain text is not repaired as
     markup, and all content after the cut is discarded.
+
+    ``limit`` counts characters, or UTF-8 bytes if ``in_bytes`` is set.
     """
     if not body:
         return dialect_convert(body)
 
     converted = dialect_convert(body)
-    if len(converted) <= limit:
+    if text_size(converted, in_bytes) <= limit:
         return converted
 
     if body_format == NotifyFormat.HTML:
         # Keep tags and entities whole; no CommonMark repair for HTML
         piece, _, _ = _longest_fitting_cut(
-            body, 0, limit, dialect_convert, _html_safe_cuts(body)
+            body, 0, limit, dialect_convert, _html_safe_cuts(body), in_bytes
         )
         return piece
 
     if body_format == NotifyFormat.TEXT:
         # Plain text is cut as it is, with no markup repair
         piece, _, _ = _longest_fitting_cut(
-            body, 0, limit, dialect_convert, range(len(body) + 1)
+            body, 0, limit, dialect_convert, range(len(body) + 1), in_bytes
         )
         return piece
 
     # Truncate mode has no prior or subsequent repair state.
-    piece, _, _ = _longest_fitting_prefix(body, 0, limit, dialect_convert, {})
+    piece, _, _ = _longest_fitting_prefix(
+        body, 0, limit, dialect_convert, {}, in_bytes
+    )
     return piece

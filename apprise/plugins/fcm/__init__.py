@@ -52,11 +52,11 @@ from json import dumps
 import requests
 
 from ...apprise_attachment import AppriseAttachment
-from ...common import NotifyImageSize, NotifyType
+from ...common import NotifyType
 from ...exception import AppriseImproperlyConfigured
 from ...locale import gettext_lazy as _
 from ...utils.logic import dict_full_update
-from ...utils.parse import parse_bool, parse_list, validate_regex
+from ...utils.parse import parse_list, validate_regex
 from ..base import NotifyBase
 from .color import FCMColorManager
 from .common import FCM_MODES, FCMMode
@@ -121,9 +121,6 @@ class NotifyFCM(NotifyBase):
     # There is no reason we should exceed 5KB when reading in a JSON file.
     # If it is more than this, then it is not accepted.
     max_fcm_keyfile_size = 5000
-
-    # Allows the user to specify the NotifyImageSize object
-    image_size = NotifyImageSize.XY_256
 
     # The maximum length of the body
     body_maxlen = 1024
@@ -194,12 +191,6 @@ class NotifyFCM(NotifyBase):
                 "name": _("Custom Image URL"),
                 "type": "string",
             },
-            "image": {
-                "name": _("Include Image"),
-                "type": "bool",
-                "default": False,
-                "map_to": "include_image",
-            },
             # Color can either be yes, no, or a #rrggbb (
             # rrggbb without hashtag is accepted to)
             "color": {
@@ -227,7 +218,6 @@ class NotifyFCM(NotifyBase):
         keyfile=None,
         data_kwargs=None,
         image_url=None,
-        include_image=False,
         color=None,
         priority=None,
         **kwargs,
@@ -313,9 +303,6 @@ class NotifyFCM(NotifyBase):
         if isinstance(data_kwargs, dict):
             self.data_kwargs.update(data_kwargs)
 
-        # Include the image as part of the payload
-        self.include_image = include_image
-
         # A Custom Image URL
         # FCM allows you to provide a remote https?:// URL to an image_url
         # located on the internet that it will download and include in the
@@ -395,13 +382,6 @@ class NotifyFCM(NotifyBase):
             # Prepare our notify URL
             notify_url = self.notify_legacy_url
 
-        # Acquire image url
-        image = (
-            self.image_url(notify_type)
-            if not self.image_src
-            else self.image_src
-        )
-
         has_error = False
         # Create a copy of the targets list
         targets = list(self.targets)
@@ -430,8 +410,11 @@ class NotifyFCM(NotifyBase):
                         "notification": {"color": self.color.get(notify_type)}
                     }
 
-                if self.include_image and image:
-                    payload["message"]["notification"]["image"] = image
+                if self.image_src:
+                    # Show the user's own picture with the notification
+                    payload["message"]["notification"]["image"] = (
+                        self.image_src
+                    )
 
                 if self.data_kwargs:
                     payload["message"]["data"] = self.data_kwargs
@@ -464,8 +447,11 @@ class NotifyFCM(NotifyBase):
                         self.color.get(notify_type)
                     )
 
-                if self.include_image and image:
-                    payload["notification"]["notification"]["image"] = image
+                if self.image_src:
+                    # Show the user's own picture with the notification
+                    payload["notification"]["notification"]["image"] = (
+                        self.image_src
+                    )
 
                 if self.data_kwargs:
                     payload["data"] = self.data_kwargs
@@ -563,7 +549,6 @@ class NotifyFCM(NotifyBase):
         # Define any URL parameters
         params = {
             "mode": self.mode,
-            "image": "yes" if self.include_image else "no",
             "color": str(self.color),
         }
 
@@ -660,22 +645,11 @@ class NotifyFCM(NotifyBase):
         if "color" in results["qsd"] and results["qsd"]["color"]:
             results["color"] = NotifyFCM.unquote(results["qsd"]["color"])
 
-        # Boolean to include an image or not
-        results["include_image"] = parse_bool(
-            results["qsd"].get(
-                "image", NotifyFCM.template_args["image"]["default"]
-            )
-        )
-
         # Extract image_url if it was specified
         if "image_url" in results["qsd"]:
             results["image_url"] = NotifyFCM.unquote(
                 results["qsd"]["image_url"]
             )
-            if "image" not in results["qsd"]:
-                # Toggle default behaviour if a custom image was provided
-                # but ONLY if the `image` boolean was not set
-                results["include_image"] = True
 
         # Store our data keyword/args if specified
         results["data_kwargs"] = results["qsd+"]
