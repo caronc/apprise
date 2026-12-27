@@ -46,6 +46,11 @@ HTML_ENTITY_MAXLEN = 1 + max(len(name) for name in html5)
 # Characters that end a tag or open a quoted attribute value
 HTML_TAG_STOP_RE = re.compile("[>\"']")
 
+# How line breaks and spaces are written in HTML
+HTML_BREAK_RE = re.compile(r"<br\s*/?>", re.IGNORECASE)
+HTML_SPACE_RE = re.compile("&(?:nbsp|emsp);")
+HTML_BLANK_RE = re.compile(r"(?:\s|&(?:nbsp|emsp);|<br\s*/?>)*", re.IGNORECASE)
+
 
 def html_tag_end(text: str, start: int, end: Optional[int] = None) -> int:
     """Return where the tag opened at ``start`` ends, or -1 if unclosed.
@@ -263,8 +268,8 @@ def smart_split(
 
     Priority             Boundary
     -------------------  ---------------------------------------
-    1                    Newline
-    2                    Space or tab
+    1                    Newline (or <br/> in HTML)
+    2                    Space or tab (or &nbsp;/&emsp; in HTML)
     3                    Punctuation followed by whitespace
     4                    Hard character limit
 
@@ -274,6 +279,8 @@ def smart_split(
 
     if not text or limit <= 0:
         return [""]
+
+    is_html = body_format is NotifyFormat.HTML
 
     result: list[str] = []
     start = 0
@@ -290,8 +297,12 @@ def smart_split(
         # whitespace that opens this window would produce an empty message.
         # Only look for boundaries after the first visible character.
         visible = start
-        while visible < window_end and text[visible].isspace():
-            visible += 1
+        if is_html:
+            visible = HTML_BLANK_RE.match(text, start, window_end).end()
+
+        else:
+            while visible < window_end and text[visible].isspace():
+                visible += 1
 
         #
         # Priority 1: Search for newline
@@ -301,6 +312,10 @@ def smart_split(
             text.rfind("\r", visible, window_end),
         )
         split_nl = last_nl_idx + 1 if last_nl_idx != -1 else -1
+        if is_html:
+            # A line break is written as a tag
+            for match in HTML_BREAK_RE.finditer(text, visible, window_end):
+                split_nl = max(split_nl, match.end())
 
         #
         # Priority 2: Search for ending Space and/or Tab
@@ -312,6 +327,10 @@ def smart_split(
         split_space_tab = (
             last_space_tab_idx + 1 if last_space_tab_idx != -1 else -1
         )
+        if is_html:
+            # Text converted to HTML has its spaces written as entities
+            for match in HTML_SPACE_RE.finditer(text, visible, window_end):
+                split_space_tab = max(split_space_tab, match.end())
 
         #
         # Priority 3: Last punctuation + whitespace
@@ -340,7 +359,7 @@ def smart_split(
         # Conditional Content-specific adjustments
         #
         orig_split = split_at
-        if body_format is NotifyFormat.HTML:
+        if is_html:
             split_at = html_adjust(text, start, split_at)
 
             # Never cut a tag such as <a href="..."> in two

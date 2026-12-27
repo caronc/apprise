@@ -24,9 +24,10 @@
 # CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
 # ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 # POSSIBILITY OF SUCH DAMAGE.
+from html import unescape
 from timeit import default_timer
 
-from apprise import NotifyFormat
+from apprise import Apprise, NotifyBase, NotifyFormat
 from apprise.utils.format import (
     html_adjust,
     html_tag_adjust,
@@ -136,6 +137,79 @@ def test_smart_split_avoids_splitting_inside_html_entity() -> None:
             continue
         semi = chunk.find(";", idx + 1)
         assert semi != -1, f"Chunk ends inside HTML entity: {chunk!r}"
+
+
+def test_smart_split_html_uses_converted_spaces_and_breaks() -> None:
+    """Text converted to HTML is split between words and lines.
+
+    The conversion writes spaces, tabs and new lines as ``&nbsp;``,
+    ``&emsp;`` and ``<br/>``, so none of them are left to split at.
+    """
+    chunks = smart_split(
+        "disk&nbsp;is&emsp;almost&nbsp;full",
+        24,
+        body_format=NotifyFormat.HTML,
+    )
+    assert chunks == ["disk&nbsp;is&emsp;", "almost&nbsp;full"]
+
+    # The last one that fits is used
+    chunks = smart_split(
+        "disk&nbsp;is almost&nbsp;full", 24, body_format=NotifyFormat.HTML
+    )
+    assert chunks == ["disk&nbsp;is ", "almost&nbsp;full"]
+
+    # A line break is preferred over a space
+    for br in ("<br/>", "<br>", "<BR />"):
+        chunks = smart_split(
+            f"line&nbsp;1{br}line&nbsp;2",
+            24,
+            body_format=NotifyFormat.HTML,
+        )
+        assert chunks == [f"line&nbsp;1{br}", "line&nbsp;2"]
+
+    # Never produce a chunk made of leading blanks only
+    chunks = smart_split(
+        "<br/>&nbsp;abcdefghijklmnopqrst", 20, body_format=NotifyFormat.HTML
+    )
+    assert chunks == ["<br/>&nbsp;abcdefghi", "jklmnopqrst"]
+
+    # They have no special meaning outside of HTML
+    chunks = smart_split("disk&nbsp;is", 11, body_format=NotifyFormat.TEXT)
+    assert chunks == ["disk&nbsp;i", "s"]
+
+
+def test_split_text_sent_as_html() -> None:
+    """Plain text sent to an HTML service keeps its words whole."""
+    sent = []
+
+    class HtmlNotification(NotifyBase):
+        title_maxlen = 0
+        body_maxlen = 60
+        request_rate_per_sec = 0
+        notify_format = NotifyFormat.HTML
+
+        def url(self, *args, **kwargs):
+            return "html://"
+
+        def send(self, body, title="", **kwargs):
+            sent.append(body)
+            return True
+
+    body = "Backup of photos failed: disk <sda1> is full\nCheck the server"
+    aobj = Apprise()
+    aobj.add(HtmlNotification(overflow="split"))
+    assert aobj.notify(body=body, body_format=NotifyFormat.TEXT)
+
+    assert len(sent) > 1
+    assert all(len(chunk) <= 60 for chunk in sent)
+
+    # No word is shared between two messages
+    words = [
+        word
+        for chunk in sent
+        for word in unescape(chunk.replace("<br/>", " ")).split()
+    ]
+    assert words == body.split()
 
 
 def test_smart_split_avoids_splitting_inside_markdown_link() -> None:
