@@ -139,6 +139,7 @@ The table below identifies the services this tool supports and some example serv
 | [Instagram](https://appriseit.com/services/instagram/) | instagram://  | (TCP) 443 | instagram://AccessToken/UserID<br />instagram://AccessToken/UserID1/UserID2/UserIDN
 | [IPP Printer](https://appriseit.com/services/ipp/) | ipp:// or ipps://   | (TCP) 631 | ipp://hostname<br />ipps://hostname:port<br />ipps://user:password@hostname/printers/QueueName
 | [IRC](https://appriseit.com/services/irc/) | irc:// or ircs://   | (TCP) 6667 or 6697 | ircs://user:pass@irc.server/@user<br /> ircs://user:pass@irc.server/#channel?join=true&mode=nickserv<br/>ircs://user:pass@znc.server/@user1/@user2/@user3/#channel1
+| [ITOC360](https://appriseit.com/services/itoc360/) | itoc360:// | (TCP) 443 | itoc360://Token
 | [Jellyfin](https://appriseit.com/services/jellyfin/)  | jellyfin:// or jellyfins:// | (TCP) 8096 | jellyfin://user@hostname/<br />jellyfins://user:password@hostname
 | [Jira](https://appriseit.com/services/jira/) | jira:// | (TCP) 443 | jira://APIKey<br/>jira://APIKey/@UserID<br/>jira://APIKey/#Team<br/>jira://APIKey/\*Schedule<br/>jira://APIKey/^Escalation
 | [Join](https://appriseit.com/services/join/) | join://   | (TCP) 443    | join://apikey/device<br />join://apikey/device1/device2/deviceN/<br />join://apikey/group<br />join://apikey/groupA/groupB/groupN<br />join://apikey/DeviceA/groupA/groupN/DeviceN/
