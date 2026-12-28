@@ -5077,3 +5077,22 @@ def test_is_phone_no_long_spaces():
     assert utils.parse.is_phone_no(f"15555550100{spaces}x") is False
     assert utils.parse.is_phone_no(f"15555550100{spaces}")
     assert time.monotonic() - start < 30.0
+
+
+def test_is_email_apostrophe():
+    """An apostrophe is part of an address or name, not a separator."""
+
+    for address in ("o'brien@example.com", "<o'brien@example.com>"):
+        result = utils.parse.is_email(address)
+        assert result["name"] == ""
+        assert result["full_email"] == "o'brien@example.com"
+        assert result["user"] == "o'brien"
+
+    for name in ("Pat O'Brien", "James' Phone"):
+        result = utils.parse.is_email(f"{name} <pat@example.com>")
+        assert result["name"] == name
+        assert result["full_email"] == "pat@example.com"
+
+    # Quotes around a name are still removed
+    result = utils.parse.is_email("'Pat' <pat@example.com>")
+    assert result["name"] == "Pat"

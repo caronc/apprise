@@ -127,9 +127,15 @@ URL_DETAILS_RE = re.compile(
 # since mail servers can't take any other character in an address.  A
 # display name may still hold any character
 GET_EMAIL_RE = re.compile(
-    r'(([\s"\']{0,32})?(?P<name>[^:<\'"]{0,128})?[:<\s\'"]{1,32})?'
+    r'(([\s"\']{0,32})?(?P<name>(?:[^:<\'"]'
+    # An apostrophe belongs to the name if it starts or sits inside a word
+    # (O'Brien), or if more of the name follows before a "<" (James' Phone)
+    r'|\'(?=[^\s:<>\'"@]|\s+[^\s:<>\'"@][^:<>\'"@]{0,128}<)){0,128})?'
+    # An apostrophe inside a word never separates a name from an address
+    r'(?:[:<\s"]|\'(?!(?<=[^\s:<\'"]\')[^\s:<>\'"@])){1,32})?'
     r"(?P<full_email>((?P<label>[!-*,-~]{1,128})\+)?"
-    r"(?P<email>(?P<userid>[a-z0-9_!#$%&*/=?%`{|}~^-]+"
+    r"(?P<email>(?P<userid>[a-z0-9_!#$%&*/=?%`{|}~^-]"
+    r"[a-z0-9_!#$%&\'*/=?%`{|}~^-]*"
     r"(?:\.[a-z0-9_!#$%&\'*/=?%`{|}~^-]+)"
     r"*)@(?P<domain>("
     r"(?:[a-z0-9](?:[a-z0-9_-]*[a-z0-9])?\.)+"
