@@ -33,6 +33,7 @@ import requests
 from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..utils.json import requests_json_payload
 from ..utils.parse import (
     URL_ENCODED_PATH_SAFE_CHARS,
     URL_SEGMENT_SAFE_CHARS,
@@ -64,9 +65,9 @@ class NotifySynology(NotifyBase):
     # Title is to be part of body
     title_maxlen = 0
 
-    # Disable throttle rate for Synology requests since they are normally
-    # local anyway
-    request_rate_per_sec = 0
+    # Synology Chat refuses messages that are posted too quickly, even though
+    # it is normally local, so leave a short pause between them
+    request_rate_per_sec = 0.5
 
     # Define object templates
     templates = (
@@ -312,8 +313,7 @@ class NotifySynology(NotifyBase):
                 )
 
                 self.logger.warning(
-                    "Failed to send Synology Chat %s notification: "
-                    "%serror=%s.",
+                    "Failed to send Synology Chat notification: %s%serror=%s.",
                     status_str,
                     ", " if status_str else "",
                     r.status_code,
@@ -327,6 +327,35 @@ class NotifySynology(NotifyBase):
                 return False
 
             else:
+                # Extract JSON Payload
+                content = requests_json_payload(r)
+
+                # A refused message also comes back as HTTP 200, e.g.
+                # {"error": {"code": 404, "errors": "invalid token"},
+                #  "success": false}
+                # Only a clear refusal is a failure.  Any other reply still
+                # counts as sent.
+                if content.get("success") is False:
+                    # The error is normally an object holding a code
+                    error = content.get("error")
+                    code = (
+                        error.get("code") if isinstance(error, dict) else None
+                    )
+
+                    # Only a number is shown in our warning.  The debug
+                    # output holds the full reply.
+                    self.logger.warning(
+                        "Synology Chat refused the notification: error=%s.",
+                        code if isinstance(code, int) else None,
+                    )
+
+                    self.logger.debug(
+                        "Response Details:\r\n%r", (r.content or b"")[:2000]
+                    )
+
+                    # Return; we're done
+                    return False
+
                 self.logger.info("Sent Synology Chat notification.")
 
         except requests.RequestException as e:
