@@ -25,7 +25,7 @@
 # ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 # POSSIBILITY OF SUCH DAMAGE.
 
-from json import dumps
+from json import dumps, loads
 
 # Disable logging for a cleaner testing output
 import logging
@@ -409,6 +409,45 @@ def test_plugin_sparkpost_throttling(mock_post):
 
     # Now we are less than our expected limit check so we will fail
     assert bool(obj.notify("test")) is False
+
+
+@mock.patch("time.sleep")
+@mock.patch("requests.post")
+def test_plugin_sparkpost_retry_recipients(mock_post, mock_sleep):
+    """Every recipient is still included when a batch is sent again."""
+
+    limited = mock.Mock(
+        status_code=requests.codes.too_many_requests, content=b"{}"
+    )
+    okay = mock.Mock(status_code=requests.codes.ok, content=b"{}")
+
+    # Each batch is rate limited once before it is accepted
+    mock_post.side_effect = (limited, okay, limited, okay)
+
+    obj = Apprise.instantiate(
+        "sparkpost://user@localhost.localdomain/abc123"
+        "/a@example.com/b@example.com?cc=c@example.com"
+    )
+    with mock.patch.object(obj, "logger") as logger:
+        assert obj.send(body="test") is True
+
+    sent = [
+        [
+            entry["address"]["email"]
+            for entry in loads(call.kwargs["data"])["recipients"]
+        ]
+        for call in mock_post.call_args_list
+    ]
+    assert sent == [
+        ["a@example.com", "c@example.com"],
+        ["a@example.com", "c@example.com"],
+        ["b@example.com", "c@example.com"],
+        ["b@example.com", "c@example.com"],
+    ]
+
+    # The warning explains what the error code means
+    assert logger.warning.call_count == 2
+    assert "rate limit" in logger.warning.call_args[0][0]
 
 
 @mock.patch("requests.post")

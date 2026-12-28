@@ -462,7 +462,6 @@ class NotifySparkPost(NotifyBase):
 
                 status_code = r.status_code
 
-                payload["recipients"] = []
                 if status_code == requests.codes.ok:
                     self.logger.info(
                         f"Sent SparkPost notification to {verbose_dest}."
@@ -471,7 +470,7 @@ class NotifySparkPost(NotifyBase):
 
                 # We had a problem if we get here
                 status_str = NotifyBase.http_response_code_lookup(
-                    status_code, SPARKPOST_API_LOOKUP
+                    status_code, SPARKPOST_HTTP_ERROR_MAP
                 )
 
                 self.logger.warning(
