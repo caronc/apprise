@@ -174,6 +174,9 @@ class NotifyMastodon(NotifyBase):
     # This value only get's adjusted if the server sets it that way
     ratelimit_remaining = 1
 
+    # The API path our limits above are for; uploads have their own limit
+    ratelimit_path = None
+
     # Define object templates
     templates = (
         "{schema}://{token}@{host}",
@@ -1103,7 +1106,7 @@ class NotifyMastodon(NotifyBase):
         # By default set wait to None
         wait = None
 
-        if self.ratelimit_remaining == 0:
+        if self.ratelimit_remaining == 0 and self.ratelimit_path == path:
             # Determine how long we should wait for or if we should wait at
             # all. This isn't fool-proof because we can't be sure the client
             # time (calling this script) is completely synced up with the
@@ -1165,9 +1168,13 @@ class NotifyMastodon(NotifyBase):
                 self.ratelimit_remaining = int(
                     r.headers.get("X-RateLimit-Remaining")
                 )
-                self.ratelimit_reset = datetime.fromtimestamp(
-                    int(r.headers.get("X-RateLimit-Limit")), timezone.utc
-                ).replace(tzinfo=None)
+                self.ratelimit_path = path
+
+                # The time is in UTC, such as 2026-01-31T12:30:00.000000Z
+                self.ratelimit_reset = datetime.strptime(
+                    r.headers.get("X-RateLimit-Reset"),
+                    "%Y-%m-%dT%H:%M:%S.%fZ",
+                )
 
             except (TypeError, ValueError):
                 # This is returned if we could not retrieve this information
