@@ -2193,6 +2193,18 @@ msgstr "الاسم"
 msgid "Identifier"
 msgstr "المعرّف"
 
+#: apprise/plugins/supabird.py
+msgid "Social Set"
+msgstr "مجموعة الحسابات الاجتماعية"
+
+#: apprise/plugins/supabird.py
+msgid "Networks"
+msgstr "الشبكات"
+
+#: apprise/plugins/supabird.py
+msgid "Schedule"
+msgstr "الجدولة"
+
 #: apprise/plugins/synology.py:128
 msgid "Upload"
 msgstr "الرفع"

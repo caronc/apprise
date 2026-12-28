@@ -673,6 +673,13 @@ FLEET = (
         {"code": 1000, "data": [{"code": 1000}] * 10},
     ),
     (
+        "supabird",
+        "supabird://sb_live_" + TOKEN + "/set1/set999/",
+        "set1",
+        "set999",
+        {},
+    ),
+    (
         "arabybot",
         "arabybot://abk_" + "a" * 48 + "/12125550001/12125559999/",
         "12125550001",

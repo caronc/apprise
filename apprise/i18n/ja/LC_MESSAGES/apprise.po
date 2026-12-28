@@ -2193,6 +2193,18 @@ msgstr "名前"
 msgid "Identifier"
 msgstr "識別子"
 
+#: apprise/plugins/supabird.py
+msgid "Social Set"
+msgstr "ソーシャルセット"
+
+#: apprise/plugins/supabird.py
+msgid "Networks"
+msgstr "ネットワーク"
+
+#: apprise/plugins/supabird.py
+msgid "Schedule"
+msgstr "予約投稿"
+
 #: apprise/plugins/synology.py:128
 msgid "Upload"
 msgstr "アップロード"

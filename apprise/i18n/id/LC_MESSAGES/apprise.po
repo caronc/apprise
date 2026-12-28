@@ -2192,6 +2192,18 @@ msgstr "Nama"
 msgid "Identifier"
 msgstr "Pengenal"
 
+#: apprise/plugins/supabird.py
+msgid "Social Set"
+msgstr "Set sosial"
+
+#: apprise/plugins/supabird.py
+msgid "Networks"
+msgstr "Jaringan"
+
+#: apprise/plugins/supabird.py
+msgid "Schedule"
+msgstr "Jadwal"
+
 #: apprise/plugins/synology.py:128
 msgid "Upload"
 msgstr "Unggah"

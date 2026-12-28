@@ -2192,6 +2192,18 @@ msgstr "Tên"
 msgid "Identifier"
 msgstr "Mã định danh"
 
+#: apprise/plugins/supabird.py
+msgid "Social Set"
+msgstr "Bộ mạng xã hội"
+
+#: apprise/plugins/supabird.py
+msgid "Networks"
+msgstr "Mạng"
+
+#: apprise/plugins/supabird.py
+msgid "Schedule"
+msgstr "Lịch đăng"
+
 #: apprise/plugins/synology.py:128
 msgid "Upload"
 msgstr "Tải lên"
