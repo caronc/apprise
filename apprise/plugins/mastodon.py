@@ -28,7 +28,7 @@
 import contextlib
 from copy import deepcopy
 from datetime import datetime, timezone
-from json import dumps, loads
+from json import dumps
 import re
 from typing import Any, Optional
 
@@ -40,6 +40,7 @@ from ..conversion import commonmark_decode_backslash_escapes
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
 from ..url import PrivacyMode
+from ..utils.json import requests_json_payload
 from ..utils.parse import parse_bool, parse_choice, parse_list, validate_regex
 from .base import NotifyBase
 
@@ -1133,14 +1134,8 @@ class NotifyMastodon(NotifyBase):
                 allow_redirects=self.redirects,
             )
 
-            try:
-                content = loads(r.content)
-
-            except (AttributeError, TypeError, ValueError):
-                # ValueError = r.content is Unparsable
-                # TypeError = r.content is None
-                # AttributeError = r is None
-                content = {}
+            # Extract JSON Payload
+            content = requests_json_payload(r)
 
             if r.status_code not in (
                 requests.codes.ok,

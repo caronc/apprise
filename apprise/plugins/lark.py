@@ -38,6 +38,7 @@ from ..common import NotifyFormat, NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
 from ..url import PrivacyMode
+from ..utils.json import requests_json_payload
 from ..utils.parse import validate_regex
 from .base import NotifyBase
 
@@ -192,16 +193,12 @@ class NotifyLark(NotifyBase):
                 )
                 return False
 
+            # Extract JSON Payload
+            content = requests_json_payload(r)
+
             # Lark answers a refused payload with HTTP 200 and a non-zero
             # code, so the response body needs inspecting too.
-            try:
-                content = json.loads(r.content)
-
-            except (AttributeError, TypeError, ValueError):
-                # Not JSON; the HTTP status is all we have to go on
-                content = {}
-
-            if isinstance(content, dict) and content.get("code"):
+            if content.get("code"):
                 self.logger.warning(
                     "Lark rejected our notification: code=%s msg=%s",
                     content.get("code"),

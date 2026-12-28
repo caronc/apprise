@@ -51,13 +51,14 @@
 #   https://dev.groupme.com/tutorials/bots
 #   https://dev.groupme.com/docs/image_service
 
-from json import dumps, loads
+from json import dumps
 
 import requests
 
 from ..common import NotifyFormat, NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..utils.json import requests_json_payload
 from ..utils.parse import validate_regex
 from .base import NotifyBase
 
@@ -349,16 +350,13 @@ class NotifyGroupMe(NotifyBase):
                 )
                 return None
 
-            # Parse the response to extract the hosted image URL
-            try:
-                content = loads(r.content)
-
-            except (AttributeError, TypeError, ValueError):
-                content = {}
+            # Extract JSON Payload
+            content = requests_json_payload(r)
 
             # The image URL is nested under payload.url
+            payload = content.get("payload")
             image_url = (
-                content.get("payload", {}).get("url") if content else None
+                payload.get("url") if isinstance(payload, dict) else None
             )
             if not image_url:
                 self.logger.warning(

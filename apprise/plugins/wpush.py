@@ -64,6 +64,7 @@ from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
 from ..url import PrivacyMode
+from ..utils.json import requests_json_payload
 from ..utils.parse import parse_list, validate_regex
 from .base import NotifyBase
 
@@ -380,19 +381,20 @@ class NotifyWPush(NotifyBase):
                     has_error = True
                     continue
 
-                # WPUSH reports success as code 0 in its JSON response
-                try:
-                    content = json.loads(r.content)
-                except (AttributeError, TypeError, ValueError):
-                    # Handle malformed, missing, or unavailable response data
-                    content = {}
+                # Extract JSON Payload
+                content = requests_json_payload(r)
+                if not content:
                     self.logger.debug(
-                        "Failed to parse WPUSH JSON response; body: %r",
+                        "No usable JSON in WPUSH response; body: %r",
                         (r.content or b"")[:2000],
                     )
 
+                # WPUSH reports success as code 0 in its JSON response
+                #
+                # Handle malformed, missing, or unavailable response data
+                #
                 # Accept only integer zero because Booleans compare as numbers
-                api_code = content.get("code") if content else None
+                api_code = content.get("code")
                 if isinstance(api_code, bool) or api_code != 0:
                     # WPUSH rejected the request
                     error_str = (

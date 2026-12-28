@@ -936,11 +936,13 @@ def test_plugin_textbee_accepted(mock_post):
     ]
 
     lines = [call[0][0] % call[0][1:] for call in mock_info.call_args_list]
-    expected = "textbee expects to finish sending by 2026-12-24T09:00:00.000Z."
+    expected = (
+        "textbee expects to finish sending by '2026-12-24T09:00:00.000Z'."
+    )
     assert expected in lines
     expected = (
         "Sent textbee notification to 2 phone number(s) "
-        "(batch 6750f0c2a1b2c3d4e5f60799)."
+        "(batch '6750f0c2a1b2c3d4e5f60799')."
     )
     assert expected in lines
 
@@ -964,6 +966,51 @@ def test_plugin_textbee_accepted(mock_post):
     assert mock_warning.call_count == 0
     lines = [call[0][0] % call[0][1:] for call in mock_info.call_args_list]
     assert "Sent textbee notification to 2 phone number(s)." in lines
+
+
+@mock.patch("requests.post")
+def test_plugin_textbee_accepted_log(mock_post, caplog):
+    """NotifyTextbee() keeps what textbee reports on single log lines."""
+
+    mock_post.return_value = _response(
+        {
+            "data": {
+                "success": True,
+                "smsBatchId": "batch_123\nfake",
+                "estimatedCompletionAt": "2026-12-24\nfake",
+            },
+        }
+    )
+
+    obj = NotifyTextbee(apikey=APIKEY, targets="+15555550123")
+    logging.disable(logging.NOTSET)
+    try:
+        with caplog.at_level(logging.INFO, logger="apprise"):
+            assert obj.send(body="test") is True
+
+    finally:
+        logging.disable(logging.CRITICAL)
+
+    messages = [r.getMessage() for r in caplog.records]
+    assert len(messages) == 2
+    assert "2026-12-24" in messages[0]
+    assert "batch_123" in messages[1]
+    assert not any("\n" in message for message in messages)
+
+
+@mock.patch("requests.post")
+def test_plugin_textbee_deep_reply(mock_post):
+    """NotifyTextbee() sends the next batch when a reply is too deep."""
+
+    mock_post.side_effect = [_response(b"[" * 200000), _response(ACCEPTED)]
+
+    obj = NotifyTextbee(
+        apikey=APIKEY, targets=["+15555550123", "+15555550124"], batch=False
+    )
+
+    # The first number was not confirmed, but the second was still tried
+    assert obj.send(body="body") is False
+    assert mock_post.call_count == 2
 
 
 @mock.patch("requests.post")

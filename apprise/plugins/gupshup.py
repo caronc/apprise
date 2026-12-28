@@ -55,7 +55,7 @@
 
 from __future__ import annotations
 
-from json import dumps, loads
+from json import dumps
 import re
 from typing import Any, Optional
 
@@ -64,6 +64,7 @@ import requests
 from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..utils.json import requests_json_payload
 from ..utils.parse import is_phone_no, parse_phone_no, validate_regex
 from .base import NotifyBase
 
@@ -384,21 +385,14 @@ class NotifyGupshup(NotifyBase):
                     allow_redirects=self.redirects,
                 )
 
-                try:
-                    content = loads(r.content)
-
-                except (AttributeError, TypeError, ValueError):
-                    # The response was not JSON; rely on the status code
-                    content = {}
+                # Extract JSON Payload
+                content = requests_json_payload(r)
 
                 # A successful response looks like:
                 # {"status": "submitted", "messageId": "ee4a68a0-..."}
                 #
                 # An error response looks like:
                 # {"status": "error", "message": "Authentication Failed"}
-                if not isinstance(content, dict):
-                    content = {}
-
                 if (
                     not 200 <= r.status_code < 300
                     or content.get("status") == "error"

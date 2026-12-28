@@ -249,10 +249,17 @@ class NotifyViber(NotifyBase):
                 try:
                     content = loads(r.content)
 
-                except (AttributeError, TypeError, ValueError, KeyError):
+                except (
+                    AttributeError,
+                    RecursionError,
+                    TypeError,
+                    ValueError,
+                    KeyError,
+                ):
                     # ValueError = r.content is Unparsable
                     # TypeError = r.content is None
                     # AttributeError = r is None
+                    # RecursionError = r.content is nested too deeply
                     # KeyError = 'result' is not found in result
                     content = {}
                     self.logger.warning(

@@ -51,7 +51,6 @@
 
 from __future__ import annotations
 
-from json import loads
 import re
 import secrets
 from typing import Any, Optional
@@ -62,6 +61,7 @@ from ..attachment.base import AttachBase
 from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..utils.json import requests_json_payload
 from ..utils.parse import parse_bool, parse_list, validate_regex
 from .base import NotifyBase
 
@@ -396,9 +396,11 @@ class NotifyVK(NotifyBase):
             self.logger.debug("I/O Exception: %s", str(e))
             return None
 
-        # A response that is not JSON is treated as a failure below
-        content = self._json(r)
+        # Extract JSON Payload
+        content = requests_json_payload(r)
 
+        # A response that is not JSON is treated as a failure below
+        #
         # Pictures come back as photo, server and hash; documents as file
         params = (
             {k: content.get(k) for k in ("photo", "server", "hash")}
@@ -511,9 +513,11 @@ class NotifyVK(NotifyBase):
                 allow_redirects=self.redirects,
             )
 
-            # A response that is not JSON leaves us the status code
-            content = self._json(r)
+            # Extract JSON Payload
+            content = requests_json_payload(r)
 
+            # A response that is not JSON leaves us the status code
+            #
             # VK reports most errors with a 200 response holding an error
             error = content.get("error")
             if (
@@ -550,19 +554,6 @@ class NotifyVK(NotifyBase):
             self.logger.debug("Socket Exception: %s", str(e))
 
         return (False, {})
-
-    @staticmethod
-    def _json(r: requests.Response) -> dict[str, Any]:
-        """Return a response's JSON object, or ``{}`` if it holds none."""
-        try:
-            content = loads(r.content)
-
-        except (AttributeError, TypeError, ValueError):
-            # The response was not JSON
-            return {}
-
-        # Only a JSON object holds the fields VK answers with
-        return content if isinstance(content, dict) else {}
 
     def __len__(self) -> int:
         """Returns the number of targets associated with this notification."""

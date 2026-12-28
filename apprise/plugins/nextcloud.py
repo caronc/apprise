@@ -26,8 +26,8 @@
 # POSSIBILITY OF SUCH DAMAGE.
 
 from itertools import chain
-from json import loads
 import re
+from typing import Any, Optional
 
 import requests
 
@@ -35,6 +35,7 @@ from ..common import NotifyType, PersistentStoreMode
 from ..exception import AppriseImproperlyConfigured, ApprisePluginException
 from ..locale import gettext_lazy as _
 from ..url import PrivacyMode
+from ..utils.json import requests_json_payload
 from ..utils.parse import parse_list
 from .base import NotifyBase
 
@@ -347,16 +348,11 @@ class NotifyNextcloud(NotifyBase):
                 allow_redirects=self.redirects,
             )
 
-            try:
-                content = loads(r.content)
-
-            except (AttributeError, TypeError, ValueError):
-                # ValueError = r.content is Unparsable
-                # TypeError = r.content is None
-                # AttributeError = r is None
-                content = {}
+            # Extract JSON Payload
+            content = requests_json_payload(r)
+            if not content:
                 self.logger.debug(
-                    "Failed to parse Nextcloud JSON response; body: %r",
+                    "No usable JSON in Nextcloud response; body: %r",
                     (r.content or b"")[:2000],
                 )
 
@@ -400,7 +396,13 @@ class NotifyNextcloud(NotifyBase):
         self.logger.info("Sent Nextcloud %s", query)
         return (True, content)
 
-    def send(self, body, title="", notify_type=NotifyType.INFO, **kwargs):
+    def send(
+        self,
+        body: str,
+        title: str = "",
+        notify_type: NotifyType = NotifyType.INFO,
+        **kwargs: Any,
+    ) -> bool:
         """Perform Nextcloud Notification."""
 
         # Create a copy of our targets
@@ -413,12 +415,20 @@ class NotifyNextcloud(NotifyBase):
             # Append our group lookup
             try:
                 for group in self.groups:
-                    if group == self.all_group_id:
-                        targets |= self.all_users()
-
-                    else:
+                    users = (
+                        self.all_users()
+                        if group == self.all_group_id
                         # specific group
-                        targets |= self.users_by_group(group)
+                        else self.users_by_group(group)
+                    )
+
+                    if users is None:
+                        # We could not look up this group; toggle our status
+                        # and carry on with everyone else
+                        has_error = True
+                        continue
+
+                    targets |= users
 
             except NextcloudGroupDiscoveryException:
                 # logging already handled within all_users and user_by_group()
@@ -455,9 +465,10 @@ class NotifyNextcloud(NotifyBase):
 
         return not has_error
 
-    def users_by_group(self, group):
+    def users_by_group(self, group: str) -> Optional[set[str]]:
         """
-        Lists users associated with a provided group
+        Lists users associated with a provided group, or None if the lookup
+        failed
         """
 
         # Check our cache
@@ -473,14 +484,21 @@ class NotifyNextcloud(NotifyBase):
         # go ahead and ignore checking for it.
         _, response = self._fetch(group=group)
 
-        # Initialize our targets
-        targets = set()
-
         # If we get here, our fetch was successful; look up our users
-        users = response.get("ocs", {}).get("data", {}).get("users")
-        if isinstance(users, list):
-            targets = {s for u in users if (s := str(u).strip())}
+        ocs = response.get("ocs")
+        data = ocs.get("data") if isinstance(ocs, dict) else None
+        users = data.get("users") if isinstance(data, dict) else None
+        if not isinstance(users, list):
+            # Nextcloud answers an unknown group with HTTP 200, but without
+            # a list of users
+            self.logger.warning(
+                "Failed to retrieve users of Nextcloud group '%s'", group
+            )
+            # early exit; no cache so that we ask again next time
+            return None
 
+        # Initialize our targets
+        targets = {s for u in users if (s := str(u).strip())}
         if not targets:
             self.logger.warning(
                 "No users associated with Nextcloud group '%s'", group
@@ -491,9 +509,10 @@ class NotifyNextcloud(NotifyBase):
         )
         return targets
 
-    def all_users(self):
+    def all_users(self) -> Optional[set[str]]:
         """
-        Lists users associated with Nextcloud instance
+        Lists users associated with Nextcloud instance, or None if the lookup
+        failed
         """
         # Check our cache
         targets = self.store.get(self.all_group_id)
@@ -507,13 +526,17 @@ class NotifyNextcloud(NotifyBase):
         # go ahead and ignore checking for it.
         _, response = self._fetch()
 
-        # Initialize our targets
-        targets = set()
-
         # If we get here, our fetch was successful; look up our users
-        users = response.get("ocs", {}).get("data", {}).get("users")
-        if isinstance(users, list):
-            targets = {s for u in users if (s := str(u).strip())}
+        ocs = response.get("ocs")
+        data = ocs.get("data") if isinstance(ocs, dict) else None
+        users = data.get("users") if isinstance(data, dict) else None
+
+        # Initialize our targets
+        targets = (
+            {s for u in users if (s := str(u).strip())}
+            if isinstance(users, list)
+            else None
+        )
 
         if not targets:
             self.logger.warning(

@@ -52,7 +52,7 @@
 
 from __future__ import annotations
 
-from json import dumps, loads
+from json import dumps
 import re
 from typing import Any, Optional
 from uuid import uuid4
@@ -62,6 +62,7 @@ import requests
 from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..utils.json import requests_json_payload
 from ..utils.parse import is_phone_no, parse_phone_no, validate_regex
 from .base import NotifyBase
 
@@ -426,12 +427,8 @@ class NotifyArabyBot(NotifyBase):
                 requests.codes.ok,
                 requests.codes.accepted,
             ):
-                try:
-                    content = loads(r.content)
-
-                except (AttributeError, TypeError, ValueError):
-                    # The response was not JSON
-                    content = {}
+                # Extract JSON Payload
+                content = requests_json_payload(r)
 
                 # An error response looks like:
                 # {
@@ -440,11 +437,7 @@ class NotifyArabyBot(NotifyBase):
                 #   "message": "...",
                 #   "message_en": "..."
                 # }
-                message = (
-                    content.get("message_en")
-                    if isinstance(content, dict)
-                    else None
-                )
+                message = content.get("message_en")
 
                 # Prefer ArabyBot's own explanation when it gave one
                 status_str = (

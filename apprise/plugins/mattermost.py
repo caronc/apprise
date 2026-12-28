@@ -390,10 +390,11 @@ class NotifyMattermost(NotifyBase):
             try:
                 data = loads(r.content.decode("utf-8"))
 
-            except (AttributeError, TypeError, ValueError):
+            except (AttributeError, RecursionError, TypeError, ValueError):
                 # ValueError = r.content is Unparsable
                 # TypeError = r.content is None
                 # AttributeError = r is None
+                # RecursionError = r.content is nested too deeply
                 self.logger.debug(
                     "Mattermost channel lookup response was not JSON:\r\n%r",
                     (r.content or b"")[:2000],
@@ -616,6 +617,7 @@ class NotifyMattermost(NotifyBase):
 
                         except (
                             AttributeError,
+                            RecursionError,
                             TypeError,
                             ValueError,
                             IndexError,

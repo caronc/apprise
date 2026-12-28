@@ -63,7 +63,7 @@
 
 from __future__ import annotations
 
-from json import dumps, loads
+from json import dumps
 import logging
 from typing import Any, Optional
 from uuid import uuid4
@@ -73,6 +73,7 @@ import requests
 from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..utils.json import requests_json_payload
 from ..utils.parse import parse_list, validate_regex
 from ..utils.sanitize import sanitize_payload
 from .base import NotifyBase
@@ -323,12 +324,9 @@ class NotifyNotifly(NotifyBase):
                     )
 
                 else:
-                    try:
-                        data = loads(r.content).get("data")
-
-                    except (AttributeError, TypeError, ValueError):
-                        # Not json; the status code is all we have
-                        data = None
+                    # Extract JSON Payload
+                    content = requests_json_payload(r)
+                    data = content.get("data")
 
                     if isinstance(data, dict) and not (
                         data.get("acknowledged") is True

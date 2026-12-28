@@ -50,7 +50,7 @@
 
 from __future__ import annotations
 
-from json import dumps, loads
+from json import dumps
 import os
 import re
 from time import time
@@ -63,6 +63,7 @@ from ..common import NotifyFormat, NotifyType
 from ..conversion.format import text_to_markdown
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..utils.json import requests_json_payload
 from ..utils.parse import parse_list, validate_regex
 from .base import NotifyBase
 
@@ -475,17 +476,8 @@ class NotifyTodoistComms(NotifyBase):
                 allow_redirects=self.redirects,
             )
 
-            try:
-                content = loads(r.content)
-
-            except (AttributeError, TypeError, ValueError):
-                # ValueError = r.content is Unparsable
-                # TypeError = r.content is None
-                # AttributeError = r is None
-                content = None
-
-            if not isinstance(content, dict):
-                content = {}
+            # Extract JSON Payload
+            content = requests_json_payload(r)
 
             if r.status_code != requests.codes.ok:
                 # An error response looks like:

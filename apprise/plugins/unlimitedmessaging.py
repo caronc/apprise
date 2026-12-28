@@ -38,7 +38,7 @@
 
 from __future__ import annotations
 
-from json import dumps, loads
+from json import dumps
 from typing import Any, Optional, Union
 
 import requests
@@ -48,6 +48,7 @@ from ..common import NotifyFormat, NotifyType, PersistentStoreMode
 from ..conversion import convert_between
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..utils.json import requests_json_payload
 from ..utils.parse import (
     is_email,
     is_phone_no,
@@ -527,16 +528,8 @@ class NotifyUnlimitedMessaging(NotifyBase):
                 allow_redirects=self.redirects,
             )
 
-            try:
-                content = loads(r.content)
-
-            except (AttributeError, TypeError, ValueError):
-                # The reply was not JSON
-                content = None
-
-            if not isinstance(content, dict):
-                # A reply such as null or a list carries nothing we use
-                content = {}
+            # Extract JSON Payload
+            content = requests_json_payload(r)
 
             if r.status_code not in (
                 requests.codes.ok,

@@ -518,12 +518,19 @@ class NotifyWhatsApp(NotifyBase):
                             "message", status_str
                         )
 
-                    except (AttributeError, TypeError, ValueError, KeyError):
+                    except (
+                        AttributeError,
+                        RecursionError,
+                        TypeError,
+                        ValueError,
+                        KeyError,
+                    ):
                         # KeyError = r.content is parseable but does not
                         #            contain 'error'
                         # ValueError = r.content is Unparsable
                         # TypeError = r.content is None
                         # AttributeError = r is None
+                        # RecursionError = r.content is nested too deeply
 
                         # We could not parse JSON response.
                         # We will just use the status we already have.

@@ -396,7 +396,7 @@ class NotifyWirePusher(NotifyBase):
                     results = content.get("results")
                     emergency = content.get("emergency")
 
-                except (AttributeError, TypeError, ValueError):
+                except (AttributeError, RecursionError, TypeError, ValueError):
                     # ValueError = r.content is not JSON
                     # TypeError / AttributeError = unexpected structure
                     self.logger.warning(

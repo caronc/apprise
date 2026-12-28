@@ -54,7 +54,7 @@
 
 from __future__ import annotations
 
-from json import dumps, loads
+from json import dumps
 import re
 from typing import Any, Optional
 
@@ -64,6 +64,7 @@ from ..attachment.base import AttachBase
 from ..common import NotifyFormat, NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..utils.json import requests_json_payload
 from ..utils.parse import parse_bool, parse_list, validate_regex
 from .base import NotifyBase
 
@@ -521,15 +522,8 @@ class NotifyMax(NotifyBase):
             )
             return None
 
-        try:
-            content = loads(r.content)
-
-        except (AttributeError, TypeError, ValueError):
-            # Audio and video uploads do not answer with JSON
-            content = {}
-
-        if not isinstance(content, dict):
-            content = {}
+        # Extract JSON Payload
+        content = requests_json_payload(r)
 
         # Files return their token here, while audio and video use the
         # one given with the upload address
@@ -609,15 +603,8 @@ class NotifyMax(NotifyBase):
                 allow_redirects=self.redirects,
             )
 
-            try:
-                content = loads(r.content)
-
-            except (AttributeError, TypeError, ValueError):
-                # The response was not JSON; rely on the status code
-                content = {}
-
-            if not isinstance(content, dict):
-                content = {}
+            # Extract JSON Payload
+            content = requests_json_payload(r)
 
             if (
                 r.status_code != requests.codes.ok

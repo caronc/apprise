@@ -265,12 +265,13 @@ class NotifyVoipms(NotifyBase):
                 )
 
                 with contextlib.suppress(
-                    AttributeError, TypeError, ValueError
+                    AttributeError, RecursionError, TypeError, ValueError
                 ):
                     # Load our JSON object if valid
                     # ValueError = r.content is Unparsable
                     # TypeError = r.content is None
                     # AttributeError = r is None
+                    # RecursionError = r.content is nested too deeply
                     response = loads(r.content)
 
                 if r.status_code != requests.codes.ok:

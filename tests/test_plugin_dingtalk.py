@@ -44,6 +44,9 @@ from apprise.plugins.dingtalk import NotifyDingTalk
 
 logging.disable(logging.CRITICAL)
 
+# What DingTalk answers to a message that it accepted
+GOOD_RESPONSE = {"errcode": 0, "errmsg": "ok"}
+
 # Our Testing URLs
 apprise_url_tests = (
     (
@@ -65,6 +68,7 @@ apprise_url_tests = (
         {
             # access token
             "instance": NotifyDingTalk,
+            "requests_response_text": GOOD_RESPONSE,
             # Our expected url(privacy=True) startswith() response:
             "privacy_url": "dingtalk://1...8",
         },
@@ -74,6 +78,7 @@ apprise_url_tests = (
         {
             # access token + phone number
             "instance": NotifyDingTalk,
+            "requests_response_text": GOOD_RESPONSE,
         },
     ),
     (
@@ -81,6 +86,7 @@ apprise_url_tests = (
         {
             # access token + 2 invalid phone numbers
             "instance": NotifyDingTalk,
+            "requests_response_text": GOOD_RESPONSE,
         },
     ),
     (
@@ -88,6 +94,7 @@ apprise_url_tests = (
         {
             # access token + phone number using 'to'
             "instance": NotifyDingTalk,
+            "requests_response_text": GOOD_RESPONSE,
         },
     ),
     # Test secret via user@
@@ -96,6 +103,7 @@ apprise_url_tests = (
         {
             # access token + phone number using 'to'
             "instance": NotifyDingTalk,
+            "requests_response_text": GOOD_RESPONSE,
             # Our expected url(privacy=True) startswith() response:
             "privacy_url": "dingtalk://****@a...a",
         },
@@ -108,6 +116,7 @@ apprise_url_tests = (
         {
             # access token + phone number using 'to'
             "instance": NotifyDingTalk,
+            "requests_response_text": GOOD_RESPONSE,
             "privacy_url": "dingtalk://****@b...b",
         },
     ),
@@ -123,6 +132,7 @@ apprise_url_tests = (
         {
             # access token
             "instance": NotifyDingTalk,
+            "requests_response_text": GOOD_RESPONSE,
         },
     ),
     (
@@ -158,8 +168,9 @@ def test_plugin_dingtalk_html_to_markdown_format(mock_post):
     """NotifyDingTalk(): HTML body is converted to Markdown."""
 
     # Prepare Mock
-    mock_post.return_value = requests.Request()
-    mock_post.return_value.status_code = requests.codes.ok
+    mock_post.return_value = mock.Mock(
+        content=dumps(GOOD_RESPONSE), status_code=requests.codes.ok
+    )
 
     # Load via Apprise URL with markdown format enabled
     aobj = Apprise()
@@ -188,8 +199,9 @@ def test_plugin_dingtalk_msgtype(mock_post):
     """NotifyDingTalk(): msgtype tracks the notification format."""
 
     # Prepare Mock
-    mock_post.return_value = requests.Request()
-    mock_post.return_value.status_code = requests.codes.ok
+    mock_post.return_value = mock.Mock(
+        content=dumps(GOOD_RESPONSE), status_code=requests.codes.ok
+    )
 
     # Text is our default format
     aobj = Apprise()
@@ -222,8 +234,9 @@ def test_plugin_dingtalk_markdown_no_title(mock_post):
     """NotifyDingTalk(): a markdown message always carries a title."""
 
     # Prepare Mock
-    mock_post.return_value = requests.Request()
-    mock_post.return_value.status_code = requests.codes.ok
+    mock_post.return_value = mock.Mock(
+        content=dumps(GOOD_RESPONSE), status_code=requests.codes.ok
+    )
 
     # DingTalk rejects a markdown message with an empty title, so we
     # substitute our application description when none was provided
@@ -243,8 +256,9 @@ def test_plugin_dingtalk_multi_format(mock_post):
     """NotifyDingTalk(): markdown input aligns without an override."""
 
     # Prepare Mock
-    mock_post.return_value = requests.Request()
-    mock_post.return_value.status_code = requests.codes.ok
+    mock_post.return_value = mock.Mock(
+        content=dumps(GOOD_RESPONSE), status_code=requests.codes.ok
+    )
 
     # DingTalk declares both text and markdown, so a caller supplying a
     # Markdown body is delivered as markdown with no ?format= needed
@@ -316,8 +330,9 @@ def test_plugin_dingtalk_markdown_title_placement(mock_post):
     """NotifyDingTalk(): markdown shows the title in the preview and text."""
 
     # Prepare Mock
-    mock_post.return_value = requests.Request()
-    mock_post.return_value.status_code = requests.codes.ok
+    mock_post.return_value = mock.Mock(
+        content=dumps(GOOD_RESPONSE), status_code=requests.codes.ok
+    )
 
     # Markdown picked by the body format (no ?format= override)
     aobj = Apprise()
@@ -391,11 +406,16 @@ def test_plugin_dingtalk_url_format_round_trip():
         (dumps({"errcode": 0, "errmsg": "ok"}).encode("utf-8"), True),
         # DingTalk's documentation shows the code as a string
         (dumps({"errcode": "0", "errmsg": "ok"}).encode("utf-8"), True),
-        (b"[]", True),
-        (b"not json", True),
+        # Sending too often is answered without a code
+        (b'{"status": 1111, "wait": 5, "punish": "deny"}', False),
+        (b"<html><body>blocked</body></html>", False),
+        # Nothing that confirms the delivery
+        (b"", False),
+        (b"[]", False),
+        (b'{"errcode": null}', False),
+        (b'{"errcode": false}', False),
         # Nested too deeply to be read
-        pytest.param(b"[" * 200000, True, id="deep"),
-        (None, True),
+        pytest.param(b"[" * 200000, False, id="deep"),
     ],
 )
 @mock.patch("requests.post")
@@ -409,6 +429,44 @@ def test_plugin_dingtalk_response_code(mock_post, content, expected):
 
     obj = Apprise.instantiate("dingtalk://{}".format("a" * 8))
     assert obj.notify(body="body") is expected
+
+
+@pytest.mark.parametrize(
+    "content,error",
+    [
+        # The message repeats our token and tries to start a new log line
+        (b'{"errcode": 310000, "errmsg": "abcd1234\\nfake"}', 310000),
+        # A code that is not a number is not shown either
+        (b'{"errcode": "abcd1234\\nfake"}', None),
+        (b'{"errcode": ["abcd1234"]}', None),
+        (b'{"errcode": Infinity}', None),
+    ],
+)
+@mock.patch("requests.post")
+def test_plugin_dingtalk_refused_log(mock_post, caplog, content, error):
+    """NotifyDingTalk() keeps a refused reply out of warnings."""
+
+    mock_post.return_value = mock.Mock(
+        content=content, status_code=requests.codes.ok
+    )
+
+    obj = Apprise.instantiate("dingtalk://abcd1234")
+    logging.disable(logging.NOTSET)
+    try:
+        with caplog.at_level(logging.DEBUG, logger="apprise"):
+            assert obj.send(body="test") is False
+
+    finally:
+        logging.disable(logging.CRITICAL)
+
+    # One warning, holding only the error number
+    warnings = [
+        r.getMessage() for r in caplog.records if r.levelno == logging.WARNING
+    ]
+    assert warnings == [f"DingTalk refused the notification: error={error}."]
+
+    # The reply is still there for those who need to debug
+    assert "Response Details" in caplog.text
 
 
 @mock.patch("requests.Session.send")

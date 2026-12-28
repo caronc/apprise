@@ -27,7 +27,7 @@
 
 # API reference: https://pushy.me/docs/api/send-notifications
 from itertools import chain
-from json import dumps, loads
+from json import dumps
 import re
 
 import requests
@@ -35,6 +35,7 @@ import requests
 from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..utils.json import requests_json_payload
 from ..utils.parse import parse_list, validate_regex
 from .base import NotifyBase
 
@@ -269,20 +270,12 @@ class NotifyPushy(NotifyBase):
                 #         "failed": ['abc']
                 #     }
                 # }
-                try:
-                    content = loads(r.content)
 
-                except (AttributeError, TypeError, ValueError):
-                    # ValueError = r.content is Unparsable
-                    # TypeError = r.content is None
-                    # AttributeError = r is None
-                    content = {
-                        "success": False,
-                        "id": "",
-                        "info": {},
-                    }
+                # Extract JSON Payload
+                content = requests_json_payload(r)
+                if not content:
                     self.logger.debug(
-                        "Failed to parse Pushy JSON response; body: %r",
+                        "No usable JSON in Pushy response; body: %r",
                         (r.content or b"")[:2000],
                     )
 

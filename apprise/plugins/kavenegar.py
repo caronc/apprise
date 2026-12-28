@@ -34,13 +34,13 @@
 # This provider does not accept +1 (for example) as a country code. You need
 # to specify 001 instead.
 #
-from json import loads
 
 import requests
 
 from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..utils.json import requests_json_payload
 from ..utils.parse import is_phone_no, parse_phone_no, validate_regex
 from .base import NotifyBase
 
@@ -264,24 +264,18 @@ class NotifyKavenegar(NotifyBase):
                         r.status_code, KAVENEGAR_HTTP_ERROR_MAP
                     )
 
-                    try:
-                        # Update our status response if we can
-                        json_response = loads(r.content)
-                        status_str = json_response.get("message", status_str)
+                    # Extract JSON Payload
+                    json_response = requests_json_payload(r)
 
-                    except (AttributeError, TypeError, ValueError):
-                        # ValueError = r.content is Unparsable
-                        # TypeError = r.content is None
-                        # AttributeError = r is None
-
-                        # We could not parse JSON response.
+                    if not json_response:
                         # We will just use the status we already have.
                         self.logger.debug(
-                            "Failed to parse Kavenegar JSON response; "
-                            "body: %r",
+                            "No usable JSON in Kavenegar response; body: %r",
                             (r.content or b"")[:2000],
                         )
-                        pass
+
+                    # Update our status response if we can
+                    status_str = json_response.get("message", status_str)
 
                     self.logger.warning(
                         "Failed to send Kavenegar SMS notification to {}: "

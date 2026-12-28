@@ -32,7 +32,6 @@
 # API Details: https://developers.africastalking.com/docs/sms/sending/bulk
 from __future__ import annotations
 
-from json import loads
 from typing import Any
 
 import requests
@@ -40,6 +39,7 @@ import requests
 from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..utils.json import requests_json_payload
 from ..utils.parse import (
     is_phone_no,
     parse_bool,
@@ -425,20 +425,11 @@ class NotifyAfricasTalking(NotifyBase):
           success statusCode (Processed, Sent or Queued).
         """
 
-        try:
-            content = loads(r.content)
-
-        except (TypeError, ValueError):
-            # ValueError  -- r.content is not valid JSON
-            # TypeError   -- r.content is None (e.g. empty body)
-            content = {}
+        # Extract JSON Payload
+        content = requests_json_payload(r)
 
         # Dig out our list of recipients
-        data = (
-            content.get("SMSMessageData")
-            if isinstance(content, dict)
-            else None
-        )
+        data = content.get("SMSMessageData")
         recipients = data.get("Recipients") if isinstance(data, dict) else None
 
         if not isinstance(recipients, list):

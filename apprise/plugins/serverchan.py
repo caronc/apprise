@@ -27,7 +27,6 @@
 
 from __future__ import annotations
 
-from json import loads
 import re
 from typing import Any, Optional
 
@@ -36,6 +35,7 @@ import requests
 from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..utils.json import requests_json_payload
 from ..utils.parse import validate_regex
 from .base import NotifyBase
 
@@ -209,22 +209,12 @@ class NotifyServerChan(NotifyBase):
                 )
                 return False
 
+            # Extract JSON Payload
+            content = requests_json_payload(r)
+
             # ServerChan3 always answers HTTP 200 and reports a failure
             # through a non-zero code in the reply instead
-            try:
-                content = loads(r.content)
-
-            except (AttributeError, RecursionError, TypeError, ValueError):
-                # ValueError = r.content is unparsable
-                # TypeError  = r.content is None
-                # AttributeError = r is None
-                # RecursionError = r.content is nested too deeply to parse
-                content = {}
-
-            # Anything other than a JSON object has no code to check
-            if not isinstance(content, dict):
-                content = {}
-
+            #
             # Every ServerChan edition replies with a code of 0 on success,
             # so a reply without one is not a confirmed delivery. Python treats
             # false as 0, so that is ruled out too

@@ -535,3 +535,20 @@ def test_plugin_smsc_apprise_integration(mock_post):
     assert a.add("smsc://login:password@+71234567890")
     assert a.notify(body="Integration test", notify_type=NotifyType.INFO)
     assert mock_post.call_count == 1
+
+
+@pytest.mark.parametrize("code", [[], {}])
+@mock.patch("requests.post")
+def test_plugin_smsc_unusable_error_code(mock_post, code):
+    """An error code that is not a number is still a failure."""
+    mock_post.return_value = mock.Mock(
+        status_code=requests.codes.ok,
+        content=json.dumps({"error_code": code}).encode(),
+    )
+
+    obj = NotifySMSC(user=LOGIN, password=PASSWORD, targets=["+71234567890"])
+    assert obj.notify(body="test") is False
+
+    # The same applies when sending an attachment
+    attach = AppriseAttachment(os.path.join(TEST_VAR_DIR, "apprise-test.png"))
+    assert obj.notify(body="test", attach=attach) is False

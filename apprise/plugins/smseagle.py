@@ -526,10 +526,17 @@ class NotifySMSEagle(NotifyBase):
                         # Store our status
                         status_str = str(content["result"])
 
-                    except (AttributeError, TypeError, ValueError, KeyError):
+                    except (
+                        AttributeError,
+                        RecursionError,
+                        TypeError,
+                        ValueError,
+                        KeyError,
+                    ):
                         # ValueError = r.content is Unparsable
                         # TypeError = r.content is None
                         # AttributeError = r is None
+                        # RecursionError = r.content is nested too deeply
                         # KeyError = 'result' is not found in result
                         content = {}
                         self.logger.debug(

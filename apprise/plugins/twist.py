@@ -679,10 +679,11 @@ class NotifyTwist(NotifyBase):
             try:
                 content = loads(r.content)
 
-            except (TypeError, ValueError, AttributeError):
+            except (TypeError, ValueError, AttributeError, RecursionError):
                 # TypeError = r.content is not a String
                 # ValueError = r.content is Unparsable
                 # AttributeError = r.content is None
+                # RecursionError = r.content is nested too deeply
                 content = {}
                 self.logger.debug(
                     "Failed to parse Twist JSON response; body: %r",
@@ -726,10 +727,11 @@ class NotifyTwist(NotifyBase):
                 try:
                     content = loads(r.content)
 
-                except (TypeError, ValueError, AttributeError):
+                except (TypeError, ValueError, AttributeError, RecursionError):
                     # TypeError = r.content is not a String
                     # ValueError = r.content is Unparsable
                     # AttributeError = r.content is None
+                    # RecursionError = r.content is nested too deeply
                     content = {}
                     self.logger.debug(
                         "Failed to parse Twist JSON response; body: %r",

@@ -52,7 +52,7 @@ from base64 import b64encode
 from datetime import datetime, timezone
 from hashlib import sha256
 import hmac
-from json import dumps, loads
+from json import dumps
 import re
 from typing import Any, Optional
 from urllib.parse import quote
@@ -65,6 +65,7 @@ from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
 from ..url import PrivacyMode
+from ..utils.json import requests_json_payload
 from ..utils.parse import is_phone_no, parse_phone_no, validate_regex
 from .base import NotifyBase
 
@@ -710,14 +711,8 @@ class NotifyAWSWhatsApp(NotifyBase):
                 allow_redirects=self.redirects,
             )
 
-            try:
-                content = loads(r.content)
-
-            except (AttributeError, TypeError, ValueError):
-                # ValueError = r.content is Unparsable
-                # TypeError = r.content is None
-                # AttributeError = r is None
-                content = {}
+            # Extract JSON Payload
+            content = requests_json_payload(r)
 
             if r.status_code != requests.codes.ok:
                 # We had a problem

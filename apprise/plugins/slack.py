@@ -1470,12 +1470,15 @@ class NotifySlack(NotifyBase):
             )
 
             # Attachment posts return a JSON string
-            with contextlib.suppress(AttributeError, TypeError, ValueError):
+            with contextlib.suppress(
+                AttributeError, RecursionError, TypeError, ValueError
+            ):
                 # Load our JSON object if we can
 
                 # ValueError = r.content is Unparsable
                 # TypeError = r.content is None
                 # AttributeError = r is None
+                # RecursionError = r.content is nested too deeply
                 response = loads(r.content)
 
             # We can get a 200 response, but still fail.  A failure message
@@ -1638,11 +1641,14 @@ class NotifySlack(NotifyBase):
             )
 
             # Posts return a JSON string
-            with contextlib.suppress(AttributeError, TypeError, ValueError):
+            with contextlib.suppress(
+                AttributeError, RecursionError, TypeError, ValueError
+            ):
                 # Load our JSON object if we can
                 # ValueError = r.content is Unparsable
                 # TypeError = r.content is None
                 # AttributeError = r is None
+                # RecursionError = r.content is nested too deeply
                 response = loads(r.content)
 
             # Another response type is:

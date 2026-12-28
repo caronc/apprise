@@ -53,7 +53,7 @@
 
 from __future__ import annotations
 
-from json import dumps, loads
+from json import dumps
 import re
 from typing import Any, Optional
 
@@ -63,6 +63,7 @@ from .. import exception
 from ..apprise_attachment import AppriseAttachment
 from ..common import NotifyFormat, NotifyType
 from ..locale import gettext_lazy as _
+from ..utils.json import requests_json_payload
 from ..utils.parse import parse_list
 from .base import NotifyBase
 
@@ -274,18 +275,15 @@ class NotifyOneBot(NotifyBase):
                 )
                 return False
 
-            try:
-                content = loads(r.content)
+            # Extract JSON Payload
+            content = requests_json_payload(r)
 
-            except (AttributeError, TypeError, ValueError):
-                # Accept an empty or unreadable HTTP 200 response.
-                content = {}
-
+            # Accept an empty or unreadable HTTP 200 response.
+            #
             # OneBot can report an action failure inside an HTTP 200 response.
-            if isinstance(content, dict) and (
-                content.get("status") == "failed"
-                or content.get("retcode", 0) not in (0, 1)
-            ):
+            if content.get("status") == "failed" or content.get(
+                "retcode", 0
+            ) not in (0, 1):
                 self.logger.warning(
                     "Failed to send OneBot %s: retcode=%s, %s",
                     action,

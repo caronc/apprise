@@ -172,3 +172,41 @@ def test_plugin_wecombot_response_code(mock_post, content, expected):
 
     obj = Apprise.instantiate("wecombot://botkey")
     assert obj.notify(body="body") is expected
+
+
+@pytest.mark.parametrize(
+    "content,error",
+    [
+        # The message repeats our key and tries to start a new log line
+        (b'{"errcode": 93000, "errmsg": "botkey\\nfake"}', 93000),
+        # A code that is not a number is not shown either
+        (b'{"errcode": "botkey\\nfake"}', None),
+        (b'{"errcode": ["botkey"]}', None),
+        (b'{"errcode": Infinity}', None),
+    ],
+)
+@mock.patch("requests.post")
+def test_plugin_wecombot_refused_log(mock_post, caplog, content, error):
+    """NotifyWeComBot() keeps a refused reply out of warnings."""
+
+    mock_post.return_value = mock.Mock(
+        content=content, status_code=requests.codes.ok
+    )
+
+    obj = Apprise.instantiate("wecombot://botkey")
+    logging.disable(logging.NOTSET)
+    try:
+        with caplog.at_level(logging.DEBUG, logger="apprise"):
+            assert obj.send(body="test") is False
+
+    finally:
+        logging.disable(logging.CRITICAL)
+
+    # One warning, holding only the error number
+    warnings = [
+        r.getMessage() for r in caplog.records if r.levelno == logging.WARNING
+    ]
+    assert warnings == [f"WeCom Bot refused the notification: error={error}."]
+
+    # The reply is still there for those who need to debug
+    assert "Response Details" in caplog.text

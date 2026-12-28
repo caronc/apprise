@@ -247,9 +247,10 @@ class NotifyNotica(NotifyBase):
                 )
 
                 self.logger.warning(
-                    "Failed to send Notica notification:{}{}error={}.".format(
-                        status_str, ", " if status_str else "", r.status_code
-                    )
+                    "Failed to send Notica notification: %s%serror=%s.",
+                    status_str,
+                    ", " if status_str else "",
+                    r.status_code,
                 )
 
                 self.logger.debug(
