@@ -37,6 +37,7 @@
 # Your Apprise URL is:
 #     supabird://{apikey}
 #     supabird://{apikey}/{social_set}
+#     supabird://{apikey}/{social_set1}/{social_set2}
 #
 # Add ?schedule=next_slot to put each notification into the next free posting
 # slot instead.  It is then published automatically at that time.  There is
@@ -47,15 +48,16 @@
 from __future__ import annotations
 
 from contextlib import suppress
-from json import dumps, loads
-import time
-from typing import Any, Optional
+from json import dumps
+from typing import Any, Optional, Union
 
 import requests
 
-from ..common import NotifyFormat, NotifyType
+from ..attachment.base import AttachBase
+from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..utils.json import requests_json_payload
 from ..utils.parse import parse_list, validate_regex
 from .base import NotifyBase
 
@@ -70,19 +72,45 @@ class SupaBirdSchedule:
     NEXT_SLOT = "next_slot"
 
 
+# Define our SupaBird schedules
 SUPABIRD_SCHEDULES = (
     SupaBirdSchedule.OFF,
     SupaBirdSchedule.NEXT_SLOT,
 )
 
-# The networks a text only post can be sent to
+# The networks SupaBird names in its answers.  This only decides which names
+# are repeated in a warning; any network can be used in the URL.
 SUPABIRD_NETWORKS = (
     "x",
     "linkedin",
     "threads",
     "bluesky",
+    "instagram",
+    "tiktok",
     "facebook",
 )
+
+# What the error codes SupaBird answers with mean
+# Based on: https://api.supabird.io/v1/docs/errors-and-limits
+SUPABIRD_ERROR_MAP = {
+    "invalid_api_key": "The API key is wrong or was revoked.",
+    "plan_required": "The SupaBird API needs a paid or trial account.",
+    "social_set_required": (
+        "This account has several social sets; name one in the URL, such as "
+        "supabird://apikey/SetName."
+    ),
+    "social_set_not_found": "No social set has the name in the URL.",
+    "social_set_ambiguous": "Several social sets match the name in the URL.",
+    "social_set_paused": "The social set is paused; check its billing.",
+    "no_free_slot": "There is no free posting slot in the next 8 days.",
+    "media_not_supported": "X can not take these attachments.",
+    "media_too_many": "There are too many attachments for one post.",
+    "rate_limited": "The rate limit was reached; try again later.",
+}
+
+# The ids SupaBird hands out are placed into the address of a later request,
+# so anything that could change that address is refused
+SUPABIRD_ID_RE = (r"^[a-z0-9_-]{1,128}$", "i")
 
 
 class NotifySupaBird(NotifyBase):
@@ -103,8 +131,11 @@ class NotifySupaBird(NotifyBase):
     # SupaBird REST API
     api_url = "https://api.supabird.io/v1"
 
-    # Messages are delivered as plain text
-    notify_format = NotifyFormat.TEXT
+    # SupaBird tells us where to upload files to; it must start with this
+    upload_url_prefix = "https://api.supabird.io/"
+
+    # Images and videos can be attached
+    attachment_support = True
 
     # The longest text SupaBird accepts
     body_maxlen = 25000
@@ -122,15 +153,16 @@ class NotifySupaBird(NotifyBase):
     # The longest we will wait out a 429 before giving up
     retry_after_max = 30.0
 
-    # A slow request is answered with a job; how often to check on it, and
-    # how many times
-    job_poll_interval = 2.0
-    job_poll_attempts = 30
+    # Slow requests and uploads have to be checked on; how often to do so,
+    # and how many times.  This is kept short enough to normally finish before
+    # Apprise stops waiting for the service (60 seconds by default).
+    poll_interval = 2.0
+    poll_attempts = 15
 
     # Define object templates
     templates = (
         "{schema}://{apikey}",
-        "{schema}://{apikey}/{social_set}",
+        "{schema}://{apikey}/{targets}",
     )
 
     # Define our template tokens
@@ -147,6 +179,12 @@ class NotifySupaBird(NotifyBase):
             "social_set": {
                 "name": _("Social Set"),
                 "type": "string",
+                "map_to": "targets",
+            },
+            "targets": {
+                "name": _("Targets"),
+                "type": "list:string",
+                "group": ["social_set"],
             },
         },
     )
@@ -162,7 +200,10 @@ class NotifySupaBird(NotifyBase):
                 "alias_of": "apikey",
             },
             "set": {
-                "alias_of": "social_set",
+                "alias_of": "targets",
+            },
+            "to": {
+                "alias_of": "targets",
             },
             "networks": {
                 "name": _("Networks"),
@@ -180,9 +221,9 @@ class NotifySupaBird(NotifyBase):
     def __init__(
         self,
         apikey: str,
-        social_set: Optional[str] = None,
-        networks: Optional[list[str]] = None,
-        schedule: Optional[str] = None,
+        targets: Optional[Union[str, list[str]]] = None,
+        networks: Optional[Union[str, list[str]]] = None,
+        schedule: Optional[Union[str, bool]] = None,
         **kwargs: Any,
     ) -> None:
         """Initialize SupaBird Object."""
@@ -197,18 +238,22 @@ class NotifySupaBird(NotifyBase):
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 
-        # A social set is named by its name, id or one of its handles
-        self.social_set = social_set.strip() if social_set else None
+        # A social set is named by its name, id or one of its handles.  Text
+        # is split up, but a list already holds one name per entry.  Those are
+        # kept whole since a name may hold a space, comma or slash.
+        self.targets = (
+            parse_list(targets, allow_whitespace=False, sort=False)
+            if isinstance(targets, str)
+            else [t.strip() for t in targets or [] if t.strip()]
+        )
+
+        # Post only once to a social set that was named more than once
+        self.targets = list(dict.fromkeys(self.targets))
 
         # Networks the post goes to; SupaBird uses X when none are given
-        self.networks = [n.lower() for n in parse_list(networks, sort=False)]
-        invalid = [n for n in self.networks if n not in SUPABIRD_NETWORKS]
-        if invalid:
-            msg = "An invalid SupaBird network was specified: {}".format(
-                ", ".join(invalid)
-            )
-            self.logger.warning(msg)
-            raise AppriseImproperlyConfigured(msg)
+        self.networks = list(
+            dict.fromkeys(n.lower() for n in parse_list(networks, sort=False))
+        )
 
         # Scheduling is opt-in.  An unrecognized value is rejected rather than
         # guessed at, since guessing wrong publishes a post.
@@ -229,15 +274,50 @@ class NotifySupaBird(NotifyBase):
         body: str,
         title: str = "",
         notify_type: NotifyType = NotifyType.INFO,
+        attach: Optional[list[AttachBase]] = None,
         **kwargs: Any,
     ) -> bool:
         """Perform SupaBird Notification."""
 
+        # Track our failures
+        has_error = False
+
+        # SupaBird picks the social set itself when none are named
+        for target in self.targets or [None]:
+            # Skip a social set that already has this message
+            if self.is_delivered(target):
+                continue
+
+            if not self.send_post(body, target, attach):
+                # Mark our failure and move onto the next social set
+                has_error = True
+                continue
+
+            # A retry can safely skip this social set
+            self.mark_delivered(target)
+
+        return not has_error
+
+    def send_post(
+        self,
+        body: str,
+        target: Optional[str],
+        attach: Optional[list[AttachBase]] = None,
+    ) -> bool:
+        """Saves a draft, or schedules a post, for one social set."""
+
+        # An earlier attempt may have left SupaBird still working on this
+        # post.  Sending it again would post it twice, so follow it instead.
+        job_key = ("job", target)
+        job_id = self.recall(job_key)
+        if job_id:
+            return self.wait_for_job(job_id, job_key)
+
         # Prepare our payload
         payload: dict[str, Any] = {"text": body}
 
-        if self.social_set:
-            payload["social_set"] = self.social_set
+        if target:
+            payload["social_set"] = target
 
         if self.networks:
             payload["networks"] = self.networks
@@ -249,45 +329,197 @@ class NotifySupaBird(NotifyBase):
         else:
             url = "{}/drafts".format(self.api_url)
 
+        if attach and self.attachment_support:
+            # An upload can only be used by one post, so each social set
+            # needs its own
+            media_id = self.upload(attach)
+            if not media_id:
+                return False
+
+            payload["media_ids"] = [media_id]
+
         self.logger.debug("SupaBird Payload: %r", payload)
+
+        status_code, content = self.api_write(url, payload)
+        if status_code is None:
+            # The reason was already logged
+            return False
+
+        if status_code != requests.codes.accepted:
+            # We were successful
+            self.log_success(content)
+            return True
+
+        # A slow request is answered with a job to follow
+        job_id = validate_regex(content.get("job_id"), *SUPABIRD_ID_RE)
+        if not job_id:
+            self.logger.warning(
+                "SupaBird accepted the notification but returned no job id; "
+                "check SupaBird before sending it again."
+            )
+            return False
+
+        # Keep the job so a retry can pick up where we left off
+        self.remember(job_key, job_id)
+        return self.wait_for_job(job_id, job_key)
+
+    def upload(self, attach: list[AttachBase]) -> Optional[str]:
+        """Uploads our attachments and returns the id to share them with."""
+
+        # Ask where to send our files.  An "image" upload takes videos too.
+        status_code, content = self.api_write(
+            "{}/media".format(self.api_url), {"type": "image"}
+        )
+        if status_code is None:
+            # The reason was already logged
+            return None
+
+        media_id = validate_regex(content.get("id"), *SUPABIRD_ID_RE)
+        upload_url = content.get("upload_url")
+        if (
+            not media_id
+            or not isinstance(upload_url, str)
+            or not upload_url.startswith(self.upload_url_prefix)
+        ):
+            # Only upload to an address that belongs to SupaBird
+            self.logger.warning(
+                "SupaBird did not return a usable upload address."
+            )
+            return None
+
+        # Track our open files so they can be closed again
+        handles = []
+
+        try:
+            files = []
+            for attachment in attach:
+                # Perform some simple error checking
+                if not attachment:
+                    # We could not access the attachment
+                    self.logger.warning(
+                        "Could not access SupaBird attachment %s.",
+                        attachment.url(privacy=True),
+                    )
+                    return None
+
+                handle = attachment.open()
+                handles.append(handle)
+                files.append(
+                    (
+                        "images",
+                        (attachment.name, handle, attachment.mimetype),
+                    )
+                )
+
+            self.logger.debug(
+                "SupaBird Upload URL: %s (cert_verify=%r)",
+                upload_url,
+                self.verify_certificate,
+            )
+
+            # Always call throttle before any remote server i/o is made
+            self.throttle()
+
+            # The address itself grants access, so our API key is not sent
+            r = requests.post(
+                upload_url,
+                headers={
+                    "User-Agent": self.app_id,
+                    "Accept": "application/json",
+                },
+                files=files,
+                verify=self.verify_certificate,
+                timeout=self.request_timeout,
+                allow_redirects=self.redirects,
+            )
+
+        except requests.RequestException as e:
+            self.logger.warning(
+                "A Connection error occurred uploading SupaBird attachments."
+            )
+            self.logger.debug("Socket Exception: %s", str(e))
+            return None
+
+        except OSError as e:
+            self.logger.warning(
+                "An I/O error occurred while reading SupaBird attachments."
+            )
+            self.logger.debug("I/O Exception: %s", str(e))
+            return None
+
+        finally:
+            # Close our files whether we succeeded or not; a failed close does
+            # not undo an upload, or stop the other files from being closed
+            for handle in handles:
+                with suppress(OSError):
+                    handle.close()
+
+        if r.status_code not in (
+            requests.codes.ok,
+            requests.codes.created,
+            requests.codes.accepted,
+            requests.codes.no_content,
+        ):
+            self.logger.warning(
+                "Failed to upload SupaBird attachments: error=%s.",
+                r.status_code,
+            )
+            self.logger.debug(
+                "Response Details:\r\n%r", (r.content or b"")[:2000]
+            )
+            return None
+
+        # The upload can be shared once SupaBird has processed our files
+        content = self.poll(
+            "{}/media/{}".format(self.api_url, media_id), "pending"
+        )
+        if content is None or content.get("status") != "ready":
+            self.logger.warning(
+                "SupaBird could not prepare the attachments for posting."
+            )
+            return None
+
+        return media_id
+
+    def api_write(
+        self, url: str, payload: dict[str, Any]
+    ) -> tuple[Optional[int], dict[str, Any]]:
+        """Performs a POST, waiting out a short rate limit once.
+
+        Returns the status code (None on a failure, which is logged) and the
+        JSON response.
+        """
 
         # Always call throttle before any remote server i/o is made
         self.throttle()
 
-        status_code, content, retry_after = self._request(url, payload)
+        status_code, content, retry_after = self.api_request(url, payload)
 
-        if status_code == requests.codes.too_many_requests:
-            if retry_after is None or retry_after > self.retry_after_max:
-                self.logger.warning(
-                    "SupaBird rate limit reached; the notification was not "
-                    "saved. Try again %s.",
-                    "later"
-                    if retry_after is None
-                    else "in {:.0f}s".format(retry_after),
-                )
-                return False
-
+        if (
+            status_code == requests.codes.too_many_requests
+            and retry_after is not None
+            and retry_after <= self.retry_after_max
+        ):
             # A rate limited request changed nothing, so it is safe to repeat
             self.logger.warning(
                 "SupaBird rate limit reached; retrying in %.0fs.", retry_after
             )
             self.throttle(wait=retry_after)
-            status_code, content, retry_after = self._request(url, payload)
+            status_code, content, retry_after = self.api_request(url, payload)
 
-        if status_code is None:
-            return False
+        if status_code in (
+            requests.codes.ok,
+            requests.codes.created,
+            requests.codes.accepted,
+        ):
+            return (status_code, content)
 
-        if status_code == requests.codes.accepted:
-            return self._wait_for_job(content.get("job_id"))
+        if status_code is not None:
+            self.log_failure(status_code, content)
 
-        if status_code not in (requests.codes.ok, requests.codes.created):
-            self._log_error(status_code, content)
-            return False
+        return (None, content)
 
-        self._log_success(content)
-        return True
-
-    def _request(
+    def api_request(
         self, url: str, payload: Optional[dict[str, Any]] = None
     ) -> tuple[Optional[int], dict[str, Any], Optional[float]]:
         """Performs a POST (when there is a payload) or a GET.
@@ -336,31 +568,23 @@ class NotifySupaBird(NotifyBase):
             self.logger.warning(
                 "A Connection error occurred sending SupaBird notification."
             )
-            if payload is not None:
+            if payload and "text" in payload:
+                # Only a request holding our message can leave a post behind
                 self.logger.warning(
                     "SupaBird may still have received it; check your drafts "
                     "and scheduled posts before sending it again."
                 )
+
             self.logger.debug("Socket Exception: %s", str(e))
             return (None, {}, None)
 
-        try:
-            content = loads(r.content)
-
-        except (AttributeError, TypeError, ValueError):
-            # ValueError = r.content is not valid JSON
-            # TypeError = r.content is None
-            # AttributeError = r is None
-            content = {}
-
-        if not isinstance(content, dict):
-            # A JSON value that is not an object carries no details
-            content = {}
+        # A reply we can not use is treated as one without any details
+        content = requests_json_payload(r)
 
         retry_after = None
         if r.status_code == requests.codes.too_many_requests:
             # The header may be missing or unreadable
-            with suppress(AttributeError, TypeError, ValueError):
+            with suppress(TypeError, ValueError):
                 retry_after = max(1.0, float(r.headers.get("Retry-After")))
 
         if r.status_code >= requests.codes.bad_request:
@@ -370,70 +594,76 @@ class NotifySupaBird(NotifyBase):
 
         return (r.status_code, content, retry_after)
 
-    def _wait_for_job(self, job_id: Any) -> bool:
+    def poll(self, url: str, waiting: str) -> Optional[dict[str, Any]]:
+        """Checks ``url`` until its status is no longer ``waiting``.
+
+        Returns the JSON response, or None if it could not be confirmed.
+        """
+
+        for _attempt in range(self.poll_attempts):
+            # Give SupaBird time to work before we check on it
+            self.throttle(wait=self.poll_interval)
+
+            status_code, content, _ = self.api_request(url)
+
+            if status_code != requests.codes.ok:
+                # This includes being rate limited (429); ?retry= can be used
+                # to try again later
+                if status_code is not None:
+                    self.log_failure(status_code, content)
+
+                return None
+
+            if content.get("status") != waiting:
+                # We're done
+                return content
+
+        # We ran out of attempts
+        return None
+
+    def wait_for_job(self, job_id: str, job_key: tuple[Any, ...]) -> bool:
         """Follows a slow request (202 Accepted) until its job has ended."""
 
-        job_id = validate_regex(job_id, r"^[a-z0-9_-]{1,128}$", "i")
-        if not job_id:
+        content = self.poll(
+            "{}/jobs/{}".format(self.api_url, job_id), "running"
+        )
+        if content is None:
+            # The job is still remembered, so a retry checks on it again
             self.logger.warning(
-                "SupaBird accepted the notification but returned no job id; "
-                "check SupaBird before sending it again."
+                "SupaBird has not confirmed the notification (job %s); check "
+                "SupaBird before sending it again.",
+                job_id,
             )
             return False
 
-        url = "{}/jobs/{}".format(self.api_url, job_id)
-        wait = self.job_poll_interval
+        # The answer the request would have had if it was not a slow one
+        completed = content.get("status") == "completed"
+        result = content.get("result")
+        if not isinstance(result, dict):
+            result = {}
 
-        for _attempt in range(self.job_poll_attempts):
-            time.sleep(wait)
-            wait = self.job_poll_interval
-
-            status_code, content, retry_after = self._request(url)
-
-            if status_code == requests.codes.too_many_requests:
-                wait = min(retry_after or wait, self.retry_after_max)
-                continue
-
-            if status_code != requests.codes.ok:
-                if status_code is not None:
-                    self._log_error(status_code, content)
-                break
-
-            status = content.get("status")
-            if status == "running":
-                continue
-
-            result = content.get("result")
-            if not isinstance(result, dict):
-                result = {}
-
-            try:
-                http_status = int(content.get("http_status"))
-
-            except (TypeError, ValueError):
-                http_status = requests.codes.ok
-
-            if status == "completed" and http_status < 300:
-                self._log_success(result)
-                return True
-
-            error = content.get("error")
-            if not result and error:
-                result = (
-                    error if isinstance(error, dict) else {"message": error}
-                )
-
-            self._log_error(http_status, result)
-            return False
-
-        self.logger.warning(
-            "SupaBird has not confirmed the notification (job %s); check "
-            "SupaBird before sending it again.",
-            job_id,
+        # A completed job without a status code is still done.  Calling it a
+        # failure would have a retry post it a second time.
+        http_status = content.get(
+            "http_status", requests.codes.ok if completed else 0
         )
+        if not isinstance(http_status, int):
+            # Not a status code, so it can not be read as a success
+            http_status = 0
+
+        if completed and (
+            requests.codes.ok <= http_status < requests.codes.multiple_choices
+        ):
+            self.log_success(result)
+            return True
+
+        # The job ended without a post, so a retry has to start a new one
+        self.logger.debug("SupaBird Job Details: %r", content)
+        self.remember(job_key, None)
+        self.log_failure(http_status, result)
         return False
 
-    def _log_success(self, content: dict[str, Any]) -> None:
+    def log_success(self, content: dict[str, Any]) -> None:
         """Reports what SupaBird did with the notification."""
 
         if self.schedule == SupaBirdSchedule.OFF:
@@ -453,52 +683,42 @@ class NotifySupaBird(NotifyBase):
         skipped = (
             cross_post.get("skipped") if isinstance(cross_post, dict) else None
         )
-        for entry in (content.get("warnings"), skipped):
-            if not isinstance(entry, list):
-                continue
+        refused = [
+            item.get("network")
+            for entry in (content.get("warnings"), skipped)
+            if isinstance(entry, list)
+            for item in entry
+            if isinstance(item, dict)
+        ]
+        if refused:
+            self.logger.warning(
+                "SupaBird can not send this post to every network: %s.",
+                ", ".join(n for n in SUPABIRD_NETWORKS if n in refused)
+                or "unknown",
+            )
+            self.logger.debug("Response Details:\r\n%r", content)
 
-            for item in entry:
-                if isinstance(item, dict):
-                    self.logger.warning(
-                        "SupaBird %s: %s",
-                        item.get("network", "warning"),
-                        item.get("reason")
-                        or item.get("message")
-                        or "No details given.",
-                    )
-
-    def _log_error(self, status_code: int, content: dict[str, Any]) -> None:
+    def log_failure(self, status_code: int, content: dict[str, Any]) -> None:
         """Logs why SupaBird refused a request."""
 
-        code = content.get("error", "unknown")
-        message = content.get("message", "No details given.")
         status_str = NotifySupaBird.http_response_code_lookup(status_code)
-
         self.logger.warning(
-            "Failed to send SupaBird notification: %s%serror=%s, code=%s: %s",
+            "Failed to send SupaBird notification: %s%serror=%s.",
             status_str,
             ", " if status_str else "",
             status_code,
-            code,
-            message,
         )
 
-        if code == "plan_required":
-            self.logger.warning(
-                "The SupaBird API needs a paid or trial account."
-            )
+        # Explain the error codes we know of.  SupaBird's own wording is only
+        # shown while debugging since it may repeat what we sent.
+        code = content.get("error")
+        if isinstance(code, str) and code in SUPABIRD_ERROR_MAP:
+            self.logger.warning("SupaBird: %s", SUPABIRD_ERROR_MAP[code])
 
-        elif code == "social_set_required":
-            sets = content.get("social_sets")
-            names = [
-                str(entry.get("name") if isinstance(entry, dict) else entry)
-                for entry in (sets if isinstance(sets, list) else [])
-            ]
-            self.logger.warning(
-                "Your SupaBird account has several social sets; name one in "
-                "the URL, such as supabird://apikey/SetName%s",
-                " (yours: {})".format(", ".join(names)) if names else "",
-            )
+    def __len__(self) -> int:
+        """Returns the number of targets associated with this notification."""
+        # No social set still counts as one, since SupaBird picks it
+        return max(1, len(self.targets))
 
     @property
     def url_identifier(self) -> tuple[Any, ...]:
@@ -524,16 +744,13 @@ class NotifySupaBird(NotifyBase):
         # Extend our parameters
         params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
 
-        social_set = ""
-        if self.social_set:
-            social_set = "{}/".format(
-                NotifySupaBird.quote(self.social_set, safe="")
-            )
-
-        return "{schema}://{apikey}/{social_set}?{params}".format(
+        return "{schema}://{apikey}/{targets}?{params}".format(
             schema=self.secure_protocol,
             apikey=self.pprint(self.apikey, privacy, safe=""),
-            social_set=social_set,
+            targets="".join(
+                "{}/".format(NotifySupaBird.quote(t, safe=""))
+                for t in self.targets
+            ),
             params=NotifySupaBird.urlencode(params),
         )
 
@@ -546,7 +763,14 @@ class NotifySupaBird(NotifyBase):
             # We're done early
             return results
 
-        # Support ?key= and ?apikey= so the key can be set in yaml
+        # The host is our API key, and each path entry is a social set
+        entries = [
+            NotifySupaBird.unquote(results["host"]),
+            *NotifySupaBird.split_path(results["fullpath"]),
+        ]
+
+        # Support ?key= and ?apikey= so the key can be set in yaml.  The host
+        # is then a social set like the rest.
         if "key" in results["qsd"] and results["qsd"]["key"]:
             results["apikey"] = NotifySupaBird.unquote(results["qsd"]["key"])
 
@@ -556,17 +780,17 @@ class NotifySupaBird(NotifyBase):
             )
 
         else:
-            results["apikey"] = NotifySupaBird.unquote(results["host"])
+            results["apikey"] = entries.pop(0)
 
-        # The social set is the first path entry, or ?set=
-        entries = NotifySupaBird.split_path(results["fullpath"])
-        if "set" in results["qsd"] and results["qsd"]["set"]:
-            results["social_set"] = NotifySupaBird.unquote(
-                results["qsd"]["set"]
-            )
+        # An empty host leaves a blank entry behind
+        results["targets"] = [x for x in entries if x]
 
-        elif entries:
-            results["social_set"] = entries[0]
+        # Support ?set= and ?to= as a list of social sets
+        for key in ("set", "to"):
+            if key in results["qsd"] and results["qsd"][key]:
+                results["targets"] += NotifySupaBird.parse_list(
+                    results["qsd"][key], allow_whitespace=False
+                )
 
         if "networks" in results["qsd"] and results["qsd"]["networks"]:
             results["networks"] = NotifySupaBird.parse_list(

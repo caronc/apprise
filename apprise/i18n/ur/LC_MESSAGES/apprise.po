@@ -2190,6 +2190,18 @@ msgstr "نام"
 msgid "Identifier"
 msgstr "شناخت کنندہ"
 
+#: apprise/plugins/supabird.py
+msgid "Social Set"
+msgstr "سوشل سیٹ"
+
+#: apprise/plugins/supabird.py
+msgid "Networks"
+msgstr "نیٹ ورکس"
+
+#: apprise/plugins/supabird.py
+msgid "Schedule"
+msgstr "شیڈول"
+
 #: apprise/plugins/synology.py:128
 msgid "Upload"
 msgstr "اپ لوڈ"
