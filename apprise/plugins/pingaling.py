@@ -45,9 +45,7 @@
 # You can also swap https:// for pingaling:// in the link you copied:
 #     pingaling://{host}/in/{token}
 #
-# Or use the link itself, if the hostname ends in workers.dev, fly.dev or
-# ts.net:
-#     https://{host}/in/{token}
+# A link only takes text, so attachments are not supported.
 #
 # The watcher is open source; it reads what is sent here:
 #   https://github.com/ThreeLuckyStars/pingaling (watcher/src/inbox.js)
@@ -55,7 +53,6 @@
 from __future__ import annotations
 
 from json import dumps
-import re
 from typing import Any, Optional
 
 import requests
@@ -65,6 +62,15 @@ from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
 from ..utils.parse import validate_regex
 from .base import NotifyBase
+
+# Extend HTTP Error Messages
+# Based on: https://github.com/ThreeLuckyStars/pingaling
+#           (docs/toolkit/incoming-alerts.md)
+PINGALING_HTTP_ERROR_MAP = {
+    404: "The link is unknown or was revoked",
+    413: "The message is too large",
+    429: "The hourly or daily limit was reached",
+}
 
 
 class NotifyPingaling(NotifyBase):
@@ -88,6 +94,10 @@ class NotifyPingaling(NotifyBase):
     # The watcher trims anything longer than these
     title_maxlen = 80
     body_maxlen = 400
+
+    # A watcher on Cloudflare saves a record for every notification, and
+    # Cloudflare allows one save a second to the same record
+    request_rate_per_sec = 1.0
 
     # Define object templates
     templates = (
@@ -205,7 +215,7 @@ class NotifyPingaling(NotifyBase):
             ):
                 # We had a problem
                 status_str = NotifyPingaling.http_response_code_lookup(
-                    r.status_code
+                    r.status_code, PINGALING_HTTP_ERROR_MAP
                 )
 
                 self.logger.warning(
@@ -288,32 +298,3 @@ class NotifyPingaling(NotifyBase):
 
         results["token"] = entries[0] if len(entries) == 1 else None
         return results
-
-    @staticmethod
-    def parse_native_url(url: str) -> Optional[dict[str, Any]]:
-        """
-        Support https://{host}/in/{token}, where the hostname is one the app
-        sets a watcher up on: workers.dev, fly.dev or ts.net
-
-        On any other hostname it can't be told apart from another service's
-        address, so it needs pingaling://
-        """
-
-        result = re.match(
-            r"^https://(?P<host>[a-z0-9.-]+\.(workers\.dev|fly\.dev|ts\.net))/in/"
-            r"(?P<token>[a-z0-9]{24})/?(?P<params>\?[^#]+)?(#.*)?$",
-            url,
-            re.I,
-        )
-
-        if result:
-            return NotifyPingaling.parse_url(
-                "{schema}://{host}/{token}/{params}".format(
-                    schema=NotifyPingaling.secure_protocol,
-                    host=result.group("host"),
-                    token=result.group("token"),
-                    params=result.group("params") or "",
-                )
-            )
-
-        return None

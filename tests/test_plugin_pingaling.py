@@ -95,23 +95,11 @@ apprise_url_tests = (
         },
     ),
     (
-        # The link exactly as the app shows it
-        "https://{}/in/{}".format(HOST, TOKEN),
-        {"instance": NotifyPingaling, "privacy_url": PRIVATE, **OK},
-    ),
-    (
-        "https://my-watcher.fly.dev/in/{}/?overflow=truncate".format(TOKEN),
+        # The app's link with a port and an option added
+        "pingaling://nas.local:8443/in/{}/?overflow=split".format(TOKEN),
         {
             "instance": NotifyPingaling,
-            "privacy_url": "pingaling://my-watcher.fly.dev/a...3/",
-            **OK,
-        },
-    ),
-    (
-        "https://pingaling.example.ts.net/in/{}".format(TOKEN),
-        {
-            "instance": NotifyPingaling,
-            "privacy_url": "pingaling://pingaling.example.ts.net/a...3/",
+            "privacy_url": "pingaling://nas.local:8443/a...3/",
             **OK,
         },
     ),
@@ -243,26 +231,53 @@ def test_plugin_pingaling_invalid_token():
             NotifyPingaling(token=token, host=HOST)
 
 
-def test_plugin_pingaling_native_url():
-    """NotifyPingaling() only claims addresses that look like a watcher's."""
-    for url in (
-        # Someone else's address
-        "https://example.com/in/{}".format(TOKEN),
-        # Hostnames that only look the part
-        "https://workers.dev.example.com/in/{}".format(TOKEN),
-        "https://notworkers.dev/in/{}".format(TOKEN),
-        # Another path, a token of the wrong size, and no encryption
-        "https://{}/out/{}".format(HOST, TOKEN),
-        "https://{}/in/{}".format(HOST, TOKEN[:-1]),
-        "http://{}/in/{}".format(HOST, TOKEN),
-    ):
+@pytest.mark.parametrize(
+    "tail",
+    (
+        # Line breaks, another folder, and an address in front of the token
+        "%0d%0aX-Test:1",
+        "..%2f{}".format(TOKEN),
+        "@example.com/{}".format(TOKEN),
+        # The same tricks by way of an option
+        "?token=../{}".format(TOKEN),
+        "?token={}%2f..".format(TOKEN),
+        # Digits from another alphabet, and a very long value
+        "%D9%A1" * 24,
+        "?token={}".format("a" * 100000),
+    ),
+)
+def test_plugin_pingaling_unsafe_token(tail):
+    """A token can not change where a notification is sent."""
+    url = "pingaling://{}/{}".format(HOST, tail)
+    assert apprise.Apprise.instantiate(url) is None
+
+
+def test_plugin_pingaling_shared_hosts():
+    """An https:// link on a shared hosting domain is not claimed."""
+    for host in (HOST, "my-watcher.fly.dev", "pingaling.example.ts.net"):
+        url = "https://{}/in/{}".format(host, TOKEN)
         assert NotifyPingaling.parse_native_url(url) is None
 
-    # Upper and lower case are kept in the token
-    results = NotifyPingaling.parse_native_url(
-        "https://{}/in/{}".format(HOST, TOKEN)
-    )
-    assert results["token"] == TOKEN
+
+@pytest.mark.parametrize(
+    "code,reason",
+    (
+        (404, "unknown or was revoked"),
+        (413, "too large"),
+        (429, "limit was reached"),
+    ),
+)
+@mock.patch("requests.post")
+def test_plugin_pingaling_error_reason(mock_post, code, reason):
+    """A refused notification says why in the warning."""
+    mock_post.return_value = mock_response(code)
+
+    obj = NotifyPingaling(token=TOKEN, host=HOST)
+    with mock.patch.object(obj, "logger") as mock_logger:
+        assert obj.notify(body="test") is False
+
+    call = mock_logger.warning.call_args
+    assert reason in call.args[0] % call.args[1:]
 
 
 def test_plugin_pingaling_token_not_logged(caplog):
