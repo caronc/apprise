@@ -1435,6 +1435,9 @@ class NotifyTelegram(NotifyBase):
         # MarkdownV2 keeps nesting; legacy v1 suppresses nested markers while
         # retaining their text. Source-order depth identifies visible spans.
         depth = 0
+        # Count the open bold (True) and italic (False) spans. MarkdownV2 can
+        # not hold a style inside itself, so only the outermost one is shown.
+        nested = {True: 0, False: 0}
         for descriptor in delimiters:
             closes = [e for e in descriptor["events"] if e[0] == "close"]
             # Decide open visibility from outermost to innermost.
@@ -1442,14 +1445,24 @@ class NotifyTelegram(NotifyBase):
             tagged = []
             in_label = descriptor.get("in_label", False)
             for kind, is_strong in closes:
-                visible = strict or (depth == 1 and not in_label)
+                visible = (
+                    nested[is_strong] == 1
+                    if strict
+                    else depth == 1 and not in_label
+                )
                 tagged.append((kind, is_strong, visible))
+                nested[is_strong] -= 1
                 depth -= 1
             # Unmatched markers of this run sit between its closes and opens.
             descriptor["depth"] = depth
             for kind, is_strong in reversed(opens):
-                visible = strict or (depth == 0 and not in_label)
+                visible = (
+                    nested[is_strong] == 0
+                    if strict
+                    else depth == 0 and not in_label
+                )
                 tagged.append((kind, is_strong, visible))
+                nested[is_strong] += 1
                 depth += 1
             descriptor["events"] = tagged
 
@@ -1548,13 +1561,15 @@ class NotifyTelegram(NotifyBase):
 
             descriptor = delimiters[int(match.group(2))]
             char = descriptor["char"]
+            # Tag MarkdownV2 italic markers so two in a row can be found.
+            italic = "_" + sentinel if strict else "_"
             close_part = "".join(
-                "*" if is_strong else "_"
+                "*" if is_strong else italic
                 for kind, is_strong, visible in descriptor["events"]
                 if kind == "close" and visible
             )
             open_part = "".join(
-                "*" if is_strong else "_"
+                "*" if is_strong else italic
                 for kind, is_strong, visible in descriptor["events"]
                 if kind == "open" and visible
             )
@@ -1579,7 +1594,11 @@ class NotifyTelegram(NotifyBase):
         marker_re = re.compile(mark + r"([]`[|*_\\c()]?)(\d+)" + mark)
         text = marker_re.sub(_substitute, "".join(out))
         if strict:
-            return text
+            # Two italic markers in a row are read as an underline, so put an
+            # empty bold between them, as Telegram recommends.
+            # https://core.telegram.org/bots/api#markdownv2-style
+            text = text.replace(f"_{sentinel}_", "_**_")
+            return text.replace(sentinel, "")
 
         # Drop links left without a label, as v1 would show their address.
         text = re.sub(mark + r"\[\]\([^)]*\)", "", text)

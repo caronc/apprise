@@ -2826,6 +2826,41 @@ def test_plugin_telegram_markdown_v2(mock_post):
         mock_post.reset_mock()
 
 
+@mock.patch("requests.post")
+def test_plugin_telegram_v2_adjacent_italics(mock_post):
+    """MarkdownV2 italics never form an underline marker."""
+    mock_post.return_value = requests.Request()
+    mock_post.return_value.status_code = requests.codes.ok
+    mock_post.return_value.content = dumps({"ok": True, "result": True})
+
+    aobj = Apprise()
+    aobj.add("tgram://123456789:abcdefg_hijklmnop/12345?format=markdown&mdv=2")
+
+    for body, expected in (
+        # An empty bold keeps two italics apart
+        ("*a*_b_", "_a_**_b_"),
+        ("**x *a*_b_ y**", "*x _a_**_b_ y*"),
+        ("[*a*_b_](https://e/)", "[_a_**_b_](https://e/)"),
+        # A style inside itself is only applied once
+        ("*a _b_*", "_a b_"),
+        ("_*a* b_", "_a b_"),
+        ("**a __b__ c**", "*a b c*"),
+        ("****x****", "*x*"),
+        # Different styles still nest
+        ("***x***", "_*x*_"),
+        ("*a **b***", "_a *b*_"),
+        # Underscores that are not italic markers are left alone
+        ("*a*\\_\\_", "_a_\\_\\_"),
+        ("`__init__`", "`__init__`"),
+        ("[x](https://e/__a__)", "[x](https://e/__a__)"),
+    ):
+        mock_post.reset_mock()
+        assert aobj.notify(body=body, body_format=NotifyFormat.MARKDOWN)
+        payload = loads(mock_post.call_args_list[0][1]["data"])
+        assert payload["parse_mode"] == "MarkdownV2"
+        assert payload["text"] == expected
+
+
 def test_plugin_telegram_literal_backslash():
     """A backslash that escapes nothing is shown in both modes."""
     f = NotifyTelegram._commonmark_to_telegram
