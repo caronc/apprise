@@ -2401,6 +2401,14 @@ def test_conversion_html_to_markdown_emphasis():
     assert to_md("<em>italic</em>") == "*italic*"
     assert to_md("<strong>A</strong><strong>B</strong>") == "**A****B**"
 
+    # Emphasis nested in the same emphasis needs no delimiters of its own.
+    assert to_md("<b>a <b>b</b> c</b>") == "**a b c**"
+    assert to_md("<strong>a <b>b</b></strong> c") == "**a b** c"
+    assert to_md("<b><strong> a</strong></b>") == "**a**"
+    assert to_md("<b>a <i>b <b>c</b></i></b>") == "**a *b c***"
+    assert to_md("<em>a<i></i></em>") == "*a*"
+    assert to_md("<b><b>a") == "**a**"
+
     # Empty block content inside emphasis must not leave an opening delimiter.
     assert to_md("<em><ul><li></li></ul></em>x") == "x"
     assert to_md("a<em><ul><li></li></ul></em>b") == "ab"
