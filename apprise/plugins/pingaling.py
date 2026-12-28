@@ -57,7 +57,7 @@ from typing import Any, Optional
 
 import requests
 
-from ..common import NotifyFormat, NotifyType
+from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
 from ..utils.parse import validate_regex
@@ -87,9 +87,6 @@ class NotifyPingaling(NotifyBase):
 
     # A URL that takes you to the setup/help of the specific protocol
     setup_url = "https://appriseit.com/services/pingaling/"
-
-    # Notifications are shown as plain text
-    notify_format = NotifyFormat.TEXT
 
     # The watcher trims anything longer than these
     title_maxlen = 80
