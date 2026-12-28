@@ -124,7 +124,7 @@ class NotifyDingTalk(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Phone Numbers to Mention"),
                 "type": "list:string",
             },
         },

@@ -130,7 +130,7 @@ class NotifyVonage(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Target Phone Numbers"),
                 "type": "list:string",
             },
         },
@@ -155,7 +155,7 @@ class NotifyVonage(NotifyBase):
             # 24 - 48 hours. We recommend this value should be kept at its
             # default or at least 30 minutes.
             "ttl": {
-                "name": _("ttl"),
+                "name": _("Time To Live (ms)"),
                 "type": "int",
                 "default": 900000,
                 "min": 20000,

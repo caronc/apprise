@@ -284,7 +284,7 @@ class NotifyJira(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets "),
+                "name": _("Targets"),
                 "type": "list:string",
             },
         },

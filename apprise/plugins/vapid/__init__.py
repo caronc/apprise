@@ -257,7 +257,7 @@ class NotifyVapid(NotifyBase):
             # 0 (Zero) - message will be delivered only if the device is
             # reacheable
             "ttl": {
-                "name": _("ttl"),
+                "name": _("Time To Live (seconds)"),
                 "type": "int",
                 "default": 0,
                 "min": 0,

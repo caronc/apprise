@@ -183,7 +183,7 @@ class NotifyFCM(NotifyBase):
                 "default": FCMMode.Legacy,
             },
             "priority": {
-                "name": _("Mode"),
+                "name": _("Priority"),
                 "type": "choice:string",
                 "values": FCM_PRIORITIES,
             },

@@ -177,7 +177,7 @@ class NotifyGorush(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Target Devices"),
                 "type": "list:string",
                 "required": True,
             },

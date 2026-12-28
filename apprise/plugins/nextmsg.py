@@ -142,7 +142,7 @@ class NotifyNextMsg(NotifyBase):
                 "regex": (r"^[a-z0-9_-]{1,32}$", "i"),
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Channels"),
                 "type": "list:string",
             },
         },

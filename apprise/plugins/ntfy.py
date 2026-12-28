@@ -239,7 +239,7 @@ class NotifyNtfy(NotifyBase):
                 "regex": (r"^[a-z0-9_-]{1,64}$", "i"),
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Topics"),
                 "type": "list:string",
                 "required": True,
             },

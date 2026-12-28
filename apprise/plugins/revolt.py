@@ -167,7 +167,7 @@ class NotifyRevolt(NotifyBase):
                 "required": True,
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Channel IDs"),
                 "type": "list:string",
                 "required": True,
             },

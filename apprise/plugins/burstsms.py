@@ -135,7 +135,7 @@ class NotifyBurstSMS(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Target Phone Numbers"),
                 "type": "list:string",
                 "required": True,
             },
@@ -165,7 +165,11 @@ class NotifyBurstSMS(NotifyBase):
             # Expire a message send if it is undeliverable (defined in minutes)
             # If set to Zero (0); this is the default and sets the max validity
             # period
-            "validity": {"name": _("validity"), "type": "int", "default": 0},
+            "validity": {
+                "name": _("Validity Period (minutes)"),
+                "type": "int",
+                "default": 0,
+            },
             "to": {
                 "alias_of": "targets",
             },

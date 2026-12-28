@@ -127,7 +127,7 @@ class NotifyTaskade(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Project IDs"),
                 "type": "list:string",
                 "required": True,
             },

@@ -170,7 +170,7 @@ class NotifyReddit(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Target Subreddits"),
                 "type": "list:string",
                 "required": True,
             },

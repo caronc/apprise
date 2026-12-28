@@ -131,7 +131,7 @@ class NotifyPostmark(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Target Emails"),
                 "type": "list:string",
             },
         },

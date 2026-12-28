@@ -114,7 +114,7 @@ class NotifyBale(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Target Chat IDs"),
                 "type": "list:string",
                 "required": True,
             },
