@@ -914,10 +914,21 @@ def test_parse_url_whitespace_no_redos():
     assert utils.parse.parse_url(" " * 5000 + "json://h/?a\n!") is None
     assert utils.parse.parse_url("json://h/?a=" + " " * 50000 + "\n!") is None
     assert utils.parse.parse_url("json://" + " " * 50000 + "\n?") is None
+    # An empty ? after a long run of slashes is dropped
+    assert utils.parse.parse_url("json:" + "/" * 50000 + "?") is None
+    # A long run of slashes is not retried one slash at a time; the line
+    # break stops the URL from matching, which is what forces a retry
+    assert utils.parse.parse_url("json:" + "/" * 50000 + "?a\n!") is None
     elapsed = time.time() - start
 
     # The generous limit allows slower CI while catching nonlinear behavior.
     assert elapsed < 5.0
+
+    # The slashes before a ? still allow for a URL without a host
+    result = utils.parse.parse_url("json:///?to=a", verify_host=False)
+    assert result["schema"] == "json"
+    assert result["host"] == ""
+    assert result["qsd"] == {"to": "a"}
 
     # Surrounding whitespace is still ignored
     result = utils.parse.parse_url("  \t json://host/path?to=a \r\n")
@@ -926,10 +937,13 @@ def test_parse_url_whitespace_no_redos():
     assert result["fullpath"] == "/path"
     assert result["qsd"] == {"to": "a"}
 
-    # A trailing ? with nothing after it is unparseable, with or without
+    # A trailing ? with nothing after it is ignored, with or without
     # trailing whitespace
-    assert utils.parse.parse_url("json://host/?") is None
-    assert utils.parse.parse_url("json://host/? ") is None
+    for url in ("json://host/?", "json://host/? "):
+        result = utils.parse.parse_url(url)
+        assert result["host"] == "host"
+        assert result["fullpath"] == "/"
+        assert result["qsd"] == {}
 
 
 def test_parse_url_simple():

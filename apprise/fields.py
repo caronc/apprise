@@ -49,6 +49,7 @@ from .utils.parse import (
     GET_SCHEMA_RE,
     URLDecodedStr,
     is_ipaddr,
+    is_valid_text,
     parse_bool,
     quote_path,
 )
@@ -170,15 +171,9 @@ def has_valid_shape(name: str, value: Any, info: dict[str, Any]) -> bool:
     def plain(entry: Any) -> bool:
         """Whether a value is text, a number or True/False."""
         if isinstance(entry, str):
-            try:
-                # Text a URL can't hold, such as half of a surrogate pair
-                # (which JSON can carry), would fail when quoted
-                entry.encode("utf-8")
-
-            except UnicodeEncodeError:
-                return False
-
-            return True
+            # Text a URL can't hold, such as half of a surrogate pair
+            # (which JSON can carry), would fail when quoted
+            return is_valid_text(entry)
 
         if isinstance(entry, int) and not isinstance(entry, bool):
             try:

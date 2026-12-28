@@ -2489,6 +2489,15 @@ def test_plugin_telegram_declared_markdown_split_repair(mock_post):
     texts = notify_split("**short** _text_", NotifyFormat.MARKDOWN)
     assert texts == ["*short* _text_"]
 
+    # A code block split just before an escaped fence ends at the real one.
+    texts = notify_split(
+        "```\n" + ("x" * 4090) + "\n\\```\nmore\n```\n**bold**",
+        NotifyFormat.MARKDOWN,
+    )
+    assert len(texts) == 2
+    assert texts[1].startswith("\\\\\\`\\`\\`\nmore")
+    assert texts[1].endswith("\n*bold*")
+
     # Undeclared input skips dialect completion and repair.
     texts = notify_split("**short** _text_", None)
     assert texts == ["**short** _text_"]
@@ -2853,11 +2862,79 @@ def test_plugin_telegram_v2_adjacent_italics(mock_post):
         ("*a*\\_\\_", "_a_\\_\\_"),
         ("`__init__`", "`__init__`"),
         ("[x](https://e/__a__)", "[x](https://e/__a__)"),
+        # Emphasis never crosses the edge of a link
+        ("*a [b* c](https://e/)", "\\*a [b\\* c](https://e/)"),
+        ("*a [b](https://e/) c*", "_a [b](https://e/) c_"),
+        # Only the inner link counts when they are nested
+        (
+            "[a [b](https://e/) c](https://f/)",
+            "\\[a [b](https://e/) c\\]\\(https://f/\\)",
+        ),
+        # A backslash can be the last character of code
+        ("`C:\\Temp\\` x", "`C:\\\\Temp\\\\` x"),
+        ("\\`a\\`", "\\`a\\`"),
     ):
         mock_post.reset_mock()
         assert aobj.notify(body=body, body_format=NotifyFormat.MARKDOWN)
         payload = loads(mock_post.call_args_list[0][1]["data"])
         assert payload["parse_mode"] == "MarkdownV2"
+        assert payload["text"] == expected
+
+
+@pytest.mark.parametrize(
+    "params, mode",
+    [
+        # v1 is used unless v2 is asked for
+        ("?format=markdown", "MARKDOWN"),
+        ("?format=markdown&mdv=v1", "MARKDOWN"),
+        ("?format=markdown&mdv=v2", "MarkdownV2"),
+        ("?format=html", "HTML"),
+        ("", "HTML"),
+    ],
+)
+@mock.patch("requests.post")
+def test_plugin_telegram_undeclared_input(mock_post, params, mode):
+    """A message without an input format is sent exactly as given."""
+    mock_post.return_value = requests.Request()
+    mock_post.return_value.status_code = requests.codes.ok
+    mock_post.return_value.content = dumps({"ok": True, "result": True})
+
+    aobj = Apprise()
+    aobj.add(f"tgram://123456789:abcdefg_hijklmnop/12345{params}")
+
+    # Every part of this would change if it were treated as Markdown
+    body = "*a*_b_ *a _b_* ****x**** *a [b* c](https://e/) `C:\\` 1.5! \\#"
+    assert aobj.notify(body=body)
+
+    payload = loads(mock_post.call_args_list[0][1]["data"])
+    assert payload["parse_mode"] == mode
+    assert payload["text"] == body
+
+
+@mock.patch("requests.post")
+def test_plugin_telegram_v1_unchanged_by_v2(mock_post):
+    """MarkdownV2 separators and nesting never reach the v1 default."""
+    mock_post.return_value = requests.Request()
+    mock_post.return_value.status_code = requests.codes.ok
+    mock_post.return_value.content = dumps({"ok": True, "result": True})
+
+    aobj = Apprise()
+    aobj.add("tgram://123456789:abcdefg_hijklmnop/12345?format=markdown")
+
+    for body, expected in (
+        # v1 has no underline, so touching italics need nothing between them
+        ("*a*_b_", "_a__b_"),
+        ("*a _b_*", "_a b_"),
+        ("***x***", "_x_"),
+        ("*a [b* c](https://e/)", "\\*a [b* c](https://e/)"),
+        # A backslash can be the last character of code
+        ("`C:\\Temp\\` x", "`C:\\Temp\\` x"),
+        ("\\`a\\`", "\\`a\\`"),
+    ):
+        mock_post.reset_mock()
+        assert aobj.notify(body=body, body_format=NotifyFormat.MARKDOWN)
+        payload = loads(mock_post.call_args_list[0][1]["data"])
+        assert payload["parse_mode"] == "MARKDOWN"
         assert payload["text"] == expected
 
 

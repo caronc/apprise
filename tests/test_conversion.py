@@ -2884,14 +2884,42 @@ def test_conversion_html_to_markdown_table_code_pipe():
     conv = HTMLMarkdownConverter()
     assert conv._escape_cell_pipes("a`b|c") == "a`b\\|c"
 
-    # The shared index skips escape pairs and groups runs by exact width.
+    # The shared index groups runs by exact width. A backslash inside code is
+    # plain text, so the backtick after it still ends the code.
     # A lookup returns None when the requested width does not exist.
     assert (
         commonmark_find_backtick_run(
-            commonmark_index_backtick_runs("\\` `"), 0, 1
+            commonmark_index_backtick_runs("`C:\\` `"), 1, 1
         )
-        == 3
+        == 4
     )
+
+    # An escaped backtick on a later line never ends the code, so an escaped
+    # one is only text there. The next plain one is still found.
+    for text, start, run, expected in (
+        ("a ` b\n\nc \\` d", 3, 1, None),
+        ("a ` b\nc \\` d", 3, 1, None),
+        ("a ` b\\\nc \\` d", 3, 1, None),
+        # Every kind of line ending counts
+        ("a ` b\r\n\r\nc \\` d", 3, 1, None),
+        ("a ` b\r\rc \\` d", 3, 1, None),
+        ("a ` b\\\rc \\` d", 3, 1, None),
+        ("a ` b\r`c\\` d", 7, 1, 9),
+        ("a ` b\nc \\` d ` e", 3, 1, 13),
+        ("```\na \\``` b\n```", 3, 3, 13),
+        # On the same line, the nearest one ends it
+        ("x\n`a\\` `", 3, 1, 5),
+        ("``a\\`` b", 2, 2, 4),
+        # An escaped backslash leaves the backtick after it plain
+        ("`a\\\\` b", 1, 1, 4),
+    ):
+        assert (
+            commonmark_find_backtick_run(
+                commonmark_index_backtick_runs(text), start, run
+            )
+            == expected
+        )
+
     assert (
         commonmark_find_backtick_run(
             commonmark_index_backtick_runs("no backticks here"), 0, 1
@@ -3435,6 +3463,16 @@ def test_conversion_commonmark_repair_chunk():
         "more code",
         {"in_code": 3},
     )
+
+    # An escaped fence is still part of the code from the last chunk.
+    assert commonmark_repair_chunk(
+        "\\```\nmore\n```\n**bold**", {"in_code": 3}
+    ) == ("\\\\\\`\\`\\`\nmore\n\n**bold**", {})
+
+    # Code opened and closed after it can still end in a backslash.
+    assert commonmark_repair_chunk(
+        "end``` `C:\\` **bold**", {"in_code": 3}
+    ) == ("end `C:\\` **bold**", {})
 
     # Drop and carry a newly opened single-backtick span.
     assert commonmark_repair_chunk("`code no close", {}) == (

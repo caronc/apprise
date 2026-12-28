@@ -39,7 +39,7 @@ from ..locale import LazyTranslation, gettext_lazy as _
 from ..logger import logger
 from ..manager_plugins import NotificationManager
 from ..utils.cwe312 import cwe312_loggable
-from ..utils.parse import GET_SCHEMA_RE, parse_list
+from ..utils.parse import GET_SCHEMA_RE, parse_list, strip_empty_options
 
 # Used for testing
 from .base import NotifyBase
@@ -496,6 +496,9 @@ def url_to_dict(url, secure_logging=True):
     # swap hash (#) tag values with their html version
     url_ = url.replace("/#", "/%23")
 
+    # A ? with no options after it means nothing, so leave it out
+    url_ = strip_empty_options(url_)
+
     # CWE-312 (Secure Logging) Handling
     loggable_url = cwe312_loggable(url, secure_logging)
 
@@ -517,7 +520,20 @@ def url_to_dict(url, secure_logging=True):
         # native_url() parse function
         results = None
         for plugin in N_MGR.plugins():
-            results = plugin.parse_native_url(url_)
+            try:
+                results = plugin.parse_native_url(url_)
+
+            except Exception as e:
+                # One plugin must not stop the others from being asked.  The
+                # error may quote the URL, so only its type is shown unless
+                # secure logging is off
+                logger.debug(
+                    "%s Native URL Exception: %s",
+                    plugin.service_name,
+                    type(e).__name__ if secure_logging else e,
+                )
+                continue
+
             if results:
                 break
 
@@ -527,7 +543,19 @@ def url_to_dict(url, secure_logging=True):
 
     else:
         # Parse the service URL into constructor arguments.
-        results = N_MGR[schema].parse_url(url_)
+        try:
+            results = N_MGR[schema].parse_url(url_)
+
+        except Exception as e:
+            # A URL either loads or it does not; it never stops the caller.
+            # The error may quote the URL here too
+            logger.debug(
+                "%s URL Exception: %s",
+                N_MGR[schema].service_name,
+                type(e).__name__ if secure_logging else e,
+            )
+            results = None
+
         if not results:
             logger.error(
                 f"Unparseable {N_MGR[schema].service_name} URL {loggable_url}"

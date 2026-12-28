@@ -45,7 +45,10 @@ from .disk import tidy_path
 #  Surrounding whitespace is stripped before matching; matching it here
 #  is very slow on long runs of spaces.
 VALID_URL_RE = re.compile(
-    r"^((?P<schema>[^:\s]+):[/\\]+)?((?P<path>[^?]+)(\?(?P<kwargs>.+))?)?$",
+    # All of the slashes belong to the schema, except that the last one is the
+    # path when a ? follows it. Only trying these two keeps this fast.
+    r"^((?P<schema>[^:\s]+):([/\\]+(?![/\\])|[/\\]+?(?=[/\\]\?)))?"
+    r"((?P<path>[^?]+)(\?(?P<kwargs>.+))?)?$",
 )
 VALID_QUERY_RE = re.compile(r"^(?P<path>.*[/\\])(?P<query>[^/\\]+)?$")
 
@@ -754,6 +757,28 @@ def parse_qsd(qs, simple=False, plus_to_space=False, sanitize=True):
     return result
 
 
+def strip_empty_options(url: str) -> str:
+    """Remove a ``?`` that no options follow; other URLs are unchanged.
+
+    Example: ``"json://host/?"`` becomes ``"json://host/"``.
+    """
+    # Only the first ? starts the options; a later one belongs to a value
+    address, mark, options = url.partition("?")
+    return address if mark and not options.strip() else url
+
+
+def is_valid_text(text: str) -> bool:
+    """True if ``text`` can be written as UTF-8, as a URL must be."""
+    try:
+        text.encode("utf-8")
+
+    except UnicodeEncodeError:
+        # Half of a character, or a byte the terminal could not read
+        return False
+
+    return True
+
+
 def quote_path(path: str) -> str:
     """Return a URL path in the form parse_url() gives it.
 
@@ -839,6 +864,9 @@ def parse_url(
         # Simple error checking
         return None
 
+    # A ? with no options after it means nothing, so leave it out
+    url = strip_empty_options(url)
+
     # Default Results
     result = (
         {
@@ -890,6 +918,11 @@ def parse_url(
 
     else:
         # Could not extract basic content from the URL
+        return None
+
+    if not is_valid_text(host):
+        # The login, host or path can not be encoded, so there is no way to
+        # use them
         return None
 
     # Parse Query Arugments ?val=key&key=val
