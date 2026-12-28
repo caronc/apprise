@@ -1162,10 +1162,11 @@ class NotifyVikunja(NotifyBase):
             try:
                 content = loads(r.content)
 
-            except (AttributeError, TypeError, ValueError):
+            except (AttributeError, RecursionError, TypeError, ValueError):
                 # ValueError = r.content is Unparsable
                 # TypeError = r.content is None
                 # AttributeError = r is None
+                # RecursionError = r.content is nested too deeply
                 content = {}
 
             if r.status_code not in (

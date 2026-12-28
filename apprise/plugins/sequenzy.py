@@ -41,7 +41,7 @@
 from __future__ import annotations
 
 from html import escape
-from json import dumps, loads
+from json import dumps
 import logging
 from typing import Any, Optional, Union
 
@@ -52,6 +52,7 @@ from ..attachment.base import AttachBase
 from ..common import NotifyFormat, NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..utils.json import requests_json_payload
 from ..utils.parse import formataddr, is_email, parse_emails, validate_regex
 from ..utils.sanitize import sanitize_payload
 from .base import NotifyBase
@@ -562,18 +563,13 @@ class NotifySequenzy(NotifyBase):
                     has_error = True
                     continue
 
-                try:
-                    # Sequenzy reports the outcome in a "success" field
-                    response = loads(r.content)
+                # Extract JSON Payload
+                response = requests_json_payload(r)
 
-                except (AttributeError, TypeError, ValueError):
-                    # An unreadable body still came with a success code
-                    response = {}
-
-                if (
-                    isinstance(response, dict)
-                    and response.get("success") is False
-                ):
+                # Sequenzy reports the outcome in a "success" field
+                #
+                # An unreadable body still came with a success code
+                if response.get("success") is False:
                     self.logger.warning(
                         "Sequenzy rejected notification to %s: %s",
                         target,

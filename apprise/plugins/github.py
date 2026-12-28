@@ -59,7 +59,7 @@
 
 from __future__ import annotations
 
-from json import dumps, loads
+from json import dumps
 import re
 from typing import Any, Optional, Union
 
@@ -68,6 +68,7 @@ import requests
 from ..common import NotifyFormat, NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..utils.json import requests_json_payload
 from ..utils.parse import parse_list, validate_regex
 from .base import NotifyBase
 
@@ -514,17 +515,10 @@ class NotifyGitHub(NotifyBase):
                 allow_redirects=self.redirects,
             )
 
-            try:
-                content = loads(r.content)
+            # Extract JSON Payload
+            content = requests_json_payload(r)
 
-            except (AttributeError, TypeError, ValueError):
-                # The HTTP status remains useful without a readable body
-                content = {}
-
-            if not isinstance(content, dict):
-                # Ignore unexpected non-object responses
-                content = {}
-
+            # The HTTP status remains useful without a readable body
             if r.status_code not in (
                 requests.codes.ok,
                 requests.codes.created,

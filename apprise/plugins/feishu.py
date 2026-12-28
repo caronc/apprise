@@ -32,7 +32,7 @@
 #    https://open.feishu.cn/document/client-docs/bot-v3/add-custom-bot
 #
 
-from json import dumps, loads
+from json import dumps
 from typing import Any, Optional
 
 import requests
@@ -40,6 +40,7 @@ import requests
 from ..common import NotifyFormat, NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..utils.json import requests_json_payload
 from ..utils.parse import validate_regex
 from .base import NotifyBase
 
@@ -232,16 +233,12 @@ class NotifyFeishu(NotifyBase):
                 return False
 
             else:
+                # Extract JSON Payload
+                content = requests_json_payload(r)
+
                 # Feishu answers a refused payload with HTTP 200 and a
                 # non-zero code, so the response body needs inspecting too.
-                try:
-                    content = loads(r.content)
-
-                except (AttributeError, TypeError, ValueError):
-                    # Not JSON; the HTTP status is all we have to go on
-                    content = {}
-
-                if isinstance(content, dict) and content.get("code"):
+                if content.get("code"):
                     self.logger.warning(
                         "Feishu rejected our notification: code=%s msg=%s",
                         content.get("code"),

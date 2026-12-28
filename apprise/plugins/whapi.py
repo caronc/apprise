@@ -51,7 +51,7 @@
 from __future__ import annotations
 
 from contextlib import suppress
-from json import dumps, loads
+from json import dumps
 import re
 from typing import Any, Optional
 
@@ -77,6 +77,7 @@ from ..conversion import (
 )
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..utils.json import requests_json_payload
 from ..utils.parse import (
     is_phone_no,
     parse_bool,
@@ -602,21 +603,14 @@ class NotifyWhapi(NotifyBase):
                 allow_redirects=self.redirects,
             )
 
-            try:
-                content = loads(r.content)
-
-            except (AttributeError, TypeError, ValueError):
-                # The response was not JSON
-                content = {}
+            # Extract JSON Payload
+            content = requests_json_payload(r)
 
             # A successful response looks like:
             # {"sent": true, "message": {"id": "...", ...}}
             #
             # An error response looks like:
             # {"error": {"code": 401, "message": "..."}}
-            if not isinstance(content, dict):
-                content = {}
-
             # Only an explicit "sent": true confirms the delivery
             if (
                 not 200 <= r.status_code < 300

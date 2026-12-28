@@ -738,10 +738,11 @@ class NotifyNtfy(NotifyBase):
                     status_str = response.get("error", status_str)
                     status_code = int(response.get("code", status_code))
 
-                except (AttributeError, TypeError, ValueError):
+                except (AttributeError, RecursionError, TypeError, ValueError):
                     # ValueError = r.content is Unparsable
                     # TypeError = r.content is None
                     # AttributeError = r is None
+                    # RecursionError = r.content is nested too deeply
 
                     # We could not parse JSON response.
                     # We will just use the status we already have.

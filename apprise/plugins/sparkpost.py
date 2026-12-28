@@ -451,12 +451,13 @@ class NotifySparkPost(NotifyBase):
                 # }
                 #
                 with contextlib.suppress(
-                    AttributeError, TypeError, ValueError
+                    AttributeError, RecursionError, TypeError, ValueError
                 ):
                     # Load our JSON Object if we can
                     # ValueError = r.content is Unparsable
                     # TypeError = r.content is None
                     # AttributeError = r is None
+                    # RecursionError = r.content is nested too deeply
                     json_response = loads(r.content)
 
                 status_code = r.status_code

@@ -921,11 +921,12 @@ class NotifyPingram(NotifyBase):
                 try:
                     content = loads(r.content)
 
-                except (AttributeError, TypeError, ValueError):
+                except (AttributeError, RecursionError, TypeError, ValueError):
                     # This gets thrown if we can't parse our JSON Response
                     #  - ValueError = r.content is Unparsable
                     #  - TypeError = r.content is None
                     #  - AttributeError = r is None
+                    #  - RecursionError = r.content is nested too deeply
                     self.logger.warning(
                         "Invalid response from Pingram server."
                     )

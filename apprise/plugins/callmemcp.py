@@ -219,7 +219,7 @@ class NotifyCallMeMCP(NotifyBase):
         try:
             result = loads(r.content)
 
-        except (AttributeError, TypeError, ValueError):
+        except (AttributeError, RecursionError, TypeError, ValueError):
             # The answer was not JSON; treat it as unreadable below
             result = None
 

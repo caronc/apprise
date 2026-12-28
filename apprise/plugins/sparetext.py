@@ -74,7 +74,7 @@
 
 from __future__ import annotations
 
-from json import dumps, loads
+from json import dumps
 import re
 from typing import Any, Optional, Union
 from uuid import uuid4
@@ -85,6 +85,7 @@ from ..attachment.base import AttachBase
 from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..utils.json import requests_json_payload
 from ..utils.parse import (
     is_hostname,
     is_phone_no,
@@ -641,16 +642,8 @@ class NotifySparetext(NotifyBase):
                 allow_redirects=self.redirects,
             )
 
-            try:
-                content = loads(r.content)
-
-            except (AttributeError, TypeError, ValueError):
-                # The response was not JSON; rely on the status code
-                content = {}
-
-            if not isinstance(content, dict):
-                # Any other JSON tells us nothing we can use
-                content = {}
+            # Extract JSON Payload
+            content = requests_json_payload(r)
 
             # Sparetext answers 202 for a text and 201 for a picture.  It
             # never answers 200, so a 200 usually means a proxy in front of

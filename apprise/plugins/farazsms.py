@@ -36,7 +36,7 @@
 
 from __future__ import annotations
 
-from json import dumps, loads
+from json import dumps
 import re
 from typing import Any, Optional, Union
 from uuid import uuid4
@@ -46,6 +46,7 @@ import requests
 from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..utils.json import requests_json_payload
 from ..utils.parse import (
     is_phone_no,
     parse_bool,
@@ -358,19 +359,12 @@ class NotifyFarazSMS(NotifyBase):
                     allow_redirects=self.redirects,
                 )
 
-                # Attempt to parse JSON response for error reporting
-                try:
-                    json_response = loads(r.content)
+                # Extract JSON Payload
+                json_response = requests_json_payload(r)
 
-                except (AttributeError, TypeError, ValueError):
-                    # Without a readable answer, this is handled as a
-                    # failure below
-                    json_response = {}
-
-                if not isinstance(json_response, dict):
-                    # Anything but an object holds nothing we can use
-                    json_response = {}
-
+                # Without a readable answer, this is handled as a
+                # failure below
+                #
                 # The state of our request once it was accepted
                 data = json_response.get("data")
                 state = data.get("status") if isinstance(data, dict) else None

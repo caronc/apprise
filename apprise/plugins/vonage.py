@@ -31,7 +31,6 @@
 #   - https://dashboard.nexmo.com/getting-started-guide
 #
 import contextlib
-from json import loads
 from typing import Any
 
 import requests
@@ -40,6 +39,7 @@ from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
 from ..url import PrivacyMode
+from ..utils.json import requests_json_payload
 from ..utils.parse import is_phone_no, parse_phone_no, validate_regex
 from .base import NotifyBase
 
@@ -338,22 +338,12 @@ class NotifyVonage(NotifyBase):
                     has_error = True
                     continue
 
+                # Extract JSON Payload
+                content = requests_json_payload(r)
+
                 # Vonage answers a refused message with HTTP 200 as well, so
                 # the status of each message needs inspecting too.
-                try:
-                    content = loads(r.content)
-
-                except (AttributeError, RecursionError, TypeError, ValueError):
-                    # Not JSON (or nested too deeply to read); the HTTP
-                    # status is all we have to go on
-                    content = {}
-
-                # Anything other than a JSON object has no messages to check
-                messages = (
-                    content.get("messages")
-                    if isinstance(content, dict)
-                    else None
-                )
+                messages = content.get("messages")
 
                 # A long body is sent in several parts, and each of them has
                 # a status of its own.  Find the first one that was refused.
@@ -383,7 +373,7 @@ class NotifyVonage(NotifyBase):
                         code = int(status)
 
                     except (OverflowError, TypeError, ValueError):
-                        # Not a number; the debug output holds the full reply
+                        # Not a number; the debug output holds the reply
                         code = None
 
                     self.logger.warning(

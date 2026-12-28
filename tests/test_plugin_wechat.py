@@ -1012,3 +1012,33 @@ def test_plugin_wechat_message_limit_in_bytes():
     chunks = [entry["body"] for entry in obj._apply_overflow(body)]
     assert "".join(chunks) == body
     assert [len(chunk) for chunk in chunks] == [682, 682, 136]
+
+
+@pytest.mark.parametrize("errcode", [[], {}])
+@mock.patch("requests.post")
+@mock.patch("requests.get")
+def test_plugin_wechat_unusable_errcode(mock_get, mock_post, errcode):
+    """An errcode that is not a number is a failure."""
+    bad = mock.Mock(
+        status_code=requests.codes.ok, content=dumps({"errcode": errcode})
+    )
+    obj = NotifyWeChat(
+        corpid=CORPID,
+        corpsecret=CORPSECRET,
+        agentid=AGENTID,
+        targets=["user1"],
+    )
+
+    # Our token request is refused
+    mock_get.return_value = bad
+    assert obj.notify(body="test") is False
+    assert mock_get.call_count == 1
+
+    # Our message is refused
+    mock_get.return_value = mock.Mock(
+        status_code=requests.codes.ok,
+        content=dumps({"errcode": 0, "access_token": "abc"}),
+    )
+    mock_post.return_value = bad
+    assert obj.notify(body="test") is False
+    assert mock_post.call_count == 1

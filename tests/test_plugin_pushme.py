@@ -148,9 +148,8 @@ def test_plugin_pushme_urls():
     [
         (b"success", True),
         (b"success\n", True),
-        # Nothing to go on but the HTTP status
-        (b"", True),
-        (None, True),
+        # Nothing that confirms the delivery
+        (b"", False),
         # The reason of the failure (this is the answer to an invalid key)
         ("请检查push_key是否正确!".encode(), False),
         (b"\xff\xfe", False),
@@ -169,13 +168,21 @@ def test_plugin_pushme_refused(mock_post, content, expected):
     assert obj.send(body="test") is expected
 
 
+@pytest.mark.parametrize(
+    "content,reason",
+    [
+        # The answer to an invalid key
+        ("请检查push_key是否正确!".encode(), "Invalid push key"),
+        # A reply that repeats our key and tries to start a new log line
+        (b"my-secret-key\nfake", "Unknown reason"),
+    ],
+)
 @mock.patch("requests.post")
-def test_plugin_pushme_refused_log(mock_post, caplog):
-    """NotifyPushMe() keeps the reply to a refused message out of warnings."""
+def test_plugin_pushme_refused_log(mock_post, caplog, content, reason):
+    """NotifyPushMe() explains a refused message in its own words."""
 
-    # A reply that repeats our key and tries to start a new log line
     mock_post.return_value = mock.Mock(
-        content=b"my-secret-key\nfake", status_code=requests.codes.ok
+        content=content, status_code=requests.codes.ok
     )
 
     obj = Apprise.instantiate("pushme://my-secret-key")
@@ -191,9 +198,32 @@ def test_plugin_pushme_refused_log(mock_post, caplog):
     warnings = [
         r.getMessage() for r in caplog.records if r.levelno == logging.WARNING
     ]
-    assert len(warnings) == 1
-    assert "my-secret-key" not in warnings[0]
-    assert "fake" not in warnings[0]
+    assert warnings == [f"PushMe refused the notification: {reason}."]
 
     # The reply is still there for those who need to debug
     assert "Response Details" in caplog.text
+
+
+@mock.patch("requests.post")
+def test_plugin_pushme_payload_log(mock_post, caplog):
+    """NotifyPushMe() leaves the push key out of its payload log."""
+
+    mock_post.return_value = mock.Mock(
+        content=b"success", status_code=requests.codes.ok
+    )
+
+    obj = Apprise.instantiate("pushme://my-secret-key")
+    logging.disable(logging.NOTSET)
+    try:
+        with caplog.at_level(logging.DEBUG, logger="apprise"):
+            assert obj.send(body="my message") is True
+
+    finally:
+        logging.disable(logging.CRITICAL)
+
+    # The message is there to debug with, but not the key
+    assert "my message" in caplog.text
+    assert "my-secret-key" not in caplog.text
+
+    # The key is still sent to the service
+    assert mock_post.call_args[1]["params"]["push_key"] == "my-secret-key"

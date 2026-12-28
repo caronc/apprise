@@ -61,7 +61,7 @@
 #   https://developer.kookapp.cn/doc/http/direct-message
 #   https://developer.kookapp.cn/doc/http/asset
 
-from json import dumps, loads
+from json import dumps
 import re
 from typing import Any, Optional
 
@@ -71,6 +71,7 @@ from ..common import NotifyFormat, NotifyType
 from ..conversion import commonmark_headings_to_bold
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..utils.json import requests_json_payload
 from ..utils.parse import parse_choice, parse_list
 from .base import NotifyBase
 
@@ -366,13 +367,10 @@ class NotifyKook(NotifyBase):
                 self.logger.debug("Response Details:\r\n%s", r.content)
                 return False
 
+            # Extract JSON Payload
+            content = requests_json_payload(r)
+
             # Check for API-level error in the JSON response
-            try:
-                content = loads(r.content) or {}
-
-            except (AttributeError, TypeError, ValueError):
-                content = {}
-
             if content.get("code", 0) != 0:
                 self.logger.warning(
                     "Failed to send Kook webhook notification:"
@@ -477,13 +475,10 @@ class NotifyKook(NotifyBase):
                     has_error = True
                     continue
 
+                # Extract JSON Payload
+                content = requests_json_payload(r)
+
                 # Check API-level error code
-                try:
-                    content = loads(r.content) or {}
-
-                except (AttributeError, TypeError, ValueError):
-                    content = {}
-
                 if content.get("code", 0) != 0:
                     self.logger.warning(
                         "Failed to send Kook Bot notification to"
@@ -596,13 +591,10 @@ class NotifyKook(NotifyBase):
                             has_error = True
                             continue
 
+                        # Extract JSON Payload
+                        content = requests_json_payload(r)
+
                         # Check API-level error code in the attachment response
-                        try:
-                            content = loads(r.content) or {}
-
-                        except (AttributeError, TypeError, ValueError):
-                            content = {}
-
                         if content.get("code", 0) != 0:
                             self.logger.warning(
                                 "Failed to post Kook attachment to"
@@ -687,14 +679,12 @@ class NotifyKook(NotifyBase):
                 self.logger.debug("Response Details:\r\n%s", r.content)
                 return None
 
+            # Extract JSON Payload
+            content = requests_json_payload(r)
+
             # Parse the CDN URL from the response body
-            try:
-                content = loads(r.content) or {}
-
-            except (AttributeError, TypeError, ValueError):
-                content = {}
-
-            cdn_url = content.get("data", {}).get("url")
+            data = content.get("data")
+            cdn_url = data.get("url") if isinstance(data, dict) else None
             if not cdn_url:
                 self.logger.warning("Kook CDN upload returned no URL.")
                 return None

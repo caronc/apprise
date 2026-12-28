@@ -45,6 +45,7 @@ from ..common import NotifyFormat, NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
 from ..url import PrivacyMode
+from ..utils.json import requests_json_payload
 from ..utils.parse import parse_list, validate_regex
 from .base import NotifyBase
 
@@ -348,19 +349,10 @@ class NotifyWxPusher(NotifyBase):
                 allow_redirects=self.redirects,
             )
 
-            try:
-                content = json.loads(r.content)
-
-            except (AttributeError, TypeError, ValueError):
-                # ValueError = r.content is Unparsable
-                # TypeError = r.content is None
-                # AttributeError = r is None
-                content = {}
-                self.logger.debug("Failed to parse WxPusher JSON response.")
-
-            if not isinstance(content, dict):
-                # A list or other JSON value is not a WxPusher reply
-                content = {}
+            # Extract JSON Payload
+            content = requests_json_payload(r)
+            if not content:
+                self.logger.debug("No usable JSON in WxPusher response.")
 
             # 1000 is the expected return code for a successful query
             code = content.get("code")

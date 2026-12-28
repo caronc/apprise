@@ -768,10 +768,11 @@ class NotifyPushSafer(NotifyBase):
                     else response.get("error", str_)
                 )
 
-            except (AttributeError, TypeError, ValueError):
+            except (AttributeError, RecursionError, TypeError, ValueError):
                 # ValueError = r.content is Unparsable
                 # TypeError = r.content is None
                 # AttributeError = r is None
+                # RecursionError = r.content is nested too deeply
 
                 # Fall back to the existing unparsed value
                 self.logger.debug(

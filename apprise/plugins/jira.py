@@ -42,7 +42,7 @@
 #           service-desk-ops/rest/v1/api-group-integration-events/
 
 import hashlib
-from json import dumps, loads
+from json import dumps
 import re
 
 import requests
@@ -50,6 +50,7 @@ import requests
 from ..common import NotifyType, PersistentStoreMode
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..utils.json import requests_json_payload
 from ..utils.parse import (
     is_uuid,
     parse_bool,
@@ -567,15 +568,8 @@ class NotifyJira(NotifyBase):
             #     "requestId": "43a29c5c-3dbf-4fa4-9c26-f4f71023e120"
             # }
 
-            try:
-                # Update our response object
-                content = loads(r.content)
-
-            except (AttributeError, TypeError, ValueError):
-                # ValueError = r.content is Unparsable
-                # TypeError = r.content is None
-                # AttributeError = r is None
-                content = {}
+            # Extract JSON Payload
+            content = requests_json_payload(r)
 
             if r.status_code not in (
                 requests.codes.accepted,
@@ -586,9 +580,10 @@ class NotifyJira(NotifyBase):
                 )
 
                 self.logger.warning(
-                    "Failed to send Jira notification:{}{}error={}.".format(
-                        status_str, ", " if status_str else "", r.status_code
-                    )
+                    "Failed to send Jira notification: %s%serror=%s.",
+                    status_str,
+                    ", " if status_str else "",
+                    r.status_code,
                 )
 
                 self.logger.debug("Response Details:\r\n{}".format(r.content))

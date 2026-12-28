@@ -50,7 +50,7 @@
 
 from __future__ import annotations
 
-from json import dumps, loads
+from json import dumps
 from typing import Any, Optional
 
 import requests
@@ -58,6 +58,7 @@ import requests
 from ..common import NotifyFormat, NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..utils.json import requests_json_payload
 from ..utils.parse import parse_choice, parse_list
 from .base import NotifyBase
 
@@ -399,15 +400,13 @@ class NotifyGorush(NotifyBase):
             # Mark our failure
             return False
 
-        try:
-            content = loads(r.content)
+        # Extract JSON Payload
+        content = requests_json_payload(r)
 
-        except (AttributeError, TypeError, ValueError):
-            # An empty or unreadable reply still means Gorush accepted it.
-            content = {}
-
+        # An empty or unreadable reply still means Gorush accepted it.
+        #
         # Gorush only lists failed devices, and only in its sync mode.
-        logs = content.get("logs") if isinstance(content, dict) else None
+        logs = content.get("logs")
         failed = [
             entry
             for entry in (logs if isinstance(logs, list) else [])

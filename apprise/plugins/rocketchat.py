@@ -689,11 +689,12 @@ class NotifyRocketChat(NotifyBase):
                     "data", {"userId": None}
                 ).get("userId")
 
-        except (AttributeError, TypeError, ValueError):
+        except (AttributeError, RecursionError, TypeError, ValueError):
             # Our response was not the JSON type we had expected it to be
             # - ValueError = r.content is Unparsable
             # - TypeError = r.content is None
             # - AttributeError = r is None
+            # - RecursionError = r.content is nested too deeply
             self.logger.debug(
                 "Failed to parse Rocket.Chat JSON response; body: %r",
                 (r.content or b"")[:2000],

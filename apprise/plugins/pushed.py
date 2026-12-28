@@ -297,9 +297,10 @@ class NotifyPushed(NotifyBase):
                 )
 
                 self.logger.warning(
-                    "Failed to send Pushed notification:{}{}error={}.".format(
-                        status_str, ", " if status_str else "", r.status_code
-                    )
+                    "Failed to send Pushed notification: %s%serror=%s.",
+                    status_str,
+                    ", " if status_str else "",
+                    r.status_code,
                 )
 
                 self.logger.debug(

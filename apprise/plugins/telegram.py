@@ -86,6 +86,7 @@ from ..conversion import (
 )
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..utils.json import requests_json_payload
 from ..utils.parse import parse_bool, parse_list, validate_regex
 from ..utils.templates import TemplateType, apply_template
 from .base import NotifyBase
@@ -1026,19 +1027,18 @@ class NotifyTelegram(NotifyBase):
                     r.status_code
                 )
 
-                try:
-                    # Try to get the error message if we can:
-                    error_msg = loads(r.content).get("description", "unknown")
-
-                except (AttributeError, TypeError, ValueError):
-                    # ValueError = r.content is Unparsable
-                    # TypeError = r.content is None
-                    # AttributeError = r is None
-                    error_msg = None
+                # Extract JSON Payload
+                content = requests_json_payload(r)
+                if not content:
                     self.logger.debug(
-                        "Failed to parse Telegram JSON response; body: %r",
+                        "No usable JSON in Telegram response; body: %r",
                         (r.content or b"")[:2000],
                     )
+
+                # Try to get the error message if we can:
+                error_msg = (
+                    content.get("description", "unknown") if content else None
+                )
 
                 if error_msg:
                     self.logger.warning(
@@ -1063,11 +1063,12 @@ class NotifyTelegram(NotifyBase):
             # Load our response and attempt to fetch our userid
             response = loads(r.content)
 
-        except (AttributeError, TypeError, ValueError):
+        except (AttributeError, RecursionError, TypeError, ValueError):
             # Our response was not the JSON type we had expected it to be
             # - ValueError = r.content is Unparsable
             # - TypeError = r.content is None
             # - AttributeError = r is None
+            # - RecursionError = r.content is nested too deeply
             self.logger.warning(
                 "A communication error occurred detecting the Telegram User."
             )
@@ -1840,17 +1841,15 @@ class NotifyTelegram(NotifyBase):
                             r.status_code
                         )
 
-                        try:
-                            # Try to get the error message if we can:
-                            error_msg = loads(r.content).get(
-                                "description", "unknown"
-                            )
+                        # Extract JSON Payload
+                        content = requests_json_payload(r)
 
-                        except (AttributeError, TypeError, ValueError):
-                            # ValueError = r.content is Unparsable
-                            # TypeError = r.content is None
-                            # AttributeError = r is None
-                            error_msg = None
+                        # Try to get the error message if we can:
+                        error_msg = (
+                            content.get("description", "unknown")
+                            if content
+                            else None
+                        )
 
                         self.logger.warning(
                             "Failed to send Telegram notification to "
@@ -2404,13 +2403,15 @@ class NotifyTelegram(NotifyBase):
                         r.status_code
                     )
 
-                    try:
-                        error_msg = loads(r.content).get(
-                            "description", "unknown"
-                        )
+                    # Extract JSON Payload
+                    content = requests_json_payload(r)
 
-                    except (AttributeError, TypeError, ValueError):
-                        error_msg = None
+                    # Try to get the error message if we can:
+                    error_msg = (
+                        content.get("description", "unknown")
+                        if content
+                        else None
+                    )
 
                     self.logger.warning(
                         "Failed to send Telegram Rich Message to"

@@ -57,6 +57,7 @@ from ...exception import AppriseImproperlyConfigured, ApprisePluginException
 from ...locale import gettext_lazy as _
 from ...url import PrivacyMode
 from ...utils.http import is_secure_http_url, read_bounded_response
+from ...utils.json import requests_json_payload
 from ...utils.parse import (
     is_hostname,
     parse_bool,
@@ -3280,10 +3281,8 @@ class NotifyMatrix(NotifyBase):
             self.logger.debug(f"Socket Exception: {e!s}")
             return False
 
-        try:
-            upload_resp = loads(r.content)
-        except Exception:
-            upload_resp = {}
+        # Extract JSON Payload
+        upload_resp = requests_json_payload(r)
 
         self.logger.debug(
             "Matrix E2EE: upload response HTTP %d body=%r.",

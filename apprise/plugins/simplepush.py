@@ -542,7 +542,7 @@ class NotifySimplePush(NotifyBase):
         try:
             response = loads(r.content)
 
-        except (TypeError, ValueError, AttributeError):
+        except (TypeError, ValueError, AttributeError, RecursionError):
             response = None
 
         if not isinstance(response, dict):
@@ -668,10 +668,11 @@ class NotifySimplePush(NotifyBase):
         try:
             msg = loads(r.content).get("msg")
 
-        except (TypeError, ValueError, AttributeError):
+        except (TypeError, ValueError, AttributeError, RecursionError):
             # TypeError = r.content is not a String
             # ValueError = r.content is Unparsable
             # AttributeError = r.content is None
+            # RecursionError = r.content is nested too deeply
             msg = None
 
         if not msg:
@@ -938,10 +939,11 @@ class NotifySimplePush(NotifyBase):
         try:
             response = loads(r.content)
 
-        except (TypeError, ValueError, AttributeError):
+        except (TypeError, ValueError, AttributeError, RecursionError):
             # TypeError = r.content is not a String
             # ValueError = r.content is Unparsable
             # AttributeError = r.content is None
+            # RecursionError = r.content is nested too deeply
             response = None
 
         return response if isinstance(response, dict) else {}
@@ -1010,6 +1012,7 @@ class NotifySimplePush(NotifyBase):
             TypeError,
             ValueError,
             KeyError,
+            RecursionError,
         ) as e:
             # A connection error can hold the private upload link, so its
             # details are only shown when debugging
