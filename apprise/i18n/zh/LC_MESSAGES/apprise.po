@@ -301,6 +301,10 @@ msgstr "批量模式"
 msgid "Token"
 msgstr "令牌"
 
+#: apprise/plugins/bulksms.py:121
+msgid "Token ID"
+msgstr "令牌标识"
+
 #: apprise/plugins/amqp/base.py:222 apprise/plugins/anypush.py:157
 #: apprise/plugins/dapnet.py:151 apprise/plugins/exotel.py:242
 #: apprise/plugins/firehydrant.py:177 apprise/plugins/gorush.py:200
@@ -447,6 +451,10 @@ msgstr "用户名"
 msgid "Target Callsign"
 msgstr "目标呼号"
 
+#: apprise/plugins/aprs.py:191 apprise/plugins/dapnet.py:139
+msgid "Target Callsigns"
+msgstr "目标呼号"
+
 #: apprise/plugins/aprs.py:208
 msgid "Resend Delay"
 msgstr "重发延迟"
@@ -507,6 +515,34 @@ msgstr "发送方电话标识"
 msgid "Target Phone No"
 msgstr "目标电话号码"
 
+#: apprise/plugins/africas_talking.py:161 apprise/plugins/arabybot.py:138
+#: apprise/plugins/awswhatsapp.py:171 apprise/plugins/bulkvs.py:111
+#: apprise/plugins/burstsms.py:138 apprise/plugins/clawdcall.py:132
+#: apprise/plugins/clickatell.py:94 apprise/plugins/clicksend.py:113
+#: apprise/plugins/cm.py:159 apprise/plugins/d7networks.py:112
+#: apprise/plugins/easysendsms.py:140 apprise/plugins/eight00com.py:129
+#: apprise/plugins/evolution.py:152 apprise/plugins/exotel.py:192
+#: apprise/plugins/farazsms.py:160 apprise/plugins/fortysixelks.py:112
+#: apprise/plugins/gupshup.py:145 apprise/plugins/httpsms.py:98
+#: apprise/plugins/infobip.py:135 apprise/plugins/kaleyra.py:197
+#: apprise/plugins/kavenegar.py:136 apprise/plugins/messagebird.py:100
+#: apprise/plugins/mobilemessage.py:146 apprise/plugins/msg91.py:124
+#: apprise/plugins/notifyre.py:145 apprise/plugins/octopush.py:154
+#: apprise/plugins/plivo.py:120 apprise/plugins/ringcentral.py:226
+#: apprise/plugins/seven.py:89 apprise/plugins/sfr.py:115
+#: apprise/plugins/smpp.py:133 apprise/plugins/smsc.py:157
+#: apprise/plugins/smsmanager.py:120 apprise/plugins/smstunnel.py:137
+#: apprise/plugins/sparetext.py:238 apprise/plugins/telesign.py:150
+#: apprise/plugins/telnyx.py:108 apprise/plugins/teltonika.py:154
+#: apprise/plugins/textbee.py:201 apprise/plugins/voipms.py:109
+#: apprise/plugins/vonage.py:133 apprise/plugins/wayvz.py:115
+msgid "Target Phone Numbers"
+msgstr "目标电话号码"
+
+#: apprise/plugins/dingtalk.py:127
+msgid "Phone Numbers to Mention"
+msgstr "要提及的电话号码"
+
 #: apprise/plugins/awswhatsapp.py:202 apprise/plugins/notifyre.py:173
 #: apprise/plugins/whatsapp.py:129
 msgid "Template Name"
@@ -539,12 +575,21 @@ msgstr "机器人令牌"
 msgid "Target Chat ID"
 msgstr "目标聊天标识"
 
+#: apprise/plugins/bale.py:117 apprise/plugins/telegram.py:612
+#: apprise/plugins/zalo.py:126
+msgid "Target Chat IDs"
+msgstr "目标聊天标识"
+
 #: apprise/plugins/bark.py:194 apprise/plugins/fcm/__init__.py:158
 #: apprise/plugins/gorush.py:174 apprise/plugins/home_assistant.py:149
 #: apprise/plugins/opush.py:142 apprise/plugins/pushbullet.py:90
 #: apprise/plugins/pushover.py:387 apprise/plugins/pushsafer.py:370
 #: apprise/plugins/pushy.py:86
 msgid "Target Device"
+msgstr "目标设备"
+
+#: apprise/plugins/bark.py:200 apprise/plugins/gorush.py:180
+msgid "Target Devices"
 msgstr "目标设备"
 
 #: apprise/plugins/bark.py:213 apprise/plugins/gorush.py:209
@@ -740,6 +785,10 @@ msgstr "回复邮箱"
 msgid "Secret"
 msgstr "密文"
 
+#: apprise/plugins/bulksms.py:127
+msgid "Token Secret"
+msgstr "令牌密文"
+
 #: apprise/plugins/bulksms.py:141 apprise/plugins/nextcloud.py:142
 #: apprise/plugins/pushover.py:393
 msgid "Target Group"
@@ -783,14 +832,18 @@ msgstr "发送方标识"
 msgid "Country"
 msgstr "国家或地区"
 
-#: apprise/plugins/burstsms.py:168
-msgid "validity"
-msgstr "有效期"
+#: apprise/plugins/burstsms.py:169
+msgid "Validity Period (minutes)"
+msgstr "有效期 (分钟)"
 
 #: apprise/plugins/callmebot.py:212 apprise/plugins/instagram.py:146
 #: apprise/plugins/max.py:187 apprise/plugins/onebot.py:153
 #: apprise/plugins/wxpusher.py:134
 msgid "Target User ID"
+msgstr "目标用户标识"
+
+#: apprise/plugins/instagram.py:152
+msgid "Target User IDs"
 msgstr "目标用户标识"
 
 #: apprise/plugins/callmebot.py:222 apprise/plugins/irc/base.py:138
@@ -803,6 +856,11 @@ msgstr "目标用户标识"
 #: apprise/plugins/twitter.py:188 apprise/plugins/wechat.py:199
 #: apprise/plugins/xmpp/base.py:124 apprise/plugins/zulip.py:147
 msgid "Target User"
+msgstr "目标用户"
+
+#: apprise/plugins/line.py:94 apprise/plugins/nostr/base.py:246
+#: apprise/plugins/twitter.py:196
+msgid "Target Users"
 msgstr "目标用户"
 
 #: apprise/plugins/callmebot.py:243 apprise/plugins/cups.py:163
@@ -878,6 +936,10 @@ msgstr "机器人名称"
 #: apprise/plugins/slack.py:301 apprise/plugins/trigv.py:157
 #: apprise/plugins/twist.py:113 apprise/plugins/xmpp/base.py:129
 msgid "Target Channel"
+msgstr "目标频道"
+
+#: apprise/plugins/notifiarr.py:108 apprise/plugins/trigv.py:165
+msgid "Target Channels"
 msgstr "目标频道"
 
 #: apprise/plugins/cliq.py:185
@@ -1091,6 +1153,10 @@ msgstr "实例名称"
 #: apprise/plugins/sinch.py:107 apprise/plugins/twilio.py:148
 msgid "Account SID"
 msgstr "账户 SID"
+
+#: apprise/plugins/sinch.py:108
+msgid "Service Plan ID"
+msgstr "服务计划标识"
 
 #: apprise/plugins/exotel.py:174
 msgid "From Phone No / Sender ID"
@@ -1322,10 +1388,6 @@ msgstr "目标升级流程"
 msgid "Target Schedule"
 msgstr "目标排班"
 
-#: apprise/plugins/jira.py:271 apprise/plugins/opsgenie.py:269
-msgid "Targets "
-msgstr "目标 "
-
 #: apprise/plugins/jira.py:300 apprise/plugins/opsgenie.py:293
 msgid "Entity"
 msgstr "实体"
@@ -1371,6 +1433,11 @@ msgstr "刷新令牌"
 #: apprise/plugins/kakaotalk.py:179 apprise/plugins/pingram.py:195
 #: apprise/plugins/vk.py:139 apprise/plugins/wirepusher.py:132
 msgid "Target ID"
+msgstr "目标标识"
+
+#: apprise/plugins/kakaotalk.py:186 apprise/plugins/vk.py:145
+#: apprise/plugins/wirepusher.py:138
+msgid "Target IDs"
 msgstr "目标标识"
 
 #: apprise/plugins/kaleyra.py:226 apprise/plugins/matrix/base.py:385
@@ -1572,6 +1639,10 @@ msgstr "来源"
 #: apprise/plugins/fcm/__init__.py:154 apprise/plugins/notifico.py:188
 #: apprise/plugins/taskade.py:124
 msgid "Project ID"
+msgstr "项目标识"
+
+#: apprise/plugins/taskade.py:130
+msgid "Project IDs"
 msgstr "项目标识"
 
 #: apprise/plugins/notifico.py:197
@@ -1886,6 +1957,10 @@ msgstr "应用标识"
 msgid "Target Subreddit"
 msgstr "目标子版块"
 
+#: apprise/plugins/reddit.py:173
+msgid "Target Subreddits"
+msgstr "目标子版块"
+
 #: apprise/plugins/reddit.py:185
 msgid "Kind"
 msgstr "种类"
@@ -1920,6 +1995,10 @@ msgstr "重新提交标记"
 
 #: apprise/plugins/revolt.py:161
 msgid "Channel ID"
+msgstr "频道标识"
+
+#: apprise/plugins/revolt.py:170
+msgid "Channel IDs"
 msgstr "频道标识"
 
 #: apprise/plugins/revolt.py:188
@@ -2196,6 +2275,10 @@ msgstr "标识符"
 msgid "Social Set"
 msgstr "社交账号组"
 
+#: apprise/plugins/supabird.py:185
+msgid "Social Sets"
+msgstr "社交账号组"
+
 #: apprise/plugins/supabird.py
 msgid "Networks"
 msgstr "网络"
@@ -2332,9 +2415,13 @@ msgstr "提醒时间"
 msgid "User Email"
 msgstr "用户邮箱"
 
-#: apprise/plugins/vapid/__init__.py:189 apprise/plugins/vonage.py:134
-msgid "ttl"
-msgstr "ttl"
+#: apprise/plugins/vonage.py:158
+msgid "Time To Live (ms)"
+msgstr "生存时间 (毫秒)"
+
+#: apprise/plugins/vapid/__init__.py:260
+msgid "Time To Live (seconds)"
+msgstr "生存时间 (秒)"
 
 #: apprise/plugins/waha.py:210
 msgid "Session"

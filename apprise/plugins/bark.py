@@ -197,7 +197,7 @@ class NotifyBark(NotifyBase):
                 "private": True,
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Target Devices"),
                 "type": "list:string",
                 "required": True,
                 "private": True,

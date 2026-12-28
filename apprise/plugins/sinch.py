@@ -105,7 +105,7 @@ class NotifySinch(NotifyBase):
         NotifyBase.template_tokens,
         **{
             "service_plan_id": {
-                "name": _("Account SID"),
+                "name": _("Service Plan ID"),
                 "type": "string",
                 "private": True,
                 "required": True,

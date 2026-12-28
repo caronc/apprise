@@ -91,7 +91,7 @@ class NotifyLine(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Target Users"),
                 "type": "list:string",
                 "required": True,
             },

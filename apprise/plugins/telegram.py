@@ -609,7 +609,7 @@ class NotifyTelegram(NotifyBase):
                 "regex": (r"^((-?[0-9]{1,32})|([a-z_-][a-z0-9_-]+))$", "i"),
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Target Chat IDs"),
                 "type": "list:string",
             },
         },

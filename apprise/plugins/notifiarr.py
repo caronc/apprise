@@ -105,7 +105,7 @@ class NotifyNotifiarr(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Target Channels"),
                 "type": "list:string",
                 "required": True,
             },
