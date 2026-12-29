@@ -552,22 +552,27 @@ class ConfigBase(URLBase):
         #  - If we find a string that starts with a URL, or our tag
         #     definitions (accepting commas) followed by an equal sign we know
         #     we're dealing with a TEXT format.
+        #  - The include keyword followed by a space is a TEXT format too; it
+        #     is followed by a colon in a YAML file.
 
         # Define what a valid line should look like.
         # The tag group allows an optional "N:" priority prefix so that
         # "2:endpoint=ntfy://..." is recognised as TEXT format.
         # A tag group assignment such as "family=me,wife" carries tags instead
         # of a URL on the right hand side; it is TEXT format as well.
+        # Spaces may follow the equal sign, the same as when TEXT is parsed.
         # YAML document markers ("---" and "...") and directives ("%YAML 1.1",
         # "%TAG ...") carry no format of their own; they are skipped like
         # comments so detection still begins on the first real entry.
-        # Leading whitespace is stripped before matching; matching it here
-        # is very slow on long runs of spaces.
+        # Whitespace around the line is stripped before matching, the same as
+        # when TEXT is parsed; matching it here is very slow on long runs of
+        # spaces.
         valid_line_re = re.compile(
             r"^(?P<line>([;#]+(?P<comment>.*))|"
             r"((-{3}|\.{3})(\s.*)?)|"
             r"(%[^\r\n]*)|"
-            r"(?P<text>((?P<tag>[ \t,a-z0-9_:-]*)=)?[a-z0-9]+://.*)|"
+            r"(?P<text>((?P<tag>[ \t,a-z0-9_:-]*)=\s*)?[a-z0-9]+://.*|"
+            r"include\s+[^\s:].*)|"
             r"((?P<yaml>[a-z0-9]+):.*)|"
             r"(?P<assign>[ \t,a-z0-9_:-]*=[a-z0-9, \t_-]+))?$",
             re.I,
@@ -593,7 +598,7 @@ class ConfigBase(URLBase):
         # iterate over each line of the file to attempt to detect it
         # stop the moment a the type has been determined
         for line, entry in enumerate(content, start=1):
-            result = valid_line_re.match(entry.lstrip())
+            result = valid_line_re.match(entry.strip())
             if not result:
                 # Invalid syntax
                 ConfigBase.logger.error(
@@ -724,9 +729,12 @@ class ConfigBase(URLBase):
         # Each line is stripped first, and tag lists are words separated by
         # spaces or tabs; letting whitespace match in more than one place is
         # very slow on long runs of spaces.
+        # Without an equal sign, "include other" names a file to include; it
+        # is not a list of tags.
         valid_line_re = re.compile(
             r"^(?P<line>([;#]+(?P<comment>.*))|"
-            r"((?P<tags>[a-z0-9,_:-]+([ \t]+[a-z0-9,_:-]+)*)\s*=|=)?\s*"
+            r"((?P<tags>[a-z0-9,_:-]+([ \t]+[a-z0-9,_:-]+)*)\s*=|=|"
+            r"(?!include\s))\s*"
             r"((?P<url>[a-z0-9]{1,32}://.*)|"
             r"(?P<assign>[a-z0-9,_-]+([ \t]+[a-z0-9,_-]+)*))|"
             r"include\s+(?P<config>.+))?$",
