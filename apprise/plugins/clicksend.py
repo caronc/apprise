@@ -39,7 +39,7 @@
 #  https://developers.clicksend.com/docs/rest/v3/
 #
 from json import dumps
-from typing import Any
+from typing import Any, Optional, Union
 
 import requests
 
@@ -56,8 +56,11 @@ CLICKSEND_HTTP_ERROR_MAP = {
     401: "Unauthorized - Invalid Token.",
 }
 
-# ClickSend answers with HTTP 200 even if it refuses a message.  These are the
-# message statuses that mean it was refused; SUCCESS means it was queued.
+# The status of a message that ClickSend accepted
+CLICKSEND_ACCEPTED = "SUCCESS"
+
+# ClickSend answers with HTTP 200 even if it refuses a message.  These explain
+# the statuses that a refused message can have.
 #  https://developers.clicksend.com/docs
 CLICKSEND_REFUSED_MAP = {
     "ACCOUNT_NOT_ACTIVATED": "The account is not activated.",
@@ -157,7 +160,12 @@ class NotifyClickSend(NotifyBase):
         },
     )
 
-    def __init__(self, targets=None, batch=False, **kwargs):
+    def __init__(
+        self,
+        targets: Optional[Union[str, list[str]]] = None,
+        batch: bool = False,
+        **kwargs: Any,
+    ) -> None:
         """Initialize ClickSend Object."""
         super().__init__(**kwargs)
 
@@ -184,7 +192,17 @@ class NotifyClickSend(NotifyBase):
             # store valid phone number
             self.targets.append(result["full"])
 
-    def send(self, body, title="", notify_type=NotifyType.INFO, **kwargs):
+        # Send once to a number that is listed twice.  ClickSend refuses a
+        # message that was just sent to the same number.
+        self.targets = list(dict.fromkeys(self.targets))
+
+    def send(
+        self,
+        body: str,
+        title: str = "",
+        notify_type: NotifyType = NotifyType.INFO,
+        **kwargs: Any,
+    ) -> bool:
         """Perform ClickSend Notification."""
 
         if len(self.targets) == 0:
@@ -281,7 +299,7 @@ class NotifyClickSend(NotifyBase):
                 continue
 
             # A message can be refused even though the request was not
-            refused = self._refused(r, batch)
+            refused = self.refused_targets(r, batch)
             if refused:
                 self.logger.debug(
                     "Response Details:\r\n%r", (r.content or b"")[:2000]
@@ -309,67 +327,78 @@ class NotifyClickSend(NotifyBase):
 
         return not has_error
 
-    def _refused(self, r: Any, batch: list[str]) -> list[str]:
-        """Return the numbers in batch that ClickSend refused to send to.
-
-        The HTTP status only covers the request. Each message has a status of
-        its own:
-
-            {
-                "http_code": 200,
-                "response_code": "SUCCESS",
-                "data": {
-                    "messages": [
-                        {"to": "+15551234567", "status": "SUCCESS"},
-                        {"to": "+15551234568", "status": "INVALID_RECIPIENT"}
-                    ]
-                }
-            }
-
-        Only a clear refusal counts. A number with any other status, or a
-        reply that can not be read, is treated as sent.
-        """
+    def refused_targets(
+        self, response: requests.Response, batch: list[str]
+    ) -> set[str]:
+        """Return the numbers in ``batch`` that ClickSend refused."""
 
         # Extract JSON Payload
-        content = requests_json_payload(r)
+        content = requests_json_payload(response)
+
+        # The HTTP status only covers the request.  Each message has a status
+        # of its own:
+        # {
+        #   "http_code": 200,
+        #   "response_code": "SUCCESS",
+        #   "data": {
+        #     "messages": [
+        #       {"to": "+15551234567", "status": "SUCCESS"},
+        #       {"to": "+15551234568", "status": "INVALID_RECIPIENT"}
+        #     ]
+        #   }
+        # }
 
         # Dig out our list of messages
         data = content.get("data")
         messages = data.get("messages") if isinstance(data, dict) else None
         if not isinstance(messages, list):
-            return []
+            return set()
 
-        # The numbers ClickSend reported on
+        # The numbers we sent to, and what ClickSend said about them
+        targets = set(batch)
         refused = set()
         accepted = set()
+
+        # Set when we can not tell which number a refusal is for
+        unmatched = False
+
         for message in messages:
             if not isinstance(message, dict):
+                # Not a message we can read
                 continue
 
             # Our targets are stored as digits only
-            number = "".join(
-                c for c in str(message.get("to") or "") if c.isdigit()
-            )
+            phone = is_phone_no(message.get("to"))
+            number = phone["full"] if phone else None
 
-            status = str(message.get("status")).upper()
-            if status not in CLICKSEND_REFUSED_MAP:
+            # A message without a status is treated as sent.  Trying it again
+            # could deliver it twice.
+            status = message.get("status")
+            if not isinstance(status, str) or status == CLICKSEND_ACCEPTED:
                 accepted.add(number)
                 continue
 
-            refused.add(number)
+            # Only a status we know is shown in our warning
+            known = status in CLICKSEND_REFUSED_MAP
             self.logger.warning(
                 "ClickSend refused the notification to %s: %s error=%s.",
-                number if number in batch else "a number",
-                CLICKSEND_REFUSED_MAP[status],
-                status,
+                number if number in targets else "a number",
+                CLICKSEND_REFUSED_MAP[status] if known else "Unknown reason.",
+                status if known else None,
             )
 
-        if refused.issubset(batch):
-            return [target for target in batch if target in refused]
+            if number in targets:
+                refused.add(number)
+
+            else:
+                unmatched = True
 
         # We can not tell which number a refusal is for, so only trust those
         # that were accepted
-        return [target for target in batch if target not in accepted]
+        if unmatched:
+            refused |= targets - accepted
+
+        return refused
 
     def url(self, privacy=False, *args, **kwargs):
         """Returns the URL built dynamically based on specified arguments."""

@@ -152,8 +152,10 @@ def clicksend_response(content):
         # We can still tell that our only message was refused
         ([{"status": "INVALID_RECIPIENT"}], False),
         ([{"to": None, "status": "INVALID_RECIPIENT"}], False),
+        # Only SUCCESS means that the message was accepted
+        ([{"to": "+15551234567", "status": "SOMETHING_NEW"}], False),
         # These do not say that the message was refused
-        ([{"to": "+15551234567", "status": "SOMETHING_NEW"}], True),
+        ([{"to": "+15551234567", "status": ["THROTTLED"]}], True),
         ([{"to": "+15551234567", "status": None}], True),
         ([{"to": "+15551234567"}], True),
         ([None, "INVALID_RECIPIENT"], True),
@@ -186,6 +188,11 @@ def sent_to(call):
         # Only the number that was refused is tried again
         (
             {"to": "+15551234568", "status": "THROTTLED"},
+            ["+15551234568"],
+        ),
+        # A status that is not documented is a refusal too
+        (
+            {"to": "+15551234568", "status": "SOMETHING_NEW"},
             ["+15551234568"],
         ),
         # ClickSend did not say which one it was, but the others were accepted
@@ -236,3 +243,62 @@ def test_plugin_clicksend_refused_without_batch(mock_post):
     obj = Apprise.instantiate("clicksend://user:pass@15551234567/15551234568")
     assert obj.send(body="test") is False
     assert mock_post.call_count == 2
+
+
+@pytest.mark.parametrize("batch", ["yes", "no"])
+@pytest.mark.parametrize("retry", [0, 1])
+@pytest.mark.parametrize(
+    "targets",
+    [
+        "15551234567/15551234567?",
+        "15551234567/1-(555) 123-4567?",
+        "15551234567/?to=15551234567&",
+    ],
+)
+@mock.patch("requests.post")
+def test_plugin_clicksend_repeated_target(mock_post, targets, retry, batch):
+    """NotifyClickSend() sends once to a number that is listed twice."""
+    mock_post.return_value = clicksend_response(
+        [{"to": "+15551234567", "status": "SUCCESS"}]
+    )
+
+    aobj = Apprise()
+    aobj.add(
+        f"clicksend://user:pass@{targets}batch={batch}&retry={retry}&wait=0"
+    )
+    assert aobj.notify(body="test")
+
+    # Our number was only sent to once
+    assert mock_post.call_count == 1
+    assert sent_to(mock_post.call_args) == ["+15551234567"]
+
+
+@mock.patch("requests.post")
+def test_plugin_clicksend_refused_warning(mock_post, caplog):
+    """NotifyClickSend() never repeats an unknown status in a warning."""
+    mock_post.return_value = clicksend_response(
+        [
+            {"to": "+15551234567", "status": "INSUFFICIENT_CREDIT"},
+            {"to": "+15551234568", "status": "pass\nFAKE"},
+        ]
+    )
+
+    obj = Apprise.instantiate(
+        "clicksend://user:pass@15551234567/15551234568?batch=yes"
+    )
+
+    # Our other tests run with logging turned off
+    logging.disable(logging.NOTSET)
+    try:
+        with caplog.at_level(logging.WARNING, logger="apprise"):
+            assert obj.send(body="test") is False
+
+    finally:
+        logging.disable(logging.CRITICAL)
+
+    # The status we know is explained
+    assert "15551234567: The account is out of credit." in caplog.text
+
+    # The one we do not know is not repeated
+    assert "15551234568: Unknown reason." in caplog.text
+    assert "FAKE" not in caplog.text
