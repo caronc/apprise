@@ -276,6 +276,7 @@ SMS Notifications for the most part do not have a both a `title` and `body`.  Th
 | [Exotel](https://appriseit.com/services/exotel/) | exotel://  | (TCP) 443   | exotel://sid:token@FromPhoneNo<br/>exotel://sid:token@FromPhoneNo/ToPhoneNo<br/>exotel://sid:token@FromPhoneNo/ToPhoneNo1/ToPhoneNo2/ToPhoneNoN
 | [Faraz SMS](https://appriseit.com/services/farazsms/) | farazsms://  | (TCP) 443   | farazsms://ApiKey/FromPhoneNo/ToPhoneNo<br/>farazsms://ApiKey/FromPhoneNo/ToPhoneNo1/ToPhoneNo2/ToPhoneNoN
 | [Free-Mobile](https://appriseit.com/services/freemobile/)  | freemobile://   | (TCP) 443   | freemobile://user@password/
+| [GatewayAPI](https://appriseit.com/services/gatewayapi/) | gatewayapi://  | (TCP) 443   | gatewayapi://ApiToken/ToPhoneNo<br/>gatewayapi://SenderID@ApiToken/ToPhoneNo<br/>gatewayapi://SenderID@ApiToken/ToPhoneNo1/ToPhoneNo2/ToPhoneNoN/
 | [httpSMS](https://appriseit.com/services/httpsms/) | httpsms://  | (TCP) 443   | httpsms://ApiKey@FromPhoneNo<br/>httpsms://ApiKey@FromPhoneNo/ToPhoneNo<br/>httpsms://ApiKey@FromPhoneNo/ToPhoneNo1/ToPhoneNo2/ToPhoneNoN/
 | [Infobip](https://appriseit.com/services/infobip/) | infobip://  | (TCP) 443   | infobip://ApiKey@BaseURL/ToPhoneNo<br/>infobip://ApiKey@BaseURL/ToPhoneNo1/ToPhoneNo2/ToPhoneNoN/?from=SenderID
 | [Kaleyra](https://appriseit.com/services/kaleyra/) | kaleyra:// or klr://  | (TCP) 443   | kaleyra://SID:ApiKey@SenderID/ToPhoneNo<br/>kaleyra://SID:ApiKey@SenderID/ToPhoneNo1/ToPhoneNo2/ToPhoneNoN/<br/>kaleyra://SID:ApiKey@SenderID/ToPhoneNo?region=in&template=TemplateID
