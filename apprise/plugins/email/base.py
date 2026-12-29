@@ -1587,15 +1587,17 @@ class NotifyEmail(NotifyBase):
             base["Date"] = format_datetime(datetime.now(tz=tzinfo))
 
             if cc_:
-                base["Cc"] = ",".join(cc_)
+                base["Cc"] = ", ".join(cc_)
 
             if reply_to_:
-                base["Reply-To"] = ",".join(reply_to_)
+                base["Reply-To"] = ", ".join(reply_to_)
 
             yield EmailMessage(
                 recipient=to_addr,
                 to_addrs=[to_addr, *list(cc_), *list(bcc_)],
-                body=base.as_string(),
+                # as_string() does not fold headers unless asked; fold at
+                # 78 so no line passes 998 characters (RFC 5322 2.1.1)
+                body=base.as_string(maxheaderlen=78),
             )
 
     @staticmethod

@@ -1101,6 +1101,9 @@ def test_plugin_email_smtplib_internationalization(mock_smtp):
         def sendmail(self, *args, **kwargs):
             """Capture sendmail calls to check international formatting."""
 
+            # Unfold long header lines (RFC 5322 section 2.2.3)
+            args = (*args[:2], re.sub(r"\r?\n[ \t]+", " ", args[2]))
+
             match_subject = re.search(
                 r"\n?(?P<line>Subject: (?P<subject>(.+?)))\n(?:[a-z0-9-]+:)",
                 args[2],
@@ -5323,3 +5326,35 @@ def test_plugin_email_url_reload():
     ):
         first = Apprise.instantiate(url).url()
         assert Apprise.instantiate(first).url() == first
+
+
+def test_plugin_email_prepare_folds_long_headers():
+    """Headers stay within the RFC 5322 line limit and decode unchanged."""
+    from email import message_from_string
+    from email.header import decode_header, make_header
+    from email.utils import getaddresses
+
+    # A long non-ASCII title and a long Cc list each make one header line
+    # longer than SMTP allows (RFC 5321 4.5.3.1.6) unless it is folded.
+    subject = "磁盘空间不足请尽快处理" * 30
+    cc = {"oncall-team-member{}@example.com".format(i) for i in range(40)}
+
+    entries = list(
+        email.NotifyEmail.prepare_emails(
+            subject=subject,
+            body="Email Body",
+            from_addr=(None, "test@test.com"),
+            to=[(None, "apprise@test.com")],
+            cc=cc,
+        )
+    )
+    assert len(entries) == 1
+
+    body = entries[0].body
+    # RFC 5322 2.1.1: each line must be no more than 998 characters
+    for line in body.splitlines():
+        assert len(line) <= 998
+
+    message = message_from_string(body)
+    assert str(make_header(decode_header(message["Subject"]))) == subject
+    assert {addr for _, addr in getaddresses([message["Cc"]])} == cc
