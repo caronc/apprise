@@ -105,6 +105,8 @@ def default_frame():
         "quote_depth": 0,
         "list_indent": "",
         "list_indent_base": "",
+        # Each open emphasis delimiter and the text block it opened in.
+        "emphasis": {},
     }
 
 
@@ -389,6 +391,10 @@ class HTMLMarkdownConverter(HTMLConverter):
         # Track whether the current frame emitted real content.
         self._content_seq = 0
 
+        # Count the text blocks started so far.  Bold and italic end with
+        # their block, so this shows whether they still apply.
+        self.block_seq = 0
+
         # Context stack.  The sentinel root frame at index 0 is never
         # popped and represents top-level content outside every tag.
         # Each frame is a dict with these keys:
@@ -428,6 +434,11 @@ class HTMLMarkdownConverter(HTMLConverter):
         #                            nested marker's own leading spaces
         #                            (from _indent(depth)) already cover
         #                            every outer list level's width.
+        #   emphasis    -- dict      each open "**" or "*" and the
+        #                            block_seq it opened at
+        #   emphasis_parent -- dict  frame around a redundant emphasis tag,
+        #                            whose delimiter it shares; set only on
+        #                            frames pushed by such a tag
         #   href        -- str|None  href of an enclosing <a> tag; set
         #                            only on frames pushed by <a>
         #   buffer      -- list[str] raw text accumulated inside a
@@ -458,6 +469,7 @@ class HTMLMarkdownConverter(HTMLConverter):
             "quote_depth": parent["quote_depth"],
             "list_indent": parent["list_indent"],
             "list_indent_base": parent["list_indent_base"],
+            "emphasis": parent["emphasis"],
         }
 
         # Apply caller-supplied overrides on top of the inherited defaults.
@@ -509,6 +521,9 @@ class HTMLMarkdownConverter(HTMLConverter):
 
     def _write_boundary(self, ctx, strong=False):
         """Append a line break or a nesting-aware paragraph break."""
+
+        # Emphasis opened before this point does not reach the next block.
+        self.block_seq += 1
 
         # Compute the prefix that any following line must carry.
         prefix = self._continuation_prefix(ctx)
@@ -1172,6 +1187,9 @@ class HTMLMarkdownConverter(HTMLConverter):
             # Prevent plain text from becoming a Markdown block
             content = self._escape_line_start(content)
 
+        # A redundant tag shares the delimiter of the frame around it.
+        ctx = ctx.get("emphasis_parent", ctx)
+
         # Keep leading whitespace outside an emphasis delimiter.
         if ctx.get("emphasis_delim") and not ctx["emphasis_started"]:
             stripped = content.lstrip(self._ASCII_WHITESPACE)
@@ -1298,6 +1316,9 @@ class HTMLMarkdownConverter(HTMLConverter):
                 ):
                     self._result.append(self.BLOCK_END)
 
+                    # Emphasis opened before the item does not reach into it.
+                    self.block_seq += 1
+
                     # Restate an enclosing quote prefix
                     if ctx["quote_depth"]:
                         self._result.append(
@@ -1416,6 +1437,8 @@ class HTMLMarkdownConverter(HTMLConverter):
                         tag,
                         do_store=cell_ctx["table_do_store"],
                         cell_result_start=len(self._result),
+                        # Emphasis around the table does not reach the cell.
+                        emphasis={},
                     )
                 )
                 return
@@ -1493,6 +1516,17 @@ class HTMLMarkdownConverter(HTMLConverter):
             # A frame validates closing tags and relocates edge whitespace.
             delim = "**" if tag in ("strong", "b") else "*"
 
+            if ctx["emphasis"].get(delim) == self.block_seq:
+                # The text is already bold or italic.  Another delimiter would
+                # end that span instead of nesting inside of it.
+                self._push_frame(
+                    self._make_frame(
+                        tag,
+                        emphasis_parent=ctx.get("emphasis_parent", ctx),
+                    )
+                )
+                return
+
             # Emit a delimiter only when its frame passed the depth limit.
             if self._push_frame(
                 self._make_frame(
@@ -1502,6 +1536,7 @@ class HTMLMarkdownConverter(HTMLConverter):
                     content_seq_at_open=self._content_seq,
                     # Exact delimiter index used when removing an empty span.
                     emphasis_result_start=len(self._result),
+                    emphasis={**ctx["emphasis"], delim: self.block_seq},
                 )
             ):
                 # Buffer the opening delimiter for the matching close tag.
@@ -1694,9 +1729,10 @@ class HTMLMarkdownConverter(HTMLConverter):
 
         if tag in ("strong", "b", "em", "i"):
             # Only a matching emphasis frame emits a closing delimiter.
-            if ctx["tag"] == tag and ctx.get("emphasis_delim"):
+            if ctx["tag"] == tag:
                 self._pop_to(tag)
-                self._close_emphasis_frame(ctx)
+                if ctx.get("emphasis_delim"):
+                    self._close_emphasis_frame(ctx)
             return
 
         # Pop frames created by container tags.

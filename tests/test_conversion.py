@@ -2401,6 +2401,34 @@ def test_conversion_html_to_markdown_emphasis():
     assert to_md("<em>italic</em>") == "*italic*"
     assert to_md("<strong>A</strong><strong>B</strong>") == "**A****B**"
 
+    # Emphasis nested in the same emphasis needs no delimiters of its own.
+    assert to_md("<b>a <b>b</b> c</b>") == "**a b c**"
+    assert to_md("<strong>a <b>b</b></strong> c") == "**a b** c"
+    assert to_md("<b><strong> a</strong></b>") == "**a**"
+    assert to_md("<b>a <i>b <b>c</b></i></b>") == "**a *b c***"
+    assert to_md("<em>a<i></i></em>") == "*a*"
+    assert to_md("<b><b>a") == "**a**"
+
+    # Emphasis ends with its block, so a tag in a later block is still needed.
+    assert to_md("<b>a<p>b <b>c</b></p></b>") == "**a\n\nb **c**\n\n**"
+    assert to_md("<b>a<h2>b <b>c</b></h2></b>") == "**a\n## b **c**\n**"
+    assert to_md("<b>a<ul><li><b>c</b></li></ul></b>") == (
+        "**a\n\n- **c**\n\n**"
+    )
+    assert to_md("<b>a<li><b>c</b></li></b>") == "**a\n- **c**\n**"
+    assert to_md("<b>a<samp>b</samp><b>c</b>") == ("**a\n```\nb\n```\n**c****")
+    assert to_md("<b>a<blockquote><b>c</b></blockquote></b>") == (
+        "**a\n\n> **c**\n\n**"
+    )
+
+    # A line break stays inside its block, so the tag is still redundant.
+    assert to_md("<b>a<br><b>c</b></b>") == "**a  \nc**"
+
+    # A table cell is separate text, even in a row that has no table.
+    assert to_md("<b><tr><td><b>c</b></td></tr></b>") == (
+        "**\n| **c** |\n| --- |\n\n**"
+    )
+
     # Empty block content inside emphasis must not leave an opening delimiter.
     assert to_md("<em><ul><li></li></ul></em>x") == "x"
     assert to_md("a<em><ul><li></li></ul></em>b") == "ab"
