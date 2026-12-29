@@ -25,90 +25,314 @@
 # ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 # POSSIBILITY OF SUCH DAMAGE.
 
-"""Offline Adafruit IO feed tests."""
+# Disable logging for a cleaner testing output
+from json import loads
+import logging
+from unittest import mock
+from urllib.parse import urlparse
 
-from unittest.mock import patch
-
+from helpers import AppriseURLTester
 import pytest
 import requests
 
 from apprise import Apprise, NotifyType
+from apprise.exception import AppriseImproperlyConfigured
+from apprise.plugins.adafruitio import AdafruitIOMode, NotifyAdafruitIO
 
+logging.disable(logging.CRITICAL)
+
+# A URL that writes to a single feed
 URL = "adafruitio://sample:aio_Demo123@home.it-alerts"
+
+# Our Testing URLs
+apprise_url_tests = (
+    (
+        "adafruitio://",
+        {
+            # No username, key or feed
+            "instance": AppriseImproperlyConfigured,
+        },
+    ),
+    (
+        "adafruitio://feed",
+        {
+            # No username or key
+            "instance": AppriseImproperlyConfigured,
+        },
+    ),
+    (
+        "adafruitio://sample@feed",
+        {
+            # No key
+            "instance": AppriseImproperlyConfigured,
+        },
+    ),
+    (
+        "adafruitio://..:aio_Demo123@feed",
+        {
+            # Invalid username
+            "instance": AppriseImproperlyConfigured,
+        },
+    ),
+    (
+        "adafruitio://sample:aio%0ADemo@feed",
+        {
+            # Invalid key
+            "instance": AppriseImproperlyConfigured,
+        },
+    ),
+    (
+        "adafruitio://sample:aio_Demo123@feed?mode=invalid",
+        {
+            # Invalid mode
+            "instance": AppriseImproperlyConfigured,
+        },
+    ),
+    (
+        "adafruitio://sample:aio_Demo123@feed:8080",
+        {
+            # A port is not supported
+            "instance": None,
+        },
+    ),
+    (
+        "adafruitio://sample:aio_Demo123@",
+        {
+            # No feed to notify
+            "instance": NotifyAdafruitIO,
+            "notify_response": False,
+        },
+    ),
+    (
+        "adafruitio://sample:aio_Demo123@../bad%2Fkey",
+        {
+            # Only invalid feeds
+            "instance": NotifyAdafruitIO,
+            "notify_response": False,
+        },
+    ),
+    (
+        "adafruitio://sample:aio_Demo123@feed",
+        {
+            "instance": NotifyAdafruitIO,
+            "privacy_url": "adafruitio://sample:a...3@feed/",
+        },
+    ),
+    (
+        "adafruitio://sample:aio_Demo123@feed/lab.alerts",
+        {
+            # More than one feed
+            "instance": NotifyAdafruitIO,
+            "privacy_url": "adafruitio://sample:a...3@feed/lab.alerts/",
+        },
+    ),
+    (
+        "adafruitio://sample:aio_Demo123@feed?to=second,third",
+        {
+            "instance": NotifyAdafruitIO,
+            "privacy_url": "adafruitio://sample:a...3@feed/second/third/",
+        },
+    ),
+    (
+        "adafruitio://sample:aio_Demo123@feed?mode=severity",
+        {
+            "instance": NotifyAdafruitIO,
+        },
+    ),
+    (
+        "adafruitio://sample:aio_Demo123@feed",
+        {
+            "instance": NotifyAdafruitIO,
+            # A created response is also a success
+            "requests_response_code": requests.codes.created,
+        },
+    ),
+    (
+        "adafruitio://sample:aio_Demo123@feed",
+        {
+            "instance": NotifyAdafruitIO,
+            # throw a bizarre code forcing us to fail to look it up
+            "response": False,
+            "requests_response_code": 999,
+        },
+    ),
+    (
+        "adafruitio://sample:aio_Demo123@feed",
+        {
+            "instance": NotifyAdafruitIO,
+            # Rate limited
+            "response": False,
+            "requests_response_code": requests.codes.too_many_requests,
+        },
+    ),
+    (
+        "adafruitio://sample:aio_Demo123@feed",
+        {
+            "instance": NotifyAdafruitIO,
+            "response": False,
+            "requests_response_code": requests.codes.internal_server_error,
+        },
+    ),
+    (
+        "adafruitio://sample:aio_Demo123@feed",
+        {
+            "instance": NotifyAdafruitIO,
+            # Throws a series of i/o exceptions with this flag
+            # is set and tests that we gracefully handle them
+            "test_requests_exceptions": True,
+        },
+    ),
+)
 
 
 @pytest.fixture
 def post():
-    with patch("apprise.plugins.adafruitio.requests.post") as mock:
-        mock.return_value.status_code = 200
-        yield mock
+    """Accept every request without reaching the network."""
+    with mock.patch("requests.post") as mock_post:
+        mock_post.return_value = requests.Response()
+        mock_post.return_value.status_code = requests.codes.ok
+        yield mock_post
+
+
+def values(post):
+    """Return the value written by each request."""
+    return [loads(c.kwargs["data"])["value"] for c in post.call_args_list]
+
+
+def test_plugin_adafruitio_urls():
+    """NotifyAdafruitIO() Apprise URLs."""
+    AppriseURLTester(tests=apprise_url_tests).run_all()
 
 
 @pytest.mark.parametrize(
-    ("opt", "expected"), [("", "Home: Ready"), ("?mode=severity", "success")]
+    ("options", "expected"),
+    [("", "Home: Ready"), ("?mode=severity", "success")],
 )
-def test_publish(post, opt, expected):
+def test_plugin_adafruitio_send(post, options, expected):
+    """The request holds the value and the key."""
     app = Apprise()
-    assert app.add(URL + opt)
-    obj = app[0]
-    assert "aio_Demo123" not in obj.url(privacy=True)
-    assert Apprise.instantiate(obj.url()).url() == obj.url()
+    assert app.add(URL + options)
     assert app.notify(
         title="Home", body="Ready", notify_type=NotifyType.SUCCESS
     )
-    post.assert_called_once()
-    args, kwargs = post.call_args
-    assert args == (
-        "https://io.adafruit.com/api/v2/sample/feeds/home.it-alerts/data",
-    )
-    assert kwargs["headers"]["X-AIO-Key"] == "aio_Demo123"
-    assert kwargs["json"] == {"value": expected}
-    assert kwargs["verify"] and not kwargs["allow_redirects"]
+
+    assert post.call_count == 1
+    url = urlparse(post.call_args.args[0])
+    assert url.scheme == "https"
+    assert url.hostname == "io.adafruit.com"
+    assert url.path == "/api/v2/sample/feeds/home.it-alerts/data"
+    assert post.call_args.kwargs["headers"]["X-AIO-Key"] == "aio_Demo123"
+    assert values(post) == [expected]
 
 
-@pytest.mark.parametrize(
-    "url",
-    [
-        "adafruitio://feed",
-        "adafruitio://sample:key@..",
-        URL + "/extra",
-        URL + ":8080",
-        URL + "?mode=other",
-        "adafruitio://sample:key@bad%2Fkey",
-    ],
-)
-def test_invalid(url, post):
-    assert not Apprise().add(url)
-    post.assert_not_called()
-
-
-@pytest.mark.parametrize("status", [200, 201, 301, 401, 403, 404, 429, 500])
-def test_status(post, status):
-    post.return_value.status_code = status
-    assert Apprise.instantiate(URL).send("ok") == (status in (200, 201))
-
-
-def test_timeout(post, caplog):
-    post.side_effect = requests.Timeout("aio_Demo123")
-    assert not Apprise.instantiate(URL).send("msg")
-    assert "aio_Demo123" not in caplog.text
-
-
-def test_bytes(post):
-    assert not Apprise.instantiate(URL).send("é" * 513)
-    post.assert_not_called()
-    assert Apprise.instantiate(URL).send("é" * 512)
+def test_plugin_adafruitio_title_or_body(post):
+    """The separator only appears between a title and a body."""
+    obj = Apprise.instantiate(URL)
+    assert obj.notify(body="Ready")
+    assert obj.notify(body=" ", title="Home")
+    assert values(post) == ["Ready", "Home"]
 
 
 @pytest.mark.parametrize("level", list(NotifyType))
-def test_severity_only(post, level):
+def test_plugin_adafruitio_severity(post, level):
+    """Severity mode never writes the message text."""
     obj = Apprise.instantiate(URL + "?mode=severity")
-    assert obj.send(body="details", title="subject", notify_type=level)
-    assert post.call_args.kwargs["json"] == {"value": level.value}
+    assert obj.notify(body="details", title="subject", notify_type=level)
+    assert values(post) == [level.value]
 
 
-def test_plain_feed_without_title(post):
-    obj = Apprise.instantiate("adafruitio://sample:aio_Demo123@alerts")
-    assert obj.send(body="Ready")
-    assert post.call_args.args[0].endswith("/feeds/alerts/data")
-    assert post.call_args.kwargs["json"] == {"value": "Ready"}
+def test_plugin_adafruitio_mode(post):
+    """A blank mode is the default and letter case is ignored."""
+    assert Apprise.instantiate(URL + "?mode=").mode == AdafruitIOMode.TEXT
+    assert (
+        Apprise.instantiate(URL + "?mode=Severity").mode
+        == AdafruitIOMode.SEVERITY
+    )
+
+
+def test_plugin_adafruitio_request_options(post):
+    """The verify and redirect options reach the request."""
+    for flag in (True, False):
+        option = "yes" if flag else "no"
+        obj = Apprise.instantiate(f"{URL}?verify={option}&redirect={option}")
+        assert obj.notify(body="Ready")
+        assert post.call_args.kwargs["verify"] is flag
+        assert post.call_args.kwargs["allow_redirects"] is flag
+
+
+def test_plugin_adafruitio_overflow(post):
+    """Long text is only cut when asked to, and is measured in bytes."""
+    body = "\u00e9 " * 1000
+
+    # Relayed as is; a feed without history accepts 100KB
+    assert Apprise.instantiate(URL).notify(body=body, title="Home")
+    assert values(post) == [f"Home: {body}".rstrip()]
+
+    # Shortened to fit
+    post.reset_mock()
+    obj = Apprise.instantiate(URL + "?overflow=truncate")
+    assert obj.notify(body=body, title="Home")
+    assert len(values(post)) == 1
+    assert len(values(post)[0].encode("utf-8")) <= 1024
+
+    # Sent in pieces
+    post.reset_mock()
+    obj = Apprise.instantiate(URL + "?overflow=split")
+    assert obj.notify(body=body, title="Home")
+    assert len(values(post)) > 1
+    assert all(len(v.encode("utf-8")) <= 1024 for v in values(post))
+    assert sum(v.count("\u00e9") for v in values(post)) == 1000
+
+
+def test_plugin_adafruitio_repeated_feeds(post):
+    """A feed listed more than once is written to once."""
+    obj = Apprise.instantiate(
+        "adafruitio://sample:aio_Demo123@one/two/one?to=two,three"
+    )
+    assert obj.targets == ["one", "two", "three"]
+    assert len(obj) == 3
+    assert obj.notify(body="Ready")
+    assert post.call_count == 3
+
+    # A Python list behaves the same way
+    obj = NotifyAdafruitIO(
+        user="sample", password="aio_Demo123", targets=["one", "one"]
+    )
+    assert obj.targets == ["one"]
+
+
+def test_plugin_adafruitio_invalid_feeds_kept(post):
+    """Refused feeds stay refused after a url() round trip."""
+    obj = Apprise.instantiate(
+        "adafruitio://sample:aio_Demo123@../good/a.b.c/bad%3Fkey"
+    )
+    again = Apprise.instantiate(obj.url())
+    for entry in (obj, again):
+        assert entry.targets == ["good"]
+        assert entry.invalid_targets == ["..", "a.b.c", "bad?key"]
+
+    # Only the valid feed is contacted
+    assert again.notify(body="Ready")
+    assert post.call_count == 1
+
+
+def test_plugin_adafruitio_key_not_logged(post, caplog):
+    """The key never appears in a warning or an error."""
+    logging.disable(logging.NOTSET)
+    try:
+        with caplog.at_level(logging.WARNING):
+            # A key that is refused
+            with pytest.raises(AppriseImproperlyConfigured) as error:
+                NotifyAdafruitIO(user="sample", password="aio Secret")
+            assert "Secret" not in str(error.value)
+
+            # A failure that repeats the key back
+            post.side_effect = requests.Timeout("aio_Demo123")
+            assert not Apprise.instantiate(URL).notify(body="Ready")
+
+    finally:
+        logging.disable(logging.CRITICAL)
+
+    assert caplog.text
+    assert "Secret" not in caplog.text
+    assert "aio_Demo123" not in caplog.text
