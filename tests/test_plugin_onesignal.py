@@ -25,7 +25,7 @@
 # ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 # POSSIBILITY OF SUCH DAMAGE.
 
-from json import loads
+from json import dumps, loads
 
 # Disable logging for a cleaner testing output
 import logging
@@ -689,6 +689,108 @@ def test_plugin_onesignal_retry_skips_delivered(mock_post):
     assert not aobj.notify(body="hello world")
 
     # The user batch went out once, the segment batch was retried
+    sent = [loads(c[1]["data"]) for c in mock_post.call_args_list]
+    assert sum("include_external_user_ids" in p for p in sent) == 1
+    assert sum("included_segments" in p for p in sent) == 2
+
+
+@pytest.mark.parametrize(
+    "content,expected",
+    [
+        # Accepted
+        (dumps({"id": "b98881cc-1e94-4366-bbd9-db8f3429292b"}).encode(), True),
+        # Accepted, but some of the targets were skipped
+        (
+            dumps(
+                {
+                    "id": "b98881cc-1e94-4366-bbd9-db8f3429292b",
+                    "errors": {"invalid_player_ids": ["player2"]},
+                }
+            ).encode(),
+            True,
+        ),
+        # Nobody to send it to
+        (
+            dumps(
+                {
+                    "id": "",
+                    "errors": ["All included players are not subscribed"],
+                }
+            ).encode(),
+            False,
+        ),
+        (dumps({"id": None}).encode(), False),
+        (
+            dumps(
+                {"errors": ["All included players are not subscribed"]}
+            ).encode(),
+            False,
+        ),
+        # Nothing to go on but the HTTP status
+        (b"{}", True),
+        (b"[]", True),
+        (b"not json", True),
+        (b"", True),
+        (None, True),
+    ],
+)
+@mock.patch("requests.post")
+def test_plugin_onesignal_not_sent(mock_post, content, expected):
+    """OneSignal() reports a message that was not sent with an HTTP 200."""
+    mock_post.return_value = mock.Mock(
+        content=content, status_code=requests.codes.ok
+    )
+
+    obj = Apprise.instantiate("onesignal://appid@apikey/player1/player2")
+    assert isinstance(obj, NotifyOneSignal)
+    assert obj.send(body="test") is expected
+
+
+@mock.patch("requests.post")
+def test_plugin_onesignal_not_sent_log(mock_post, caplog):
+    """OneSignal() keeps the reply to an unsent message out of warnings."""
+    mock_post.return_value = mock.Mock(
+        content=b'{"id": "", "errors": ["my reason"]}',
+        status_code=requests.codes.ok,
+    )
+
+    obj = Apprise.instantiate("onesignal://appid@apikey/player1")
+    logging.disable(logging.NOTSET)
+    try:
+        with caplog.at_level(logging.DEBUG, logger="apprise"):
+            assert obj.send(body="test") is False
+
+    finally:
+        logging.disable(logging.CRITICAL)
+
+    warnings = [
+        r.getMessage() for r in caplog.records if r.levelno == logging.WARNING
+    ]
+    assert len(warnings) == 1
+    assert "my reason" not in warnings[0]
+
+    # The reply is still there for those who need to debug
+    assert "my reason" in caplog.text
+
+
+@mock.patch("requests.post")
+def test_plugin_onesignal_not_sent_retry(mock_post):
+    """OneSignal() retries only the targets that nothing was sent to."""
+
+    def respond(*args, **kwargs):
+        # Nobody is subscribed in our segment
+        sent = "included_segments" not in loads(kwargs["data"])
+        return mock.Mock(
+            content=dumps({"id": "abc" if sent else ""}).encode(),
+            status_code=requests.codes.ok,
+        )
+
+    mock_post.side_effect = respond
+
+    aobj = Apprise()
+    assert aobj.add("onesignal://appid@apikey/@user1/#segment1?retry=1&wait=0")
+    assert not aobj.notify(body="hello world")
+
     sent = [loads(c[1]["data"]) for c in mock_post.call_args_list]
     assert sum("include_external_user_ids" in p for p in sent) == 1
     assert sum("included_segments" in p for p in sent) == 2
