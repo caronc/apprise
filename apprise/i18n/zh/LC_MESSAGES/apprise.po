@@ -58,6 +58,10 @@ msgstr "基于网络"
 msgid "Memory"
 msgstr "内存"
 
+#: apprise/plugins/adafruitio.py:158
+msgid "Paid Account"
+msgstr "付费账户"
+
 #: apprise/plugins/__init__.py:282
 msgid "Schema"
 msgstr "架构"

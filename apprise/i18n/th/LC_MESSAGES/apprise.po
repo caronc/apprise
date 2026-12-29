@@ -58,6 +58,10 @@ msgstr "อยู่บนเว็บ"
 msgid "Memory"
 msgstr "หน่วยความจำ"
 
+#: apprise/plugins/adafruitio.py:158
+msgid "Paid Account"
+msgstr "บัญชีแบบชำระเงิน"
+
 #: apprise/plugins/__init__.py:282
 msgid "Schema"
 msgstr "สคีมา"

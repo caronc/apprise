@@ -134,6 +134,12 @@ apprise_url_tests = (
         },
     ),
     (
+        "adafruitio://sample:aio_Demo123@feed?paid=yes",
+        {
+            "instance": NotifyAdafruitIO,
+        },
+    ),
+    (
         "adafruitio://sample:aio_Demo123@feed?mode=severity",
         {
             "instance": NotifyAdafruitIO,
@@ -248,6 +254,28 @@ def test_plugin_adafruitio_mode(post):
         Apprise.instantiate(URL + "?mode=Severity").mode
         == AdafruitIOMode.SEVERITY
     )
+
+
+@pytest.mark.parametrize(
+    ("options", "paid", "wait"),
+    [
+        ("", False, 2.0),
+        ("?paid=", False, 2.0),
+        ("?paid=no", False, 2.0),
+        ("?paid=yes", True, 1.0),
+    ],
+)
+def test_plugin_adafruitio_paid(mocker, options, paid, wait):
+    """A paid account waits less between requests."""
+    # The test suite turns throttling off for every plugin; undo that here
+    # so the real setting is read
+    mocker.stopall()
+
+    # The setting is kept after a url() round trip
+    obj = Apprise.instantiate(URL + options)
+    for entry in (obj, Apprise.instantiate(obj.url())):
+        assert entry.paid is paid
+        assert entry.request_rate_per_sec == wait
 
 
 def test_plugin_adafruitio_request_options(post):

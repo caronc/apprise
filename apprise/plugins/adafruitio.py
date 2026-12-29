@@ -35,6 +35,7 @@
 #     adafruitio://{username}:{io_key}@{feed_key}
 #     adafruitio://{username}:{io_key}@{feed_key1}/{feed_key2}
 #     adafruitio://{username}:{io_key}@{feed_key}?mode=severity
+#     adafruitio://{username}:{io_key}@{feed_key}?paid=yes
 #
 # Resources:
 # - https://io.adafruit.com/api/docs/http.html
@@ -49,7 +50,7 @@ import requests
 from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
-from ..utils.parse import parse_choice, parse_list, validate_regex
+from ..utils.parse import parse_bool, parse_choice, parse_list, validate_regex
 from .base import NotifyBase
 
 # Extend HTTP Error Messages
@@ -96,10 +97,6 @@ class NotifyAdafruitIO(NotifyBase):
 
     # Adafruit IO URL used to add a value to a feed
     notify_url = "https://io.adafruit.com/api/v2/{user}/feeds/{feed}/data"
-
-    # Free accounts may write 30 values a minute, so wait 2 seconds
-    # between requests to stay within that limit.
-    request_rate_per_sec = 2.0
 
     # A feed that keeps its history accepts 1KB per value.  A feed with its
     # history turned off accepts 100KB.
@@ -157,6 +154,11 @@ class NotifyAdafruitIO(NotifyBase):
                 "values": ADAFRUITIO_MODES,
                 "default": AdafruitIOMode.TEXT,
             },
+            "paid": {
+                "name": _("Paid Account"),
+                "type": "bool",
+                "default": False,
+            },
             "to": {
                 "alias_of": "targets",
             },
@@ -167,6 +169,7 @@ class NotifyAdafruitIO(NotifyBase):
         self,
         targets: Optional[Union[str, list[str]]] = None,
         mode: Optional[str] = None,
+        paid: Optional[bool] = None,
         **kwargs: Any,
     ) -> None:
         """Initialize Adafruit IO Object."""
@@ -200,6 +203,13 @@ class NotifyAdafruitIO(NotifyBase):
             msg = f"The Adafruit IO mode specified ({mode}) is invalid."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
+
+        # A paid (IO+) account is allowed to write more often
+        self.paid = (
+            self.template_args["paid"]["default"]
+            if paid is None
+            else bool(paid)
+        )
 
         # The feeds to write to
         self.targets = []
@@ -331,6 +341,13 @@ class NotifyAdafruitIO(NotifyBase):
         return not has_error
 
     @property
+    def request_rate_per_sec(self) -> float:
+        """Seconds to wait between requests for the type of account."""
+        # A paid (IO+) account may write 60 values a minute, and a free one
+        # may write 30.
+        return 1.0 if self.paid else 2.0
+
+    @property
     def url_identifier(self) -> tuple[str, str, str]:
         """Returns all of the identifiers that make this URL unique from
         another simliar one.
@@ -349,7 +366,10 @@ class NotifyAdafruitIO(NotifyBase):
         """Returns the URL built dynamically based on specified arguments."""
 
         # Define any URL parameters
-        params = {"mode": self.mode}
+        params = {
+            "mode": self.mode,
+            "paid": "yes" if self.paid else "no",
+        }
 
         # Extend our parameters
         params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
@@ -398,5 +418,12 @@ class NotifyAdafruitIO(NotifyBase):
         # Get our mode if one was given
         if "mode" in results["qsd"] and results["qsd"]["mode"]:
             results["mode"] = NotifyAdafruitIO.unquote(results["qsd"]["mode"])
+
+        # Get our paid account flag if one was given
+        if "paid" in results["qsd"] and results["qsd"]["paid"]:
+            results["paid"] = parse_bool(
+                results["qsd"]["paid"],
+                NotifyAdafruitIO.template_args["paid"]["default"],
+            )
 
         return results

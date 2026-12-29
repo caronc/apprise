@@ -58,6 +58,10 @@ msgstr "웹 기반"
 msgid "Memory"
 msgstr "메모리"
 
+#: apprise/plugins/adafruitio.py:158
+msgid "Paid Account"
+msgstr "유료 계정"
+
 #: apprise/plugins/__init__.py:282
 msgid "Schema"
 msgstr "스키마"

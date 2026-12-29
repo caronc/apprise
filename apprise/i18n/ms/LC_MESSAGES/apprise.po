@@ -58,6 +58,10 @@ msgstr "Berasaskan web"
 msgid "Memory"
 msgstr "Memori"
 
+#: apprise/plugins/adafruitio.py:158
+msgid "Paid Account"
+msgstr "Akaun Berbayar"
+
 #: apprise/plugins/__init__.py:282
 msgid "Schema"
 msgstr "Skema"

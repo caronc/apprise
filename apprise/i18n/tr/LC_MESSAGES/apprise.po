@@ -58,6 +58,10 @@ msgstr "Web tabanlı"
 msgid "Memory"
 msgstr "Bellek"
 
+#: apprise/plugins/adafruitio.py:158
+msgid "Paid Account"
+msgstr "Ücretli Hesap"
+
 #: apprise/plugins/__init__.py:282
 msgid "Schema"
 msgstr "Şema"
