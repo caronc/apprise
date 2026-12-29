@@ -434,14 +434,18 @@ def is_domain_service_target(entry, domain="notify"):
     }
 
 
-def is_phone_no(phone, min_len=10):
+def is_phone_no(
+    phone: Any, min_len: int = 10, max_len: int = 14
+) -> Union[bool, dict[str, str]]:
     """Determine if the specified entry is a phone number.
 
     Args:
         phone (str): The string you want to check.
         min_len (int): Defines the smallest expected length of the phone
-                       before it's to be considered invalid. By default
-                       the phone number can't be any larger then 14
+                       before it's to be considered invalid.
+        max_len (int): Defines the largest length the phone can be before
+                       it's to be considered invalid. By default the phone
+                       number can't be any larger then 14
 
     Returns:
         bool: Returns False if the address specified is not a phone number
@@ -476,7 +480,7 @@ def is_phone_no(phone, min_len=10):
 
     # Tidy phone number up first
     phone = re.sub(r"[^\d]+", "", phone)
-    if len(phone) > 14 or len(phone) < min_len:
+    if len(phone) > max_len or len(phone) < min_len:
         # Invalid phone number
         return False
 

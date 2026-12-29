@@ -2336,6 +2336,11 @@ def test_is_phone_no():
     assert utils.parse.is_phone_no("abc", min_len=0) is False
     assert utils.parse.is_phone_no("", min_len=0) is False
 
+    # The largest length accepted can be changed
+    assert utils.parse.is_phone_no("1" * 15) is False
+    assert utils.parse.is_phone_no("1" * 15, max_len=15)["full"] == "1" * 15
+    assert utils.parse.is_phone_no("1" * 16, max_len=15) is False
+
     # Ambigious, but will document it here in this test as such
     results = utils.parse.is_phone_no("+((()))--+", min_len=0)
     assert results["country"] == ""
