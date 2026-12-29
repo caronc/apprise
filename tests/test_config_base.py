@@ -3354,9 +3354,58 @@ def test_yaml_alias_depth_is_refused():
 
 
 @pytest.mark.parametrize(
+    "content, services, includes",
+    (
+        # Spaces around the equal sign
+        ("alerts = json://localhost", 1, 0),
+        ("alerts =\tjson://localhost", 1, 0),
+        ("= json://localhost", 1, 0),
+        # A priority does not make it YAML
+        ("1:alerts = json://localhost", 1, 0),
+        # An include comes first
+        ("include /etc/apprise.cfg", 0, 1),
+        ("include\thttp://localhost/cfg\njson://localhost", 1, 1),
+        ("# comment\n  Include other.cfg\njson://localhost", 1, 1),
+    ),
+)
+def test_config_text_detected_as_parsed(content, services, includes):
+    """A first line that TEXT parsing accepts is detected as TEXT."""
+    assert ConfigBase.detect_config_format(content) is ConfigFormat.TEXT
+
+    # No format is given here, so it has to be detected
+    result, config = ConfigBase.config_parse(content)
+    assert len(result) == services
+    assert len(config) == includes
+
+    # Raw text can only be added once its format is known
+    ac = AppriseConfig()
+    assert ac.add_config(content) is True
+    assert len(ac.services()) == services
+
+
+@pytest.mark.parametrize(
+    "content, detected",
+    (
+        # The YAML keyword is followed by a colon
+        ("include: /etc/apprise.cfg", ConfigFormat.YAML),
+        ("include:\n  - http://localhost/cfg", ConfigFormat.YAML),
+        # There is nothing to include
+        ("include", None),
+        ("include ", None),
+        # Not the include keyword
+        ("includes /etc/apprise.cfg", None),
+    ),
+)
+def test_config_include_detection(content, detected):
+    """Only a TEXT include line is detected as TEXT."""
+    assert ConfigBase.detect_config_format(content) is detected
+
+
+@pytest.mark.parametrize(
     "content,detected",
     (
         (" " * 131000 + "!", None),
+        ("include" + " " * 131000, None),
         ("a" + " " * 131000 + "!", None),
         ("a" + " " * 131000 + "=!", None),
         ("a=" + " " * 131000 + "!", None),

@@ -552,12 +552,15 @@ class ConfigBase(URLBase):
         #  - If we find a string that starts with a URL, or our tag
         #     definitions (accepting commas) followed by an equal sign we know
         #     we're dealing with a TEXT format.
+        #  - The include keyword followed by a space is a TEXT format too; it
+        #     is followed by a colon in a YAML file.
 
         # Define what a valid line should look like.
         # The tag group allows an optional "N:" priority prefix so that
         # "2:endpoint=ntfy://..." is recognised as TEXT format.
         # A tag group assignment such as "family=me,wife" carries tags instead
         # of a URL on the right hand side; it is TEXT format as well.
+        # Spaces may follow the equal sign, the same as when TEXT is parsed.
         # YAML document markers ("---" and "...") and directives ("%YAML 1.1",
         # "%TAG ...") carry no format of their own; they are skipped like
         # comments so detection still begins on the first real entry.
@@ -567,7 +570,8 @@ class ConfigBase(URLBase):
             r"^(?P<line>([;#]+(?P<comment>.*))|"
             r"((-{3}|\.{3})(\s.*)?)|"
             r"(%[^\r\n]*)|"
-            r"(?P<text>((?P<tag>[ \t,a-z0-9_:-]*)=)?[a-z0-9]+://.*)|"
+            r"(?P<text>((?P<tag>[ \t,a-z0-9_:-]*)=\s*)?[a-z0-9]+://.*|"
+            r"include\s+[^\s:].*)|"
             r"((?P<yaml>[a-z0-9]+):.*)|"
             r"(?P<assign>[ \t,a-z0-9_:-]*=[a-z0-9, \t_-]+))?$",
             re.I,
