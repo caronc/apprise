@@ -383,6 +383,7 @@ class NotifyNtfy(NotifyBase):
         # Our filename (if defined)
         self.filename = filename
 
+        # A clickthrough option for notifications
         self.click = click if isinstance(click, str) else None
 
         # Time delay for notifications (various string formats)
@@ -673,7 +674,9 @@ class NotifyNtfy(NotifyBase):
             headers["X-Delay"] = self.delay
 
         if self.click is not None:
-            # The link keeps its own escapes; any other % is a literal one.
+            # Support Internationalized URLs
+            # Escapes already in the link (such as %20) are kept as they are.
+            # A % that is not part of an escape is sent as %25.
             headers["X-Click"] = quote(
                 INVALID_PERCENT_ESCAPE.sub("%25", self.click),
                 safe=URL_ENCODED_PATH_SAFE_CHARS + "?#[],;",

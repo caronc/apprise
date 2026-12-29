@@ -1006,6 +1006,35 @@ def test_plugin_ntfy_internationalized_urls(mock_post):
     assert apprise.Apprise.instantiate(obj.url()).url() == obj.url()
 
 
+@pytest.mark.parametrize(
+    "click,expected",
+    [
+        # Escapes and a plus sign are kept
+        ("https://localhost/a%20b?q=a+b", "https://localhost/a%20b?q=a+b"),
+        # A percent sign on its own is encoded
+        ("https://localhost/?d=50% off", "https://localhost/?d=50%25%20off"),
+        # IPv6 addresses keep their brackets
+        ("http://[::1]:8080/a", "http://[::1]:8080/a"),
+        # Android app links keep their separators
+        ("intent://a/#Intent;scheme=b;end", "intent://a/#Intent;scheme=b;end"),
+        # Line breaks can not start another header
+        ("https://localhost/\r\nX-A: b", "https://localhost/%0D%0AX-A:%20b"),
+    ],
+)
+@mock.patch("requests.post")
+def test_plugin_ntfy_click_encoding(mock_post, click, expected):
+    """A link is encoded once, before and after a URL round trip."""
+    mock_post.return_value = mock.Mock(content=b"", status_code=200)
+    obj = NotifyNtfy(host="localhost", targets=["topic"], click=click)
+
+    for entry in (obj, apprise.Apprise.instantiate(obj.url())):
+        # The link is stored as it was given
+        assert entry.click == click
+
+        assert entry.notify(body="body") is True
+        assert mock_post.call_args.kwargs["headers"]["X-Click"] == expected
+
+
 @pytest.mark.parametrize("letter,size", [("\U0001f600", 4), ("\u4e2d", 3)])
 @mock.patch("requests.post")
 def test_plugin_ntfy_limit_in_bytes(mock_post, letter, size):
