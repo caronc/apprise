@@ -2067,6 +2067,49 @@ def test_apprise_cli_empty_url(mock_request, tmpdir):
         assert mock_request.call_count == 0
 
 
+@mock.patch("apprise.cli.DEFAULT_CONFIG_PATHS", [])
+def test_apprise_cli_storage_empty_id(tmpdir):
+    """CLI: An empty storage ID matches nothing, like any unknown ID."""
+    runner = CliRunner()
+    config = tmpdir.join("apprise.cfg")
+    config.write("json://localhost")
+    storage = tmpdir.mkdir("storage")
+    base = ["--storage-path", str(storage), "--config", str(config)]
+
+    # Prepare two storage entries
+    for uid in ("aaaaaaaa", "bbbbbbbb"):
+        storage.mkdir(uid).join("cache.psdata").write("data")
+
+    # An empty ID gets the same answer as an unknown one
+    for uid in ("", "zzzz"):
+        # Nothing is listed, with or without the action
+        for args in (["list", uid], [uid]):
+            result = runner.invoke(cli.main, [*base, "storage", *args])
+            assert result.exit_code == 0
+            assert result.output.strip() == ""
+
+        # Nothing is removed
+        for args in (["clear"], ["prune", "--storage-prune-days", "0"]):
+            result = runner.invoke(cli.main, [*base, "storage", *args, uid])
+            assert result.exit_code == 0
+            assert len(storage.listdir()) == 2
+
+    # Only the ID that was named is removed when an empty one is beside it
+    result = runner.invoke(cli.main, [*base, "storage", "clear", "", "aaaa"])
+    assert result.exit_code == 0
+    assert [entry.basename for entry in storage.listdir()] == ["bbbbbbbb"]
+
+    # No ID at all still lists and clears everything
+    result = runner.invoke(cli.main, [*base, "storage", "list"])
+    assert result.exit_code == 0
+    assert "bbbbbbbb" in result.output
+    assert "json://localhost" in result.output
+
+    result = runner.invoke(cli.main, [*base, "storage", "clear"])
+    assert result.exit_code == 0
+    assert storage.listdir() == []
+
+
 @pytest.mark.parametrize(
     "prune_days, uid_length, expected",
     [
