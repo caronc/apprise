@@ -2034,6 +2034,39 @@ def test_apprise_cli_persistent_storage(tmpdir):
     N_MGR.unload_modules()
 
 
+@mock.patch("apprise.cli.DEFAULT_CONFIG_PATHS", [])
+@mock.patch("requests.request")
+def test_apprise_cli_empty_url(mock_request, tmpdir):
+    """CLI: An empty URL is not a short form of the storage keyword."""
+    mock_request.return_value = requests.Request()
+    mock_request.return_value.status_code = requests.codes.ok
+
+    runner = CliRunner()
+    base = ["--storage-path", str(tmpdir), "-b", "test body"]
+
+    # An unset variable in a script leaves an empty URL behind; nothing can be
+    # sent, so this must not be reported as a success
+    result = runner.invoke(cli.main, [*base, ""])
+    assert result.exit_code == 1
+    assert "You must specify at least one service URL" in result.output
+    assert mock_request.call_count == 0
+
+    # The other URLs are still notified, whatever the order they are in
+    for urls in (["", "json://localhost"], ["json://localhost", ""]):
+        mock_request.reset_mock()
+        result = runner.invoke(cli.main, [*base, *urls])
+        assert result.exit_code == 0
+        assert mock_request.call_count == 1
+
+    # The storage keyword can still be shortened
+    for keyword in ("storage", "stor", "s"):
+        mock_request.reset_mock()
+        result = runner.invoke(cli.main, [*base, keyword, "list"])
+        assert result.exit_code == 0
+        assert result.output.strip() == ""
+        assert mock_request.call_count == 0
+
+
 @pytest.mark.parametrize(
     "prune_days, uid_length, expected",
     [

@@ -1219,8 +1219,10 @@ def main(
     # Create our Apprise object
     a = Apprise(asset=asset, debug=debug)
 
-    # Track if we are performing a storage action
-    storage_action = bool(urls and "storage".startswith(urls[0]))
+    # Track if we are performing a storage action.  An empty first entry (such
+    # as an unset variable in a script) is a bad URL and not a short form of
+    # the storage keyword.
+    storage_action = bool(urls and urls[0] and "storage".startswith(urls[0]))
 
     # Save the original state; the storage block below always needs these.
     _in_storage_mode = storage_action
