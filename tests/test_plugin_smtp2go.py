@@ -26,11 +26,13 @@
 # POSSIBILITY OF SUCH DAMAGE.
 
 # Disable logging for a cleaner testing output
+from json import dumps, loads
 import logging
 import os
 from unittest import mock
 
 from helpers import AppriseURLTester
+import pytest
 import requests
 
 from apprise import Apprise, AppriseAttachment, NotifyType
@@ -436,3 +438,100 @@ def test_plugin_smtp2go_invalid_recipients_kept():
     obj2 = Apprise.instantiate(obj.url(privacy=False))
     assert obj2.targets == []
     assert obj2.invalid_targets == ["invalid", "bad@"]
+
+
+@pytest.mark.parametrize(
+    "data,expected",
+    [
+        # Accepted
+        ({"succeeded": 1, "failed": 0, "failures": [], "email_id": "a"}, True),
+        # The counters are optional
+        ({"email_id": "a"}, True),
+        # Failed
+        ({"succeeded": 0, "failed": 1, "failures": ["my reason"]}, False),
+        ({"succeeded": 0, "failed": 1}, False),
+        ({"failures": ["my reason"]}, False),
+        # Nothing to go on but the HTTP status
+        ({"failed": None, "failures": None}, True),
+        ({"failed": "?", "failures": "?"}, True),
+        ({}, True),
+        ([], True),
+        (None, True),
+    ],
+)
+@mock.patch("requests.post")
+def test_plugin_smtp2go_failed(mock_post, data, expected):
+    """NotifySMTP2Go() reports emails that failed with an HTTP 200."""
+    mock_post.return_value = mock.Mock(
+        content=dumps({"request_id": "abc", "data": data}).encode(),
+        status_code=requests.codes.ok,
+    )
+
+    obj = Apprise.instantiate("smtp2go://user@localhost.localdomain/abc123")
+    assert isinstance(obj, NotifySMTP2Go)
+    assert obj.send(body="test") is expected
+
+
+@pytest.mark.parametrize("content", [b"[]", b"not json", b"", None])
+@mock.patch("requests.post")
+def test_plugin_smtp2go_unreadable_reply(mock_post, content):
+    """NotifySMTP2Go() trusts the HTTP status if the reply can't be read."""
+    mock_post.return_value = mock.Mock(
+        content=content, status_code=requests.codes.ok
+    )
+
+    obj = Apprise.instantiate("smtp2go://user@localhost.localdomain/abc123")
+    assert obj.send(body="test") is True
+
+
+@mock.patch("requests.post")
+def test_plugin_smtp2go_failed_log(mock_post, caplog):
+    """NotifySMTP2Go() keeps the reply to a failed email out of warnings."""
+    mock_post.return_value = mock.Mock(
+        content=b'{"data": {"failed": 1, "failures": ["my reason"]}}',
+        status_code=requests.codes.ok,
+    )
+
+    obj = Apprise.instantiate("smtp2go://user@localhost.localdomain/abc123")
+    logging.disable(logging.NOTSET)
+    try:
+        with caplog.at_level(logging.DEBUG, logger="apprise"):
+            assert obj.send(body="test") is False
+
+    finally:
+        logging.disable(logging.CRITICAL)
+
+    warnings = [
+        r.getMessage() for r in caplog.records if r.levelno == logging.WARNING
+    ]
+    assert len(warnings) == 1
+    assert "my reason" not in warnings[0]
+
+    # The reply is still there for those who need to debug
+    assert "my reason" in caplog.text
+
+
+@mock.patch("requests.post")
+def test_plugin_smtp2go_failed_retry(mock_post):
+    """NotifySMTP2Go() retries only the emails that failed."""
+
+    def respond(*args, **kwargs):
+        # The second recipient is always refused
+        failed = int("user2@example.com" in loads(kwargs["data"])["to"][0])
+        return mock.Mock(
+            content=dumps({"data": {"failed": failed}}).encode(),
+            status_code=requests.codes.ok,
+        )
+
+    mock_post.side_effect = respond
+
+    aobj = Apprise()
+    assert aobj.add(
+        "smtp2go://no-reply@example.com/abc123/"
+        "user1@example.com/user2@example.com?retry=1&wait=0"
+    )
+    assert not aobj.notify(body="test")
+
+    sent = [loads(c[1]["data"])["to"][0] for c in mock_post.call_args_list]
+    assert sum("user1@example.com" in to for to in sent) == 1
+    assert sum("user2@example.com" in to for to in sent) == 2
