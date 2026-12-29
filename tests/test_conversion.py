@@ -1197,6 +1197,10 @@ def test_conversion_html_to_markdown_hardening():
     assert "text" in out_em
     assert out_em.replace("*", "").strip() == "text"
 
+    # Repeated emphasis shares one delimiter, so fill the stack with another
+    # tag to have the emphasis frame itself refused.
+    assert to_md("<body>" * depth + "<em>text</em>") == "text"
+
     # Same guard for <a> -- no unmatched "[" in the output.
     a_open = '<a href="https://example.com">' * depth
     a_close = "</a>" * depth
