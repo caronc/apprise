@@ -4068,15 +4068,16 @@ def test_conversion_split_dialect_chunk():
     assert pieces == ["\\*(`<]<[`<", "\\_]"]
     assert "".join(pieces).replace("x", "") == "".join(pieces)
 
-    # Many unmatched ``*`` markers must scale with input size. The generous
-    # limit allows slow test hosts while still catching severe regressions.
+    # Many unmatched ``*`` markers take about a second. A busy test host can
+    # need far longer, so this limit only catches a runaway split. How the
+    # cost grows with the input is checked further below.
     n = 20000
     body = ("*a " * (n // 3))[:n]
     start = default_timer()
     pieces = split_dialect_chunk(body, 160, identity)
     elapsed = default_timer() - start
     assert "".join(pieces) == body.replace("*", "\\*")
-    assert elapsed < 45.0
+    assert elapsed < 240.0
 
     # Exercise one real Slack-sized split and the shared repair path.
     slack_body = ("*a " * ((80000 + 2) // 3))[:80000]
@@ -4085,7 +4086,7 @@ def test_conversion_split_dialect_chunk():
     elapsed = default_timer() - start
 
     # Generous bound -- see the note on the equivalent check above.
-    assert elapsed < 90.0
+    assert elapsed < 240.0
 
     # Confirm the cost does not grow with the square of the body.
     small_n = 4000

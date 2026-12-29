@@ -40,6 +40,7 @@ import re
 import sys
 import tempfile
 import time
+import unicodedata
 from unittest import mock
 from urllib.parse import unquote
 
@@ -1671,6 +1672,43 @@ def test_is_uuid():
     assert utils.parse.is_uuid(valid + " ") is False
     assert utils.parse.is_uuid(valid + "\n") is False
     assert utils.parse.is_uuid(" " + valid) is False
+
+
+def test_is_config_id():
+    """A Config ID holds letters of any language, within its byte limit."""
+    is_config_id = utils.parse.is_config_id
+    for entry in ("a", "Team_1-b", "caf\u00e9", "\u65e5\u672c", "\u0664"):
+        assert is_config_id(entry) is True
+
+    for entry in ("", " ", "a b", "a\n", "a.b", "../a", "a%20", "\U0001f642"):
+        assert is_config_id(entry) is False
+
+    # Not text at all, or not a whole character
+    for entry in (None, 5, b"a", "\ud800"):
+        assert is_config_id(entry) is False
+
+    # Nothing blank or hidden is accepted, wherever it sits in the ID
+    for code in range(sys.maxunicode + 1):
+        char = chr(code)
+        if utils.parse.IS_CONFIG_ID.match(char):
+            assert char.isprintable()
+            assert not char.isspace()
+            assert unicodedata.category(char)[0] in "LN" or char in "_-"
+
+    for char in (
+        "\u115f\u1160\u3164\uffa0"  # Hangul fillers
+        "\u200b\u200c\u200d\u2060\ufeff"  # zero width
+        "\u200e\u202e\u00ad\ufe0f\u0301"  # direction, hyphen, marks
+        "\u00a0\u2003\u3000\u2028\u2800"  # spaces and blanks
+    ):
+        for entry in (char, f"a{char}b", f"{char}ab", f"ab{char}"):
+            assert is_config_id(entry) is False
+
+    # Each letter counts for the bytes it takes
+    for letter in ("a", "\u00e9", "\u65e5", "\U00020bb7"):
+        longest = utils.parse.CONFIG_ID_MAXLEN // len(letter.encode("utf-8"))
+        assert is_config_id(letter * longest) is True
+        assert is_config_id(letter * (longest + 1)) is False
 
 
 def test_is_hostname():
