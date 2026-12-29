@@ -69,8 +69,9 @@ class NotifyThreema(NotifyBase):
     # Threema Gateway uses the http protocol with JSON requests
     notify_url = "https://msgapi.threema.ch/send_simple"
 
-    # The maximum length of the body
+    # The maximum length of the body; Threema counts it in UTF-8 bytes
     body_maxlen = 3500
+    maxlen_in_bytes = True
 
     # No title support
     title_maxlen = 0
