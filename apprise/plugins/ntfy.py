@@ -46,11 +46,13 @@ from ..common import NotifyFormat, NotifyImageSize, NotifyType, OverflowMode
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
 from ..utils.parse import (
+    URL_ENCODED_PATH_SAFE_CHARS,
     is_hostname,
     parse_bool,
     parse_list,
     validate_regex,
 )
+from ..utils.urlfilter import INVALID_PERCENT_ESCAPE
 from .base import NotifyBase
 
 
@@ -381,17 +383,7 @@ class NotifyNtfy(NotifyBase):
         # Our filename (if defined)
         self.filename = filename
 
-        # A clickthrough option for notifications
-        # Support Internationalized URLs
-        self.click = (
-            None
-            if not isinstance(click, str)
-            else (
-                click
-                if not any(ord(char) > 127 for char in click)
-                else quote(click, safe=":/?&=[]")
-            )
-        )
+        self.click = click if isinstance(click, str) else None
 
         # Time delay for notifications (various string formats)
         self.delay = delay
@@ -681,7 +673,11 @@ class NotifyNtfy(NotifyBase):
             headers["X-Delay"] = self.delay
 
         if self.click is not None:
-            headers["X-Click"] = quote(self.click, safe=":/?@&=#")
+            # The link keeps its own escapes; any other % is a literal one.
+            headers["X-Click"] = quote(
+                INVALID_PERCENT_ESCAPE.sub("%25", self.click),
+                safe=URL_ENCODED_PATH_SAFE_CHARS + "?#[],;",
+            )
 
         if self.email is not None:
             headers["X-Email"] = self.email

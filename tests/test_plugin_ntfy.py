@@ -26,13 +26,15 @@
 # POSSIBILITY OF SUCH DAMAGE.
 
 from email.header import decode_header, make_header
+from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 
 # Disable logging for a cleaner testing output
 import logging
 import os
+from threading import Thread
 from unittest import mock
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 from helpers import AppriseURLTester
 import pytest
@@ -938,6 +940,34 @@ def test_plugin_ntfy_config_files(mock_post, mock_get):
     assert obj.url_id() == obj2.url_id()
 
 
+def test_plugin_ntfy_click_url():
+    """The server receives the link with its escapes and delimiters intact."""
+    clicks = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            clicks.append(self.headers["X-Click"])
+            self.send_response_only(200)
+            self.end_headers()
+
+    click = "https://example.com/週報/a%2Fb?q=50%+off#total"
+    with HTTPServer(("127.0.0.1", 0), Handler) as server:
+        url = f"ntfy://127.0.0.1:{server.server_port}/alerts"
+        obj = Apprise.instantiate(f"{url}?click={quote(click, safe='')}")
+        server.timeout = 5
+        thread = Thread(target=server.handle_request)
+        thread.start()
+        try:
+            assert obj.notify(body="Report ready")
+        finally:
+            thread.join()
+
+    assert clicks == [
+        "https://example.com/%E9%80%B1%E5%A0%B1/a%2Fb?q=50%25+off#total"
+    ]
+
+
 @mock.patch("requests.post")
 def test_plugin_ntfy_internationalized_urls(mock_post):
     """NotifyNtfy() Internationalized URL Support."""
@@ -968,8 +998,8 @@ def test_plugin_ntfy_internationalized_urls(mock_post):
 
     # Verify that our International URL was correctly escaped
     assert (
-        "https://%25E9%2580%259A%25E7%259F%25A5%25E3%2581%25AE%25E4%25BE%258B"
-        in mock_post.call_args_list[0][1]["headers"]["X-Click"]
+        mock_post.call_args_list[0][1]["headers"]["X-Click"]
+        == "https://%E9%80%9A%E7%9F%A5%E3%81%AE%E4%BE%8B"
     )
 
     # Validate that we did not obstruct our URL in anyway
