@@ -27,13 +27,17 @@
 
 # API Reference: https://developers.brevo.com/reference/getting-started-1
 
+from __future__ import annotations
+
 from json import dumps
 import logging
 from os.path import splitext
+from typing import Any, Optional, Union
 
 import requests
 
 from .. import exception
+from ..apprise_attachment import AppriseAttachment
 from ..common import NotifyFormat, NotifyType
 from ..conversion import convert_between
 from ..exception import AppriseImproperlyConfigured
@@ -145,6 +149,9 @@ class NotifyBrevo(NotifyBase):
     # The default subject to use if one isn't specified.
     default_empty_subject = "<no subject>"
 
+    # Brevo limits sender and reply-to display names to 70 characters.
+    display_name_max_length = 70
+
     # Define object templates
     templates = (
         "{schema}://{apikey}:{from_email}",
@@ -183,6 +190,11 @@ class NotifyBrevo(NotifyBase):
     template_args = dict(
         NotifyBase.template_args,
         **{
+            "name": {
+                "name": _("From Name"),
+                "type": "string",
+                "map_to": "from_name",
+            },
             "reply": {
                 "name": _("Reply To Email"),
                 "type": "string",
@@ -204,14 +216,15 @@ class NotifyBrevo(NotifyBase):
 
     def __init__(
         self,
-        apikey,
-        from_email,
-        targets=None,
-        reply_to=None,
-        cc=None,
-        bcc=None,
-        **kwargs,
-    ):
+        apikey: str,
+        from_email: str,
+        targets: Optional[Union[str, list[str]]] = None,
+        reply_to: Optional[str] = None,
+        cc: Optional[Union[str, list[str]]] = None,
+        bcc: Optional[Union[str, list[str]]] = None,
+        from_name: Optional[str] = None,
+        **kwargs: Any,
+    ) -> None:
         """Initialize Notify Brevo Object."""
         super().__init__(**kwargs)
 
@@ -232,6 +245,10 @@ class NotifyBrevo(NotifyBase):
 
         # Store email address
         self.from_email = result["full_email"]
+
+        # Optional sender display name.  The name= option is used over a name
+        # found in front of the email address
+        self.from_name = from_name if from_name else result["name"]
 
         # Reply-to
         self.reply_to = None
@@ -316,11 +333,15 @@ class NotifyBrevo(NotifyBase):
         """
         return (self.secure_protocol, self.apikey, self.from_email)
 
-    def url(self, privacy=False, *args, **kwargs):
+    def url(self, privacy: bool = False, *args: Any, **kwargs: Any) -> str:
         """Returns the URL built dynamically based on specified arguments."""
 
         # Our URL parameters
         params = self.url_parameters(privacy=privacy, *args, **kwargs)
+
+        if self.from_name:
+            # Handle our sender display name
+            params["name"] = self.from_name
 
         if len(self.cc) > 0:
             # Handle our Carbon Copy Addresses
@@ -372,13 +393,13 @@ class NotifyBrevo(NotifyBase):
 
     def send(
         self,
-        body,
-        title="",
-        notify_type=NotifyType.INFO,
-        attach=None,
-        body_format=None,
-        **kwargs,
-    ):
+        body: str,
+        title: str = "",
+        notify_type: NotifyType = NotifyType.INFO,
+        attach: Optional[AppriseAttachment] = None,
+        body_format: Optional[NotifyFormat] = None,
+        **kwargs: Any,
+    ) -> bool:
         """Perform Brevo Notification."""
 
         if not self.targets:
@@ -407,6 +428,13 @@ class NotifyBrevo(NotifyBase):
             "to": [{"email": None}],
             "subject": title if title else self.default_empty_subject,
         }
+
+        if self.from_name:
+            # Shorten a long name so that Brevo still accepts the email
+            payload_["sender"]["name"] = self.from_name[
+                : self.display_name_max_length
+            ]
+
         # Resolve the requested delivery representation for this send.
         # Brevo still wants both htmlContent and textContent, so the
         # resolved format decides which one is the original body and
@@ -498,6 +526,12 @@ class NotifyBrevo(NotifyBase):
 
         if self.reply_to:
             payload_["replyTo"] = {"email": self.reply_to[1]}
+
+            if self.reply_to[0]:
+                # Include the reply-to display name
+                payload_["replyTo"]["name"] = self.reply_to[0][
+                    : self.display_name_max_length
+                ]
 
         targets = list(self.targets)
         while len(targets) > 0:
@@ -601,7 +635,7 @@ class NotifyBrevo(NotifyBase):
         return not has_error
 
     @staticmethod
-    def parse_url(url):
+    def parse_url(url: str) -> Optional[dict[str, Any]]:
         """Parses the URL and returns enough arguments that can allow us to re-
         instantiate this object."""
 
@@ -635,6 +669,10 @@ class NotifyBrevo(NotifyBase):
             NotifyBrevo.unquote(results["password"]),
             NotifyBrevo.unquote(results["host"]),
         )
+
+        # Handle our sender display name
+        if "name" in results["qsd"] and len(results["qsd"]["name"]):
+            results["from_name"] = NotifyBrevo.unquote(results["qsd"]["name"])
 
         # Acquire our targets
         results["targets"] = NotifyBrevo.split_path(results["fullpath"])
