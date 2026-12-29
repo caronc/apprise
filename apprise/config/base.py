@@ -729,9 +729,12 @@ class ConfigBase(URLBase):
         # Each line is stripped first, and tag lists are words separated by
         # spaces or tabs; letting whitespace match in more than one place is
         # very slow on long runs of spaces.
+        # Without an equal sign, "include other" names a file to include; it
+        # is not a list of tags.
         valid_line_re = re.compile(
             r"^(?P<line>([;#]+(?P<comment>.*))|"
-            r"((?P<tags>[a-z0-9,_:-]+([ \t]+[a-z0-9,_:-]+)*)\s*=|=)?\s*"
+            r"((?P<tags>[a-z0-9,_:-]+([ \t]+[a-z0-9,_:-]+)*)\s*=|=|"
+            r"(?!include\s))\s*"
             r"((?P<url>[a-z0-9]{1,32}://.*)|"
             r"(?P<assign>[a-z0-9,_-]+([ \t]+[a-z0-9,_-]+)*))|"
             r"include\s+(?P<config>.+))?$",
