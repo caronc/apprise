@@ -58,6 +58,10 @@ msgstr "Basato sul Web"
 msgid "Memory"
 msgstr "Memoria"
 
+#: apprise/plugins/adafruitio.py:158
+msgid "Paid Account"
+msgstr "Account a pagamento"
+
 #: apprise/plugins/__init__.py:282
 msgid "Schema"
 msgstr "Schema"

@@ -59,6 +59,10 @@ msgstr "Oparte na sieci"
 msgid "Memory"
 msgstr "Pamięć"
 
+#: apprise/plugins/adafruitio.py:158
+msgid "Paid Account"
+msgstr "Płatne konto"
+
 #: apprise/plugins/__init__.py:282
 msgid "Schema"
 msgstr "Schemat"

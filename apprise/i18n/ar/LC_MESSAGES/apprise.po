@@ -59,6 +59,10 @@ msgstr "على الويب"
 msgid "Memory"
 msgstr "الذاكرة"
 
+#: apprise/plugins/adafruitio.py:158
+msgid "Paid Account"
+msgstr "حساب مدفوع"
+
 #: apprise/plugins/__init__.py:282
 msgid "Schema"
 msgstr "المخطط"

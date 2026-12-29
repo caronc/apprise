@@ -59,6 +59,10 @@ msgstr "В интернете"
 msgid "Memory"
 msgstr "Память"
 
+#: apprise/plugins/adafruitio.py:158
+msgid "Paid Account"
+msgstr "Платный аккаунт"
+
 #: apprise/plugins/__init__.py:282
 msgid "Schema"
 msgstr "Схема"

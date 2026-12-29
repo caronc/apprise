@@ -58,6 +58,10 @@ msgstr "ویب پر مبنی"
 msgid "Memory"
 msgstr "میموری"
 
+#: apprise/plugins/adafruitio.py:158
+msgid "Paid Account"
+msgstr "بامعاوضہ اکاؤنٹ"
+
 #: apprise/plugins/__init__.py:282
 msgid "Schema"
 msgstr "اسکیما"

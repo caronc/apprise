@@ -58,6 +58,10 @@ msgstr "ウェブ上"
 msgid "Memory"
 msgstr "メモリー"
 
+#: apprise/plugins/adafruitio.py:158
+msgid "Paid Account"
+msgstr "有料アカウント"
+
 #: apprise/plugins/__init__.py:282
 msgid "Schema"
 msgstr "スキーマ"

@@ -58,6 +58,10 @@ msgstr "वेब पर आधारित"
 msgid "Memory"
 msgstr "स्मृति"
 
+#: apprise/plugins/adafruitio.py:158
+msgid "Paid Account"
+msgstr "सशुल्क खाता"
+
 #: apprise/plugins/__init__.py:282
 msgid "Schema"
 msgstr "स्कीमा"

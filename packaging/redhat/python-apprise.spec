@@ -61,7 +61,7 @@
 Apprise is a Python package that simplifies access to many popular \
 notification services. It supports sending alerts to platforms such as: \
 \
-`46elks`, `800.com`, `AfricasTalking`, `Amonit`, `AMQP`, \
+`46elks`, `800.com`, `Adafruit IO`, `AfricasTalking`, `Amonit`, `AMQP`, \
 `anypush`, `Apprise API`, `APRS`, `ArabyBot`, \
 `AWS End User Messaging Social`, `AWS SES`, `AWS SNS`, `Bale`, \
 `Azure Communication Services`, `Bark`, `Beepo`, \

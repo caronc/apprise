@@ -485,6 +485,13 @@ FLEET = (
         {},
     ),
     (
+        "adafruitio",
+        "adafruitio://user:aio_key@feed1/feed999",
+        "feed1",
+        "feed999",
+        {},
+    ),
+    (
         "bulksms",
         "bulksms://user:pass@12125550001/12125559999",
         "12125550001",
