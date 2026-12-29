@@ -96,6 +96,13 @@ apprise_url_tests = (
         },
     ),
     (
+        "adafruitio://sample:aio_Demo123@feed:0",
+        {
+            # Zero is still a port
+            "instance": None,
+        },
+    ),
+    (
         "adafruitio://sample:aio_Demo123@",
         {
             # No feed to notify
@@ -175,6 +182,15 @@ apprise_url_tests = (
         "adafruitio://sample:aio_Demo123@feed",
         {
             "instance": NotifyAdafruitIO,
+            # The value was refused
+            "response": False,
+            "requests_response_code": requests.codes.unprocessable_entity,
+        },
+    ),
+    (
+        "adafruitio://sample:aio_Demo123@feed",
+        {
+            "instance": NotifyAdafruitIO,
             "response": False,
             "requests_response_code": requests.codes.internal_server_error,
         },
@@ -247,6 +263,21 @@ def test_plugin_adafruitio_severity(post, level):
     assert values(post) == [level.value]
 
 
+def test_plugin_adafruitio_severity_split(post):
+    """A long message writes its severity once to each feed."""
+    obj = Apprise.instantiate(
+        "adafruitio://sample:aio_Demo123@one/two?mode=severity&overflow=split"
+    )
+    assert obj.notify(body="details " * 1000, title="subject")
+    assert values(post) == ["info", "info"]
+
+    # A failure is still reported
+    post.reset_mock()
+    post.return_value.status_code = requests.codes.internal_server_error
+    assert not obj.notify(body="details " * 1000, title="subject")
+    assert post.call_count == 2
+
+
 def test_plugin_adafruitio_mode(post):
     """A blank mode is the default and letter case is ignored."""
     assert Apprise.instantiate(URL + "?mode=").mode == AdafruitIOMode.TEXT
@@ -278,6 +309,25 @@ def test_plugin_adafruitio_paid(mocker, options, paid, wait):
         assert entry.request_rate_per_sec == wait
 
 
+@pytest.mark.parametrize(
+    ("paid", "expected"),
+    [
+        (None, False),
+        (False, False),
+        (True, True),
+        ("no", False),
+        ("0", False),
+        ("yes", True),
+    ],
+)
+def test_plugin_adafruitio_paid_text(paid, expected):
+    """The paid option may also be given as text."""
+    obj = NotifyAdafruitIO(
+        user="sample", password="aio_Demo123", targets="feed", paid=paid
+    )
+    assert obj.paid is expected
+
+
 def test_plugin_adafruitio_request_options(post):
     """The verify and redirect options reach the request."""
     for flag in (True, False):
@@ -292,7 +342,7 @@ def test_plugin_adafruitio_overflow(post):
     """Long text is only cut when asked to, and is measured in bytes."""
     body = "\u00e9 " * 1000
 
-    # Relayed as is; a feed without history accepts 100KB
+    # Relayed as is; a feed without history accepts 512KB
     assert Apprise.instantiate(URL).notify(body=body, title="Home")
     assert values(post) == [f"Home: {body}".rstrip()]
 
@@ -310,6 +360,55 @@ def test_plugin_adafruitio_overflow(post):
     assert len(values(post)) > 1
     assert all(len(v.encode("utf-8")) <= 1024 for v in values(post))
     assert sum(v.count("\u00e9") for v in values(post)) == 1000
+
+
+@pytest.mark.parametrize("overflow", ["split", "truncate"])
+@pytest.mark.parametrize("char", ["a", "\u00e9", "\u65e5", "\U0001f600"])
+def test_plugin_adafruitio_separator_fits(post, overflow, char):
+    """The separator between the title and body counts toward the limit."""
+    obj = Apprise.instantiate(f"{URL}?overflow={overflow}")
+    for title_len in (1, 100, 248, 250, 300):
+        for body_len in (772, 774, 776, 1022, 1024, 3000):
+            assert obj.notify(title=char * title_len, body=char * body_len)
+
+    assert max(len(v.encode("utf-8")) for v in values(post)) <= 1024
+
+
+@pytest.mark.parametrize("overflow", ["split", "truncate"])
+def test_plugin_adafruitio_body_only_limit(post, overflow):
+    """A body without a title may use the whole limit."""
+    obj = Apprise.instantiate(f"{URL}?overflow={overflow}")
+    assert obj.notify(body="a" * 1024)
+    assert values(post) == ["a" * 1024]
+
+    # One more character no longer fits
+    post.reset_mock()
+    assert obj.notify(body="a" * 1025)
+    expected = ["a" * 1024, "a"] if overflow == "split" else ["a" * 1024]
+    assert values(post) == expected
+
+
+def test_plugin_adafruitio_value_refused(post, caplog):
+    """A refused value mentions that it may be too large."""
+    post.return_value.status_code = requests.codes.unprocessable_entity
+    logging.disable(logging.NOTSET)
+    try:
+        with caplog.at_level(logging.WARNING):
+            assert not Apprise.instantiate(URL).notify(body="Ready")
+
+    finally:
+        logging.disable(logging.CRITICAL)
+
+    assert "too large" in caplog.text
+
+
+def test_plugin_adafruitio_to_feeds():
+    """Feeds given with ?to= keep their order and are decoded once."""
+    obj = Apprise.instantiate(URL + "?to=zeta,alpha,lab%252Eone")
+    again = Apprise.instantiate(obj.url())
+    for entry in (obj, again):
+        assert entry.targets == ["home.it-alerts", "zeta", "alpha"]
+        assert entry.invalid_targets == ["lab%2Eone"]
 
 
 def test_plugin_adafruitio_repeated_feeds(post):

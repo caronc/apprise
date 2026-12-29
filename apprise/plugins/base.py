@@ -1503,10 +1503,11 @@ class NotifyBase(URLBase):
             response.append({"body": body, "title": title})
             return response
 
-        # a value of '2' allows for the \r\n that is applied when amalgamating
+        # Without a title there is nothing to join to the body, so the body may
+        # use the whole limit
         overflow_buffer = (
-            max(2, self.overflow_buffer)
-            if (self.title_maxlen == 0 and len(title))
+            0
+            if self.overflow_amalgamate_title and not title
             else self.overflow_buffer
         )
 

@@ -59,6 +59,7 @@ ADAFRUITIO_HTTP_ERROR_MAP = {
     401: "Unauthorized - Invalid username or IO key.",
     403: "The IO key can not write to this feed.",
     404: "The feed was not found.",
+    422: "The value was refused; it may be too large for the feed.",
     429: "Too many data points were sent.",
 }
 
@@ -99,7 +100,7 @@ class NotifyAdafruitIO(NotifyBase):
     notify_url = "https://io.adafruit.com/api/v2/{user}/feeds/{feed}/data"
 
     # A feed that keeps its history accepts 1KB per value.  A feed with its
-    # history turned off accepts 100KB.
+    # history turned off accepts 512KB.
     body_maxlen = 1024
 
     # Adafruit IO counts the value in bytes
@@ -108,6 +109,9 @@ class NotifyAdafruitIO(NotifyBase):
     # The title and body are written together as one value, so they share
     # the limit above
     overflow_amalgamate_title = True
+
+    # Leave room for the ": " placed between the title and body
+    overflow_buffer = 2
 
     # Define object templates
     templates = ("{schema}://{user}:{password}@{targets}",)
@@ -169,7 +173,7 @@ class NotifyAdafruitIO(NotifyBase):
         self,
         targets: Optional[Union[str, list[str]]] = None,
         mode: Optional[str] = None,
-        paid: Optional[bool] = None,
+        paid: Optional[Union[bool, str]] = None,
         **kwargs: Any,
     ) -> None:
         """Initialize Adafruit IO Object."""
@@ -208,7 +212,7 @@ class NotifyAdafruitIO(NotifyBase):
         self.paid = (
             self.template_args["paid"]["default"]
             if paid is None
-            else bool(paid)
+            else parse_bool(paid)
         )
 
         # The feeds to write to
@@ -235,6 +239,7 @@ class NotifyAdafruitIO(NotifyBase):
         body: str,
         title: str = "",
         notify_type: NotifyType = NotifyType.INFO,
+        index: int = 0,
         **kwargs: Any,
     ) -> bool:
         """Perform Adafruit IO Notification."""
@@ -243,6 +248,11 @@ class NotifyAdafruitIO(NotifyBase):
             # We have nothing to notify
             self.logger.warning("There are no Adafruit IO feeds to notify.")
             return False
+
+        if self.mode == AdafruitIOMode.SEVERITY and index:
+            # Every piece of a split message has the same severity, so only
+            # the first piece is written
+            return True
 
         # Prepare our headers
         headers = {
@@ -259,7 +269,7 @@ class NotifyAdafruitIO(NotifyBase):
         )
 
         # Prepare our payload
-        payload = {"value": value}
+        payload = dumps({"value": value})
 
         # error tracking (used for function return)
         has_error = False
@@ -287,7 +297,7 @@ class NotifyAdafruitIO(NotifyBase):
             try:
                 r = requests.post(
                     url,
-                    data=dumps(payload),
+                    data=payload,
                     headers=headers,
                     verify=self.verify_certificate,
                     timeout=self.request_timeout,
@@ -350,7 +360,7 @@ class NotifyAdafruitIO(NotifyBase):
     @property
     def url_identifier(self) -> tuple[str, str, str]:
         """Returns all of the identifiers that make this URL unique from
-        another simliar one.
+        another similar one.
 
         Targets or end points should never be identified here.
         """
@@ -397,7 +407,7 @@ class NotifyAdafruitIO(NotifyBase):
 
         # Our service is always reached on its own port, so refuse one
         # rather than silently dropping it
-        if results.get("port"):
+        if results.get("port") is not None:
             return None
 
         # The first feed is the host and any others follow in the path
@@ -411,9 +421,8 @@ class NotifyAdafruitIO(NotifyBase):
 
         # Support the 'to' variable so that we can list feeds this way too
         if "to" in results["qsd"] and results["qsd"]["to"]:
-            results["targets"] += NotifyAdafruitIO.parse_list(
-                results["qsd"]["to"]
-            )
+            # Already decoded, so it only needs splitting
+            results["targets"] += parse_list(results["qsd"]["to"], sort=False)
 
         # Get our mode if one was given
         if "mode" in results["qsd"] and results["qsd"]["mode"]:
