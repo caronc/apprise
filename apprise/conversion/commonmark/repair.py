@@ -361,7 +361,10 @@ def commonmark_repair_chunk(
     in_code_width = pending.pop("in_code", None)
     if in_code_width:
         # Search this chunk for the carried code span's closing fence.
-        close = commonmark_find_backtick_run(backtick_runs, 0, in_code_width)
+        # The code may have begun on an earlier line, so an escaped run is
+        # left as part of it.
+        closers = backtick_runs.get(in_code_width)
+        close = closers[0] if closers else None
         if close is not None:
             # Carried content plus the leftover fence are plain text now.
             out.append(_commonmark_escape_literal(text[:close]))

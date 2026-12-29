@@ -47,8 +47,57 @@ from apprise import (
 )
 from apprise.common import OverflowMode
 from apprise.fields import fields_to_url
+from apprise.manager_plugins import NotificationManager
+from apprise.utils.parse import GET_SCHEMA_RE
 
 logging.disable(logging.CRITICAL)
+
+# Grant access to our Notification Manager Singleton
+N_MGR = NotificationManager()
+
+
+def damaged_urls(url):
+    """Return copies of a URL that are cut short or end badly."""
+    base = url.split("?")[0]
+    return [
+        # A stray separator at the end, which may or may not mean something
+        *(base + end for end in ("?", "/?", "?&", "?=", "#", "@", ":", "/%")),
+        # Text that can not be written as UTF-8
+        base + "/\udcff",
+        # Cut on either side of everything that separates two values
+        *(url[: m.start()] for m in re.finditer(r"[:/@?&=#]", url)),
+        *(url[: m.end()] for m in re.finditer(r"[:/@?&=#]", url)),
+    ]
+
+
+def assert_damaged_urls_refused(url):
+    """A plugin must read a damaged URL or refuse it, but never raise.
+
+    The plugins are called directly, since Apprise hides what they raise.
+    """
+    # Different cuts can leave the same text, so each is only tried once
+    for damaged in dict.fromkeys(damaged_urls(url)):
+        match = GET_SCHEMA_RE.match(damaged)
+        if match is None:
+            # Apprise refuses this before any plugin sees it
+            continue
+
+        schema = match.group("schema").lower()
+        parsers = (
+            [N_MGR[schema].parse_url]
+            if schema in N_MGR
+            else [plugin.parse_native_url for plugin in N_MGR.plugins()]
+        )
+        for parser in parsers:
+            try:
+                results = parser(damaged)
+
+            except Exception as e:
+                raise AssertionError(
+                    f"{parser.__qualname__}() raised {e!r} for {damaged!r}"
+                ) from e
+
+            assert not results or isinstance(results, dict)
 
 
 def ordered(fields):
@@ -228,11 +277,15 @@ class AppriseURLTester:
         mock_request.return_value = robj
 
         if pdb:
-            # Makes it easier to debug with this peice of code
+            # Makes it easier to debug with this piece of code
             # just add `pdb': True to the call that is failing
             import pdb
 
             pdb.set_trace()
+
+        if isinstance(url, str):
+            # A mistyped URL must never crash the plugin
+            assert_damaged_urls_refused(url)
 
         try:
             # We can now instantiate our object:

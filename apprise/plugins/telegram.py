@@ -1186,7 +1186,7 @@ class NotifyTelegram(NotifyBase):
         delimiters = []
         # MarkdownV2 spoiler delimiters (``||``), paired after the scan.
         spoilers = []
-        # Track each pending label's output position and v1 emphasis start.
+        # Track each pending label's output position and emphasis start.
         link_stack = []
 
         # Initialize the single-pass scanner.
@@ -1219,6 +1219,7 @@ class NotifyTelegram(NotifyBase):
             if strict:
                 # Escape Telegram URL delimiters.
                 url = "".join("\\" + c if c in reserved else c for c in url)
+                out.append("](" + url + ")")
 
             else:
                 # The first ")" always ends a v1 URL, even an escaped one.
@@ -1230,20 +1231,17 @@ class NotifyTelegram(NotifyBase):
                 out.append(f"{sentinel}){len(link_urls)}{sentinel}")
                 link_urls.append(url)
 
-                # Emphasis cannot cross the edge of a link, so match what is
-                # in the label now. v1 cannot show it, so it is hidden later.
-                runs = delimiters[first_run:]
-                commonmark_match_emphasis(runs)
-                for run in runs:
-                    run.update(can_open=False, can_close=False, in_label=True)
+            # Emphasis cannot cross the edge of a link, so match what is
+            # in the label now. v1 cannot show it, so it is hidden later.
+            runs = delimiters[first_run:]
+            commonmark_match_emphasis(runs)
+            for run in runs:
+                run.update(can_open=False, can_close=False, in_label=True)
 
-                # A link cannot hold another, so any earlier "[" is text.
-                for outer in link_stack:
-                    _orphan_bracket(outer)
-                link_stack.clear()
-                return
-
-            out.append("](" + url + ")")
+            # A link cannot hold another, so any earlier "[" is text.
+            for outer in link_stack:
+                _orphan_bracket(outer)
+            link_stack.clear()
 
         # Bound the total work spent scanning labeled-link destinations.
         scan_budget = commonmark_new_scan_budget(body)
@@ -1317,9 +1315,8 @@ class NotifyTelegram(NotifyBase):
 
             # Record a possible CommonMark link-label opening.
             if ch == "[":
-                # Only v1 matches the label's emphasis separately.
-                first_run = 0 if strict else len(delimiters)
-                link_stack.append((len(out), first_run))
+                # Remember where the label's own emphasis begins.
+                link_stack.append((len(out), len(delimiters)))
                 out.append(ch)
                 i += 1
                 continue
@@ -1435,6 +1432,9 @@ class NotifyTelegram(NotifyBase):
         # MarkdownV2 keeps nesting; legacy v1 suppresses nested markers while
         # retaining their text. Source-order depth identifies visible spans.
         depth = 0
+        # Count the open bold (True) and italic (False) spans. MarkdownV2 can
+        # not hold a style inside itself, so only the outermost one is shown.
+        nested = {True: 0, False: 0}
         for descriptor in delimiters:
             closes = [e for e in descriptor["events"] if e[0] == "close"]
             # Decide open visibility from outermost to innermost.
@@ -1442,14 +1442,24 @@ class NotifyTelegram(NotifyBase):
             tagged = []
             in_label = descriptor.get("in_label", False)
             for kind, is_strong in closes:
-                visible = strict or (depth == 1 and not in_label)
+                visible = (
+                    nested[is_strong] == 1
+                    if strict
+                    else depth == 1 and not in_label
+                )
                 tagged.append((kind, is_strong, visible))
+                nested[is_strong] -= 1
                 depth -= 1
             # Unmatched markers of this run sit between its closes and opens.
             descriptor["depth"] = depth
             for kind, is_strong in reversed(opens):
-                visible = strict or (depth == 0 and not in_label)
+                visible = (
+                    nested[is_strong] == 0
+                    if strict
+                    else depth == 0 and not in_label
+                )
                 tagged.append((kind, is_strong, visible))
+                nested[is_strong] += 1
                 depth += 1
             descriptor["events"] = tagged
 
@@ -1548,13 +1558,15 @@ class NotifyTelegram(NotifyBase):
 
             descriptor = delimiters[int(match.group(2))]
             char = descriptor["char"]
+            # Tag MarkdownV2 italic markers so two in a row can be found.
+            italic = "_" + sentinel if strict else "_"
             close_part = "".join(
-                "*" if is_strong else "_"
+                "*" if is_strong else italic
                 for kind, is_strong, visible in descriptor["events"]
                 if kind == "close" and visible
             )
             open_part = "".join(
-                "*" if is_strong else "_"
+                "*" if is_strong else italic
                 for kind, is_strong, visible in descriptor["events"]
                 if kind == "open" and visible
             )
@@ -1579,7 +1591,11 @@ class NotifyTelegram(NotifyBase):
         marker_re = re.compile(mark + r"([]`[|*_\\c()]?)(\d+)" + mark)
         text = marker_re.sub(_substitute, "".join(out))
         if strict:
-            return text
+            # Two italic markers in a row are read as an underline, so put an
+            # empty bold between them, as Telegram recommends.
+            # https://core.telegram.org/bots/api#markdownv2-style
+            text = text.replace(f"_{sentinel}_", "_**_")
+            return text.replace(sentinel, "")
 
         # Drop links left without a label, as v1 would show their address.
         text = re.sub(mark + r"\[\]\([^)]*\)", "", text)
@@ -2571,11 +2587,18 @@ class NotifyTelegram(NotifyBase):
                 verify_host=False,
             )
 
+        if not results:
+            # We're done early as we couldn't load the results
+            return results
+
         # The first token is stored in the hostname
         bot_token_a = NotifyTelegram.unquote(results["host"])
 
         # Get a nice unquoted list of path entries
         entries = NotifyTelegram.split_path(results["fullpath"])
+        if not entries:
+            # Nothing follows the colon, so half of the token is missing
+            return None
 
         # Now fetch the remaining tokens
         bot_token_b = entries.pop(0)

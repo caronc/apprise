@@ -4798,3 +4798,83 @@ def test_dialect_title_within_limit(title, overflow, in_bytes):
 
     if overflow == OverflowMode.SPLIT:
         assert "".join(body for _, body in sent) == "ab" * 300
+
+
+@pytest.mark.parametrize(
+    "url, code, escaped",
+    [
+        ("slack://T1JJ3T3L2/A1BRTD4JD/TIiajkdnlazkcOXrIdevi7FQ", "`", "\\`"),
+        ("gchat://workspace/key/token", "`", "\\`"),
+        ("cliq://zoho.com/general/1001.abc", "`", "`"),
+        ("evolution://key@localhost/inst/15551234567", "```", "`"),
+        ("whapi://tokentokentokentoken/15551234567", "```", "`"),
+        ("waha://key@localhost/15551234567", "```", "`"),
+    ],
+    ids=["slack", "gchat", "cliq", "evolution", "whapi", "waha"],
+)
+def test_dialect_code_ends_in_backslash(url, code, escaped):
+    """Code keeps a backslash at its end, such as a Windows folder."""
+    obj = Apprise.instantiate(url)
+
+    # The backslash is part of the code, and the bold after it still works
+    assert (
+        obj.dialect_convert(
+            "`C:\\Temp\\` **x**", body_format=NotifyFormat.MARKDOWN
+        )
+        == f"{code}C:\\Temp\\{code} *x*"
+    )
+
+    # Escaped backticks outside of code never start any
+    assert (
+        obj.dialect_convert("\\`a\\` **x**", body_format=NotifyFormat.MARKDOWN)
+        == f"{escaped}a{escaped} *x*"
+    )
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "tgram://123456789:abcdefg_hijklmnop/12345/?mdv=v1",
+        "tgram://123456789:abcdefg_hijklmnop/12345/?mdv=v2",
+        "slack://T1JJ3T3L2/A1BRTD4JD/TIiajkdnlazkcOXrIdevi7FQ",
+        "gchat://workspace/key/token",
+        "cliq://zoho.com/general/1001.abc",
+        "evolution://key@localhost/inst/15551234567",
+        "whapi://tokentokentokentoken/15551234567",
+        "waha://key@localhost/15551234567",
+    ],
+    ids=["tgram1", "tgram2", "slack", "gchat", "cliq", "evo", "whapi", "waha"],
+)
+@pytest.mark.parametrize(
+    "body",
+    [
+        "a ` stray\n\nb \\` **bold**",
+        "a ` stray\r\n\r\nb \\` **bold**",
+        "a ` stray\r\rb \\` **bold**",
+        "a ` stray\nb \\` **bold**",
+        "- a ` stray\n- b \\` **bold**",
+        "```\necho \\``` x\n```\n**bold**",
+    ],
+    ids=["paragraph", "crlf", "cr", "line", "list", "fence"],
+)
+def test_dialect_escaped_backtick_stays_apart(url, body):
+    """An escaped backtick never closes code opened on an earlier line."""
+    result = Apprise.instantiate(url).dialect_convert(
+        body, body_format=NotifyFormat.MARKDOWN
+    )
+    # Nothing was swallowed, so the bold still ends the message
+    assert result.endswith(" *bold*") or result.endswith("\n*bold*")
+
+    # Without a fence there is no code at all
+    assert body.startswith("```") or "```" not in result
+
+
+def test_dialect_signal_code_ends_in_backslash():
+    """Signal keeps a closing backslash apart from the end of its code."""
+    obj = Apprise.instantiate("signal://localhost/+15551234567/+15557654321")
+    assert (
+        obj.dialect_convert(
+            "`C:\\Temp\\` **x**", body_format=NotifyFormat.MARKDOWN
+        )
+        == "`C:\\Temp\\\u200b` **x**"
+    )

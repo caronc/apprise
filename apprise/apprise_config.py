@@ -38,7 +38,7 @@ from .manager_config import ConfigurationManager
 from .url import URLBase
 from .utils.cwe312 import cwe312_loggable
 from .utils.logic import is_exclusive_match
-from .utils.parse import GET_SCHEMA_RE, parse_list
+from .utils.parse import GET_SCHEMA_RE, is_valid_text, parse_list
 
 if TYPE_CHECKING:
     from .plugins.base import NotifyBase
@@ -403,6 +403,11 @@ class AppriseConfig:
         schema = GET_SCHEMA_RE.match(url)
         if schema is None:
             # Plan B is to assume we're dealing with a file
+            if not is_valid_text(url):
+                # A path like this can not be written as a URL
+                logger.error("Unparseable file path; it is not valid text.")
+                return None
+
             schema = "file"
             url = f"{schema}://{URLBase.quote(url)}"
 

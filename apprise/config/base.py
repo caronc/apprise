@@ -52,6 +52,7 @@ from ..utils.parse import (
     GET_SCHEMA_RE,
     QSD_FULL_MODE_KEYS,
     URLDecodedStr,
+    is_valid_text,
     parse_bool,
     parse_list,
     parse_urls,
@@ -259,6 +260,13 @@ class ConfigBase(URLBase):
                 schema = GET_SCHEMA_RE.match(url)
                 if schema is None:
                     # Plan B is to assume we're dealing with a file
+                    if not is_valid_text(url):
+                        # A path like this can not be written as a URL
+                        ConfigBase.logger.error(
+                            "Unparseable include path; it is not valid text."
+                        )
+                        continue
+
                     schema = "file"
                     if not os.path.isabs(url):
                         # We're dealing with a relative path; prepend
@@ -874,6 +882,10 @@ class ConfigBase(URLBase):
                 # Attempt to create an instance of our plugin using the
                 # parsed URL information
                 plugin = N_MGR[results["schema"]](**results)
+
+                # Refuse a service that can not be written as a URL. The log
+                # entry below may mask the very value that is the problem.
+                plugin.url()
 
                 # Create log entry of loaded URL.  The URL is built even when
                 # it is not shown, since a service that can not describe
@@ -1943,6 +1955,10 @@ class ConfigBase(URLBase):
                 # Attempt to create an instance of our plugin using the
                 # parsed URL information
                 plugin = N_MGR[results["schema"]](**results)
+
+                # Refuse a service that can not be written as a URL. The log
+                # entry below may mask the very value that is the problem.
+                plugin.url()
 
                 # Create log entry of loaded URL.  The URL is built even when
                 # it is not shown, since a service that can not describe
