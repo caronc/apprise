@@ -572,7 +572,7 @@ def test_apprise_config_with_apprise_obj(tmpdir):
     N_MGR._schema_map["good"] = GoodNotification
 
     # Create ourselves a config object
-    ac = AppriseConfig(cache=False)
+    ac = AppriseConfig()
 
     # Nothing loaded yet
     assert len(ac) == 0
@@ -1420,6 +1420,54 @@ def test_config_base_parse_url_cache_variants():
     r = ConfigBase.parse_url("file:///tmp/apprise.yml?cache=yes")
     assert isinstance(r, dict)
     assert r.get("cache") is True
+
+
+@pytest.mark.parametrize(
+    "query, cache, expected",
+    [
+        # Neither the caller nor the URL chose; keep the content
+        ("", None, True),
+        # The caller's choice
+        ("", False, False),
+        ("", 30, 30),
+        ("", True, True),
+        # The URL's choice
+        ("?cache=no", None, False),
+        ("?cache=30", None, 30),
+        # The caller wins over the URL
+        ("?cache=no", True, True),
+        ("?cache=yes", False, False),
+    ],
+)
+def test_apprise_config_cache(tmpdir, query, cache, expected):
+    """
+    API: AppriseConfig() cache applies to the sources it is given
+    """
+    t = tmpdir.join("apprise.cfg")
+    url = f"file://{t!s}{query}"
+
+    # The source can be given right away
+    first = AppriseConfig(url, cache=cache)
+
+    # ... or added afterwards
+    second = AppriseConfig(cache=cache)
+    assert second.add(url) is True
+
+    # ... or have its own cache value that wins over ours
+    third = AppriseConfig(cache=not cache)
+    assert third.add(url, cache=expected) is True
+
+    for ac in (first, second, third):
+        assert ac[0].cache is expected
+
+        t.write("json://first")
+        assert [s.host for s in ac.services()] == ["first"]
+
+        # Only a source that is not cached picks up a change
+        t.write("json://second")
+        assert [s.host for s in ac.services()] == [
+            "first" if expected else "second"
+        ]
 
 
 def test_config_base_parse_url_invalid_format_removed():

@@ -69,7 +69,7 @@ class AppriseConfig:
             ]
         ] = None,
         asset: AppriseAsset | None = None,
-        cache: bool | int = True,
+        cache: bool | int | None = None,
         recursion: int = 0,
         **kwargs: Any,
     ) -> None:
@@ -86,7 +86,9 @@ class AppriseConfig:
         they create. ``cache`` controls whether a source is read again: true
         retains parsed results, false reloads on each request, and an integer
         gives the cache lifetime in seconds. Caching matters most for remote
-        sources, where reloading requires another network request.
+        sources, where reloading requires another network request. When it is
+        omitted, the ``?cache=`` found in a source's URL is used, or true
+        without one.
 
         ``recursion`` is the number of nested ``include`` levels to follow.
         Zero disables includes, one loads sources named by the top-level
@@ -141,7 +143,7 @@ class AppriseConfig:
         ],
         asset: AppriseAsset | None = None,
         tag: Optional[Union[str, Sequence[str], AbstractSet[str]]] = None,
-        cache: bool | int = True,
+        cache: bool | int | None = None,
         recursion: int | None = None,
         # Deprecated: ignored; remove along with the AppriseConfig() one
         insecure_includes: Optional[bool] = None,
@@ -155,8 +157,8 @@ class AppriseConfig:
         :meth:`services` reads; it does not tag each service found inside.
 
         ``asset``, ``cache``, and ``recursion`` are passed to sources created
-        from strings. ``asset`` and ``recursion`` fall back to this manager's
-        values when omitted.
+        from strings. All three fall back to this manager's values when
+        omitted.
         An already instantiated :class:`ConfigBase` retains all of its own
         settings because it is stored directly.
 
