@@ -3360,6 +3360,11 @@ def test_yaml_alias_depth_is_refused():
         ("alerts = json://localhost", 1, 0),
         ("alerts =\tjson://localhost", 1, 0),
         ("= json://localhost", 1, 0),
+        # Spaces around the line
+        ("  json://localhost", 1, 0),
+        ("\t alerts = json://localhost \t", 1, 0),
+        ("\n\n    2:alerts = json://localhost", 1, 0),
+        ("  family = me, wife\u00a0\nme=json://localhost", 1, 0),
         # A priority does not make it YAML
         ("1:alerts = json://localhost", 1, 0),
         # An include comes first
@@ -3384,11 +3389,29 @@ def test_config_text_detected_as_parsed(content, services, includes):
 
 
 @pytest.mark.parametrize(
+    "garbage",
+    ("this is garbage", "  <html>", '{"a": 1}', "alerts = !", "include"),
+)
+def test_config_detection_stops_on_garbage(garbage):
+    """The first invalid line ends detection, whatever follows it."""
+    content = f"# comment\n{garbage}\n" + "a = json://localhost\n" * 3
+
+    with mock.patch.object(ConfigBase.logger, "error") as error:
+        assert ConfigBase.detect_config_format(content) is None
+
+    # Only the garbage line was reported
+    error.assert_called_once()
+    assert "line 2." in error.call_args[0][0]
+
+
+@pytest.mark.parametrize(
     "content, detected",
     (
         # The YAML keyword is followed by a colon
         ("include: /etc/apprise.cfg", ConfigFormat.YAML),
         ("include:\n  - http://localhost/cfg", ConfigFormat.YAML),
+        # A space before the colon does not make it a TEXT include
+        ("include : /etc/apprise.cfg", None),
         # There is nothing to include
         ("include", None),
         ("include ", None),

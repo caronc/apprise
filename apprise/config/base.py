@@ -564,8 +564,9 @@ class ConfigBase(URLBase):
         # YAML document markers ("---" and "...") and directives ("%YAML 1.1",
         # "%TAG ...") carry no format of their own; they are skipped like
         # comments so detection still begins on the first real entry.
-        # Leading whitespace is stripped before matching; matching it here
-        # is very slow on long runs of spaces.
+        # Whitespace around the line is stripped before matching, the same as
+        # when TEXT is parsed; matching it here is very slow on long runs of
+        # spaces.
         valid_line_re = re.compile(
             r"^(?P<line>([;#]+(?P<comment>.*))|"
             r"((-{3}|\.{3})(\s.*)?)|"
@@ -597,7 +598,7 @@ class ConfigBase(URLBase):
         # iterate over each line of the file to attempt to detect it
         # stop the moment a the type has been determined
         for line, entry in enumerate(content, start=1):
-            result = valid_line_re.match(entry.lstrip())
+            result = valid_line_re.match(entry.strip())
             if not result:
                 # Invalid syntax
                 ConfigBase.logger.error(
