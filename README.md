@@ -870,7 +870,7 @@ apprise storage
 apprise storage prune
 
 # You can do a hard reset (and wipe all persistent storage) with:
-apprise storage clean
+apprise storage clear
 
 ```
 
@@ -903,7 +903,7 @@ apprise storage list ab
 # knowing our filter is safe, we could remove it
 # the below command would not obstruct our other to URLs and would only
 # remove our stale one:
-apprise storage clean ab
+apprise storage clear ab
 
 # Entries can be filtered by tag as well:
 apprise storage list --tag=team
