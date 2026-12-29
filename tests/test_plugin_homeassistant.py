@@ -690,3 +690,37 @@ def test_plugin_homeassistant_no_targets():
         )
         assert obj.targets == [PERSISTENT_ENTRY]
         assert Apprise.instantiate(obj.url()).targets == [PERSISTENT_ENTRY]
+
+
+@mock.patch("requests.post")
+def test_plugin_homeassistant_prefix(mock_post):
+    """A path prefix is part of every address we post to."""
+    mock_post.return_value = mock.Mock(
+        content=b"", status_code=requests.codes.ok
+    )
+
+    for target, service in (
+        ("", "persistent_notification/create"),
+        ("service", "notify/service"),
+    ):
+        for prefix, path in (
+            ("/ha", "/ha"),
+            ("/ha/", "/ha"),
+            ("ha", "/ha"),
+            ("/a/b", "/a/b"),
+            ("/", ""),
+        ):
+            obj = Apprise.instantiate(
+                f"hassios://localhost/long.lived.token/{target}"
+                f"?prefix={prefix}"
+            )
+
+            # The same address is used after a round trip
+            for entry in (obj, Apprise.instantiate(obj.url())):
+                mock_post.reset_mock()
+                assert entry.notify(body="test") is True
+                assert mock_post.call_count == 1
+                assert (
+                    mock_post.call_args[0][0]
+                    == f"https://localhost{path}/api/services/{service}"
+                )
