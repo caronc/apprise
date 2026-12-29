@@ -158,7 +158,8 @@ class AppriseConfig:
 
         ``asset``, ``cache``, and ``recursion`` are passed to sources created
         from strings. All three fall back to this manager's values when
-        omitted.
+        omitted. A ``cache`` value from either place is used instead of a
+        ``?cache=`` found in a source's URL.
         An already instantiated :class:`ConfigBase` retains all of its own
         settings because it is stored directly.
 
@@ -484,6 +485,9 @@ class AppriseConfig:
         The configuration sources remain loaded. ``index`` addresses the
         services discovered across them as one continuous sequence, and an
         out-of-range index raises :class:`IndexError`.
+
+        A source that is not cached is read again on the next request, which
+        brings the removed service back.
         """
 
         # Tracking variables

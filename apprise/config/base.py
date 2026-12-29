@@ -213,8 +213,9 @@ class ConfigBase(URLBase):
             # We already have cached results to return; use them
             return self._cached_services
 
-        # Our cached response object
-        self._cached_services = []
+        # Our response object; it is only shared once it is complete so that
+        # threads reading at the same time never mix their results together
+        response = []
 
         # read() causes the child class to do whatever it takes for the
         # config plugin to load the data source and return unparsed content
@@ -225,7 +226,8 @@ class ConfigBase(URLBase):
             self._cached_time = time.time()
 
             # Nothing more to do; return our empty cache list
-            return self._cached_services
+            self._cached_services = response
+            return response
 
         # Our Configuration format uses a default if one wasn't one detected
         # or enfored.
@@ -249,7 +251,7 @@ class ConfigBase(URLBase):
         del content
 
         # Add entry to our service list
-        self._cached_services.extend(services)
+        response.extend(services)
 
         # Configuration files were detected; recursively populate them
         # If we have been configured to do so
@@ -341,7 +343,7 @@ class ConfigBase(URLBase):
                     continue
 
                 # Add services found in the included configuration.
-                self._cached_services.extend(cfg_plugin.services(asset=asset))
+                response.extend(cfg_plugin.services(asset=asset))
 
             else:
                 # CWE-312 (Secure Logging) Handling
@@ -352,9 +354,9 @@ class ConfigBase(URLBase):
                     loggable_url,
                 )
 
-        if self._cached_services:
+        if response:
             self.logger.debug(
-                f"Loaded {len(self._cached_services)} entries from"
+                f"Loaded {len(response)} entries from"
                 f" {self.url(privacy=asset.secure_logging)}"
             )
         else:
@@ -366,7 +368,9 @@ class ConfigBase(URLBase):
         # Set the time our content was cached at
         self._cached_time = time.time()
 
-        return self._cached_services
+        # Keep our completed list
+        self._cached_services = response
+        return response
 
     def read(self) -> str | None:
         """This object should be implimented by the child classes."""
