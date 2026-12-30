@@ -2860,6 +2860,38 @@ def test_apprise_details_plugin_verification():
                 assert arg in defined_tokens
 
 
+def test_apprise_details_message_limits():
+    """
+    API: Apprise() Details Message Limits
+
+    Every schema reports its fixed message length limits so callers can
+    split or truncate before sending. A limit that depends on the
+    configured URL is reported as None instead of a wrong fixed value.
+    """
+
+    details = Apprise().details(show_disabled=True)
+
+    for entry in details["schemas"]:
+        for key in ("body_maxlen", "title_maxlen"):
+            assert key in entry
+            assert entry[key] is None or isinstance(entry[key], int)
+        assert isinstance(entry["maxlen_in_bytes"], bool)
+        assert isinstance(entry["overflow_amalgamate_title"], bool)
+
+    by_name = {
+        str(entry["service_name"]): entry for entry in details["schemas"]
+    }
+
+    # A service with fixed limits reports them as declared
+    assert by_name["Telegram"]["body_maxlen"] == 4096
+    assert by_name["Telegram"]["title_maxlen"] == 0
+    assert by_name["Telegram"]["maxlen_in_bytes"] is False
+
+    # Slack's body limit depends on how the message is sent, so no
+    # single fixed value can be reported for the service as a whole
+    assert by_name["Slack"]["body_maxlen"] is None
+
+
 def test_apprise_details_plugin_raw_template_tokens():
     """Require an explicit type in every raw plugin template token.
 
