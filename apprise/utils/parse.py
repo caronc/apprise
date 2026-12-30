@@ -1551,7 +1551,18 @@ def parse_phone_no(
 
                 result_ = detect.findall(entry)
                 if result_:
-                    result += result_
+                    for match in result_:
+                        parts = match.split()
+                        # Too long to be one number, but each part is one
+                        if (
+                            len(parts) > 1
+                            and not is_phone_no(match)
+                            and all(is_phone_no(p) for p in parts)
+                        ):
+                            result += parts
+
+                        else:
+                            result.append(match)
 
                 elif store_unparseable:
                     # Keep invalid values so callers can report them to the

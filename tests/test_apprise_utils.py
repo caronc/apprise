@@ -5757,3 +5757,13 @@ def test_is_phone_no_long_spaces():
     assert utils.parse.is_phone_no(f"15555550100{spaces}x") is False
     assert utils.parse.is_phone_no(f"15555550100{spaces}")
     assert time.monotonic() - start < 30.0
+
+
+def test_parse_phone_no_space_separated():
+    """utils: parse_phone_no() splits complete numbers joined by a space"""
+    assert utils.parse.parse_phone_no("18005551234 18005559999") == [
+        "18005551234",
+        "18005559999",
+    ]
+    # Groups of one number stay together
+    assert utils.parse.parse_phone_no("1 800 555 1234") == ["1 800 555 1234"]
