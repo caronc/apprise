@@ -128,6 +128,9 @@ class NotifyInstagram(NotifyBase):
     # Instagram accepts up to 1000 bytes of text per message
     body_maxlen = 1000
 
+    # Instagram counts the message in bytes
+    maxlen_in_bytes = True
+
     # Define object URL templates
     templates = ("{schema}://{token}/{targets}",)
 
