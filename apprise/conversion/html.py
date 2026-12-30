@@ -74,9 +74,9 @@ class _ListIndent(_Marker):
 class _ParaBreak:
     """Represent a paragraph boundary and its prefix."""
 
-    __slots__ = ("in_quote", "prefix")
+    __slots__ = ("in_quote", "prefix", "strong")
 
-    def __init__(self, prefix="", in_quote=False):
+    def __init__(self, prefix="", in_quote=False, strong=True):
         """Initialize a paragraph boundary."""
 
         # Store the continuation prefix
@@ -84,6 +84,9 @@ class _ParaBreak:
 
         # Track whether the boundary remains inside a quote
         self.in_quote = in_quote
+
+        # A weak boundary restates the prefix without a blank line
+        self.strong = strong
 
 
 def default_frame():
@@ -533,11 +536,14 @@ class HTMLMarkdownConverter(HTMLConverter):
 
             # Restate any active quote or list prefix so the next
             # content line opens inside the correct nesting context.
+            # _finalize() drops it if that context closes first.
             if prefix:
                 self._result.append(
-                    _QuoteMarker(prefix)
-                    if ctx["quote_depth"]
-                    else _ListIndent(prefix)
+                    _ParaBreak(
+                        prefix,
+                        in_quote=bool(ctx["quote_depth"]),
+                        strong=False,
+                    )
                 )
 
             # The ordinary boundary is complete; nothing more to do.
@@ -558,12 +564,20 @@ class HTMLMarkdownConverter(HTMLConverter):
     def _open_line_boundary(self, ctx, strong=False):
         """Start a block unless a structural marker owns the line."""
 
-        if self._result and isinstance(self._result[-1], _Marker):
+        if self._has_line_prefix():
             # A structural marker is already on the line -- suppress the
             # boundary so the block content follows it directly.
             return
 
         self._write_boundary(ctx, strong=strong)
+
+    def _has_line_prefix(self):
+        """Return whether a marker or restated prefix awaits its content."""
+
+        last = self._result[-1] if self._result else None
+        return isinstance(last, _Marker) or (
+            isinstance(last, _ParaBreak) and not last.strong
+        )
 
     def _emit(self, text):
         """Append content and advance the empty-span sequence counter."""
@@ -993,6 +1007,9 @@ class HTMLMarkdownConverter(HTMLConverter):
         # Whether the active paragraph prefix belongs to a quote.
         para_break_in_quote = False
 
+        # Whether a blank line belongs before the active prefix.
+        para_break_strong = False
+
         # Set when a boundary arrives *after* the line was already terminated
         # -- i.e. anything beyond the single boundary that did the terminating.
         boundary_after_terminate = False
@@ -1002,6 +1019,8 @@ class HTMLMarkdownConverter(HTMLConverter):
             # Collect boundary state before flushing the current line
             if item == self.BLOCK_END or isinstance(item, _ParaBreak):
                 if isinstance(item, _ParaBreak):
+                    para_break_strong = para_break_strong or item.strong
+
                     # The latest break carries the current nesting context.
                     if item.prefix:
                         para_break_prefix = item.prefix
@@ -1021,9 +1040,11 @@ class HTMLMarkdownConverter(HTMLConverter):
                     marker_boundary_passed = True
                     continue
 
-                # Remember boundaries beyond the one ending this line
-                if terminated:
-                    boundary_after_terminate = True
+                # Remember boundaries beyond the one ending this line. A
+                # restated prefix belongs to the line that follows it.
+                boundary_after_terminate = terminated and (
+                    item == self.BLOCK_END or item.strong
+                )
 
                 terminated = True
                 continue
@@ -1031,8 +1052,12 @@ class HTMLMarkdownConverter(HTMLConverter):
             # Flush the previous line before adding new content.
             if terminated:
                 if para_break_prefix is not None:
+                    # A weak boundary only moves to the next line
+                    if not para_break_strong:
+                        sep = "\n"
+
                     # Keep blank lines inside an active quote
-                    if para_break_in_quote:
+                    elif para_break_in_quote:
                         blank = para_break_prefix.rstrip(
                             self._ASCII_WHITESPACE
                         )
@@ -1072,6 +1097,7 @@ class HTMLMarkdownConverter(HTMLConverter):
                 para_break_seen = False
                 para_break_prefix = None
                 para_break_in_quote = False
+                para_break_strong = False
                 boundary_after_terminate = False
 
             if accum is not None:
@@ -1101,6 +1127,7 @@ class HTMLMarkdownConverter(HTMLConverter):
                 para_break_seen = False
                 para_break_prefix = None
                 para_break_in_quote = False
+                para_break_strong = False
 
         # Flush the final content line without adding another newline.
         if accum is not None and not accum_is_marker:
@@ -1310,9 +1337,7 @@ class HTMLMarkdownConverter(HTMLConverter):
 
             if do_store:
                 # Reuse a pending quote or list marker on this line.
-                if not (
-                    self._result and isinstance(self._result[-1], _Marker)
-                ):
+                if not self._has_line_prefix():
                     self._result.append(self.BLOCK_END)
 
                     # Emphasis opened before the item does not reach into it.
@@ -1351,7 +1376,7 @@ class HTMLMarkdownConverter(HTMLConverter):
                     if depth > ctx["quote_depth"]:
                         self._result.append(_QuoteMarker("> "))
 
-                elif isinstance(last, _Marker):
+                elif self._has_line_prefix():
                     self._result.append(self._quote_prefix(depth))
 
                 # Separate a quote from preceding text.
