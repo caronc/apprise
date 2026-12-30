@@ -1769,3 +1769,23 @@ def test_config_content_is_not_logged():
 
     assert "Loading raw configuration (30 characters)." in logs
     assert "hunter22" not in logs
+
+
+def test_negative_index_counts_from_the_end(tmpdir):
+    """Negative indexes address the flattened service list."""
+    t = tmpdir.mkdir("negative").join("apprise")
+    t.write("json://c1\njson://c2\n")
+    a = Apprise(["json://h0", AppriseConfig(str(t)), "json://h3"])
+    assert a[-1].host == "h3"
+    assert a[-4].host == "h0"
+    assert a.pop(-1).host == "h3"
+    assert a.pop(-1).host == "c2"
+    with pytest.raises(IndexError):
+        a[-3]
+    with pytest.raises(IndexError):
+        a.pop(-3)
+
+    ac = AppriseConfig(str(t))
+    assert ac.service_pop(-1).host == "c2"
+    with pytest.raises(IndexError):
+        ac.service_pop(-2)

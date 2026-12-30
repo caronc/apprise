@@ -2195,6 +2195,12 @@ class Apprise:
         loaded. An out-of-range index raises :class:`IndexError`.
         """
 
+        if index < 0:
+            # Negative indexes count back from the end, as with a list
+            index += len(self)
+            if index < 0:
+                raise IndexError("list index out of range")
+
         # Tracking variables
         prev_offset = -1
         offset = prev_offset
@@ -2238,6 +2244,12 @@ class Apprise:
         discovered services occupy positions in the same sequence as services
         added directly. An out-of-range index raises :class:`IndexError`.
         """
+        if index < 0:
+            # Negative indexes count back from the end, as with a list
+            index += len(self)
+            if index < 0:
+                raise IndexError("list index out of range")
+
         # Tracking variables
         prev_offset = -1
         offset = prev_offset

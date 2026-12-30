@@ -490,6 +490,14 @@ class AppriseConfig:
         brings the removed service back.
         """
 
+        if index < 0:
+            # Negative indexes count back from the end, as with a list
+            index += sum(
+                len(e.services(cache=True)) for e in self.configs
+            )
+            if index < 0:
+                raise IndexError("list index out of range")
+
         # Tracking variables
         prev_offset = -1
         offset = prev_offset
