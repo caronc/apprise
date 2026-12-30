@@ -46,6 +46,9 @@ HTML_ENTITY_MAXLEN = 1 + max(len(name) for name in html5)
 # Characters that end a tag or open a quoted attribute value
 HTML_TAG_STOP_RE = re.compile("[>\"']")
 
+# Skip escaped characters when balancing a Markdown link destination.
+MARKDOWN_PAREN_RE = re.compile(r"\\.|[()]")
+
 # A line break in HTML
 HTML_BREAK_RE = re.compile(r"<br\s*/?>", re.IGNORECASE)
 
@@ -197,11 +200,24 @@ def markdown_adjust(
             link_start_idx = bang
 
     if link_start_idx != -1:
-        # A split at the closing parenthesis leaves it in the next chunk.
-        link_end_idx = text.find(")", link_start_idx, forward_end)
-        if link_end_idx != -1 and link_start_idx < split_at <= link_end_idx:
-            # Move the split back to before the opening "[" or "!".
-            return link_start_idx
+        # Parentheses in the label do not close the destination.
+        opener = text.find("](", link_start_idx, forward_end)
+        if opener != -1:
+            depth = 1
+            for match in MARKDOWN_PAREN_RE.finditer(
+                text, opener + 2, forward_end
+            ):
+                if match[0] == "(":
+                    depth += 1
+
+                elif match[0] == ")":
+                    depth -= 1
+                    if depth == 0:
+                        # A cut at the final ")" leaves it in the next piece.
+                        if split_at <= match.start():
+                            return link_start_idx
+
+                        break
 
     # Find a possible Slack or Chat ``<URL|label>`` opener.
     angle_start_idx = text.rfind("<", search_start, split_at)

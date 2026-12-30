@@ -4332,6 +4332,27 @@ def test_markdown_overflow_preserves_literal_stars(overflow, separator):
     assert [s["body"] for s in obj.sent] == expected
 
 
+@pytest.mark.parametrize(
+    "link",
+    [
+        "[Release(v3)](https://example.com/docs)",
+        "[wiki](https://example.com/ACME_(tool))",
+        "![report](https://example.com/build_(v2)/summary.png)",
+        r"[guide](https://example.com/a\)b)",
+    ],
+)
+def test_markdown_split_keeps_parentheses_in_links(link):
+    """A closing parenthesis inside a label or URL does not end the link."""
+    body = "Build:" + link
+    obj = _format_recorder(
+        NotifyFormat.MARKDOWN,
+        body_maxlen=len(body) - 1,
+        overflow=OverflowMode.SPLIT,
+    )
+    assert obj.notify(body=body, body_format=NotifyFormat.MARKDOWN)
+    assert [part["body"] for part in obj.sent] == ["Build:", link]
+
+
 def test_markdown_split_closes_emphasis_across_space():
     """A real closing star after a word still closes the first piece."""
     obj = _format_recorder(
