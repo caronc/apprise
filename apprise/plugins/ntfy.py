@@ -50,6 +50,7 @@ from ..utils.parse import (
     is_hostname,
     parse_bool,
     parse_list,
+    url_decode,
     validate_regex,
 )
 from ..utils.urlfilter import INVALID_PERCENT_ESCAPE
@@ -895,8 +896,6 @@ class NotifyNtfy(NotifyBase):
     def url(self, privacy=False, *args, **kwargs):
         """Returns the URL built dynamically based on specified arguments."""
 
-        default_port = 443 if self.secure else 80
-
         params = {
             "priority": self.priority,
             "mode": self.mode,
@@ -929,43 +928,27 @@ class NotifyNtfy(NotifyBase):
         if self.__actions:
             params["actions"] = self.__actions
 
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
         # Determine Authentication
-        auth = ""
+        user, password = "", None
         if self.auth == NtfyAuth.BASIC:
-            auth = self.url_auth(privacy)
+            user, password = self.user or "", self.password
 
         elif self.token:  # NtfyAuth.TOKEN also
-            auth = "{token}@".format(
-                token=self.pprint(self.token, privacy, safe=""),
-            )
+            user = self.pprint(self.token, privacy, quote=False)
 
-        if self.mode == NtfyMode.PRIVATE:
-            return "{schema}://{auth}{host}{port}/{targets}?{params}".format(
-                schema=self.secure_protocol if self.secure else self.protocol,
-                auth=auth,
-                host=self.host,
-                port=(
-                    ""
-                    if self.port is None or self.port == default_port
-                    else f":{self.port}"
-                ),
-                targets="/".join(
-                    [NotifyNtfy.quote(x, safe="") for x in self.topics]
-                ),
-                params=NotifyNtfy.urlencode(params),
-            )
+        private = self.mode == NtfyMode.PRIVATE
 
-        else:  # Cloud mode
-            return "{schema}://{auth}{targets}?{params}".format(
-                schema=self.secure_protocol,
-                auth=auth,
-                targets="/".join(
-                    [NotifyNtfy.quote(x, safe="") for x in self.topics]
-                ),
-                params=NotifyNtfy.urlencode(params),
-            )
+        # Return our constructed URL
+        return self.construct_url(
+            schema=None if private else self.secure_protocol,
+            user=user,
+            password=password,
+            # The first topic takes the place of the host in cloud mode
+            host=None if private else "",
+            targets=self.topics,
+            params=params,
+            privacy=privacy,
+        )
 
     def __len__(self):
         """Returns the number of targets associated with this notification."""
@@ -982,36 +965,36 @@ class NotifyNtfy(NotifyBase):
 
         # Set our priority
         if "priority" in results["qsd"] and len(results["qsd"]["priority"]):
-            results["priority"] = NotifyNtfy.unquote(
-                results["qsd"]["priority"]
-            )
+            results["priority"] = results["qsd"]["priority"]
 
         if "attach" in results["qsd"] and len(results["qsd"]["attach"]):
-            results["attach"] = NotifyNtfy.unquote(results["qsd"]["attach"])
+            results["attach"] = results["qsd"]["attach"]
             results_ = NotifyBase.parse_url(results["attach"])
             if results_:
                 # Use the last element of the attachment path as our
                 # filename.  The path is percent-encoded, so decode it
                 # to get the name a person would recognize.
                 results["filename"] = (
-                    basename(NotifyNtfy.unquote(results_["fullpath"])) or None
+                    basename(url_decode(results_["fullpath"])) or None
                 )
 
             if "filename" in results["qsd"] and len(
                 results["qsd"]["filename"]
             ):
-                results["filename"] = basename(
-                    NotifyNtfy.unquote(results["qsd"]["filename"])
+                results["filename"] = (
+                    basename(results["qsd"]["filename"])
+                    # Not set when the attachment is not a web address
+                    or results.get("filename")
                 )
 
         if "click" in results["qsd"] and len(results["qsd"]["click"]):
-            results["click"] = NotifyNtfy.unquote(results["qsd"]["click"])
+            results["click"] = results["qsd"]["click"]
 
         if "delay" in results["qsd"] and len(results["qsd"]["delay"]):
-            results["delay"] = NotifyNtfy.unquote(results["qsd"]["delay"])
+            results["delay"] = results["qsd"]["delay"]
 
         if "email" in results["qsd"] and len(results["qsd"]["email"]):
-            results["email"] = NotifyNtfy.unquote(results["qsd"]["email"])
+            results["email"] = results["qsd"]["email"]
 
         # Support both 'xtags' (canonical) and legacy 'tags'.
         # Storing as 'xtags' prevents the config/base parser from
@@ -1026,10 +1009,10 @@ class NotifyNtfy(NotifyBase):
             results["qsd"].get("xtags") or results["qsd"].get("tags") or ""
         )
         if raw_xtags:
-            results["xtags"] = parse_list(NotifyNtfy.unquote(raw_xtags))
+            results["xtags"] = parse_list(raw_xtags)
 
         if "actions" in results["qsd"] and len(results["qsd"]["actions"]):
-            results["actions"] = NotifyNtfy.unquote(results["qsd"]["actions"])
+            results["actions"] = results["qsd"]["actions"]
 
         # Boolean to include an image or not
         results["include_image"] = parse_bool(
@@ -1040,9 +1023,7 @@ class NotifyNtfy(NotifyBase):
 
         # Extract avatar url if it was specified
         if "avatar_url" in results["qsd"]:
-            results["avatar_url"] = NotifyNtfy.unquote(
-                results["qsd"]["avatar_url"]
-            )
+            results["avatar_url"] = results["qsd"]["avatar_url"]
 
         # Acquire our targets/topics
         results["targets"] = NotifyNtfy.split_path(results["fullpath"])
@@ -1056,19 +1037,17 @@ class NotifyNtfy(NotifyBase):
 
         # The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifyNtfy.parse_list(results["qsd"]["to"])
+            results["targets"] += parse_list(results["qsd"]["to"])
 
         # Token Specified
         if "token" in results["qsd"] and len(results["qsd"]["token"]):
             # Token presumed to be the one in use
             results["auth"] = NtfyAuth.TOKEN
-            results["token"] = NotifyNtfy.unquote(results["qsd"]["token"])
+            results["token"] = results["qsd"]["token"]
 
         # Auth override
         if "auth" in results["qsd"] and results["qsd"]["auth"]:
-            results["auth"] = (
-                NotifyNtfy.unquote(results["qsd"]["auth"]).strip().lower()
-            )
+            results["auth"] = results["qsd"]["auth"].strip().lower()
 
         if (
             not results.get("auth")
@@ -1091,19 +1070,17 @@ class NotifyNtfy(NotifyBase):
             # written as is not kept as well (it would read twice)
             if results["user"] and not results["password"]:
                 # Make sure we properly set our token
-                results["token"] = NotifyNtfy.unquote(results["user"])
+                results["token"] = results["user"]
                 results["user"] = None
 
             elif results["password"]:
                 # Make sure we properly set our token
-                results["token"] = NotifyNtfy.unquote(results["password"])
+                results["token"] = results["password"]
                 results["password"] = None
 
         # Mode override
         if "mode" in results["qsd"] and results["qsd"]["mode"]:
-            results["mode"] = (
-                NotifyNtfy.unquote(results["qsd"]["mode"]).strip().lower()
-            )
+            results["mode"] = results["qsd"]["mode"].strip().lower()
 
         else:
             # We can try to detect the mode based on the validity of the

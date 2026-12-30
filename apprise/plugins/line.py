@@ -265,19 +265,15 @@ class NotifyLine(NotifyBase):
             "image": "yes" if self.include_image else "no",
         }
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        return "{schema}://{token}/{targets}?{params}".format(
-            schema=self.secure_protocol,
-            # never encode hostname since we're expecting it to be a valid one
-            token=self.pprint(
-                self.token, privacy, mode=PrivacyMode.Secret, safe=""
+        # Return our constructed URL
+        return self.construct_url(
+            host=self.pprint(
+                self.token, privacy, mode=PrivacyMode.Secret, quote=False
             ),
-            targets="/".join(
-                [self.pprint(x, privacy, safe="") for x in self.targets]
-            ),
-            params=NotifyLine.urlencode(params),
+            targets=self.targets,
+            target_privacy=PrivacyMode.Outer,
+            params=params,
+            privacy=privacy,
         )
 
     def __len__(self):
@@ -294,14 +290,14 @@ class NotifyLine(NotifyBase):
             # We're done early as we couldn't load the results
             return results
 
-        # Get unquoted entries
+        # Get our path entries
         results["targets"] = NotifyLine.split_path(results["fullpath"])
 
         # The 'token' makes it easier to use yaml configuration
         if "token" in results["qsd"] and len(results["qsd"]["token"]):
-            results["token"] = NotifyLine.unquote(results["qsd"]["token"])
+            results["token"] = results["qsd"]["token"]
         else:
-            results["token"] = NotifyLine.unquote(results["host"])
+            results["token"] = results["host"]
 
             # Line Long Lived Tokens included forward slashes in them.
             # As a result we need to parse further into our path and look
@@ -329,9 +325,7 @@ class NotifyLine(NotifyBase):
             results["targets"] += list(
                 filter(
                     bool,
-                    TARGET_LIST_DELIM.split(
-                        NotifyLine.unquote(results["qsd"]["to"])
-                    ),
+                    TARGET_LIST_DELIM.split(results["qsd"]["to"]),
                 )
             )
 

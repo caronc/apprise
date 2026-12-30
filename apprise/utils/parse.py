@@ -70,6 +70,10 @@ URL_SEGMENT_SAFE_CHARS = URL_PATH_SAFE_CHARS.replace("/", "")
 # such as %20 or %2F are kept instead of being encoded a second time.
 URL_ENCODED_PATH_SAFE_CHARS = URL_PATH_SAFE_CHARS + "%"
 
+# The symbols a user or password may hold as they are (RFC 3986).  The dollar
+# sign is left out so ${NAME} is always written the same way.
+URL_LOGIN_SAFE_CHARS = "!&'()*+,;="
+
 # delimiters used to separate values when content is passed in by string.
 # This is useful when turning a string into a list
 STRING_DELIMITERS = r"[\[\]\;,\s]+"
@@ -822,18 +826,20 @@ def is_email(address):
 class URLDecodedStr(str):
     """A string that does not need to be URL decoded.
 
-    It works like any other string, except that URLBase.unquote() returns it
+    It works like any other string, except that url_decode() returns it
     unchanged. This prevents a value from being decoded twice. For example,
     the password `5%20off` is written as `?pass=5%2520off` in a URL:
 
         parse_qsd() decodes it once:       5%20off   (correct)
         decoding it again would give us:   5 off     (wrong password)
 
-    parse_qsd() returns all of its values this way. It is also used for
-    values that were never encoded, such as a password set in a YAML file.
+    parse_qsd() returns all of its values this way, and so does
+    url_decode(). parse_url(decode=True) does the same for the host, user
+    and password. It is also used for values that were never encoded, such as
+    a password set in a YAML file.
 
     Only strip() keeps the result protected. Others, such as lower() and
-    split(), return a normal string that unquote() will decode. Wrap the
+    split(), return a normal string that url_decode() will decode. Wrap the
     result in URLDecodedStr() if that is not what you want.
 
     Args:
@@ -854,6 +860,58 @@ class URLDecodedStr(str):
         """
         # str.strip() returns plain text, which would be decoded again
         return URLDecodedStr(super().strip(chars))
+
+
+def url_decode(
+    content: Optional[str],
+    encoding: str = "utf-8",
+    errors: str = "replace",
+    normalize: bool = False,
+    safe: str = "",
+) -> str:
+    """Decode the %xx escapes of text taken from a URL, but only once.
+
+    Text that was already decoded is returned as it is. The host, user,
+    password and qsd that URLBase.parse_url() returns are decoded already, and
+    URLBase.split_path() decodes the path, so this is only needed for text
+    that was read from a URL some other way.
+
+    Set normalize only for an option that url() encodes twice (such as
+    ?secret=), or did in an older release (such as ?keyfile=). Both of these
+    then give a+b:
+
+        a%2Bb   was written by url(); it is decoded again
+        a+b     was typed by hand; it is kept
+
+    Args:
+        content (str): The text to decode; None gives an empty string.
+        encoding (str, optional): How the escaped characters are encoded.
+        errors (str, optional): What to do with an invalid character. It is
+            swapped for a placeholder by default.
+        normalize (bool, optional): Decode the content again if it looks like
+            url() encoded it twice.
+        safe (str, optional): Only used with normalize. The characters url()
+            does not encode for the same option.
+
+    Returns:
+        URLDecodedStr: The decoded text, or an empty string.
+    """
+    if not content:
+        return ""
+
+    if normalize:
+        # Decode it, then encode it again. If that gives back what we started
+        # with, then url() wrote it. Otherwise it was typed by hand.
+        text = unquote(content, encoding=encoding, errors=errors)
+        return URLDecodedStr(
+            text if quote(text, safe=safe) == content else content
+        )
+
+    # Decoding this again would change a value such as 5%20off
+    if isinstance(content, URLDecodedStr):
+        return content
+
+    return URLDecodedStr(unquote(content, encoding=encoding, errors=errors))
 
 
 def split_url_options(qs: str) -> list[str]:
@@ -1009,6 +1067,7 @@ def parse_url(
     simple=False,
     plus_to_space=False,
     sanitize=True,
+    decode=False,
 ):
     """A function that greatly simplifies the parsing of a url specified by the
     end user.
@@ -1066,6 +1125,11 @@ def parse_url(
 
     If sanitize is set to False, then kwargs are not placed in lowercase
     and wrapping whitespace is not removed
+
+    If decode is set to True, then the host, user and password are URL decoded
+    and returned as URLDecodedStr(), just like the values in qsd always are.
+    The paths (and url) stay encoded, because decoding /a%2Fb/c too early would
+    turn 2 entries into 3. URLBase.split_path() splits and decodes them.
     """
 
     if not isinstance(url, str):
@@ -1289,6 +1353,12 @@ def parse_url(
 
     if result.get("fullpath"):
         result["url"] += result["fullpath"]
+
+    if decode:
+        # Nothing below needs the encoded text any more
+        for key in ("host", "user", "password"):
+            if isinstance(result.get(key), str):
+                result[key] = URLDecodedStr(unquote(result[key]))
 
     if simple and not result["host"]:
         # simple mode does not carry over empty host names
@@ -1732,13 +1802,25 @@ def rename_sender(sender: Any, name: str) -> str:
 
 def url_assembly(encode=False, **kwargs):
     """This function reverses the parse_url() function by taking in the
-    provided result set and re-assembling a URL."""
+    provided result set and re-assembling a URL.
 
-    def _no_encode(content, *args, **kwargs):
-        # dummy function that does nothing to content
-        return content
+    Text is used as it is unless encode is set. A URLDecodedStr is always
+    encoded, since it would otherwise be decoded again by the next reader.
+    """
 
-    quote_ = quote if encode else _no_encode
+    def _encode_decoded(content, safe=""):
+        # Keep the symbols a login may hold as they are normally typed
+        return (
+            quote(content, safe=safe + URL_LOGIN_SAFE_CHARS)
+            if isinstance(content, URLDecodedStr)
+            else content
+        )
+
+    quote_ = quote if encode else _encode_decoded
+
+    # Only an IPv6 address may hold a colon; any other one is not a port
+    host = kwargs.get("host") or ""
+    host_safe = "[]:" if is_ipaddr(host, ipv4=False) else ""
 
     # Determine Authentication
     auth = ""
@@ -1756,8 +1838,9 @@ def url_assembly(encode=False, **kwargs):
     return "{schema}://{auth}{hostname}{port}{fullpath}{params}".format(
         schema="" if not kwargs.get("schema") else kwargs.get("schema"),
         auth=auth,
-        # never encode hostname since we're expecting it to be a valid one
-        hostname="" if not kwargs.get("host") else kwargs.get("host", ""),
+        # Only a decoded hostname is encoded, since we're otherwise expecting
+        # it to be a valid one. An IPv6 address keeps its brackets.
+        hostname=_encode_decoded(host, safe=host_safe),
         # A port of 0 is a real value, so only a None or empty port is
         # left out.
         port=(
@@ -1922,13 +2005,20 @@ def parse_list(*args, cast=None, allow_whitespace=True, sort=True):
         # and anything else is skipped
         for value in flatten_values(arg):
             if isinstance(value, str):
-                result += re.split(
+                entries = re.split(
                     (
                         STRING_DELIMITERS
                         if allow_whitespace
                         else STRING_DELIMITERS_NO_WS
                     ),
                     value,
+                )
+
+                # The entries of decoded text are decoded too
+                result += (
+                    map(URLDecodedStr, entries)
+                    if isinstance(value, URLDecodedStr)
+                    else entries
                 )
 
     # Remove empty entries; sorting also removes duplicates.

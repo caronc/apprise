@@ -122,7 +122,7 @@ apprise_url_tests = (
             "notify_type": NotifyType.FAILURE,
             # Our response expected server response
             "requests_response_text": OPSGENIE_GOOD_RESPONSE,
-            "privacy_url": "opsgenie://a...y/%40user",
+            "privacy_url": "opsgenie://a...y/@user",
         },
     ),
     (

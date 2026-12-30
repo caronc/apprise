@@ -113,7 +113,7 @@ apprise_url_tests = (
         {
             # Valid topic
             "instance": NotifyFCM,
-            "privacy_url": "fcm://a...y/%23topic",
+            "privacy_url": "fcm://a...y/#topic",
         },
     ),
     (

@@ -313,7 +313,7 @@ class NotifyPostmark(NotifyBase):
         """Returns the URL built dynamically based on specified arguments."""
 
         # Our URL parameters
-        params = self.url_parameters(privacy=privacy, *args, **kwargs)
+        params = {}
 
         # Include from display name if one is set
         if self.from_addr[0]:
@@ -336,31 +336,32 @@ class NotifyPostmark(NotifyBase):
             len(self.targets) == 1 and self.targets[0] == self.from_addr[1]
         )
 
-        return "{schema}://{apikey}:{from_email}/{targets}?{params}".format(
-            schema=self.secure_protocol,
-            apikey=self.pprint(self.apikey, privacy, safe=""),
-            # Only the @ is needed as is; the rest is escaped
-            from_email=NotifyPostmark.quote(self.from_addr[1], safe="@+'"),
+        # What is ahead of our sender's @ is read back as a password
+        sender, _, domain = self.from_addr[1].rpartition("@")
+
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.pprint(self.apikey, privacy, quote=False),
+            # Our sender is not a secret
+            password=sender,
+            password_privacy=None,
+            host=domain,
             targets=(
-                ""
-                if not has_targets
-                else "/".join(
-                    [
-                        NotifyPostmark.quote(
-                            format_email(x, self.names.get(x)), safe="@"
-                        )
+                # Recipients that were dropped are written back too, so
+                # the URL still reads as having recipients rather than
+                # falling back to the sender's own address
+                [
+                    *(
+                        format_email(x, self.names.get(x))
                         for x in self.targets
-                    ]
-                    # Recipients that were dropped are written back too, so
-                    # the URL still reads as having recipients rather than
-                    # falling back to the sender's own address
-                    + [
-                        NotifyPostmark.quote(x, safe="")
-                        for x in self.invalid_targets
-                    ]
-                )
+                    ),
+                    *self.invalid_targets,
+                ]
+                if has_targets
+                else None
             ),
-            params=NotifyPostmark.urlencode(params),
+            params=params,
+            privacy=privacy,
         )
 
     def __len__(self):
@@ -599,7 +600,7 @@ class NotifyPostmark(NotifyBase):
             results["apikey"] = results["qsd"]["apikey"]
         else:
             # Fall back to the user field
-            results["apikey"] = NotifyPostmark.unquote(results["user"])
+            results["apikey"] = results["user"]
 
         # Our targets list
         results["targets"] = []
@@ -609,19 +610,13 @@ class NotifyPostmark(NotifyBase):
             results["from_email"] = results["qsd"]["from"]
             # Treat the host as a target when from= is given explicitly
             if results.get("host"):
-                results["targets"].append(
-                    NotifyPostmark.unquote(results["host"])
-                )
+                results["targets"].append(results["host"])
 
         else:
             # Reconstruct from_email from {password}@{host}
             results["from_email"] = "{}@{}".format(
-                NotifyPostmark.unquote(
-                    results["password"]
-                    if results["password"]
-                    else results["user"]
-                ),
-                NotifyPostmark.unquote(results["host"]),
+                results["password"] or results["user"] or "",
+                results["host"],
             )
 
         # Handle from display name

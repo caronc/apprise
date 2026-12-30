@@ -36,6 +36,7 @@ from .. import exception
 from ..common import ContentLocation
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..utils.parse import url_decode
 from .base import AttachBase
 
 
@@ -228,7 +229,7 @@ class AttachMemory(AttachBase):
             if match:
                 # Store our filename only (ignore any defined paths)
                 results["name"] = os.path.basename(
-                    AttachMemory.unquote(match.group("path"))
+                    url_decode(match.group("path"))
                 )
         return results
 

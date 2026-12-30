@@ -543,7 +543,7 @@ def test_plugin_mastodon_pings(mock_post):
     assert payload["status"] == "Body #apprise #media"
 
     rebuilt_url = obj.url()
-    assert "/%23apprise" in rebuilt_url
+    assert "/#apprise/" in rebuilt_url
     assert "ping=%23apprise%2C%23media" in rebuilt_url
 
     results = NotifyMastodon.parse_url(rebuilt_url)

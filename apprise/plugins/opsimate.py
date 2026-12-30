@@ -520,25 +520,15 @@ class NotifyOpsiMate(NotifyBase):
         if self.severity:
             params["severity"] = self.severity
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
         # Our tags are passed along as +key=value entries
         params.update(self.url_kwargs("+", self.xtags, privacy))
 
-        default_port = 443 if self.secure else 80
-        return "{schema}://{apikey}@{host}{port}{fullpath}?{params}".format(
-            schema=self.secure_protocol if self.secure else self.protocol,
-            apikey=self.pprint(self.apikey, privacy, safe=""),
-            # never encode hostname since we're expecting it to be a valid one
-            host=self.host,
-            port=(
-                ""
-                if self.port is None or self.port == default_port
-                else ":{}".format(self.port)
-            ),
-            fullpath=NotifyOpsiMate.quote(self.fullpath, safe="/"),
-            params=NotifyOpsiMate.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.pprint(self.apikey, privacy, quote=False),
+            path=self.fullpath,
+            params=params,
+            privacy=privacy,
         )
 
     @staticmethod
@@ -551,42 +541,31 @@ class NotifyOpsiMate(NotifyBase):
             return results
 
         # Our API token leads the host
-        results["apikey"] = (
-            NotifyOpsiMate.unquote(results["user"])
-            if results.get("user")
-            else None
-        )
+        results["apikey"] = results["user"] if results.get("user") else None
 
         # Support ?apikey= and ?token= for an easier yaml configuration
         for key in ("apikey", "token"):
             if key in results["qsd"] and results["qsd"][key]:
-                results["apikey"] = NotifyOpsiMate.unquote(results["qsd"][key])
+                results["apikey"] = results["qsd"][key]
                 break
 
         # What to do with the alert
         if "action" in results["qsd"] and results["qsd"]["action"]:
-            results["action"] = NotifyOpsiMate.unquote(
-                results["qsd"]["action"]
-            )
+            results["action"] = results["qsd"]["action"]
 
         # A fixed alert id
         if "dedup" in results["qsd"] and results["qsd"]["dedup"]:
-            results["dedup"] = NotifyOpsiMate.unquote(results["qsd"]["dedup"])
+            results["dedup"] = results["qsd"]["dedup"]
 
         # A link back to wherever the alert came from
         if "click" in results["qsd"] and results["qsd"]["click"]:
-            results["click"] = NotifyOpsiMate.unquote(results["qsd"]["click"])
+            results["click"] = results["qsd"]["click"]
 
         # A fixed severity
         if "severity" in results["qsd"] and results["qsd"]["severity"]:
-            results["severity"] = NotifyOpsiMate.unquote(
-                results["qsd"]["severity"]
-            )
+            results["severity"] = results["qsd"]["severity"]
 
         # Store our +key=value tag entries
-        results["xtags"] = {
-            NotifyOpsiMate.unquote(x): NotifyOpsiMate.unquote(y)
-            for x, y in results["qsd+"].items()
-        }
+        results["xtags"] = results["qsd+"]
 
         return results

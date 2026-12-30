@@ -200,7 +200,7 @@ class NotifyIPP(NotifyBase):
         # A URL without a path prints to the IPP Everywhere default.  The
         # path always starts with a slash, even when it was given without
         # one, so it can never run into the host name.
-        path = self.fullpath.strip("/")
+        path = NotifyIPP.join_path([self.fullpath]).strip("/")
         self.path = f"/{path}" if path else self.default_path
 
         # The printer paths on the server that each receive the print jobs
@@ -226,26 +226,12 @@ class NotifyIPP(NotifyBase):
     def url(self, privacy: bool = False, *args: Any, **kwargs: Any) -> str:
         """Returns the URL built dynamically based on specified arguments."""
 
-        # Define any URL parameters
-        params = self.url_parameters(privacy=privacy, *args, **kwargs)
-
-        # Determine Authentication
-        auth = self.url_auth(privacy)
-
-        return "{schema}://{auth}{hostname}{port}{path}?{params}".format(
-            schema=self.secure_protocol if self.secure else self.protocol,
-            auth=auth,
-            # never encode hostname since we're expecting it to be a valid one
-            hostname=self.host,
-            port=(
-                ""
-                if self.port is None or self.port == self.default_port
-                else f":{self.port}"
-            ),
+        # Return our constructed URL
+        return self.construct_url(
             # The path is held decoded, so a % in it is encoded again to
             # keep its meaning when the URL is loaded back
-            path=NotifyIPP.quote(self.path, safe=URL_PATH_SAFE_CHARS),
-            params=NotifyIPP.urlencode(params),
+            fullpath=self.quote(self.path, safe=URL_PATH_SAFE_CHARS),
+            privacy=privacy,
         )
 
     def send(

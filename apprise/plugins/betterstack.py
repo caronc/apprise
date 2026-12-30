@@ -452,30 +452,23 @@ class NotifyBetterStack(NotifyBase):
         if self.team_wait is not None:
             params["team_wait"] = str(self.team_wait)
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
         if self.mode == BetterStackMode.LOGS:
-            return "{schema}://{token}@{host}{port}/?{params}".format(
-                schema=self.secure_protocol,
-                token=self.pprint(self.token, privacy, safe=""),
+            # Return our constructed URL
+            return self.construct_url(
+                user=self.pprint(self.token, privacy, quote=False),
                 host=self.host,
-                port="" if self.port is None else ":{}".format(self.port),
-                params=NotifyBetterStack.urlencode(params),
+                port=self.port,
+                params=params,
+                privacy=privacy,
             )
 
-        # Our requester e-mail (if any) leads the path, then our teams
-        entries = [self.from_addr] if self.from_addr else []
-        entries += self.targets
-
-        return "{schema}://{token}/{entries}?{params}".format(
-            schema=self.secure_protocol,
-            token=self.pprint(self.token, privacy, safe=""),
-            entries="".join(
-                "{}/".format(NotifyBetterStack.quote(e, safe="@"))
-                for e in entries
-            ),
-            params=NotifyBetterStack.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            # The sender comes ahead of who is notified
+            host=self.pprint(self.token, privacy, quote=False),
+            targets=[self.from_addr, *self.targets],
+            params=params,
+            privacy=privacy,
         )
 
     def __len__(self) -> int:
@@ -498,24 +491,20 @@ class NotifyBetterStack(NotifyBase):
 
         if results.get("user"):
             # Logs mode keeps the source token in the user field
-            results["token"] = NotifyBetterStack.unquote(results["user"])
+            results["token"] = results["user"]
 
         elif not ("token" in results["qsd"] and results["qsd"]["token"]):
             # Incident mode keeps the API token in the host field
-            results["token"] = NotifyBetterStack.unquote(results["host"])
+            results["token"] = results["host"]
             results["host"] = None
 
         # Support ?token= for an easier yaml configuration
         if "token" in results["qsd"] and results["qsd"]["token"]:
-            results["token"] = NotifyBetterStack.unquote(
-                results["qsd"]["token"]
-            )
+            results["token"] = results["qsd"]["token"]
 
         # Support ?from= for the requester e-mail
         if "from" in results["qsd"] and results["qsd"]["from"]:
-            results["from_addr"] = NotifyBetterStack.unquote(
-                results["qsd"]["from"]
-            )
+            results["from_addr"] = results["qsd"]["from"]
 
         # Our path holds an optional requester e-mail followed by teams
         results["targets"] = []
@@ -529,23 +518,17 @@ class NotifyBetterStack(NotifyBase):
 
         # Support ?to= for teams
         if "to" in results["qsd"] and results["qsd"]["to"]:
-            results["targets"] += NotifyBetterStack.parse_list(
+            results["targets"] += parse_list(
                 results["qsd"]["to"], allow_whitespace=False
             )
 
         if "policy" in results["qsd"] and results["qsd"]["policy"]:
-            results["policy"] = NotifyBetterStack.unquote(
-                results["qsd"]["policy"]
-            )
+            results["policy"] = results["qsd"]["policy"]
 
         if "alert" in results["qsd"] and results["qsd"]["alert"]:
-            results["alert"] = NotifyBetterStack.unquote(
-                results["qsd"]["alert"]
-            )
+            results["alert"] = results["qsd"]["alert"]
 
         if "team_wait" in results["qsd"] and results["qsd"]["team_wait"]:
-            results["team_wait"] = NotifyBetterStack.unquote(
-                results["qsd"]["team_wait"]
-            )
+            results["team_wait"] = results["qsd"]["team_wait"]
 
         return results

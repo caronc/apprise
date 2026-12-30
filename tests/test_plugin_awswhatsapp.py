@@ -117,7 +117,7 @@ apprise_url_tests = (
             # No ?bucket= was given, so attachments can not be sent
             "attach_response": False,
             "privacy_url": "awswhatsapp://A...A/****/us-east-2/"
-            f"{TEST_FROM}/%2B15551234567/",
+            f"{TEST_FROM}/+15551234567/",
         },
     ),
     (
@@ -129,7 +129,7 @@ apprise_url_tests = (
             "instance": NotifyAWSWhatsApp,
             "requests_response_text": AWS_OK,
             "attach_response": False,
-            "privacy_url": "awswhatsapp://F...=@A...A/****/",
+            "privacy_url": "awswhatsapp://F...%3D@A...A/****/",
         },
     ),
     (

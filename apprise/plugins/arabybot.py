@@ -507,20 +507,15 @@ class NotifyArabyBot(NotifyBase):
         if self.language:
             params["lang"] = self.language
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
         # Our template values are prefixed with a colon
         params.update(self.url_kwargs(":", self.template_mapping, privacy))
 
-        return "{schema}://{apikey}/{targets}/?{params}".format(
-            schema=self.secure_protocol,
-            apikey=self.pprint(self.apikey, privacy, safe=""),
-            targets="/".join(
-                NotifyArabyBot.quote(x, safe="")
-                for x in (self.targets + self.invalid_targets)
-            ),
-            params=NotifyArabyBot.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            host=self.pprint(self.apikey, privacy, quote=False),
+            targets=[*self.targets, *self.invalid_targets],
+            params=params,
+            privacy=privacy,
         )
 
     @staticmethod
@@ -533,7 +528,7 @@ class NotifyArabyBot(NotifyBase):
             return results
 
         # Our API Key is kept in the host
-        results["apikey"] = NotifyArabyBot.unquote(results["host"])
+        results["apikey"] = results["host"]
 
         # Our phone numbers are in the path
         results["targets"] = NotifyArabyBot.split_path(results["fullpath"])
@@ -544,31 +539,22 @@ class NotifyArabyBot(NotifyBase):
             if results["apikey"]:
                 results["targets"].insert(0, results["apikey"])
 
-            results["apikey"] = NotifyArabyBot.unquote(results["qsd"]["key"])
+            results["apikey"] = results["qsd"]["key"]
 
         # Support ?to= so that we can support targets this way too
         if results["qsd"].get("to"):
-            results["targets"] += NotifyArabyBot.parse_phone_no(
-                results["qsd"]["to"]
-            )
+            results["targets"] += parse_phone_no(results["qsd"]["to"])
 
         if results["qsd"].get("from"):
-            results["source"] = NotifyArabyBot.unquote(results["qsd"]["from"])
+            results["source"] = results["qsd"]["from"]
 
         if results["qsd"].get("template"):
-            results["template"] = NotifyArabyBot.unquote(
-                results["qsd"]["template"]
-            )
+            results["template"] = results["qsd"]["template"]
 
         if results["qsd"].get("lang"):
-            results["language"] = NotifyArabyBot.unquote(
-                results["qsd"]["lang"]
-            )
+            results["language"] = results["qsd"]["lang"]
 
         # Store the values of our template's variables
-        results["template_mapping"] = {
-            NotifyArabyBot.unquote(k): NotifyArabyBot.unquote(v)
-            for k, v in results["qsd:"].items()
-        }
+        results["template_mapping"] = results["qsd:"]
 
         return results

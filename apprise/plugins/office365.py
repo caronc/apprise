@@ -1325,9 +1325,6 @@ class NotifyOffice365(NotifyBase):
             "savesent": "yes" if self.save_sent else "no",
         }
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
         # Include mode only for personal — org is the default and omitting
         # it keeps existing org URLs clean. The exception is an org sender
         # that would be read back as a personal one
@@ -1366,51 +1363,34 @@ class NotifyOffice365(NotifyBase):
             # there is taken to be part of the secret.
             params["to"] = ",".join(self.invalid_targets)
 
-        targets_str = "/".join(
-            [
-                NotifyOffice365.quote(
-                    format_email(e[1], e[0], short=True),
-                    safe="@",
-                )
-                for e in self.targets
-            ]
-        )
+        # Our sender's address is where the user and host are; an Object ID
+        # has no user
+        user, _, host = self.source.rpartition("@")
 
         if self.mode == Office365Mode.PERSONAL:
-            # Emit the most current refresh token — prefer the stored
+            # Emit the most current refresh token -- prefer the stored
             # (rotated) value over the original seed so configs stay valid
-            current_secret = self.store.get("refresh_token") or self.secret
-            return (
-                "{schema}://{source}/{client_id}/{secret}"
-                "/{targets}/?{params}".format(
-                    schema=self.secure_protocol[0],
-                    source=self.quoted_source,
-                    client_id=self.pprint(self.client_id, privacy, safe=""),
-                    secret=self.pprint(
-                        current_secret,
-                        privacy,
-                        mode=PrivacyMode.Secret,
-                        safe="",
-                    ),
-                    targets=targets_str,
-                    params=NotifyOffice365.urlencode(params),
-                )
-            )
+            tenant = None
+            secret = self.store.get("refresh_token") or self.secret
 
-        return (
-            "{schema}://{source}/{tenant}/{client_id}/{secret}"
-            "/{targets}/?{params}".format(
-                schema=self.secure_protocol[0],
-                tenant=self.pprint(self.tenant, privacy, safe=""),
-                # Our sender; what is ahead of the @ may need to be escaped
-                source=self.quoted_source,
-                client_id=self.pprint(self.client_id, privacy, safe=""),
-                secret=self.pprint(
-                    self.secret, privacy, mode=PrivacyMode.Secret, safe=""
+        else:
+            tenant = self.pprint(self.tenant, privacy, quote=False)
+            secret = self.secret
+
+        # Return our constructed URL
+        return self.construct_url(
+            user=user,
+            host=host,
+            targets=[
+                tenant,
+                self.pprint(self.client_id, privacy, quote=False),
+                self.pprint(
+                    secret, privacy, mode=PrivacyMode.Secret, quote=False
                 ),
-                targets=targets_str,
-                params=NotifyOffice365.urlencode(params),
-            )
+                *(format_email(e[1], e[0], short=True) for e in self.targets),
+            ],
+            params=params,
+            privacy=privacy,
         )
 
     def __len__(self):
@@ -1450,13 +1430,13 @@ class NotifyOffice365(NotifyBase):
         # If tenant is occupied, then the user defined makes up our source
         elif results["user"]:
             results["source"] = "{}@{}".format(
-                NotifyOffice365.unquote(results["user"]),
-                NotifyOffice365.unquote(results["host"]),
+                results["user"] or "",
+                results["host"],
             )
 
         else:
             # Object ID instead of email
-            results["source"] = NotifyOffice365.unquote(results["host"])
+            results["source"] = results["host"]
 
         # Detect mode — explicit ?mode= wins, then auto-detect from domain
         results["mode"] = None

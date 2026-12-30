@@ -50,6 +50,7 @@ import requests
 from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..url import PrivacyMode
 from ..utils.parse import parse_bool, parse_choice, parse_list, validate_regex
 from .base import NotifyBase
 
@@ -381,19 +382,15 @@ class NotifyAdafruitIO(NotifyBase):
             "paid": "yes" if self.paid else "no",
         }
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        return "{schema}://{user}:{password}@{targets}/?{params}".format(
-            schema=self.secure_protocol,
-            user=NotifyAdafruitIO.quote(self.user, safe=""),
-            password=self.pprint(self.password, privacy, safe=""),
-            # Refused feeds are written back after the valid ones
-            targets="/".join(
-                NotifyAdafruitIO.quote(x, safe="")
-                for x in self.targets + self.invalid_targets
-            ),
-            params=NotifyAdafruitIO.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.user,
+            password=self.password,
+            password_privacy=PrivacyMode.Outer,
+            host="",
+            targets=[*self.targets, *self.invalid_targets],
+            params=params,
+            privacy=privacy,
         )
 
     @staticmethod
@@ -412,7 +409,7 @@ class NotifyAdafruitIO(NotifyBase):
 
         # The first feed is the host and any others follow in the path
         results["targets"] = [
-            NotifyAdafruitIO.unquote(results["host"]),
+            results["host"],
             *NotifyAdafruitIO.split_path(results["fullpath"]),
         ]
 
@@ -421,12 +418,11 @@ class NotifyAdafruitIO(NotifyBase):
 
         # Support the 'to' variable so that we can list feeds this way too
         if "to" in results["qsd"] and results["qsd"]["to"]:
-            # Already decoded, so it only needs splitting
             results["targets"] += parse_list(results["qsd"]["to"], sort=False)
 
         # Get our mode if one was given
         if "mode" in results["qsd"] and results["qsd"]["mode"]:
-            results["mode"] = NotifyAdafruitIO.unquote(results["qsd"]["mode"])
+            results["mode"] = results["qsd"]["mode"]
 
         # Get our paid account flag if one was given
         if "paid" in results["qsd"] and results["qsd"]["paid"]:

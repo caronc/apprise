@@ -85,7 +85,7 @@ apprise_url_tests = (
         {
             "instance": NotifyOpush,
             "requests_response_text": OK,
-            "privacy_url": "opush://A...1/Z...9/%23c...2/",
+            "privacy_url": "opush://A...1/Z...9/#c...2/",
         },
     ),
     (

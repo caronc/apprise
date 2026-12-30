@@ -247,9 +247,9 @@ def test_plugin_gorush_defaults(mock_post):
     assert obj.platform == "huawei"
 
     # Port, user and password stay out of the URL when unset
-    assert obj.url().startswith("gorush://localhost/token?")
+    assert obj.url().startswith("gorush://localhost/token/?")
     obj = Apprise.instantiate("gorush://user@localhost/token")
-    assert obj.url().startswith("gorush://user@localhost/token?")
+    assert obj.url().startswith("gorush://user@localhost/token/?")
 
     # Data entries are optional when building the object directly
     obj = NotifyGorush(host="localhost", targets="token")

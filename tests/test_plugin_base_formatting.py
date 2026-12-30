@@ -5063,3 +5063,103 @@ def test_dialect_signal_code_ends_in_backslash():
         )
         == "`C:\\Temp\\\u200b` **x**"
     )
+
+
+@pytest.mark.parametrize("letter, size", [("a", 1), ("\u4e2d", 3)])
+@pytest.mark.parametrize("title", ["", "Home"])
+@pytest.mark.parametrize(
+    "overflow",
+    [OverflowMode.TRUNCATE, OverflowMode.SPLIT, OverflowMode.ATTACH],
+)
+def test_message_that_fits_is_left_alone(overflow, title, letter, size):
+    """A title and body that fill the limit exactly are not changed."""
+
+    class Shared(NotifyBase):
+        title_maxlen = 250
+        body_maxlen = 1024
+        overflow_amalgamate_title = True
+        overflow_buffer = 2
+        maxlen_in_bytes = True
+
+        def send(self, body, title="", **kwargs):
+            sent.append((title, body))
+            return True
+
+    # What is left for the body, filled to the last byte
+    room = 1024 - (len(title) + 2 if title else 0)
+    body = letter * (room // size) + "b" * (room % size)
+
+    sent = []
+    obj = Shared(overflow=overflow)
+    assert obj.notify(title=title, body=body)
+    assert sent == [(title, body)]
+
+    # One more does not fit
+    sent.clear()
+    assert obj.notify(title=title, body=f"{body}b") is (
+        overflow != OverflowMode.ATTACH
+    )
+    assert (title, f"{body}b") not in sent
+
+    if overflow == OverflowMode.TRUNCATE:
+        # Only what does not fit is cut
+        assert sent == [(title, body)]
+
+
+@pytest.mark.parametrize("overflow", ["split", "truncate"])
+@pytest.mark.parametrize("title_len", [4, 240, 250])
+@pytest.mark.parametrize(
+    "url, field",
+    [
+        ("discord://" + "0" * 24 + "/" + "B" * 64, "content"),
+        ("fluxer://" + "0" * 24 + "/" + "B" * 64, "content"),
+        ("feishu://" + "a" * 36, "text"),
+        ("lark://" + "a" * 36, "text"),
+        ("nctalk://user:pass@localhost/room", "message"),
+        # Mentions are added to the end of each message
+        ("discord://" + "0" * 24 + "/" + "B" * 64 + "?ping=@here", "content"),
+        ("fluxer://" + "0" * 24 + "/" + "B" * 64 + "?ping=<@12>", "content"),
+    ],
+)
+@mock.patch("time.sleep")
+@mock.patch("requests.post")
+def test_title_and_body_within_limit(
+    mock_post, mock_sleep, url, field, title_len, overflow
+):
+    """What is added to a body never puts a message over its limit."""
+    mock_post.return_value = mock.Mock(
+        status_code=200, content=b'{"code": 0}', headers={}
+    )
+    obj = Apprise.instantiate(
+        f"{url}{'&' if '?' in url else '?'}overflow={overflow}"
+    )
+    limit = type(obj).body_maxlen
+    assert obj.notify(title="t" * title_len, body="b" * (limit + 50))
+
+    for call in mock_post.call_args_list:
+        payload = call.kwargs.get("data") or call.kwargs.get("json")
+        if isinstance(payload, (str, bytes)):
+            payload = json.loads(payload)
+
+        text = (
+            {**payload, **(payload.get("content") or {})}
+            if isinstance(payload.get("content"), dict)
+            else payload
+        )
+        assert len(text[field]) <= limit
+        assert ("👉" in text[field]) is ("ping=" in url)
+
+
+def test_split_keeps_text_without_counter_room():
+    """The text is still sent when a counter would leave no room for it."""
+
+    class Tiny(NotifyBase):
+        title_maxlen = 250
+        body_maxlen = 2
+        overflow_buffer = 2
+
+    pieces = Tiny()._apply_overflow(
+        "abcd", title="title", overflow=OverflowMode.SPLIT
+    )
+    assert [piece["body"] for piece in pieces] == ["ab", "cd"]
+    assert {piece["title"] for piece in pieces} == {"title"}

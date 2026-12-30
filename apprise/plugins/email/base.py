@@ -40,7 +40,6 @@ from ...conversion import convert_between
 from ...exception import AppriseImproperlyConfigured
 from ...locale import gettext_lazy as _
 from ...logger import logger
-from ...url import PrivacyMode
 from ...utils import pgp as _pgp, wkd as _wkd
 from ...utils.parse import (
     EMAIL_DELIMITERS,
@@ -55,6 +54,7 @@ from ...utils.parse import (
     parse_emails,
     parse_sender,
     rename_sender,
+    url_decode,
 )
 from ..base import NotifyBase
 from . import templates
@@ -831,9 +831,6 @@ class NotifyEmail(NotifyBase):
         # Append our headers into our parameters
         params.update(self.url_kwargs("+", self.headers, privacy))
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
         # The address we get from user@host when this URL is loaded again
         default_addr = (
             "{}@{}".format(
@@ -874,29 +871,17 @@ class NotifyEmail(NotifyBase):
             # Handle our Reply-To Addresses
             params["reply"] = format_emails(self.reply_to, self.names)
 
-        # pull email suffix from username (if present)
-        user = None if not self.user else self.user.split("@")[0]
-
-        # Determine Authentication
-        auth = ""
+        # Determine Authentication. The whole login is written when there is no
+        # password, since what is ahead of the host is read as the password
+        # when ?user= is also set
+        user = self.user or ""
         if self.user and self.password:
+            # pull email suffix from username (if present)
+            user = self.user.split("@")[0]
             if user != self.user:
                 # The login is a full email address. Keep all of it, since
                 # the mail server may not accept only the first part
                 params["user"] = self.user
-
-            auth = "{user}:{password}@".format(
-                user=NotifyEmail.quote(user, safe=""),
-                password=self.pprint(
-                    self.password, privacy, mode=PrivacyMode.Secret, safe=""
-                ),
-            )
-        elif self.user:
-            # user url. The whole login is written here, since what is ahead
-            # of the host is read as the password when ?user= is also set
-            auth = "{user}@".format(
-                user=NotifyEmail.quote(self.user, safe=""),
-            )
 
         # Default Port setup
         default_port = SECURE_MODES[self.secure_mode]["default_port"]
@@ -911,37 +896,29 @@ class NotifyEmail(NotifyBase):
             and not self.targets[0][0]
         )
 
-        return "{schema}://{auth}{hostname}{port}/{targets}?{params}".format(
-            schema=self.secure_protocol if self.secure else self.protocol,
-            auth=auth,
-            # never encode hostname since we're expecting it to be a valid one
-            hostname=self.host,
-            port=(
-                ""
-                if self.port is None or self.port == default_port
-                else ":{}".format(self.port)
-            ),
+        # Return our constructed URL
+        return self.construct_url(
+            user=user,
+            password=self.password if self.user else None,
+            host=self.host,
+            # Our default port was filled in for us, so it is left out
+            port=None if self.port == default_port else self.port,
             targets=(
-                ""
-                if not has_targets
-                else "/".join(
-                    [
-                        NotifyEmail.quote(
-                            format_email(e[1], e[0], short=True),
-                            safe="",
-                        )
+                [
+                    *(
+                        format_email(e[1], e[0], short=True)
                         for e in self.targets
-                    ]
+                    ),
                     # Recipients that were dropped are written back too, so
                     # the URL still reads as having recipients rather than
                     # falling back to the sender's own address
-                    + [
-                        NotifyEmail.quote(target, safe="")
-                        for target in self.invalid_targets
-                    ]
-                )
+                    *self.invalid_targets,
+                ]
+                if has_targets
+                else None
             ),
-            params=NotifyEmail.urlencode(params, safe="*"),
+            params=params,
+            privacy=privacy,
         )
 
     @property
@@ -1025,9 +1002,9 @@ class NotifyEmail(NotifyBase):
         elif not is_hostname(
             results["host"], ipv4=False, ipv6=False, underscore=False
         ):
-            if is_email(NotifyEmail.unquote(results["host"])):
+            if is_email(results["host"]):
                 # Don't lose defined email addresses
-                results["targets"].append(NotifyEmail.unquote(results["host"]))
+                results["targets"].append(results["host"])
 
             # Clear invalid hosts so a later step can infer one.
             results["host"] = ""
@@ -1050,13 +1027,13 @@ class NotifyEmail(NotifyBase):
 
         # Get PGP Public Key Override (canonical name: pgppub=)
         if "pgppub" in results["qsd"] and results["qsd"]["pgppub"]:
-            results["pgp_key"] = NotifyEmail.unquote(
+            results["pgp_key"] = url_decode(
                 results["qsd"]["pgppub"], safe=":\\/", normalize=True
             )
 
         # Get PGP Private Key Override (canonical name: pgpprv=)
         if "pgpprv" in results["qsd"] and results["qsd"]["pgpprv"]:
-            results["pgp_privkey"] = NotifyEmail.unquote(
+            results["pgp_privkey"] = url_decode(
                 results["qsd"]["pgpprv"], safe=":\\/", normalize=True
             )
 

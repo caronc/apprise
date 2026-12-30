@@ -1312,8 +1312,9 @@ class NotifyBase(URLBase):
             return False
 
         size = text_size(body, self.maxlen_in_bytes)
-        if self.overflow_amalgamate_title:
-            # The title takes its share of the same limit
+        if self.overflow_amalgamate_title and message["title"]:
+            # The title takes its share of the same limit, along with what
+            # joins it to the body
             size += self.overflow_buffer
             size += text_size(message["title"], self.maxlen_in_bytes)
 
@@ -1518,13 +1519,19 @@ class NotifyBase(URLBase):
         # Every size below is in the unit the service counts in
         in_bytes = self.maxlen_in_bytes
 
+        # Only SPLIT adds a counter to the title
+        counter_width = (
+            self.overflow_max_display_count_width
+            if overflow == OverflowMode.SPLIT
+            else 0
+        )
+
         # Handle situations where body and title are amalgamated
         title_maxlen = (
             self.title_maxlen
             if not self.overflow_amalgamate_title
             else min(
-                text_size(title, in_bytes)
-                + self.overflow_max_display_count_width,
+                text_size(title, in_bytes) + counter_width,
                 self.title_maxlen,
                 self.body_maxlen,
             )
@@ -1557,6 +1564,12 @@ class NotifyBase(URLBase):
         # If the body fits, we are done
         body_size = text_size(body, in_bytes)
         if body_maxlen > 0 and body_size <= body_maxlen:
+            response.append({"body": body, "title": title})
+            return response
+
+        # The size above leaves room for a counter, which is only needed if the
+        # title and body do not fit together
+        if self._fits_one_message({"body": body, "title": title}):
             response.append({"body": body, "title": title})
             return response
 
@@ -1641,6 +1654,8 @@ class NotifyBase(URLBase):
             show_counter = (
                 title
                 and body_size > body_maxlen
+                # The room a counter needs must leave some for the text
+                and body_maxlen > overflow_buffer
                 and (
                     (
                         self.overflow_amalgamate_title
@@ -1755,9 +1770,6 @@ class NotifyBase(URLBase):
 
         if first_limit <= 0:
             # No room for text yet; the other pieces carry all of it
-            if limit <= 0 or not body:
-                return [""]
-
             return [
                 "",
                 *self._split_body(body, limit, limit, body_format, repair),
@@ -2038,18 +2050,32 @@ class NotifyBase(URLBase):
         Child classes should call this method via ``super()`` and then
         layer their own parameter extraction on top of the returned dict.
 
+        What is returned is already decoded, except for the path:
+          - host, user, password and all of the qsd values can be used as
+            they are. Do not decode them again.
+          - fullpath, path, query and url are still encoded. Use split_path()
+            to get the decoded entries of a path.
+          - Each decoded value is a URLDecodedStr, which is never decoded
+            twice. Changing one, such as with join() or lower(), returns a
+            normal string. If that becomes the host, user, password or
+            fullpath, wrap it in URLDecodedStr() again.
+
         Args:
             url (str): The URL you want to fully parse.
-            verify_host (:obj:`bool`, optional): a flag kept with the parsed
-                 URL which some child classes will later use to verify SSL
-                 keys (if SSL transactions take place).  Unless under very
-                 specific circumstances, it is strongly recomended that
-                 you leave this default value set to True.
+            verify_host (:obj:`bool`, optional): refuse a URL if its host is
+                 not a valid hostname or IP address. Set this to False when
+                 the host holds something else, such as a token. This has
+                 nothing to do with SSL; see ?verify= for that.
 
         Returns:
             A dictionary is returned containing the URL fully parsed if
             successful, otherwise None is returned.
         """
+        if isinstance(url, str):
+            # A # directly after a slash is part of a target, not the end of
+            # the URL
+            url = url.replace("/#", "/%23")
+
         results = URLBase.parse_url(
             url, verify_host=verify_host, plus_to_space=plus_to_space
         )

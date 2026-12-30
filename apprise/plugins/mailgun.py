@@ -684,9 +684,6 @@ class NotifyMailgun(NotifyBase):
         # Append our template tokens into our parameters
         params.update(self.url_kwargs(":", self.tokens, privacy))
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
         # Pass our sender back on the url, which can be a name, an address or
         # both
         from_name, from_addr = self.from_addr
@@ -712,32 +709,29 @@ class NotifyMailgun(NotifyBase):
             and self.targets[0] == (False, self.from_addr[1])
         )
 
-        return "{schema}://{user}@{host}/{apikey}/{targets}/?{params}".format(
-            schema=self.secure_protocol,
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.user,
             host=self.host,
-            user=NotifyMailgun.quote(self.user, safe=""),
-            apikey=self.pprint(self.apikey, privacy, safe=""),
-            targets=(
-                ""
-                if not has_targets
-                else "/".join(
+            # Recipients that were dropped are written back too, so the URL
+            # still reads as having recipients rather than falling back to
+            # the sender's own address
+            targets=[
+                self.pprint(self.apikey, privacy, quote=False),
+                *(
                     [
-                        NotifyMailgun.quote(
-                            format_email(e[1], e[0], short=True),
-                            safe="",
-                        )
-                        for e in self.targets
+                        *(
+                            format_email(e[1], e[0], short=True)
+                            for e in self.targets
+                        ),
+                        *self.invalid_targets,
                     ]
-                    # Recipients that were dropped are written back too, so
-                    # the URL still reads as having recipients rather than
-                    # falling back to the sender's own address
-                    + [
-                        NotifyMailgun.quote(x, safe="")
-                        for x in self.invalid_targets
-                    ]
-                )
-            ),
-            params=NotifyMailgun.urlencode(params),
+                    if has_targets
+                    else []
+                ),
+            ],
+            params=params,
+            privacy=privacy,
         )
 
     def __len__(self):
@@ -762,7 +756,7 @@ class NotifyMailgun(NotifyBase):
             # We're done early as we couldn't load the results
             return results
 
-        # Get our entries; split_path() looks after unquoting content for us
+        # Get our entries; split_path() decodes each one for us
         # by default
         results["targets"] = NotifyMailgun.split_path(results["fullpath"])
 

@@ -301,51 +301,24 @@ class NotifyNotifico(NotifyBase):
             "prefix": "yes" if self.prefix else "no",
         }
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
         if self.mode == NotificoMode.OFFICIAL:
-            # Official mode: project_id lives in the host position
-            return "{schema}://{proj}/{hook}/?{params}".format(
+            # Return our constructed URL
+            return self.construct_url(
+                # Official mode: project_id lives in the host position
                 schema=self.protocol,
-                proj=self.pprint(self.project_id, privacy, safe=""),
-                hook=self.pprint(self.msghook, privacy, safe=""),
-                params=NotifyNotifico.urlencode(params),
+                host=self.pprint(self.project_id, privacy, quote=False),
+                targets=self.msghook,
+                target_privacy=PrivacyMode.Outer,
+                params=params,
+                privacy=privacy,
             )
 
-        # Self-hosted mode: include hostname, optional port and credentials
-        auth = ""
-
-        # Determine Authentication
-        if self.user and self.password:
-            auth = "{user}:{password}@".format(
-                user=NotifyNotifico.quote(self.user, safe=""),
-                password=self.pprint(
-                    self.password,
-                    privacy,
-                    mode=PrivacyMode.Secret,
-                    safe="",
-                ),
-            )
-        elif self.user:
-            auth = "{user}@".format(
-                user=NotifyNotifico.quote(self.user, safe=""),
-            )
-
-        default_port = 443 if self.secure else 80
-
-        return "{schema}://{auth}{host}{port}/{proj}/{hook}/?{params}".format(
-            schema=(self.secure_protocol if self.secure else self.protocol),
-            auth=auth,
-            host=self.host,
-            port=(
-                ""
-                if self.port is None or self.port == default_port
-                else f":{self.port}"
-            ),
-            proj=self.pprint(self.project_id, privacy, safe=""),
-            hook=self.pprint(self.msghook, privacy, safe=""),
-            params=NotifyNotifico.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            targets=[self.project_id, self.msghook],
+            target_privacy=PrivacyMode.Outer,
+            params=params,
+            privacy=privacy,
         )
 
     def send(self, body, title="", notify_type=NotifyType.INFO, **kwargs):
@@ -495,8 +468,8 @@ class NotifyNotifico(NotifyBase):
         # Retrieve path entries for project_id / msghook extraction
         entries = NotifyNotifico.split_path(results["fullpath"])
 
-        # Unquote the host field
-        host = NotifyNotifico.unquote(results.get("host", "") or "")
+        # Get our host field
+        host = results.get("host", "") or ""
 
         if re.match(r"^[0-9]+$", host):
             # Official mode: numeric host value is the project_id
@@ -517,15 +490,11 @@ class NotifyNotifico(NotifyBase):
 
         # Support ?token= as an alias for msghook
         if "token" in results["qsd"] and results["qsd"]["token"]:
-            results["msghook"] = NotifyNotifico.unquote(
-                results["qsd"]["token"]
-            )
+            results["msghook"] = results["qsd"]["token"]
 
         # Support ?project= as an alias for project_id
         if "project" in results["qsd"] and results["qsd"]["project"]:
-            results["project_id"] = NotifyNotifico.unquote(
-                results["qsd"]["project"]
-            )
+            results["project_id"] = results["qsd"]["project"]
 
         # Include Color option
         results["color"] = parse_bool(results["qsd"].get("color", True))

@@ -91,7 +91,7 @@ apprise_url_tests = (
             # The simplepush:// alias resolves to spush://
             "instance": NotifySimplePush,
             "requests_response_text": TASK_REPLY,
-            "privacy_url": "spush://A...A/alerts?",
+            "privacy_url": "spush://A...A/alerts/?",
         },
     ),
     (
@@ -100,7 +100,7 @@ apprise_url_tests = (
             # Send to two topics
             "instance": NotifySimplePush,
             "requests_response_text": TASK_REPLY,
-            "privacy_url": "spush://B...B/alerts/deploys?",
+            "privacy_url": "spush://B...B/alerts/deploys/?",
         },
     ),
     (
@@ -171,7 +171,7 @@ apprise_url_tests = (
         {
             "instance": NotifySimplePush,
             "requests_response_text": TASK_REPLY,
-            "privacy_url": "spush://C...C/alerts?",
+            "privacy_url": "spush://C...C/alerts/?",
         },
     ),
     (
@@ -206,7 +206,7 @@ apprise_url_tests = (
                 "scopes": ["send"],
                 "enabled": False,
             },
-            "privacy_url": "spush://s...8/site/@Alice/@Bob?",
+            "privacy_url": "spush://s...8/site/@Alice/@Bob/?",
         },
     ),
     (
@@ -320,7 +320,7 @@ apprise_url_encrypted_tests = (
             # Encrypted with the topic password
             "instance": NotifySimplePush,
             "requests_response_text": TASK_REPLY,
-            "privacy_url": "spush://****@E...E/alerts?",
+            "privacy_url": "spush://****@E...E/alerts/?",
         },
     ),
     (
@@ -329,7 +329,7 @@ apprise_url_encrypted_tests = (
             # Password through the password= argument
             "instance": NotifySimplePush,
             "requests_response_text": TASK_REPLY,
-            "privacy_url": "spush://****@E...E/alerts?",
+            "privacy_url": "spush://****@E...E/alerts/?",
         },
     ),
 )

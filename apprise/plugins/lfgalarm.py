@@ -245,13 +245,10 @@ class NotifyLFGAlarm(NotifyBase):
     def url(self, privacy: bool = False, *args: Any, **kwargs: Any) -> str:
         """Returns the URL built dynamically based on specified arguments."""
 
-        # Define any URL parameters
-        params = self.url_parameters(privacy=privacy, *args, **kwargs)
-
-        return "{schema}://{token}/?{params}".format(
-            schema=self.secure_protocol,
-            token=self.pprint(self.token, privacy, safe=""),
-            params=NotifyLFGAlarm.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            host=self.pprint(self.token, privacy, quote=False),
+            privacy=privacy,
         )
 
     @staticmethod
@@ -264,11 +261,11 @@ class NotifyLFGAlarm(NotifyBase):
             return results
 
         # Our token is kept in the host
-        results["token"] = NotifyLFGAlarm.unquote(results["host"])
+        results["token"] = results["host"]
 
         # Support ?token= for an easier yaml configuration
         if "token" in results["qsd"] and results["qsd"]["token"]:
-            results["token"] = NotifyLFGAlarm.unquote(results["qsd"]["token"])
+            results["token"] = results["qsd"]["token"]
 
         return results
 

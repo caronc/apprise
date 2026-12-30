@@ -100,6 +100,9 @@ apprise_url_tests = (
         "hassio://localhost/?token=long.lived.token&prefix=/ha&to=service",
         {
             "instance": NotifyHomeAssistant,
+            # Targets are split on a slash, so one inside a target is written
+            # as %252F
+            "encoded_lists": ("to",),
         },
     ),
     (
@@ -130,7 +133,7 @@ apprise_url_tests = (
         {
             "instance": NotifyHomeAssistant,
             # Our expected url(privacy=True) startswith() response:
-            "privacy_url": "hassio://user:****@localhost/l...n",
+            "privacy_url": "hassio://user:****@localhost:8123/l...n",
         },
     ),
     (
@@ -143,7 +146,7 @@ apprise_url_tests = (
         "hassio://user@localhost:8123/long.lived.token",
         {
             "instance": NotifyHomeAssistant,
-            "privacy_url": "hassio://user@localhost/l...n",
+            "privacy_url": "hassio://user@localhost:8123/l...n",
         },
     ),
     (
@@ -180,7 +183,7 @@ apprise_url_tests = (
             "instance": NotifyHomeAssistant,
             # Default port; so it's stripped off
             # token was specified as kwarg
-            "privacy_url": "hassio://localhost/l...n",
+            "privacy_url": "hassio://localhost:8123/l...n",
         },
     ),
     (

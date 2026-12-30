@@ -206,19 +206,17 @@ class NotifyNotifly(NotifyBase):
         """Returns the URL built dynamically based on specified arguments."""
 
         # Our URL parameters
-        params = self.url_parameters(privacy=privacy, *args, **kwargs)
+        params = {}
 
         # Payload body extras prefixed with a ':' sign
         params.update(self.url_kwargs(":", self.payload_extras, privacy))
 
-        return "{schema}://{apikey}/{workflow}/{targets}?{params}".format(
-            schema=self.secure_protocol,
-            apikey=self.pprint(self.apikey, privacy, safe=""),
-            workflow=NotifyNotifly.quote(self.workflow, safe=""),
-            targets="/".join(
-                [NotifyNotifly.quote(x, safe="") for x in self.targets]
-            ),
-            params=NotifyNotifly.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            host=self.pprint(self.apikey, privacy, quote=False),
+            targets=[self.workflow, *self.targets],
+            params=params,
+            privacy=privacy,
         )
 
     def __len__(self) -> int:
@@ -382,7 +380,7 @@ class NotifyNotifly(NotifyBase):
         #    {schema}://{apikey}/{workflow}/{subscriber1}/{subscriber2}/etc..
         #
         # The API key occupies the hostname position
-        results["apikey"] = NotifyNotifly.unquote(results["host"])
+        results["apikey"] = results["host"]
 
         # Everything after it is the workflow, then the subscribers
         entries = NotifyNotifly.split_path(results["fullpath"])
@@ -391,14 +389,9 @@ class NotifyNotifly(NotifyBase):
 
         # The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifyNotifly.parse_list(
-                results["qsd"]["to"]
-            )
+            results["targets"] += parse_list(results["qsd"]["to"])
 
         # Store any additional payload extra's defined
-        results["payload_extras"] = {
-            NotifyNotifly.unquote(x): NotifyNotifly.unquote(y)
-            for x, y in results["qsd:"].items()
-        }
+        results["payload_extras"] = results["qsd:"]
 
         return results

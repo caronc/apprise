@@ -90,7 +90,7 @@ apprise_url_tests = (
             # valid number - token starting wit a colon
             "instance": NotifyD7Networks,
             # Our expected url(privacy=True) startswith() response:
-            "privacy_url": "d7sms://:...3@",
+            "privacy_url": "d7sms://%3A...3@",
         },
     ),
     (

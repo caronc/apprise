@@ -70,6 +70,7 @@ from ..utils.parse import (
     is_email,
     parse_emails,
     parse_sender,
+    url_decode,
     validate_regex,
 )
 from ..utils.sanitize import sanitize_payload
@@ -338,7 +339,7 @@ class NotifyACS(NotifyBase):
         """Returns the URL built dynamically based on specified arguments."""
 
         # Our URL parameters
-        params = self.url_parameters(privacy=privacy, *args, **kwargs)
+        params = {}
 
         for key, emails in (
             ("cc", self.cc),
@@ -354,34 +355,30 @@ class NotifyACS(NotifyBase):
             len(self.targets) == 1 and self.targets[0] == self.from_email
         )
 
-        return (
-            "{schema}://{from_email}/{key}/{endpoint}/{targets}?{params}"
-        ).format(
-            schema=self.secure_protocol,
-            # Only the @ is needed as is; the rest is escaped
-            from_email=NotifyACS.quote(self.from_email, safe="@+'"),
-            key=self.pprint(self.access_key, privacy, safe=""),
-            endpoint=self.endpoint,
-            targets=(
-                "/".join(
-                    [
-                        NotifyACS.quote(
-                            format_email(x, self.names.get(x)), safe="@"
-                        )
-                        for x in self.targets
-                    ]
-                    # Recipients that were dropped are written back too, so
-                    # the URL still reads as having recipients rather than
-                    # falling back to the sender's own address
-                    + [
-                        NotifyACS.quote(x, safe="")
-                        for x in self.invalid_targets
-                    ]
-                )
-                if has_targets
-                else ""
-            ),
-            params=NotifyACS.urlencode(params),
+        # Our sender's address is where the user and host are
+        sender, _, domain = self.from_email.rpartition("@")
+
+        targets = [
+            self.pprint(self.access_key, privacy, quote=False),
+            self.endpoint,
+        ]
+        if has_targets:
+            targets += [
+                format_email(x, self.names.get(x)) for x in self.targets
+            ]
+
+            # Recipients that were dropped are written back too, so the URL
+            # still reads as having recipients rather than falling back to
+            # the sender's own address
+            targets += self.invalid_targets
+
+        # Return our constructed URL
+        return self.construct_url(
+            user=sender,
+            host=domain,
+            targets=targets,
+            params=params,
+            privacy=privacy,
         )
 
     def __len__(self) -> int:
@@ -570,10 +567,7 @@ class NotifyACS(NotifyBase):
             results["from_email"] = qsd["from"]
 
         elif results.get("user") and results.get("host"):
-            results["from_email"] = "{}@{}".format(
-                NotifyACS.unquote(results["user"]),
-                NotifyACS.unquote(results["host"]),
-            )
+            results["from_email"] = f"{results['user']}@{results['host']}"
 
         access_key = qsd["key"] if "key" in qsd and len(qsd["key"]) else None
         endpoint = (
@@ -584,7 +578,7 @@ class NotifyACS(NotifyBase):
 
         # Split on "/" only; a base64 key may hold "//" or a trailing "/"
         entries = [
-            NotifyACS.unquote(x)
+            url_decode(x)
             for x in (results["fullpath"] or "").lstrip("/").split("/")
         ]
 

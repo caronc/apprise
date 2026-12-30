@@ -342,7 +342,7 @@ def test_plugin_wechat_url():
         agentid=AGENTID,
         targets=["#5"],
     )
-    assert "%235" in obj.url()
+    assert "/#5/" in obj.url()
 
     # Tag gets + prefix
     obj = NotifyWeChat(

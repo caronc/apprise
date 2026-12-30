@@ -154,13 +154,10 @@ class NotifyWeComBot(NotifyBase):
     def url(self, privacy=False, *args, **kwargs):
         """Returns the URL built dynamically based on specified arguments."""
 
-        # Prepare our parameters
-        params = self.url_parameters(privacy=privacy, *args, **kwargs)
-
-        return "{schema}://{key}/?{params}".format(
-            schema=self.secure_protocol,
-            key=self.pprint(self.key, privacy, safe=""),
-            params=NotifyWeComBot.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            host=self.pprint(self.key, privacy, quote=False),
+            privacy=privacy,
         )
 
     def send(
@@ -280,11 +277,11 @@ class NotifyWeComBot(NotifyBase):
             return results
 
         # The first token is stored in the hostname
-        results["key"] = NotifyWeComBot.unquote(results["host"])
+        results["key"] = results["host"]
 
         # The 'key' makes it easier to use yaml configuration
         if "key" in results["qsd"] and len(results["qsd"]["key"]):
-            results["key"] = NotifyWeComBot.unquote(results["qsd"]["key"])
+            results["key"] = results["qsd"]["key"]
 
         return results
 

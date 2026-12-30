@@ -389,7 +389,7 @@ class NotifySendPulse(NotifyBase):
         """
 
         # Our URL parameters
-        params = self.url_parameters(privacy=privacy, *args, **kwargs)
+        params = {}
 
         if len(self.cc) > 0:
             # Handle our Carbon Copy Addresses
@@ -420,30 +420,30 @@ class NotifySendPulse(NotifyBase):
             len(self.targets) == 1 and self.targets[0] == self.from_addr
         )
 
-        return "{schema}://{source}/{cid}/{secret}/{targets}?{params}".format(
-            schema=self.secure_protocol,
-            # Only the @ is needed as is; the rest is escaped
-            source=NotifySendPulse.quote(self.from_addr, safe="@+'"),
-            cid=self.pprint(self.client_id, privacy, safe=""),
-            secret=self.pprint(self.client_secret, privacy, safe=""),
-            targets=""
-            if not has_targets
-            else "/".join(
-                [
-                    NotifySendPulse.quote(
-                        format_email(x, self.names.get(x)), safe=""
-                    )
-                    for x in self.targets
-                ]
-                # Recipients that were dropped are written back too, so
-                # the URL still reads as having recipients rather than
-                # falling back to the sender's own address
-                + [
-                    NotifySendPulse.quote(x, safe="")
-                    for x in self.invalid_targets
-                ]
-            ),
-            params=NotifySendPulse.urlencode(params),
+        # Our sender's address is where the user and host are
+        sender, _, domain = self.from_addr.rpartition("@")
+
+        targets = [
+            self.pprint(self.client_id, privacy, quote=False),
+            self.pprint(self.client_secret, privacy, quote=False),
+        ]
+        if has_targets:
+            targets += [
+                format_email(x, self.names.get(x)) for x in self.targets
+            ]
+
+            # Recipients that were dropped are written back too, so the URL
+            # still reads as having recipients rather than falling back to
+            # the sender's own address
+            targets += self.invalid_targets
+
+        # Return our constructed URL
+        return self.construct_url(
+            user=sender,
+            host=domain,
+            targets=targets,
+            params=params,
+            privacy=privacy,
         )
 
     def __len__(self):
@@ -835,8 +835,7 @@ class NotifySendPulse(NotifyBase):
         # from= and user= can each hold the full email of our sender
         sender = parse_sender(results["from_addr"])
         if (sender and sender[1]) or (
-            "user" in results["qsd"]
-            and is_email(NotifySendPulse.unquote(results["user"]))
+            "user" in results["qsd"] and is_email(results["user"] or "")
         ):
             # user= has already replaced the user in our results, so look at
             # the URL itself to see if it has a sender (user@host) too
@@ -844,9 +843,7 @@ class NotifySendPulse(NotifyBase):
             if results["host"] and not (source and source["user"]):
                 # Our hostname is free'd up to be interpreted as part of the
                 # targets
-                results["targets"].append(
-                    NotifySendPulse.unquote(results["host"])
-                )
+                results["targets"].append(results["host"])
 
             # Our hostname is no longer part of our sender
             results["host"] = ""
