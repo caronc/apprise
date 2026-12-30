@@ -81,11 +81,9 @@
 import base64
 from collections import OrderedDict
 from datetime import datetime, timezone
-from email.header import Header
 from email.mime.application import MIMEApplication
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
-from email.utils import formataddr
 from hashlib import sha256
 import hmac
 import re
@@ -100,6 +98,15 @@ from ..url import PrivacyMode
 from ..utils.parse import is_email, parse_emails, validate_regex
 from ..utils.xml import flatten_xml_response
 from .base import NotifyBase
+from .email.common import (
+    add_disposition,
+    clean_text,
+    email_as_string,
+    email_header,
+    header_address,
+    join_addresses,
+    one_line,
+)
 
 # Our Regin Identifier
 # support us-gov-west-1 syntax as well
@@ -424,8 +431,9 @@ class NotifySES(NotifyBase):
         # error tracking (used for function return)
         has_error = False
 
-        # Initialize our default from name
-        from_name = (
+        # Initialize our default from name; broken characters would stop the
+        # email from being sent
+        from_name = clean_text(
             self.from_name
             if self.from_name
             else (
@@ -439,6 +447,9 @@ class NotifySES(NotifyBase):
             from_name,
             self.from_addr if not self.reply_to else self.reply_to[1],
         )
+
+        # Broken characters would stop the email from being written
+        body = clean_text(body)
 
         # Create a copy of the targets list
         emails = list(self.targets)
@@ -458,20 +469,10 @@ class NotifySES(NotifyBase):
             bcc = self.bcc - {to_addr}
 
             # Format our cc addresses to support the Name field
-            cc = [
-                formataddr(
-                    (self.names.get(addr, False), addr), charset="utf-8"
-                )
-                for addr in cc
-            ]
+            cc = [header_address(self.names.get(addr), addr) for addr in cc]
 
             # Format our bcc addresses to support the Name field
-            bcc = [
-                formataddr(
-                    (self.names.get(addr, False), addr), charset="utf-8"
-                )
-                for addr in bcc
-            ]
+            bcc = [header_address(self.names.get(addr), addr) for addr in bcc]
 
             self.logger.debug(
                 "Email From: {} <{}>".format(
@@ -500,19 +501,17 @@ class NotifySES(NotifyBase):
             )
 
             # TODO: Deduplicate with `NotifyEmail`?
-            base["Subject"] = Header(title, "utf-8")
-            base["From"] = formataddr(
-                (from_name if from_name else False, self.from_addr),
-                charset="utf-8",
-            )
-            base["To"] = formataddr((to_name, to_addr), charset="utf-8")
+            base["Subject"] = email_header("Subject", title, "utf-8")
+            base["From"] = header_address(from_name, self.from_addr)
+            base["To"] = header_address(to_name, to_addr)
             if reply_to[1] != self.from_addr:
-                base["Reply-To"] = formataddr(reply_to, charset="utf-8")
-            base["Cc"] = ",".join(cc)
+                base["Reply-To"] = header_address(*reply_to)
+            if cc:
+                base["Cc"] = join_addresses(cc)
             base["Date"] = datetime.now(timezone.utc).strftime(
                 "%a, %d %b %Y %H:%M:%S +0000"
             )
-            base["X-Application"] = self.app_id
+            base["X-Application"] = email_header("X-Application", self.app_id)
 
             if attach and self.attachment_support:
                 # First attach our body to our content as the first element
@@ -537,34 +536,38 @@ class NotifySES(NotifyBase):
                         f" {attachment.url(privacy=True)}"
                     )
 
-                    with attachment.open() as abody:
-                        app = MIMEApplication(abody.read())
-                        app.set_type(attachment.mimetype)
+                    # Prepare our attachment name
+                    filename = (
+                        attachment.name
+                        if attachment.name
+                        else f"file{no:03}.dat"
+                    )
 
-                        filename = (
-                            attachment.name
-                            if attachment.name
-                            else f"file{no:03}.dat"
+                    try:
+                        with attachment.open() as abody:
+                            app = MIMEApplication(abody.read())
+                            app.set_type(attachment.mimetype)
+
+                    except OSError as e:
+                        # The file was removed or can no longer be read
+                        self.logger.warning(
+                            "An I/O error occurred while reading "
+                            f"{one_line(filename)}."
                         )
+                        self.logger.debug(f"I/O Exception: {e!s}")
+                        return False
 
-                        # The name is passed as a parameter, so quotes in it
-                        # are escaped and accents are encoded
-                        app.add_header(
-                            "Content-Disposition",
-                            "attachment",
-                            filename=filename,
-                        )
-
-                        base.attach(app)
+                    add_disposition(app, "attachment", filename)
+                    base.attach(app)
 
             # Prepare our payload object
             payload = {
                 "Action": "SendRawEmail",
                 "Version": "2010-12-01",
                 "RawMessage.Data": (
-                    base64.b64encode(base.as_string().encode("utf-8")).decode(
-                        "utf-8"
-                    )
+                    base64.b64encode(
+                        email_as_string(base).encode("utf-8")
+                    ).decode("utf-8")
                 ),
             }
 

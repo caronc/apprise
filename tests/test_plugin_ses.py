@@ -28,6 +28,8 @@
 # Disable logging for a cleaner testing output
 import base64
 from email import message_from_bytes
+from email.header import decode_header, make_header
+from email.utils import getaddresses, parseaddr
 import logging
 import os
 import sys
@@ -40,6 +42,7 @@ import requests
 
 from apprise import Apprise, AppriseAttachment
 from apprise.attachment.file import AttachFile
+from apprise.attachment.memory import AttachMemory
 from apprise.exception import AppriseImproperlyConfigured
 from apprise.plugins.ses import NotifySES
 
@@ -595,6 +598,121 @@ def test_plugin_ses_attachment_filename(mock_post, tmpdir):
             found.append(part.get_filename())
 
     assert found == names
+
+
+@mock.patch("requests.post")
+def test_plugin_ses_long_headers(mock_post):
+    """Long headers are wrapped for mail servers and decode unchanged."""
+    response = mock.Mock()
+    response.content = AWS_SES_GOOD_RESPONSE
+    response.status_code = requests.codes.ok
+    mock_post.return_value = response
+
+    # A long non-English title and a long Cc list each pass the limit of
+    # 998 characters when they are left on one line
+    subject = "磁盘空间不足请尽快处理" * 30
+    cc = {f"oncall-team-member{i}@example.com" for i in range(40)}
+
+    obj = NotifySES(
+        access_key_id=TEST_ACCESS_KEY_ID,
+        secret_access_key=TEST_ACCESS_KEY_SECRET,
+        region_name=TEST_REGION,
+        from_addr="sender@example.com",
+        targets=["recipient@example.com"],
+        cc=list(cc),
+        from_name="Joe\nBcc: a",
+    )
+
+    # This file name does not fit on one line either
+    name = "四半期報告" * 40
+    attach = AttachMemory(content="data", name=name)
+    assert obj.send(body="test", title=subject, attach=[attach]) is True
+    assert mock_post.call_count == 1
+
+    # No line is longer than a mail server accepts
+    raw = base64.b64decode(
+        parse_qs(mock_post.call_args[1]["data"])["RawMessage.Data"][0]
+    )
+    assert max(len(line) for line in raw.splitlines()) <= 998
+
+    # Encoded text keeps to the RFC 2047 limit
+    encoded = [line for line in raw.splitlines() if b"=?" in line]
+    assert max(len(line) for line in encoded) <= 76
+
+    # Nothing was lost by wrapping the headers
+    message = message_from_bytes(raw)
+    assert str(make_header(decode_header(message["Subject"]))) == subject
+    assert {addr for _, addr in getaddresses([message["Cc"]])} == cc
+    assert message.get_payload()[1].get_filename() == name
+
+    # A line break in the sender's name did not add a header
+    assert message["Bcc"] is None
+    assert parseaddr(message["From"])[0] == "Joe Bcc: a"
+
+    # Without a target, the sender's name is used for the recipient too
+    obj = NotifySES(
+        access_key_id=TEST_ACCESS_KEY_ID,
+        secret_access_key=TEST_ACCESS_KEY_SECRET,
+        region_name=TEST_REGION,
+        from_addr="sender@example.com",
+        from_name="Joe\nBcc: a",
+    )
+    assert obj.send(body="test") is True
+    raw = base64.b64decode(
+        parse_qs(mock_post.call_args[1]["data"])["RawMessage.Data"][0]
+    )
+    message = message_from_bytes(raw)
+    assert message["Bcc"] is None
+    assert parseaddr(message["To"])[0] == "Joe Bcc: a"
+
+    # There is no empty Cc header when there is no one to copy
+    assert "Cc" not in message
+
+
+@mock.patch("requests.post")
+def test_plugin_ses_broken_characters(mock_post):
+    """Half of an emoji is replaced instead of losing the email."""
+    response = mock.Mock()
+    response.content = AWS_SES_GOOD_RESPONSE
+    response.status_code = requests.codes.ok
+    mock_post.return_value = response
+
+    obj = NotifySES(
+        access_key_id=TEST_ACCESS_KEY_ID,
+        secret_access_key=TEST_ACCESS_KEY_SECRET,
+        region_name=TEST_REGION,
+        from_addr="sender@example.com",
+        from_name="Joe \ud83d",
+        targets=["recipient@example.com"],
+    )
+    assert obj.send(title="Title \ud83d", body="Body \ud83d") is True
+
+    payload = parse_qs(mock_post.call_args[1]["data"])
+    assert payload["Source"] == ["Joe %3F <sender@example.com>"]
+
+    message = message_from_bytes(
+        base64.b64decode(payload["RawMessage.Data"][0])
+    )
+    assert parseaddr(message["From"])[0] == "Joe ?"
+    subject = str(make_header(decode_header(message["Subject"])))
+    assert subject == "Title ?"
+    assert message.get_payload(decode=True) == b"Body ?"
+
+
+@mock.patch("requests.post")
+def test_plugin_ses_unreadable_attachment(mock_post):
+    """Nothing is sent when an attachment can no longer be read."""
+    obj = NotifySES(
+        access_key_id=TEST_ACCESS_KEY_ID,
+        secret_access_key=TEST_ACCESS_KEY_SECRET,
+        region_name=TEST_REGION,
+        from_addr="sender@example.com",
+        targets=["recipient@example.com"],
+    )
+    attach = AttachMemory(content="data", name="a.txt")
+    with mock.patch.object(attach, "open", side_effect=OSError("gone")):
+        assert obj.send(body="test", attach=[attach]) is False
+    assert mock_post.call_count == 0
 
 
 @mock.patch("requests.post")

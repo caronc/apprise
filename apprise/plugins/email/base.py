@@ -26,7 +26,6 @@
 # POSSIBILITY OF SUCH DAMAGE.
 
 from datetime import datetime
-from email.header import Header
 from email.mime.application import MIMEApplication
 from email.mime.base import MIMEBase
 from email.mime.multipart import MIMEMultipart
@@ -55,13 +54,27 @@ from ...utils.parse import (
 from ..base import NotifyBase
 from . import templates
 from .common import (
+    MAX_MISSING_WARNINGS,
+    MISSING_REF_LIMIT,
     SECURE_MODES,
     AppriseEmailException,
     EmailMessage,
     SecureMailMode,
     WebBaseLogin,
+    add_disposition,
+    clean_text,
+    content_id,
+    email_as_string,
+    email_header,
+    header_address,
+    join_addresses,
+    link_inline,
+    one_line,
 )
 from .smtp import AppriseSMTPController
+
+# A header name is visible ASCII characters without a colon (RFC 5322 2.2)
+IS_HEADER_NAME = re.compile(r"[!-9;-~]+")
 
 
 class PGPMode:
@@ -312,7 +325,15 @@ class NotifyEmail(NotifyBase):
         self.headers = {}
         if headers:
             # Store our extra headers
-            self.headers.update(headers)
+            for key, value in headers.items():
+                key = str(key).strip()
+                if not IS_HEADER_NAME.fullmatch(key):
+                    self.logger.warning(
+                        "Dropped an email header with an invalid name."
+                    )
+                    continue
+                # A value such as a priority can be given as a number
+                self.headers[key] = "" if value is None else str(value)
 
         # Now we want to construct the To and From email
         # addresses from the URL provided
@@ -1140,17 +1161,6 @@ class NotifyEmail(NotifyBase):
         return results
 
     @staticmethod
-    def _get_charset(input_string):
-        """Use UTF-8 only when text contains non-ASCII characters.
-
-        Encoding ASCII unnecessarily can trigger spam filters such as
-        Rspamd's ``SUBJ_EXCESS_QP`` rule.
-        """
-        if not input_string:
-            return None
-        return "utf-8" if not all(ord(c) < 128 for c in input_string) else None
-
-    @staticmethod
     def prepare_emails(
         subject,
         body,
@@ -1180,7 +1190,7 @@ class NotifyEmail(NotifyBase):
         """Yield prepared email messages.
 
         - ``from_addr`` is ``(name, address)``; ``to`` contains those pairs.
-        - ``cc`` and ``bcc`` are address sets; ``reply_to`` is one address.
+        - ``cc``, ``bcc`` and ``reply_to`` are address sets.
         - ``smtp_host`` forms the Message-ID, and ``notify_format`` selects
           plain text or HTML.
         - ``attach`` contains Apprise attachments; ``headers`` adds headers.
@@ -1228,7 +1238,73 @@ class NotifyEmail(NotifyBase):
             # as described by RFC 5322 section 2.2.3.
             subject = " ".join(subject.split())
 
+        # Broken characters would stop the email from being written
+        body = clean_text(body)
+
         logger.debug(f"SMTP Host: {smtp_host}")
+
+        # Prepare inline attachments once, as every recipient gets the same:
+        # - HTML appends missing image references.
+        # - Plain text adds an [Image: name] marker.
+        # Non-images remain regular attachments unless explicitly linked.
+        cids = []
+        cid_refs = set()
+        if inline and attach:
+            filenames = [
+                one_line(a.name or f"file{no:03}.dat")
+                for no, a in enumerate(attach, start=1)
+            ]
+            images = [
+                (a.mimetype or "").lower().startswith("image/") for a in attach
+            ]
+
+            if notify_format == NotifyFormat.HTML:
+                # Give each attachment an ID. A name used before gets a
+                # different one, so both files can be shown
+                ids = {}
+                for no, filename in enumerate(filenames, start=1):
+                    cid = content_id(filename)
+                    name = filename
+                    while cid in cids:
+                        name = f"{no}/{name}"
+                        cid = content_id(name)
+                    cids.append(cid)
+
+                    # A reference to a repeated name means the first file
+                    ids.setdefault(filename, cid)
+
+                # Point the references in the body at these IDs
+                body, cid_refs, missing = link_inline(body, ids)
+                for ref in sorted(missing)[:MAX_MISSING_WARNINGS]:
+                    logger.warning(
+                        "Email inline: no attachment matches "
+                        "cid:%s -- check the filename.",
+                        ref.replace("%20", " ")[:MISSING_REF_LIMIT],
+                    )
+
+                if len(missing) > MAX_MISSING_WARNINGS:
+                    # Summarize the rest so they do not fill the logs
+                    logger.warning(
+                        "Email inline: %d more references have no attachment.",
+                        len(missing) - MAX_MISSING_WARNINGS,
+                    )
+
+                # Append inline anchors for any image not yet listed
+                for cid, is_image in zip(cids, images):
+                    if is_image and cid not in cid_refs:
+                        cid_refs.add(cid)
+                        body += f'<br/><img src="cid:{cid}">'
+
+                logger.debug("Email Inline Attachments: %d", len(cid_refs))
+
+            else:
+                # Plain text: annotate inline images with a short text
+                # placeholder (images cannot be embedded here)
+                body += "".join(
+                    f"\n[Image: {filename}]"
+                    for filename, is_image in zip(filenames, images)
+                    if is_image
+                )
 
         # Create a copy of the targets list
         emails = list(to)
@@ -1246,26 +1322,17 @@ class NotifyEmail(NotifyBase):
             reply_to_ = reply_to - {to_addr}
 
             # Format our cc addresses to support the Name field
-            cc_ = [
-                formataddr((names.get(addr, False), addr), charset="utf-8")
-                for addr in cc_
-            ]
+            cc_ = [header_address(names.get(addr), addr) for addr in cc_]
 
             # Format our bcc addresses to support the Name field
-            bcc_ = [
-                formataddr((names.get(addr, False), addr), charset="utf-8")
-                for addr in bcc_
-            ]
+            bcc_ = [header_address(names.get(addr), addr) for addr in bcc_]
 
             # Format our reply-to addresses to support the Name field
             reply_to_ = [
-                formataddr((names.get(addr, False), addr), charset="utf-8")
-                for addr in reply_to_
+                header_address(names.get(addr), addr) for addr in reply_to_
             ]
 
-            logger.debug(
-                "Email From: {}".format(formataddr(from_addr, charset="utf-8"))
-            )
+            logger.debug("Email From: {}".format(header_address(*from_addr)))
 
             logger.debug("Email To: {}".format(to_addr))
             if cc_:
@@ -1274,77 +1341,6 @@ class NotifyEmail(NotifyBase):
                 logger.debug("Email Bcc: {}".format(", ".join(bcc_)))
             if reply_to_:
                 logger.debug("Email Reply-To: {}".format(", ".join(reply_to_)))
-
-            # Prepare inline attachments before building the MIME body:
-            # - HTML appends missing image references.
-            # - Plain text adds an [Image: name] marker.
-            # Non-images remain regular attachments unless explicitly linked.
-            cid_refs = set()
-            if inline and attach:
-                if notify_format == NotifyFormat.HTML:
-                    # Collect filenames already referenced via cid:;
-                    # decode %20 to spaces so filenames with spaces match
-                    # the raw attachment name regardless of how the caller
-                    # encoded the URI.
-                    cid_refs = {
-                        ref.replace("%20", " ")
-                        for ref in re.findall(r'cid:([^\s"\'>\)]+)', body)
-                    }
-
-                    # Build a set of all attachment filenames so we can
-                    # warn about cid: refs that have no matching file
-                    _attach_names = {
-                        _a.name or f"file{_no:03}.dat"
-                        for _no, _a in enumerate(attach, start=1)
-                    }
-
-                    # Warn when a cid: reference has no matching attachment.
-                    for _ref in sorted(cid_refs - _attach_names):
-                        logger.warning(
-                            "Email inline: no attachment matches "
-                            "cid:%s -- check the filename.",
-                            _ref,
-                        )
-
-                    # Ignore missing files when selecting the MIME wrapper.
-                    # Explicit matching references may use any file type.
-                    cid_refs &= _attach_names
-
-                    # Append inline anchors for any image not yet listed
-                    img_appends = []
-                    for _no, _a in enumerate(attach, start=1):
-                        _fname = _a.name or f"file{_no:03}.dat"
-                        if (_a.mimetype or "").lower().startswith(
-                            "image/"
-                        ) and _fname not in cid_refs:
-                            img_appends.append(_fname)
-                            cid_refs.add(_fname)
-
-                    if img_appends:
-                        # Encode spaces as %20 in cid: URIs so filenames
-                        # with spaces remain valid HTML attribute values
-                        body = body + "".join(
-                            '<br/><img src="cid:{}">'.format(
-                                n.replace(" ", "%20")
-                            )
-                            for n in img_appends
-                        )
-
-                else:
-                    # Plain text: annotate inline images with a short
-                    # text placeholder (images cannot be embedded here)
-                    txt_imgs = []
-                    for _no, _a in enumerate(attach, start=1):
-                        _fname = _a.name or f"file{_no:03}.dat"
-                        if (_a.mimetype or "").lower().startswith("image/"):
-                            txt_imgs.append(_fname)
-
-                    if txt_imgs:
-                        body = (
-                            body
-                            + "\n"
-                            + "\n".join(f"[Image: {n}]" for n in txt_imgs)
-                        )
 
             # Prepare Email Message
             if notify_format == NotifyFormat.HTML:
@@ -1399,34 +1395,19 @@ class NotifyEmail(NotifyBase):
                             else f"file{no:03}.dat"
                         )
 
-                        if filename in cid_refs:
+                        # IDs are only prepared for inline HTML emails
+                        cid = cids[no - 1] if cids else None
+                        if cid in cid_refs:
                             # Filename is referenced by a cid: anchor in
                             # the HTML body; embed it inline so clients
                             # render it in-place rather than as a download
-                            # The name is passed as a parameter, so quotes
-                            # in it are escaped and accents are encoded
-                            app.add_header(
-                                "Content-Disposition",
-                                "inline",
-                                filename=filename,
-                            )
-                            app.add_header(
-                                "Content-ID",
-                                # Encode spaces so the Content-ID matches
-                                # the cid: URI in the HTML anchor
-                                "<{}>".format(filename.replace(" ", "%20")),
-                            )
+                            add_disposition(app, "inline", filename)
+                            app.add_header("Content-ID", f"<{cid}>")
 
                         else:
                             # Non-image or plain-text-email attachment;
                             # keep it as a regular downloadable file
-                            # The name is passed as a parameter, so quotes
-                            # in it are escaped and accents are encoded
-                            app.add_header(
-                                "Content-Disposition",
-                                "attachment",
-                                filename=filename,
-                            )
+                            add_disposition(app, "attachment", filename)
                         mixed.attach(app)
 
                 base = mixed
@@ -1439,6 +1420,7 @@ class NotifyEmail(NotifyBase):
                 logger.debug("Securing Email with PGP Signature")
                 # RFC 3156 requires the signature to be computed over the CRLF
                 # to guarantee all recipients can verify against it.
+                # as_string() is used as signed headers must not be wrapped.
                 sig_result = pgp.sign(
                     re.sub(r"(?:\r\n|\n|\r(?!\n))", "\r\n", base.as_string())
                 )
@@ -1521,13 +1503,9 @@ class NotifyEmail(NotifyBase):
             elif pgp and pgp_mode == PGPMode.ENCRYPT:
                 logger.debug("Securing Email with PGP Encryption")
                 # Set our header information to include in the encryption
-                base["From"] = formataddr(
-                    (None, from_addr[1]), charset="utf-8"
-                )
-                base["To"] = formataddr((None, to_addr), charset="utf-8")
-                base["Subject"] = Header(
-                    subject, NotifyEmail._get_charset(subject)
-                )
+                base["From"] = header_address(None, from_addr[1])
+                base["To"] = header_address(None, to_addr)
+                base["Subject"] = email_header("Subject", subject)
 
                 # External recipients need an existing key. Self-sends may
                 # generate the sender's key when pgp_autogen permits it.
@@ -1535,7 +1513,7 @@ class NotifyEmail(NotifyBase):
                     None if to_addr.lower() == from_addr[1].lower() else False
                 )
                 encrypted_content = pgp.encrypt(
-                    base.as_string(), to_addr, autogen=autogen
+                    email_as_string(base), to_addr, autogen=autogen
                 )
 
                 if not encrypted_content:
@@ -1576,28 +1554,24 @@ class NotifyEmail(NotifyBase):
                     if autocrypt_seen:
                         continue
                     autocrypt_seen = True
-                base[k] = Header(v, NotifyEmail._get_charset(v))
+                base[k] = email_header(k, v)
 
-            base["Subject"] = Header(
-                subject, NotifyEmail._get_charset(subject)
-            )
-            base["From"] = formataddr(from_addr, charset="utf-8")
-            base["To"] = formataddr((to_name, to_addr), charset="utf-8")
+            base["Subject"] = email_header("Subject", subject)
+            base["From"] = header_address(*from_addr)
+            base["To"] = header_address(to_name, to_addr)
             base["Message-ID"] = make_msgid(domain=smtp_host)
             base["Date"] = format_datetime(datetime.now(tz=tzinfo))
 
             if cc_:
-                base["Cc"] = ", ".join(cc_)
+                base["Cc"] = join_addresses(cc_)
 
             if reply_to_:
-                base["Reply-To"] = ", ".join(reply_to_)
+                base["Reply-To"] = join_addresses(reply_to_)
 
             yield EmailMessage(
                 recipient=to_addr,
                 to_addrs=[to_addr, *list(cc_), *list(bcc_)],
-                # as_string() does not fold headers unless asked; fold at
-                # 78 so no line passes 998 characters (RFC 5322 2.1.1)
-                body=base.as_string(maxheaderlen=78),
+                body=email_as_string(base),
             )
 
     @staticmethod
