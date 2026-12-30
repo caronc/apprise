@@ -69,7 +69,7 @@ from ..common import NotifyFormat, NotifyType
 from ..conversion import convert_between
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
-from ..utils.parse import is_email, parse_list, validate_regex
+from ..utils.parse import is_email, parse_emails, parse_sender, validate_regex
 from ..utils.sanitize import sanitize_payload
 from .base import NotifyBase
 
@@ -194,28 +194,28 @@ class NotifyMailerSend(NotifyBase):
             raise AppriseImproperlyConfigured(msg)
 
         # Validate and store the From Email
-        result = is_email(from_email)
-        if not result:
-            msg = f"Invalid MailerSend From email specified: {from_email}"
+        sender = parse_sender(from_email)
+        if not (sender and sender[1]):
+            msg = f"Invalid MailerSend From email specified: {from_email!r}"
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 
         # Store the verified from address
-        self.from_email = result["full_email"]
+        self.from_email = sender[1]
 
         # Reply-to address
         self.reply_to = None
         if reply_to:
-            result = is_email(reply_to)
-            if not result:
+            result = parse_sender(reply_to)
+            if not (result and result[1]):
                 msg = (
                     "An invalid MailerSend Reply To"
-                    f" ({reply_to}) was specified."
+                    f" ({reply_to!r}) was specified."
                 )
                 self.logger.warning(msg)
                 raise AppriseImproperlyConfigured(msg)
 
-            self.reply_to = result["full_email"]
+            self.reply_to = result[1]
 
         # Acquire Targets (To Emails)
         self.targets = []
@@ -231,7 +231,7 @@ class NotifyMailerSend(NotifyBase):
 
         # Text holding only separators (such as ;) names nobody, and counts
         # the same as giving no recipients at all
-        recipients = parse_list(targets)
+        recipients = parse_emails(targets, unique=True)
 
         # Validate recipients (to:) and drop bad ones
         if recipients:
@@ -242,7 +242,7 @@ class NotifyMailerSend(NotifyBase):
                     continue
 
                 self.logger.warning(
-                    "Dropped invalid MailerSend email (%s) specified.",
+                    "Dropped invalid MailerSend email (%r) specified.",
                     recipient,
                 )
                 self.invalid_targets.append(recipient)
@@ -252,19 +252,19 @@ class NotifyMailerSend(NotifyBase):
             self.targets.append(self.from_email)
 
         # Validate recipients (cc:) and drop bad ones
-        for recipient in parse_list(cc):
+        for recipient in parse_emails(cc):
             result = is_email(recipient)
             if result:
                 self.cc.add(result["full_email"])
                 continue
 
             self.logger.warning(
-                "Dropped invalid MailerSend Carbon Copy email (%s) specified.",
+                "Dropped invalid MailerSend Carbon Copy email (%r) specified.",
                 recipient,
             )
 
         # Validate recipients (bcc:) and drop bad ones
-        for recipient in parse_list(bcc):
+        for recipient in parse_emails(bcc):
             result = is_email(recipient)
             if result:
                 self.bcc.add(result["full_email"])
@@ -272,7 +272,7 @@ class NotifyMailerSend(NotifyBase):
 
             self.logger.warning(
                 "Dropped invalid MailerSend Blind Carbon"
-                " Copy email (%s) specified.",
+                " Copy email (%r) specified.",
                 recipient,
             )
 
@@ -315,9 +315,8 @@ class NotifyMailerSend(NotifyBase):
         return "{schema}://{apikey}:{from_email}/{targets}?{params}".format(
             schema=self.secure_protocol,
             apikey=self.pprint(self.apikey, privacy, safe=""),
-            # Never encode email since it plays a huge role in our
-            # hostname
-            from_email=self.from_email,
+            # Only the @ is needed as is; the rest is escaped
+            from_email=NotifyMailerSend.quote(self.from_email, safe="@+'"),
             targets=(
                 ""
                 if not has_targets
@@ -588,22 +587,20 @@ class NotifyMailerSend(NotifyBase):
 
         # Support ?to= for additional targets
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifyMailerSend.parse_list(
-                results["qsd"]["to"]
+            results["targets"] += parse_emails(
+                results["qsd"]["to"], unique=True
             )
 
         # Handle Carbon Copy Addresses
         if "cc" in results["qsd"] and len(results["qsd"]["cc"]):
-            results["cc"] = NotifyMailerSend.parse_list(results["qsd"]["cc"])
+            results["cc"] = parse_emails(results["qsd"]["cc"])
 
         # Handle Blind Carbon Copy Addresses
         if "bcc" in results["qsd"] and len(results["qsd"]["bcc"]):
-            results["bcc"] = NotifyMailerSend.parse_list(results["qsd"]["bcc"])
+            results["bcc"] = parse_emails(results["qsd"]["bcc"])
 
         # Handle Reply-To Address
         if "reply" in results["qsd"] and len(results["qsd"]["reply"]):
-            results["reply_to"] = NotifyMailerSend.unquote(
-                results["qsd"]["reply"]
-            )
+            results["reply_to"] = results["qsd"]["reply"]
 
         return results

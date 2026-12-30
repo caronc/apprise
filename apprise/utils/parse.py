@@ -110,6 +110,13 @@ URL_DETAILS_RE = re.compile(
     r"\s*(?P<schema>[a-z0-9]{1,32})(://(?P<base>.*))?$", re.I
 )
 
+# The characters allowed between the dots of an address, before the @
+EMAIL_USER_CHARS = r"[a-z0-9_!#$%&'*/=?`{|}~^-]"
+
+# GET_EMAIL_RE reads a name up to this long. A longer one has to be in double
+# quotes
+EMAIL_NAME_LIMIT = 128
+
 # Regular expression based and expanded from:
 # http://www.regular-expressions.info/email.html
 # Extended to support colon (:) delimiter for parsing names from the URL
@@ -123,19 +130,39 @@ URL_DETAILS_RE = re.compile(
 #
 # re.ASCII keeps the address to plain a-z letters.  Without it, ignoring
 # case also lets look-alike letters through (such as the Kelvin sign for K).
-# The label is kept to printable ASCII too ([!-*,-~] is ! to ~ without +),
-# since mail servers can't take any other character in an address.  A
-# display name may still hold any character
+# The label takes the same characters as the rest of the address, so it can
+# never hold a second address.  A display name may still hold any character
+#
+# An apostrophe is a normal character in an address (o'brien@example.com), so
+# one touching the address is part of it.  It is only a quote when a second
+# one closes it right after the address ('user@example.com')
+#   https://www.rfc-editor.org/rfc/rfc5322#section-3.2.3
 GET_EMAIL_RE = re.compile(
-    r'(([\s"\']{0,32})?(?P<name>[^:<\'"]{0,128})?[:<\s\'"]{1,32})?'
-    r"(?P<full_email>((?P<label>[!-*,-~]{1,128})\+)?"
-    r"(?P<email>(?P<userid>[a-z0-9_!#$%&*/=?%`{|}~^-]+"
-    r"(?:\.[a-z0-9_!#$%&\'*/=?%`{|}~^-]+)"
-    r"*)@(?P<domain>("
+    # The name, which may hold apostrophes (Pat O'Brien).  It never starts with
+    # a space or quote, so those are only ever read one way
+    r"([\s\"']{0,32}(?P<name>"
+    # Only a new word may touch a closing quote ("Pat"me@example.com).  Other
+    # text is not an address of its own ("me@example.com"?cc=you@example.com)
+    rf"(?:[^\s:<\"'][^:<\"]{{0,{EMAIL_NAME_LIMIT - 1}}}"
+    r"(?!\"[^\w\s:<\"']))?)"
+    # What separates the name from the address.  An apostrophe only counts
+    # when another separator follows it
+    r"(?:[:<\s\"]|'(?=[:<\s\"])){1,32})?"
+    # A quote opened here has to be closed after the address
+    r"(?P<quote>')?"
+    rf"(?P<full_email>((?P<label>(?:{EMAIL_USER_CHARS}|\.){{1,128}})\+)?"
+    # Look for the @ first, so long text without one is refused quickly.  The
+    # limit is only there for speed; email itself allows 64 characters
+    r"(?P<email>(?=[^\s@:<>\"]{1,256}@)"
+    # The label ends at the first +.  Any other is kept (user+a+b@gmail.com)
+    rf"(?P<userid>(?:{EMAIL_USER_CHARS}|\+)+"
+    rf"(?:\.(?:{EMAIL_USER_CHARS}|\+)+)*)"
+    r"@(?P<domain>("
     r"(?:[a-z0-9](?:[a-z0-9_-]*[a-z0-9])?\.)+"
     r"[a-z0-9](?:[a-z0-9_-]*[a-z0-9]))|"
     r"[a-z0-9][a-z0-9_-]{5,})))"
-    r"\s*>?",
+    # A closing quote on its own is ignored, since no domain can end with one
+    r"(?(quote)'|'?)\"?\s*>?",
     re.IGNORECASE | re.ASCII,
 )
 
@@ -205,7 +232,7 @@ CALL_SIGN_DETECTION_RE = re.compile(
 )
 
 # Regular expression used to destinguish between multiple URLs.
-# parse_urls() finds the same URLs with _find_urls(), which reads the text
+# parse_urls() finds the same URLs with find_urls(), which reads the text
 # once; this expression is kept for anyone who uses it directly.
 URL_DETECTION_RE = re.compile(
     r"((?<![a-z0-9])[a-z0-9]+?:\/\/.*?)"
@@ -223,21 +250,52 @@ URL_DELIMITER_RUN_RE = re.compile(r"[\s,;]+")
 # A schema of at most 32 characters, directly after a delimiter run.
 URL_NEXT_SCHEMA_RE = re.compile(r"[a-z0-9]{1,32}:\/\/", re.I)
 
-# No leading separator; first-char anchors make separator positions O(1)-fail
-# so findall skips them without any backtracking blowup.
-EMAIL_DETECTION_RE = re.compile(
-    r"("
-    # Angle-bracketed: bounded display name then <local@domain>
-    r"(?=[^\s,;])"
-    r'(?:"(?:[^"\\]|\\.){0,256}"|[^<>"@,;\r\n]){0,256}?'
-    r"<[^@>\r\n]{1,64}@"
-    r"(?:[a-z0-9][a-z0-9_-]{0,62}\.){1,10}[a-z]{2,63}>"
-    r"|"
-    # Bare email: non-space/non-separator first char, then local@domain
-    r"[^\s@,;\r\n][^@,;\r\n]{0,255}"
-    r"@(?:[a-z0-9][a-z0-9_-]{0,62}\.){1,10}[a-z]{2,63}"
-    r")",
-    re.IGNORECASE,
+# What may separate one email from the next.  A sender has them trimmed from
+# either end, so "Chris <a@b.ca>," is still one sender
+EMAIL_DELIMITERS = " ,;\t\r\n\x0b\x0c"
+
+# A name holding any of these is written in double quotes by format_email()
+# - Characters that divide emails, or start and end a comment
+# - Spacing other than single spaces, which would not be kept
+EMAIL_NAME_TO_QUOTE_RE = re.compile(r'[,;@:<"+()]|[^\S ]|\s{2}')
+
+# Text in double quotes, which may hold escaped ones ("Pat \"PJ\" Doe")
+#   https://www.rfc-editor.org/rfc/rfc5322#section-3.2.4
+EMAIL_QUOTED = r'"(?:[^"\\\r\n]|\\.)*"'
+
+# A name in double quotes, ahead of <address> or : address
+EMAIL_QUOTED_NAME_RE = re.compile(rf"({EMAIL_QUOTED})\s*(?=[<:])")
+
+# Text in brackets, which may hold others: (at work) or (at work (EU)).  It is
+# kept in one piece, so an old address inside of it is never emailed
+EMAIL_COMMENT = r"\((?:[^()]|\([^()]*\))*\)"
+
+# Divides a list of emails.  A comma inside double quotes is part of a name
+# ("Doe, Jane" <user@example.com>), and one inside brackets is part of a
+# comment.  An escaped quote never starts or ends anything
+EMAIL_ENTRY_RE = re.compile(
+    rf'(?:{EMAIL_QUOTED}|\\"|{EMAIL_COMMENT}|[^,;\r\n])+'
+)
+
+# Divides an entry into words, keeping quoted text and comments together
+EMAIL_WORD_RE = re.compile(
+    rf'(?:{EMAIL_QUOTED}|\\"|{EMAIL_COMMENT}|\([^()]*|\S)+'
+)
+
+# The quoted text and comments of an entry
+EMAIL_QUOTED_OR_COMMENT_RE = re.compile(rf"\\.|{EMAIL_QUOTED}|{EMAIL_COMMENT}")
+
+# Finds the square brackets, but not those inside of a quoted name
+EMAIL_LIST_BRACKET_RE = re.compile(rf"({EMAIL_QUOTED}|\\.)|[\[\]]")
+
+# One or more lists in square brackets ([a@b.ca], [b@b.ca]).  They have to be
+# all there is between two commas, as a name may hold brackets as well
+# (Pat [Ops] <pat@b.ca>)
+EMAIL_LISTS_RE = re.compile(
+    # A quoted name is always kept as it is
+    rf"(?P<quoted>{EMAIL_QUOTED}|\\.)"
+    r"|(?:\A|[,;])\s*"
+    rf"(?:\[(?:{EMAIL_QUOTED}|\\.|[^\[\]\"\\])*\]\s*)+(?=[,;]|\Z)"
 )
 
 # Used to prepare our UUID regex matching
@@ -614,6 +672,42 @@ def formataddr(pair: tuple[Any, str], charset: str = "utf-8") -> str:
         )
 
 
+def format_email(
+    address: str, name: Optional[str] = None, short: bool = False
+) -> str:
+    """Write an email and its name so that is_email() reads both back.
+
+    - Use this for a URL. An email header needs formataddr() instead, which
+      also encodes names that are not in English
+    - ``short`` writes ``Name:address`` instead of ``Name <address>``, unless
+      the name has to be in double quotes
+    """
+    if not name:
+        return address
+
+    # A name is always on one line
+    name = re.sub(r"[\r\n]+", " ", name)
+    if len(name) <= EMAIL_NAME_LIMIT and not EMAIL_NAME_TO_QUOTE_RE.search(
+        name
+    ):
+        return f"{name}:{address}" if short else f"{name} <{address}>"
+
+    # Quote the name so it is not split apart
+    name = name.replace("\\", "\\\\").replace('"', '\\"')
+    return f'"{name}" <{address}>'
+
+
+def format_emails(
+    emails: Iterable[str], names: dict[str, Any], short: bool = False
+) -> str:
+    """Write a list of emails for a URL, separated by commas.
+
+    - ``names`` holds the name of each address, if it has one
+    - ``short`` is passed along to format_email()
+    """
+    return ",".join(format_email(e, names.get(e), short) for e in emails)
+
+
 def is_email(address):
     """Determine if the specified entry is an email address.
 
@@ -633,42 +727,93 @@ def is_email(address):
                 }
     """
 
-    try:
-        match = GET_EMAIL_RE.match(address)
-
-    except TypeError:
+    if not isinstance(address, str):
         # not parseable content
         return False
 
-    if match and match.end() < len(address.rstrip()):
+    # Spaces on either side are not part of the address
+    address = address.strip()
+
+    # Look for a name in double quotes first
+    quoted = EMAIL_QUOTED_NAME_RE.match(address)
+    if quoted:
+        # The name is whatever is in the double quotes, so only the rest is
+        # left to read
+        result = is_email(address[quoted.end() :])
+        if result:
+            name = quoted.group(1)[1:-1]
+            name = re.sub(r'\\(["\\])', r"\1", name).strip()
+
+            # A second pair around the whole name ("'Pat'") is not part of it
+            if re.fullmatch(r"'.+'|\"[^\"]+\"", name):
+                name = name[1:-1].strip()
+
+            result["name"] = name
+
+        return result
+
+    # Read the name (if any) and the address together
+    match = GET_EMAIL_RE.match(address)
+    if match and match.end() < len(address):
         # Only the start of the text reads as an address; a character the
         # address can't hold follows it (me@test.exämple would otherwise
         # be read as me@test.ex, a different domain)
         return False
 
     if match:
+        # The name parsed from the URL (if one exists)
+        name = (match.group("name") or "").rstrip()
+        divider = address[
+            match.start("name") + len(name) : match.start("full_email")
+        ]
+        if not re.search(r"\s", divider):
+            # A + can be a space in a URL (Pat+<user@example.com>).  One that
+            # has a real space after it is part of the name instead (C++ <...)
+            name = name.rstrip(" \t\r\n\x0b\x0c+")
+
+        if (
+            "@" in name or name.count("(") > name.count(")")
+        ) and not re.search(
+            r"[<:]", address[match.end("name") : match.start("full_email")]
+        ):
+            # Two addresses side by side; one is only the name of the other
+            # when it is written that way (me@example.com <user@example.com>).
+            # An address inside a comment is not one to use either
+            return False
+
+        quotes = address[: match.start("name")].count("'") if name else 0
+        if quotes:
+            # Drop a closing quote for each one opened ahead of the name.  Any
+            # other apostrophe belongs to the name (James' or 't Hooft)
+            closed = min(quotes, len(name) - len(name.rstrip("'")))
+            opened = (
+                "'" * (quotes - closed)
+                if address[match.start("name") - 1] == "'"
+                else ""
+            )
+            name = f"{opened}{name[: len(name) - closed]}".rstrip()
+
+        # Capitals make no difference in a domain, so they are dropped to let
+        # the same address always compare as equal.  They are kept ahead of
+        # the @, where a mail server is allowed to treat them as different
+        # https://www.rfc-editor.org/rfc/rfc5321#section-2.4
+        domain = match.group("domain").lower()
+
         return {
-            # The name parsed from the URL (if one exists)
-            "name": (
-                ""
-                if match.group("name") is None
-                else match.group("name").rstrip(" \t\r\n\x0b\x0c+")
-            ),
+            "name": name,
             # The email address
-            "email": match.group("email"),
+            "email": f"{match.group('email').rpartition('@')[0]}@{domain}",
             # The full email address (includes label if specified)
-            "full_email": match.group("full_email"),
-            # The label (if specified) e.g: label+user@example.com
-            "label": (
-                ""
-                if match.group("label") is None
-                else match.group("label").strip(" \t\r\n\x0b\x0c+")
+            "full_email": (
+                f"{match.group('full_email').rpartition('@')[0]}@{domain}"
             ),
+            # The label (if specified) e.g: label+user@example.com
+            "label": match.group("label") or "",
             # The user (which does not include the label) from the email
             # parsed.
             "user": match.group("userid"),
             # The domain associated with the email address
-            "domain": match.group("domain"),
+            "domain": domain,
         }
 
     return False
@@ -711,6 +856,39 @@ class URLDecodedStr(str):
         return URLDecodedStr(super().strip(chars))
 
 
+def split_url_options(qs: str) -> list[str]:
+    """Split the options of a URL, which & or ; divide.
+
+    - A semicolon ahead of an email address is part of the value instead
+      (to=a@b.ca;c@d.ca), as is anything between the two (to=a@b.ca;;c@d.ca).
+    """
+    options = []
+    for option in qs.split("&"):
+        first, *entries = option.split(";")
+
+        # The option being read, and what follows it until we know whether
+        # another address comes after
+        current = [first]
+        pending = []
+        for entry in entries:
+            if "=" in entry:
+                # The next option starts here
+                options += [";".join(current), *pending]
+                current = [entry]
+                pending = []
+                continue
+
+            pending.append(entry)
+            if "@" in entry or "%40" in entry:
+                # An address, so everything up to here is part of the value
+                current += pending
+                pending = []
+
+        options += [";".join(current), *pending]
+
+    return options
+
+
 def parse_qsd(qs, simple=False, plus_to_space=False, sanitize=True):
     """Query String Dictionary Builder.
 
@@ -748,8 +926,7 @@ def parse_qsd(qs, simple=False, plus_to_space=False, sanitize=True):
         else {"qsd": {}}
     )
 
-    pairs = [s2 for s1 in qs.split("&") for s2 in s1.split(";")]
-    for name_value in pairs:
+    for name_value in split_url_options(qs):
         nv = name_value.split("=", 1)
         # Handle case of a control-name with no equal sign
         if len(nv) != 2:
@@ -982,7 +1159,15 @@ def parse_url(
 
     # Parse results
     result["host"] = parsed[1].strip()
-    result["fullpath"] = quote_path(tidy_path(parsed[2].strip()))
+    path = parsed[2]
+
+    # urlparse() sets aside what follows a semicolon.  An email address there
+    # is another target (/a@b.ca;c@d.ca), up to the first option (;v=1)
+    targets = re.split(r"(?:^|;)[^;=]*=", parsed[3], maxsplit=1)[0]
+    if "@" in unquote(targets):
+        path += f";{targets}"
+
+    result["fullpath"] = quote_path(tidy_path(path.strip()))
 
     try:
         # Handle trailing slashes removed by tidy_path
@@ -1213,7 +1398,7 @@ def parse_choice(
     )
 
 
-def _flatten_values(*args):
+def flatten_values(*args: Any) -> Iterable[Any]:
     """Yield values from nested lists, sets, and tuples.
 
     Iterative traversal handles deep nesting. A list that appears more than
@@ -1257,7 +1442,7 @@ def parse_domain_service_targets(
     """
 
     result = []
-    for arg in _flatten_values(*args):
+    for arg in flatten_values(*args):
         if isinstance(arg, str) and arg:
             for entry in DOMAIN_SERVICE_TARGET_DETECTION_RE.findall(arg):
                 # A comma left at the end does not name another target
@@ -1285,7 +1470,7 @@ def parse_phone_no(
     )
 
     result = []
-    for arg in _flatten_values(*args):
+    for arg in flatten_values(*args):
         if isinstance(arg, str) and arg:
             # A phone number never holds a comma, a semicolon or a bracket,
             # so each entry between them is read on its own.  A bad entry
@@ -1314,7 +1499,7 @@ def parse_call_sign(*args, store_unparseable=True, **kwargs):
     spacesand returns a list."""
 
     result = []
-    for arg in _flatten_values(*args):
+    for arg in flatten_values(*args):
         if isinstance(arg, str) and arg:
             result_ = CALL_SIGN_DETECTION_RE.findall(arg)
             if result_:
@@ -1327,22 +1512,222 @@ def parse_call_sign(*args, store_unparseable=True, **kwargs):
     return result
 
 
-def parse_emails(*args, store_unparseable=True, **kwargs):
-    """Takes a string containing emails separated by comma's and/or spaces and
-    returns a list."""
+def split_emails(text: str) -> list[str]:
+    """Divide ``text`` into entries, each holding no more than one email."""
+    entries = []
+    for part in EMAIL_ENTRY_RE.findall(text):
+        part = part.strip()
+        if "@" in part and re.fullmatch(EMAIL_QUOTED, part):
+            # Double quotes around emails, and not just around a name
+            # ("a@example.com, b@example.com")
+            entries += split_emails(part[1:-1])
+            continue
+
+        words = EMAIL_WORD_RE.findall(part)
+
+        # The last word to hold a < or : is where a name can no longer start
+        last_named = max(
+            (i for i, word in enumerate(words) if re.search(r"[<:]", word)),
+            default=-1,
+        )
+
+        # The words with a < or : after them, ahead of any other address.  An
+        # address in double quotes is only part of a name there
+        # (Pat "old@example.com" Doe <user@example.com>)
+        in_name = set()
+        divider = False
+        for i in range(len(words) - 1, -1, -1):
+            if divider:
+                in_name.add(i)
+
+            word = EMAIL_QUOTED_OR_COMMENT_RE.sub("", words[i])
+            if re.search(r"[<:]", word):
+                divider = True
+
+            elif "@" in word:
+                divider = False
+
+        # Where the current entry starts, and whether its name was given
+        start = 0
+        named = False
+        for i, word in enumerate(words):
+            named = named or bool(re.search(r"[<:]", word))
+            following = words[i + 1] if i + 1 < len(words) else ""
+            if "@" not in word:
+                # Part of a name
+                continue
+
+            address = is_email(word)
+            if not address:
+                continue
+
+            if following and (
+                # Pat "old@example.com" Doe <user@example.com>
+                (word.endswith('"') and i in in_name)
+                # Me@example.com <user@example.com>
+                or (following[0] in "<:" and not named)
+                # C@k3MiX Jr <user@example.com>
+                or ("." not in address["domain"] and i < last_named)
+            ):
+                # This is only the name of the address that follows
+                continue
+
+            # An address ends the entry
+            entries.append(" ".join([*words[start:i], word]))
+            start = i + 1
+            named = False
+
+        # Keep what is left, so it can be reported.  Plain words are listed one
+        # by one.  Punctuation on its own is ignored
+        entry = " ".join(words[start:])
+        rest = [entry] if re.search("[@<]", entry) else entry.split()
+        entries += [item for item in rest if re.search(r"\w", item)]
+
+    # Punctuation is still reported when there is nothing else
+    return entries or list(filter(bool, re.split(STRING_DELIMITERS, text)))
+
+
+def remove_list_brackets(text: str) -> str:
+    """Remove the square brackets around lists of emails.
+
+    - ``[a@b.ca], [b@b.ca]`` becomes ``a@b.ca, b@b.ca``
+    - Brackets that are part of a name are kept (``Pat [Ops] <a@b.ca>``)
+    """
+    if "[" not in text:
+        # There is nothing to remove
+        return text
+
+    # A comma takes the place of each bracket, so that one list never runs
+    # into the next ([a@b.ca][b@b.ca])
+    return EMAIL_LISTS_RE.sub(
+        lambda lists: (
+            lists.group("quoted")
+            or EMAIL_LIST_BRACKET_RE.sub(
+                lambda match: match.group(1) or ",", lists.group()
+            )
+        ),
+        text,
+    ).strip(EMAIL_DELIMITERS)
+
+
+def parse_emails(
+    *args: Any,
+    store_unparseable: bool = True,
+    unique: bool = False,
+    **kwargs: Any,
+) -> list[str]:
+    """Takes strings (or lists of them) and returns a list of the emails found.
+
+    - Commas, semicolons and spaces separate one email from the next
+    - An email may have a name: ``Name <user@example.com>`` or
+      ``Name: user@example.com``. The name is kept in the entry returned
+    - Double quotes around a whole list are removed, and so are square
+      brackets around one or more lists
+    - Each entry is one that is_email() accepts, or one it refuses as a whole
+
+    Args:
+        store_unparseable (bool): Also return the entries that could not be
+            read as an email, so they can be reported. When False, only the
+            ones that is_email() accepts are returned.
+        unique (bool): Only list each address once. The first entry is kept,
+            even if a later one has a different name.
+    """
 
     result = []
-    for arg in _flatten_values(*args):
-        if isinstance(arg, str) and arg:
-            result_ = EMAIL_DETECTION_RE.findall(arg) if "@" in arg else []
-            if result_:
-                result += result_
+    for arg in flatten_values(*args):
+        if not isinstance(arg, str):
+            continue
 
-            elif not result_ and store_unparseable:
-                # Keep invalid values so callers can report them to the user.
-                result += list(filter(bool, re.split(STRING_DELIMITERS, arg)))
+        result += [
+            entry
+            for entry in split_emails(remove_list_brackets(arg.strip()))
+            if store_unparseable or is_email(entry)
+        ]
+
+    if unique:
+        # Keep the first entry of each address
+        found = {}
+        for entry in result:
+            email = is_email(entry)
+            found.setdefault(email["full_email"] if email else entry, entry)
+
+        result = list(found.values())
 
     return result
+
+
+def parse_sender(sender: Any) -> Optional[tuple[str, str]]:
+    """Read who a message is from: a name, an address, or both.
+
+    - Returns the name and the address. One that wasn't given is empty
+    - Returns None if there is more than one address, or one that can't be
+      used. It should be refused, so that mail is never quietly sent from
+      another address instead
+    - Commas, semicolons and spaces at either end are ignored
+    - A number (YAML may hand us one) is read as text
+    """
+    if sender is None:
+        return ("", "")
+
+    if not isinstance(sender, (str, int, float)):
+        # Nothing else can be read as text
+        return None
+
+    # Read the sender the same way as a list of recipients
+    text = str(sender).strip(EMAIL_DELIMITERS)
+    if "@" not in text:
+        # This can only be a name
+        return (text, "")
+
+    if len(parse_emails(text, store_unparseable=False)) > 1:
+        return None
+
+    result = is_email(text)
+    if result:
+        name = result["name"]
+        if not EMAIL_QUOTED_NAME_RE.match(text):
+            # A comma between the name and the address only separates them
+            # ("Chris Caron, a@b.ca"), so it is not kept in the name.  One
+            # inside of double quotes ("ACME," <a@b.ca>) is part of it
+            name = name.rstrip(" ,;")
+
+        return (name, result["full_email"])
+
+    # A word with a dot after its @ (pat@bad..ca) is an address that can't be
+    # used.  Anything else is a name, such as "Ops @ Home"
+    return None if re.search(r"@[^\s@]+\.\w", text) else (text, "")
+
+
+def format_sender(
+    address: str, name: Optional[str], default: Optional[str]
+) -> str:
+    """Write who a message is from, for the from= option of a URL.
+
+    - ``default`` is the address used when from= does not have one. There is
+      no need to write that one, so only the name is returned (if any)
+    - A name such as "old@example.com" would be mistaken for the address, so
+      it is always written next to the real one
+    """
+    if address == default and (not name or parse_sender(name) == (name, "")):
+        return name or ""
+
+    return format_email(address, name)
+
+
+def rename_sender(sender: Any, name: str) -> str:
+    """Give a sender another name, for the services that have a name= option.
+
+    - A name next to the sender's address is replaced
+    - A sender that is only a name is kept (``Bob <Joe>``)
+    - One that parse_sender() refuses is returned as it was, so that it is
+      still refused when it is used
+    """
+    result = parse_sender(sender)
+    if result is None:
+        return sender
+
+    current = result[1] or result[0]
+    return format_email(current, name) if current else name
 
 
 def url_assembly(encode=False, **kwargs):
@@ -1436,7 +1821,7 @@ def urlencode(query, doseq=False, safe="", encoding=None, errors=None):
     )
 
 
-def _find_urls(text: str) -> list[str]:
+def find_urls(text: str) -> list[str]:
     """Return the detected URLs.
 
     - A URL runs from its schema to the first place where up to 32
@@ -1501,9 +1886,9 @@ def parse_urls(*args, store_unparseable=True, **kwargs):
     spaces and returns a list."""
 
     result = []
-    for arg in _flatten_values(*args):
+    for arg in flatten_values(*args):
         if isinstance(arg, str) and arg:
-            result_ = _find_urls(arg.rstrip()) if "://" in arg else []
+            result_ = find_urls(arg.rstrip()) if "://" in arg else []
             if result_:
                 result += result_
 
@@ -1535,7 +1920,7 @@ def parse_list(*args, cast=None, allow_whitespace=True, sort=True):
 
         # Only top-level values are cast; inside a list, strings are kept
         # and anything else is skipped
-        for value in _flatten_values(arg):
+        for value in flatten_values(arg):
             if isinstance(value, str):
                 result += re.split(
                     (

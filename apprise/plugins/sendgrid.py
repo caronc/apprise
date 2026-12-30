@@ -54,7 +54,7 @@ from .. import exception
 from ..common import NotifyFormat, NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
-from ..utils.parse import is_email, parse_list, validate_regex
+from ..utils.parse import is_email, parse_emails, parse_sender, validate_regex
 from ..utils.sanitize import sanitize_payload
 from .base import NotifyBase
 
@@ -192,14 +192,15 @@ class NotifySendGrid(NotifyBase):
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 
-        result = is_email(from_email)
-        if not result:
-            msg = f"Invalid ~From~ email specified: {from_email}"
+        # The sender is one address, which may have a name
+        sender = parse_sender(from_email)
+        if not (sender and sender[1]):
+            msg = f"Invalid ~From~ email specified: {from_email!r}"
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 
         # Store email address
-        self.from_email = result["full_email"]
+        self.from_email = sender[1]
 
         # Acquire Targets (To Emails)
         self.targets = []
@@ -223,7 +224,7 @@ class NotifySendGrid(NotifyBase):
 
         # Text holding only separators (such as ;) names nobody, and counts
         # the same as giving no recipients at all
-        recipients = parse_list(targets)
+        recipients = parse_emails(targets, unique=True)
 
         # Validate recipients (to:) and drop bad ones:
         if recipients:
@@ -234,7 +235,7 @@ class NotifySendGrid(NotifyBase):
                     continue
 
                 self.logger.warning(
-                    "Dropped invalid email (%s) specified.", recipient
+                    "Dropped invalid email (%r) specified.", recipient
                 )
                 self.invalid_targets.append(recipient)
 
@@ -243,18 +244,19 @@ class NotifySendGrid(NotifyBase):
             self.targets.append(self.from_email)
 
         # Validate recipients (cc:) and drop bad ones:
-        for recipient in parse_list(cc):
+        for recipient in parse_emails(cc):
             result = is_email(recipient)
             if result:
                 self.cc.add(result["full_email"])
                 continue
 
             self.logger.warning(
-                f"Dropped invalid Carbon Copy email ({recipient}) specified.",
+                "Dropped invalid Carbon Copy email (%r) specified.",
+                recipient,
             )
 
         # Validate recipients (bcc:) and drop bad ones:
-        for recipient in parse_list(bcc):
+        for recipient in parse_emails(bcc):
             result = is_email(recipient)
             if result:
                 self.bcc.add(result["full_email"])
@@ -262,7 +264,7 @@ class NotifySendGrid(NotifyBase):
 
             self.logger.warning(
                 "Dropped invalid Blind Carbon Copy email "
-                f"({recipient}) specified.",
+                f"({recipient!r}) specified.",
             )
 
         return
@@ -306,8 +308,8 @@ class NotifySendGrid(NotifyBase):
         return "{schema}://{apikey}:{from_email}/{targets}?{params}".format(
             schema=self.secure_protocol,
             apikey=self.pprint(self.apikey, privacy, safe=""),
-            # never encode email since it plays a huge role in our hostname
-            from_email=self.from_email,
+            # Only the @ is needed as is; the rest is escaped
+            from_email=NotifySendGrid.quote(self.from_email, safe="@+'"),
             targets=(
                 ""
                 if not has_targets
@@ -450,6 +452,11 @@ class NotifySendGrid(NotifyBase):
             # Create a copy of our template
             payload = payload_.copy()
 
+            # Clear the lists of the last delivery, as this one may not
+            # have any
+            payload["personalizations"][0].pop("cc", None)
+            payload["personalizations"][0].pop("bcc", None)
+
             # the cc, bcc, to field must be unique or SendMail will fail, the
             # below code prepares this by ensuring the target isn't in the cc
             # list or bcc list. It also makes sure the cc list does not contain
@@ -585,23 +592,21 @@ class NotifySendGrid(NotifyBase):
 
         # The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifySendGrid.parse_list(
-                results["qsd"]["to"]
+            results["targets"] += parse_emails(
+                results["qsd"]["to"], unique=True
             )
 
         # Handle Carbon Copy Addresses
         if "cc" in results["qsd"] and len(results["qsd"]["cc"]):
-            results["cc"] = NotifySendGrid.parse_list(results["qsd"]["cc"])
+            results["cc"] = parse_emails(results["qsd"]["cc"])
 
         # Handle Blind Carbon Copy Addresses
         if "bcc" in results["qsd"] and len(results["qsd"]["bcc"]):
-            results["bcc"] = NotifySendGrid.parse_list(results["qsd"]["bcc"])
+            results["bcc"] = parse_emails(results["qsd"]["bcc"])
 
-        # Handle Blind Carbon Copy Addresses
+        # Handle our Template ID
         if "template" in results["qsd"] and len(results["qsd"]["template"]):
-            results["template"] = NotifySendGrid.unquote(
-                results["qsd"]["template"]
-            )
+            results["template"] = results["qsd"]["template"]
 
         # Add any template substitutions
         results["template_data"] = results["qsd+"]

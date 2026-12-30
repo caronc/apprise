@@ -64,7 +64,14 @@ from .. import exception
 from ..common import NotifyFormat, NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
-from ..utils.parse import is_email, parse_emails, validate_regex
+from ..utils.parse import (
+    format_email,
+    format_emails,
+    is_email,
+    parse_emails,
+    parse_sender,
+    validate_regex,
+)
 from ..utils.sanitize import sanitize_payload
 from .base import NotifyBase
 
@@ -200,14 +207,15 @@ class NotifyACS(NotifyBase):
         """Initialize Azure Communication Services Email Object."""
         super().__init__(**kwargs)
 
-        result = is_email(from_email)
-        if not result:
-            msg = f"An invalid ACS From email ({from_email}) was specified."
+        # The sender is one address, which may have a name
+        sender = parse_sender(from_email)
+        if not (sender and sender[1]):
+            msg = f"An invalid ACS From email ({from_email!r}) was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 
         # ACS takes the display name from the domain, not the request
-        self.from_email = result["full_email"]
+        self.from_email = sender[1]
 
         self.access_key = validate_regex(
             access_key, *self.template_tokens["access_key"]["regex"]
@@ -249,7 +257,7 @@ class NotifyACS(NotifyBase):
                 continue
 
             self.logger.warning(
-                "Dropped invalid ACS email (%s) specified.", recipient
+                "Dropped invalid ACS email (%r) specified.", recipient
             )
             self.invalid_targets.append(recipient)
 
@@ -272,7 +280,7 @@ class NotifyACS(NotifyBase):
                 continue
 
             self.logger.warning(
-                "Dropped invalid ACS %s email (%s) specified.",
+                "Dropped invalid ACS %s email (%r) specified.",
                 label,
                 recipient,
             )
@@ -286,20 +294,6 @@ class NotifyACS(NotifyBase):
             {"address": email, "displayName": name}
             if name
             else {"address": email}
-        )
-
-    def _url_address(self, email: str) -> str:
-        """Return ``email`` with its display name (if any) for url()."""
-        name = self.names.get(email)
-        if not name:
-            return email
-
-        # Quote a name holding a list delimiter (or @) so it is not split
-        # apart when the URL is parsed again
-        return (
-            f'"{name}" <{email}>'
-            if any(c in name for c in ",;@")
-            else f"{name} <{email}>"
         )
 
     def _sign(self, body: bytes) -> dict[str, str]:
@@ -352,9 +346,8 @@ class NotifyACS(NotifyBase):
             ("reply", self.reply_to),
         ):
             if emails:
-                params[key] = ",".join(
-                    self._url_address(e) if key != "bcc" else e
-                    for e in sorted(emails)
+                params[key] = format_emails(
+                    sorted(emails), self.names if key != "bcc" else {}
                 )
 
         has_targets = self.invalid_targets or not (
@@ -365,14 +358,16 @@ class NotifyACS(NotifyBase):
             "{schema}://{from_email}/{key}/{endpoint}/{targets}?{params}"
         ).format(
             schema=self.secure_protocol,
-            # never encode email since it plays a huge role in our hostname
-            from_email=self.from_email,
+            # Only the @ is needed as is; the rest is escaped
+            from_email=NotifyACS.quote(self.from_email, safe="@+'"),
             key=self.pprint(self.access_key, privacy, safe=""),
             endpoint=self.endpoint,
             targets=(
                 "/".join(
                     [
-                        NotifyACS.quote(self._url_address(x), safe="@")
+                        NotifyACS.quote(
+                            format_email(x, self.names.get(x)), safe="@"
+                        )
                         for x in self.targets
                     ]
                     # Recipients that were dropped are written back too, so
@@ -572,7 +567,7 @@ class NotifyACS(NotifyBase):
         results["from_email"] = None
 
         if "from" in qsd and len(qsd["from"]):
-            results["from_email"] = NotifyACS.unquote(qsd["from"])
+            results["from_email"] = qsd["from"]
 
         elif results.get("user") and results.get("host"):
             results["from_email"] = "{}@{}".format(
@@ -580,13 +575,9 @@ class NotifyACS(NotifyBase):
                 NotifyACS.unquote(results["host"]),
             )
 
-        access_key = (
-            NotifyACS.unquote(qsd["key"])
-            if "key" in qsd and len(qsd["key"])
-            else None
-        )
+        access_key = qsd["key"] if "key" in qsd and len(qsd["key"]) else None
         endpoint = (
-            NotifyACS.unquote(qsd["endpoint"])
+            qsd["endpoint"]
             if "endpoint" in qsd and len(qsd["endpoint"])
             else None
         )

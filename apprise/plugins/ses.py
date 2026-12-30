@@ -87,7 +87,6 @@ from email.mime.text import MIMEText
 from hashlib import sha256
 import hmac
 import re
-from urllib.parse import quote
 
 import requests
 
@@ -95,7 +94,14 @@ from ..common import NotifyFormat, NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
 from ..url import PrivacyMode
-from ..utils.parse import is_email, parse_emails, validate_regex
+from ..utils.parse import (
+    format_email,
+    format_emails,
+    is_email,
+    parse_emails,
+    parse_sender,
+    validate_regex,
+)
 from ..utils.xml import flatten_xml_response
 from .base import NotifyBase
 from .email.common import (
@@ -318,9 +324,6 @@ class NotifySES(NotifyBase):
         self.aws_auth_algorithm = "AWS4-HMAC-SHA256"
         self.aws_auth_request = "aws4_request"
 
-        # Get our From username (if specified)
-        self.from_name = from_name
-
         if from_addr:
             self.from_addr = from_addr
 
@@ -328,27 +331,30 @@ class NotifySES(NotifyBase):
             # Get our from email address
             self.from_addr = f"{self.user}@{self.host}" if self.user else None
 
-        if not (self.from_addr and is_email(self.from_addr)):
-            msg = "An invalid AWS From ({}) was specified.".format(
-                f"{self.user}@{self.host}"
-            )
+        sender = parse_sender(self.from_addr)
+        if sender and sender[1]:
+            # Separate the name from the address
+            sender_name, self.from_addr = sender
+
+            # Get our From username (if specified); name= is used first
+            self.from_name = from_name or sender_name or None
+
+        else:
+            msg = f"An invalid AWS From ({self.from_addr!r}) was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 
         self.reply_to = None
         if reply_to:
-            result = is_email(reply_to)
-            if not result:
-                msg = "An invalid AWS Reply To ({}) was specified.".format(
+            result = parse_sender(reply_to)
+            if not (result and result[1]):
+                msg = "An invalid AWS Reply To ({!r}) was specified.".format(
                     f"{reply_to}"
                 )
                 self.logger.warning(msg)
                 raise AppriseImproperlyConfigured(msg)
 
-            self.reply_to = (
-                result["name"] if result["name"] else False,
-                result["full_email"],
-            )
+            self.reply_to = (result[0] or False, result[1])
 
         # Text holding only separators (such as ;) names nobody, and counts
         # the same as giving no recipients at all
@@ -367,7 +373,7 @@ class NotifySES(NotifyBase):
                     continue
 
                 self.logger.warning(
-                    "Dropped invalid To email (%s) specified.", recipient
+                    "Dropped invalid To email (%r) specified.", recipient
                 )
                 self.invalid_targets.append(recipient)
 
@@ -390,7 +396,8 @@ class NotifySES(NotifyBase):
                 continue
 
             self.logger.warning(
-                f"Dropped invalid Carbon Copy email ({recipient}) specified.",
+                "Dropped invalid Carbon Copy email (%r) specified.",
+                recipient,
             )
 
         # Validate recipients (bcc:) and drop bad ones:
@@ -407,7 +414,7 @@ class NotifySES(NotifyBase):
 
             self.logger.warning(
                 "Dropped invalid Blind Carbon Copy email "
-                f"({recipient}) specified.",
+                f"({recipient!r}) specified.",
             )
 
         return
@@ -443,9 +450,14 @@ class NotifySES(NotifyBase):
             )
         )
 
+        # Prepare our sender
+        sender = header_address(from_name, self.from_addr)
+
+        # Replies keep their own name if one was given
         reply_to = (
-            from_name,
-            self.from_addr if not self.reply_to else self.reply_to[1],
+            (clean_text(self.reply_to[0] or from_name), self.reply_to[1])
+            if self.reply_to
+            else (from_name, self.from_addr)
         )
 
         # Broken characters would stop the email from being written
@@ -474,12 +486,7 @@ class NotifySES(NotifyBase):
             # Format our bcc addresses to support the Name field
             bcc = [header_address(self.names.get(addr), addr) for addr in bcc]
 
-            self.logger.debug(
-                "Email From: {} <{}>".format(
-                    quote(reply_to[0], " "), quote(reply_to[1], "@ ")
-                )
-            )
-
+            self.logger.debug(f"Email From: {sender}")
             self.logger.debug(f"Email To: {to_addr}")
             if cc:
                 self.logger.debug("Email Cc: {}".format(", ".join(cc)))
@@ -502,7 +509,7 @@ class NotifySES(NotifyBase):
 
             # TODO: Deduplicate with `NotifyEmail`?
             base["Subject"] = email_header("Subject", title, "utf-8")
-            base["From"] = header_address(from_name, self.from_addr)
+            base["From"] = sender
             base["To"] = header_address(to_name, to_addr)
             if reply_to[1] != self.from_addr:
                 base["Reply-To"] = header_address(*reply_to)
@@ -574,10 +581,9 @@ class NotifySES(NotifyBase):
             for no, email in enumerate(([to_addr, *bcc, *cc]), start=1):
                 payload[f"Destinations.member.{no}"] = email
 
-            # Specify from address
-            payload["Source"] = "{} <{}>".format(
-                quote(from_name, " "), quote(self.from_addr, "@ ")
-            )
+            # Specify from address; the whole payload is URL encoded when it
+            # is posted
+            payload["Source"] = sender
 
             (result, _response) = self._post(payload=payload, to=to_addr)
             if not result:
@@ -858,15 +864,7 @@ class NotifySES(NotifyBase):
 
         if self.cc:
             # Handle our Carbon Copy Addresses
-            params["cc"] = ",".join(
-                [
-                    "{}{}".format(
-                        "" if not self.names.get(e) else f"{self.names[e]}:",
-                        e,
-                    )
-                    for e in self.cc
-                ]
-            )
+            params["cc"] = format_emails(self.cc, self.names, short=True)
 
         if self.bcc:
             # Handle our Blind Carbon Copy Addresses
@@ -874,11 +872,7 @@ class NotifySES(NotifyBase):
 
         if self.reply_to:
             # Handle our reply to address
-            params["reply"] = (
-                "{} <{}>".format(*self.reply_to)
-                if self.reply_to[0]
-                else self.reply_to[1]
-            )
+            params["reply"] = format_email(self.reply_to[1], self.reply_to[0])
 
         # a simple boolean check as to whether we display our target emails
         # or not
@@ -922,9 +916,7 @@ class NotifySES(NotifyBase):
                     else "/".join(
                         [
                             NotifySES.quote(
-                                "{}{}".format(
-                                    "" if not e[0] else f"{e[0]}:", e[1]
-                                ),
+                                format_email(e[1], e[0], short=True),
                                 safe="",
                             )
                             for e in self.targets
@@ -1011,7 +1003,7 @@ class NotifySES(NotifyBase):
 
         if "name" in results["qsd"] and len(results["qsd"]["name"]):
             # Extract from name to associate with from address
-            results["from_name"] = NotifySES.unquote(results["qsd"]["name"])
+            results["from_name"] = results["qsd"]["name"]
 
         # Handle 'to' email address
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
@@ -1027,36 +1019,33 @@ class NotifySES(NotifyBase):
 
         # Handle From Address handling
         if "from" in results["qsd"] and len(results["qsd"]["from"]):
-            results["from_addr"] = NotifySES.unquote(results["qsd"]["from"])
+            results["from_addr"] = results["qsd"]["from"]
 
         # Handle Reply To Address
         if "reply" in results["qsd"] and len(results["qsd"]["reply"]):
-            results["reply_to"] = NotifySES.unquote(results["qsd"]["reply"])
+            results["reply_to"] = results["qsd"]["reply"]
 
         # Handle secret_access_key over-ride
         if "secret" in results["qsd"] and len(results["qsd"]["secret"]):
-            results["secret_access_key"] = NotifySES.unquote(
-                results["qsd"]["secret"]
-            )
+            results["secret_access_key"] = results["qsd"]["secret"]
+
         else:
             results["secret_access_key"] = secret_access_key
 
         # Handle access key id override; ?key= is the preferred alias,
         # ?access= is retained for backwards compatibility
         if "key" in results["qsd"] and len(results["qsd"]["key"]):
-            results["access_key_id"] = NotifySES.unquote(results["qsd"]["key"])
+            results["access_key_id"] = results["qsd"]["key"]
+
         elif "access" in results["qsd"] and len(results["qsd"]["access"]):
-            results["access_key_id"] = NotifySES.unquote(
-                results["qsd"]["access"]
-            )
+            results["access_key_id"] = results["qsd"]["access"]
+
         else:
             results["access_key_id"] = access_key_id
 
         # Handle region name id over-ride
         if "region" in results["qsd"] and len(results["qsd"]["region"]):
-            results["region_name"] = NotifySES.unquote(
-                results["qsd"]["region"]
-            )
+            results["region_name"] = results["qsd"]["region"]
         else:
             results["region_name"] = region_name
 
@@ -1066,10 +1055,9 @@ class NotifySES(NotifyBase):
         results["session_token"] = None
         if results.get("password"):
             results["session_token"] = NotifySES.unquote(results["password"])
+
         if "token" in results["qsd"] and len(results["qsd"]["token"]):
-            results["session_token"] = NotifySES.unquote(
-                results["qsd"]["token"]
-            )
+            results["session_token"] = results["qsd"]["token"]
 
         # Return our result set
         return results
