@@ -564,15 +564,16 @@ class NotifyWebexTeams(NotifyBase):
         return True
 
     @property
-    def body_maxlen(self):
+    def body_maxlen(self) -> int:
         """The maximum allowable characters allowed in the body per message.
         Webhook mode is limited to 1000 chars; the Bot API allows 7439
         bytes."""
         return 1000 if self.mode == WebexTeamsMode.WEBHOOK else 7439
 
     @property
-    def maxlen_in_bytes(self):
-        """The Bot API counts its limit in UTF-8 bytes."""
+    def maxlen_in_bytes(self) -> bool:
+        """True when the limit is counted in bytes instead of characters."""
+        # The Bot API counts UTF-8 bytes; webhooks count characters
         return self.mode != WebexTeamsMode.WEBHOOK
 
     @property

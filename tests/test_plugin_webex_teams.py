@@ -382,6 +382,8 @@ def test_plugin_webex_teams_body_maxlen():
         # 4 bytes
         ("😊" * 2000, 1859),
     ],
+    # Short names keep the long bodies out of the test output
+    ids=["ascii", "umlaut", "emoji"],
 )
 @mock.patch("requests.post")
 def test_plugin_webex_teams_bot_limit_in_bytes(
