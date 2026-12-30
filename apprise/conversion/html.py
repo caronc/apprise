@@ -1328,6 +1328,8 @@ class HTMLMarkdownConverter(HTMLConverter):
                     tag,
                     do_store=do_store,
                     content_seq_at_open=self._content_seq,
+                    # Where the item begins, used when removing an empty one.
+                    item_result_start=len(self._result),
                     list_indent=(
                         ctx["list_indent_base"] + " " * len(marker_text)
                     ),
@@ -1668,9 +1670,13 @@ class HTMLMarkdownConverter(HTMLConverter):
             )
 
             # Block boundary closes the item content -- only if the item
-            # actually emitted a marker when it opened.
-            if li_frame["do_store"]:
+            # actually emitted a marker and text to go with it.
+            if has_content:
                 self._result.append(self.BLOCK_END)
+
+            elif li_frame["do_store"]:
+                # Remove the unused marker so it cannot join the next text.
+                del self._result[li_frame["item_result_start"] :]
 
             # Pop the li frame (and any unclosed children above it).
             self._pop_to(tag)

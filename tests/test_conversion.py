@@ -2694,6 +2694,35 @@ def test_conversion_html_to_markdown_after_list_or_quote():
     )
 
 
+def test_conversion_html_to_markdown_empty_item():
+    """Test an empty list item leaves no marker on what follows it."""
+
+    def to_md(body):
+        """Wrapper to simplify html-to-markdown conversion tests."""
+        return convert_between(NotifyFormat.HTML, NotifyFormat.MARKDOWN, body)
+
+    for empty in ("<li></li>", "<li><p></p></li>", "<li><b></b></li>"):
+        # The only item, and the last item
+        assert to_md(f"<ul>{empty}</ul><p>Run it</p>") == "Run it"
+        assert (
+            to_md(f"<ul><li>Disk</li>{empty}</ul><p>Run it</p>")
+            == "- Disk\n\nRun it"
+        )
+
+        # The end of a nested list
+        nested = f"<li>Disk<ul>{empty}</ul></li>"
+        assert to_md(f"<ul>{nested}</ul><p>Run it</p>") == "- Disk\n\nRun it"
+        assert to_md(f"<ul>{nested}<li>CPU</li></ul>") == "- Disk\n- CPU"
+
+        # A quote keeps its own prefix
+        assert (
+            to_md(f"<blockquote><ul>{empty}</ul>a</blockquote>b") == "> a\n\nb"
+        )
+
+        # Numbering skips the empty item
+        assert to_md(f"<ol><li>a</li>{empty}<li>b</li></ol>") == "1. a\n2. b"
+
+
 def test_conversion_html_to_markdown_br():
     """Test CommonMark hard breaks."""
 
