@@ -26,6 +26,7 @@
 # POSSIBILITY OF SUCH DAMAGE.
 
 import base64
+import json
 import logging
 import os
 from unittest import mock
@@ -109,6 +110,36 @@ def test_utils_pem_general(tmpdir):
     assert os.path.isfile(prv_keyfile)
     assert pem_c.public_keyfile() is not None
     assert pem_c.decrypt("garbage") is None
+
+    # A payload that is valid base64/JSON but whose fields are missing,
+    # not base64, or not usable keys/IVs is just as unparseable and must
+    # also return None instead of raising
+    for payload in (
+        {"ephemeral_pubkey": "a", "iv": "a", "tag": "a", "ciphertext": "a"},
+        {"ephemeral_pubkey": "AAAA"},
+        ["not", "a", "dict"],
+        {
+            "ephemeral_pubkey": 123,
+            "iv": "AAAA",
+            "tag": "AAAA",
+            "ciphertext": "AAAA",
+        },
+        {
+            "ephemeral_pubkey": "AAAA",
+            "iv": "AAAA",
+            "tag": "AAAA",
+            "ciphertext": "AAAA",
+        },
+        {
+            "ephemeral_pubkey": pem_c.x962_str,
+            "iv": "AA",
+            "tag": "AA",
+            "ciphertext": "AAAA",
+        },
+    ):
+        encoded = base64.b64encode(json.dumps(payload).encode()).decode()
+        assert pem_c.decrypt(encoded) is None
+
     assert pem_c.public_key() is not None
 
     # Keys used later on as ref

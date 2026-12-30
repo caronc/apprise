@@ -851,10 +851,30 @@ class ApprisePEMController:
             logger.debug("Unparseable encrypted content provided")
             return None
 
-        ephemeral_pubkey_bytes = base64_urldecode(payload["ephemeral_pubkey"])
-        iv = base64_urldecode(payload["iv"])
-        tag = base64_urldecode(payload["tag"])
-        ciphertext = base64_urldecode(payload["ciphertext"])
+        try:
+            ephemeral_pubkey_bytes = base64_urldecode(
+                payload["ephemeral_pubkey"]
+            )
+            iv = base64_urldecode(payload["iv"])
+            tag = base64_urldecode(payload["tag"])
+            ciphertext = base64_urldecode(payload["ciphertext"])
+
+            # base64_urldecode() returns None for values that are not
+            # strings at all; the fields must all be present and usable
+            if None in (ephemeral_pubkey_bytes, iv, tag, ciphertext):
+                raise ValueError("payload field is not base64 text")
+
+            # Load ephemeral public key from sender
+            ephemeral_pubkey = ec.EllipticCurvePublicKey.from_encoded_point(
+                ec.SECP256R1(), ephemeral_pubkey_bytes
+            )
+
+        except (KeyError, TypeError, ValueError):
+            # A stored payload that is truncated or corrupted is no more
+            # usable than one that was never base64/JSON in the first
+            # place, which already returns None above
+            logger.debug("Unparseable encrypted content provided")
+            return None
 
         # 2. Select private key
         if private_key is None:
@@ -862,11 +882,6 @@ class ApprisePEMController:
             if private_key is None:
                 logger.debug("No private key available for decryption.")
                 return None
-
-        # 3. Load ephemeral public key from sender
-        ephemeral_pubkey = ec.EllipticCurvePublicKey.from_encoded_point(
-            ec.SECP256R1(), ephemeral_pubkey_bytes
-        )
 
         # 4. ECDH shared secret
         shared_secret = private_key.exchange(ec.ECDH(), ephemeral_pubkey)
@@ -881,16 +896,16 @@ class ApprisePEMController:
         ).derive(shared_secret)
 
         # 6. Decrypt using AES-GCM
-        decryptor = Cipher(
-            algorithms.AES(derived_key),
-            modes.GCM(iv, tag),
-            backend=default_backend(),
-        ).decryptor()
-
         try:
+            decryptor = Cipher(
+                algorithms.AES(derived_key),
+                modes.GCM(iv, tag),
+                backend=default_backend(),
+            ).decryptor()
+
             plaintext = decryptor.update(ciphertext) + decryptor.finalize()
 
-        except InvalidTag:
+        except (InvalidTag, ValueError):
             logger.debug("Decryption failed - Authentication Mismatch")
             # Reason for Error:
             #   - Mismatched or missing salt
