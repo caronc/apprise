@@ -471,3 +471,33 @@ def test_plugin_emby_refused_setup_cleans_up_quietly():
         gc.collect()
 
     assert hook.call_count == 0
+
+
+@pytest.mark.parametrize(
+    ("answer", "delivered"),
+    [
+        # The list of sessions could not be read
+        (mock.Mock(status_code=500, content=b""), False),
+        (mock.Mock(status_code=200, content=b"not json"), False),
+        (requests.RequestException("boom"), False),
+        # The list was read, but there is nobody to notify
+        (mock.Mock(status_code=200, content=b"[]"), True),
+        # The list was read and holds one session
+        (mock.Mock(status_code=200, content=b'[{"Id": "abc"}]'), True),
+    ],
+)
+@mock.patch("requests.get")
+@mock.patch("requests.post")
+def test_plugin_emby_sessions_failure(mock_post, mock_get, answer, delivered):
+    """A list of sessions that can not be read is reported as a failure."""
+    # Every POST (login, message and logout) is accepted
+    mock_post.return_value = mock.Mock(
+        status_code=requests.codes.ok,
+        content=dumps({"Id": "123", "AccessToken": "abc"}).encode(),
+    )
+    mock_get.side_effect = [answer]
+
+    obj = Apprise.instantiate("emby://l2g:l2gpass@localhost")
+    assert isinstance(obj, NotifyEmby)
+    assert obj.notify(body="body") is delivered
+    assert mock_get.call_count == 1

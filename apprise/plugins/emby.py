@@ -126,6 +126,9 @@ class NotifyEmby(NotifyBase):
         self.access_token = None
         self.user_id = None
 
+        # Set when the list of sessions could not be read
+        self.sessions_failed = False
+
         super().__init__(**kwargs)
 
         if self.secure:
@@ -344,6 +347,9 @@ class NotifyEmby(NotifyBase):
         # are stored inside.
         sessions = {}
 
+        # Cleared below once the list was read
+        self.sessions_failed = True
+
         if not self.is_authenticated and not self.login():
             # Authenticate if we aren't already
             return sessions
@@ -430,6 +436,7 @@ class NotifyEmby(NotifyBase):
             if session:
                 sessions[session] = entry
 
+        self.sessions_failed = False
         return sessions
 
     def logout(self, **kwargs):
@@ -516,6 +523,11 @@ class NotifyEmby(NotifyBase):
 
         # Acquire our list of sessions
         sessions = self.sessions().keys()
+        if self.sessions_failed:
+            # We can not tell who there is to notify
+            self.logger.warning("The Emby sessions could not be read.")
+            return False
+
         if not sessions:
             self.logger.warning("There were no Emby sessions to notify.")
             # We don't need to fail; there really is no one to notify
