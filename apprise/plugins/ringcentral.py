@@ -62,7 +62,7 @@
 
 import base64
 import contextlib
-from json import dumps, loads
+from json import dumps
 from time import time
 
 import requests
@@ -71,6 +71,7 @@ from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
 from ..url import PrivacyMode
+from ..utils.json import requests_json_payload
 from ..utils.parse import (
     is_phone_no,
     parse_choice,
@@ -222,7 +223,7 @@ class NotifyRingCentral(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Target Phone Numbers"),
                 "type": "list:string",
             },
         },
@@ -686,16 +687,11 @@ class NotifyRingCentral(NotifyBase):
             )
             self.logger.trace("RingCentral Response: %s", r.content)
 
-            try:
-                content = loads(r.content)
-
-            except (AttributeError, TypeError, ValueError):
-                # ValueError = r.content is unparsable
-                # TypeError = r.content is None
-                # AttributeError = r is None
-                content = {}
+            # Extract JSON Payload
+            content = requests_json_payload(r)
+            if not content:
                 self.logger.debug(
-                    "Failed to parse RingCentral JSON response; body: %r",
+                    "No usable JSON in RingCentral response; body: %r",
                     (r.content or b"")[:2000],
                 )
 

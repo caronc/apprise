@@ -48,6 +48,7 @@ from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
 from ..url import PrivacyMode
+from ..utils.json import requests_json_payload
 from ..utils.parse import is_phone_no, parse_phone_no
 from .base import NotifyBase
 
@@ -111,7 +112,7 @@ class NotifySFR(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Target Phone Numbers"),
                 "type": "list:string",
                 "required": True,
             },
@@ -302,16 +303,11 @@ class NotifySFR(NotifyBase):
                     allow_redirects=self.redirects,
                 )
 
-                try:
-                    content = json.loads(r.content)
-
-                except (AttributeError, TypeError, ValueError):
-                    # ValueError = r.content is Unparsable
-                    # TypeError = r.content is None
-                    # AttributeError = r is None
-                    content = {}
+                # Extract JSON Payload
+                content = requests_json_payload(r)
+                if not content:
                     self.logger.debug(
-                        "Failed to parse SFR JSON response; body: %r",
+                        "No usable JSON in SFR response; body: %r",
                         (r.content or b"")[:2000],
                     )
 

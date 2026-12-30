@@ -56,7 +56,7 @@
 
 from __future__ import annotations
 
-from json import dumps, loads
+from json import dumps
 from typing import Any, Optional
 
 import requests
@@ -64,6 +64,7 @@ import requests
 from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..utils.json import requests_json_payload
 from ..utils.parse import (
     is_phone_no,
     parse_bool,
@@ -193,7 +194,7 @@ class NotifyKaleyra(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Target Phone Numbers"),
                 "type": "list:string",
                 "required": True,
             },
@@ -438,12 +439,8 @@ class NotifyKaleyra(NotifyBase):
                     allow_redirects=self.redirects,
                 )
 
-                try:
-                    content = loads(r.content)
-
-                except (AttributeError, TypeError, ValueError):
-                    # The response was not JSON; rely on the status code
-                    content = {}
+                # Extract JSON Payload
+                content = requests_json_payload(r)
 
                 # A successful response looks like:
                 # {"id": "ee8a...", "totalCount": 1, "data": [...],
@@ -452,9 +449,6 @@ class NotifyKaleyra(NotifyBase):
                 # An error response looks like:
                 # {"code": "E413", "message": "Invalid/incorrect inputs",
                 #  "data": [], "error": {"sender": "..."}}
-                if not isinstance(content, dict):
-                    content = {}
-
                 if not 200 <= r.status_code < 300 or content.get("error"):
                     # Prefer Kaleyra's own explanation when it gave one
                     status_str = content.get(

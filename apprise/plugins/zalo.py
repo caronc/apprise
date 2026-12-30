@@ -48,7 +48,7 @@
 
 from __future__ import annotations
 
-from json import dumps, loads
+from json import dumps
 import re
 from typing import Any, Optional
 
@@ -57,6 +57,7 @@ import requests
 from ..common import NotifyFormat, NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..utils.json import requests_json_payload
 from ..utils.parse import parse_list, validate_regex
 from .base import NotifyBase
 
@@ -122,7 +123,7 @@ class NotifyZalo(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Target Chat IDs"),
                 "type": "list:string",
                 "required": True,
             },
@@ -242,16 +243,12 @@ class NotifyZalo(NotifyBase):
                     allow_redirects=self.redirects,
                 )
 
-                try:
-                    content = loads(r.content)
-
-                except (AttributeError, TypeError, ValueError):
-                    # The response was not JSON; rely on the status code
-                    content = {}
+                # Extract JSON Payload
+                content = requests_json_payload(r)
 
                 # Zalo reports a refused message with "ok" set to false
                 if r.status_code != requests.codes.ok or (
-                    isinstance(content, dict) and content.get("ok") is False
+                    content.get("ok") is False
                 ):
                     # We had a problem
                     status_str = NotifyZalo.http_response_code_lookup(

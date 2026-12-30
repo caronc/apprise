@@ -524,7 +524,7 @@ class NotifyOpsiMate(NotifyBase):
         params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
 
         # Our tags are passed along as +key=value entries
-        params.update({"+{}".format(k): v for k, v in self.xtags.items()})
+        params.update(self.url_kwargs("+", self.xtags, privacy))
 
         default_port = 443 if self.secure else 80
         return "{schema}://{apikey}@{host}{port}{fullpath}?{params}".format(

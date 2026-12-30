@@ -52,7 +52,7 @@ from base64 import b64encode
 from datetime import datetime, timezone
 from hashlib import sha256
 import hmac
-from json import dumps, loads
+from json import dumps
 import re
 from typing import Any, Optional
 from urllib.parse import quote
@@ -65,6 +65,7 @@ from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
 from ..url import PrivacyMode
+from ..utils.json import requests_json_payload
 from ..utils.parse import is_phone_no, parse_phone_no, validate_regex
 from .base import NotifyBase
 
@@ -167,7 +168,7 @@ class NotifyAWSWhatsApp(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Target Phone Numbers"),
                 "type": "list:string",
                 "required": True,
             },
@@ -710,14 +711,8 @@ class NotifyAWSWhatsApp(NotifyBase):
                 allow_redirects=self.redirects,
             )
 
-            try:
-                content = loads(r.content)
-
-            except (AttributeError, TypeError, ValueError):
-                # ValueError = r.content is Unparsable
-                # TypeError = r.content is None
-                # AttributeError = r is None
-                content = {}
+            # Extract JSON Payload
+            content = requests_json_payload(r)
 
             if r.status_code != requests.codes.ok:
                 # We had a problem
@@ -905,7 +900,7 @@ class NotifyAWSWhatsApp(NotifyBase):
 
         # Payload body extras prefixed with a ':' sign
         # Append our payload extras into our parameters
-        params.update({f":{k}": v for k, v in self.template_mapping.items()})
+        params.update(self.url_kwargs(":", self.template_mapping, privacy))
 
         # Prepare session token prefix when using temporary credentials;
         # + and = are RFC 3986 sub-delimiters safe in the userinfo position

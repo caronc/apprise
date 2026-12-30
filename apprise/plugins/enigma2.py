@@ -33,12 +33,11 @@
 # - https://github.com/E2OpenPlugins/e2openplugin-OpenWebif/wiki/\
 #       OpenWebif-API-documentation#message
 
-from json import loads
-
 import requests
 
 from ..common import NotifyType
 from ..locale import gettext_lazy as _
+from ..utils.json import requests_json_payload
 from ..utils.parse import URL_ENCODED_PATH_SAFE_CHARS
 from .base import NotifyBase
 
@@ -305,17 +304,12 @@ class NotifyEnigma2(NotifyBase):
                 return False
 
             # We were able to post our message; now lets evaluate the response
-            try:
-                # Acquire our result
-                result = loads(r.content).get("result", False)
 
-            except (AttributeError, TypeError, ValueError):
-                # ValueError = r.content is Unparsable
-                # TypeError = r.content is None
-                # AttributeError = r is None
+            # Extract JSON Payload
+            content = requests_json_payload(r)
 
-                # We could not parse JSON response.
-                result = False
+            # Acquire our result
+            result = content.get("result", False)
 
             if not result:
                 self.logger.warning(

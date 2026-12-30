@@ -458,9 +458,7 @@ class NotifyFireHydrant(NotifyBase):
         params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
 
         # Our annotations are passed along as +key=value entries
-        params.update(
-            {"+{}".format(k): v for k, v in self.annotations.items()}
-        )
+        params.update(self.url_kwargs("+", self.annotations, privacy))
 
         return "{schema}://{token}/?{params}".format(
             schema=self.secure_protocol,

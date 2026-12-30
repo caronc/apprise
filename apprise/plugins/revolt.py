@@ -49,7 +49,7 @@
 #
 
 from datetime import datetime, timedelta, timezone
-from json import dumps, loads
+from json import dumps
 import re
 from typing import Any, Optional, Union
 
@@ -58,6 +58,7 @@ import requests
 from ..common import NotifyFormat, NotifyImageSize, NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..utils.json import requests_json_payload
 from ..utils.parse import is_hostname, parse_list, validate_regex
 from .base import NotifyBase
 
@@ -166,7 +167,7 @@ class NotifyRevolt(NotifyBase):
                 "required": True,
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Channel IDs"),
                 "type": "list:string",
                 "required": True,
             },
@@ -427,16 +428,11 @@ class NotifyRevolt(NotifyBase):
                 allow_redirects=self.redirects,
             )
 
-            try:
-                content = loads(r.content)
-
-            except (AttributeError, TypeError, ValueError):
-                # ValueError = r.content is Unparsable
-                # TypeError = r.content is None
-                # AttributeError = r is None
-                content = {}
+            # Extract JSON Payload
+            content = requests_json_payload(r)
+            if not content:
                 self.logger.debug(
-                    "Failed to parse Revolt JSON response; body: %r",
+                    "No usable JSON in Revolt response; body: %r",
                     (r.content or b"")[:2000],
                 )
 
@@ -612,8 +608,8 @@ class NotifyRevolt(NotifyBase):
 
         # Mode override
         if "mode" in results["qsd"] and results["qsd"]["mode"]:
-            results["mode"] = NotifyRevolt.unquote(
-                results["qsd"]["mode"].strip().lower()
+            results["mode"] = (
+                NotifyRevolt.unquote(results["qsd"]["mode"]).strip().lower()
             )
 
         else:
@@ -643,9 +639,7 @@ class NotifyRevolt(NotifyBase):
         # A self-hosted API path is only ever set by path=; the URL's own
         # path holds the bot token and channels
         results["fullpath"] = (
-            NotifyRevolt.unquote(results["qsd"]["path"])
-            if results["qsd"].get("path")
-            else None
+            results["qsd"]["path"] if results["qsd"].get("path") else None
         )
 
         # Support the 'to' variable so that we can support rooms this way too

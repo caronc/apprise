@@ -72,6 +72,9 @@ class NotifyThreema(NotifyBase):
     # The maximum length of the body
     body_maxlen = 3500
 
+    # Threema counts the message in bytes
+    maxlen_in_bytes = True
+
     # No title support
     title_maxlen = 0
 
@@ -373,10 +376,10 @@ class NotifyThreema(NotifyBase):
         results["targets"] += NotifyThreema.split_path(results["fullpath"])
 
         if "from" in results["qsd"] and len(results["qsd"]["from"]):
-            results["user"] = NotifyThreema.unquote(results["qsd"]["from"])
+            results["user"] = results["qsd"]["from"]
 
         elif "gwid" in results["qsd"] and len(results["qsd"]["gwid"]):
-            results["user"] = NotifyThreema.unquote(results["qsd"]["gwid"])
+            results["user"] = results["qsd"]["gwid"]
 
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
             results["targets"] += NotifyThreema.parse_list(

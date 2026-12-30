@@ -86,7 +86,7 @@ class NotifySeven(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Target Phone Numbers"),
                 "type": "list:string",
                 "required": True,
             },
@@ -287,8 +287,8 @@ class NotifySeven(NotifyBase):
                     content = json.loads(r.content)
 
                 except (AttributeError, RecursionError, TypeError, ValueError):
-                    # Not JSON (or nested too deeply to read); the HTTP
-                    # status is all we have to go on
+                    # Not JSON (or nested too deeply to read), so there is
+                    # no code to confirm the delivery with
                     content = None
 
                 # The code is either in the object shown above, or it is the
@@ -299,14 +299,15 @@ class NotifySeven(NotifyBase):
                     else content
                 )
 
-                # Only 100 means that the message was accepted
-                if isinstance(code, (int, str)) and str(code) != "100":
+                # Only 100 means that the message was accepted; a reply
+                # without it is not a confirmed delivery
+                if code not in (100, "100"):
                     try:
                         # Only a number is shown in our warning
                         error = int(code)
 
-                    except ValueError:
-                        # Not a number; the debug output holds the full reply
+                    except (OverflowError, TypeError, ValueError):
+                        # Not a number; the debug output holds the reply
                         error = None
 
                     self.logger.warning(

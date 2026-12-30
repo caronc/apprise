@@ -315,6 +315,47 @@ def test_conversion_html_void_tags(to_format):
         )
 
 
+@pytest.mark.parametrize(
+    ("to_format", "expected"),
+    (
+        (NotifyFormat.TEXT, "Backup failed on nas01\nDisk is full"),
+        (NotifyFormat.MARKDOWN, "Backup **failed** on nas01  \nDisk is full"),
+    ),
+)
+def test_conversion_html_without_body(to_format, expected):
+    """conversion: Text in <html> is kept when there is no <body>"""
+
+    def convert(body):
+        """Convert our HTML to the format being tested."""
+        return convert_between(NotifyFormat.HTML, to_format, body)
+
+    message = "Backup <b>failed</b> on nas01<br>Disk is full"
+
+    # The <body> tag is optional in HTML
+    assert convert(f"<html>{message}</html>") == expected
+    assert convert(f'<!DOCTYPE html>\n<HTML lang="en">{message}') == expected
+    assert (
+        convert(f"<html><head><title>x</title></head>{message}</html>")
+        == expected
+    )
+
+    # It makes no difference when it is there
+    assert convert(f"<html><body>{message}</body></html>") == expected
+
+    # Text added behind </body>, such as a footer, is shown by browsers too
+    assert convert(f"<html><body></body>{message}</html>") == expected
+
+    # What is hidden inside <html> stays hidden
+    assert (
+        convert(
+            "<html><title>x</title><style>x</style><script>x</script>"
+            f"<p>{message}</p></html>"
+        )
+        == expected
+    )
+    assert convert("<html>\n  <head></head>\n</html>") == ""
+
+
 def test_conversion_html_task_list():
     """conversion: HTML task lists stay nested in Markdown"""
 
@@ -2401,6 +2442,34 @@ def test_conversion_html_to_markdown_emphasis():
     assert to_md("<em>italic</em>") == "*italic*"
     assert to_md("<strong>A</strong><strong>B</strong>") == "**A****B**"
 
+    # Emphasis nested in the same emphasis needs no delimiters of its own.
+    assert to_md("<b>a <b>b</b> c</b>") == "**a b c**"
+    assert to_md("<strong>a <b>b</b></strong> c") == "**a b** c"
+    assert to_md("<b><strong> a</strong></b>") == "**a**"
+    assert to_md("<b>a <i>b <b>c</b></i></b>") == "**a *b c***"
+    assert to_md("<em>a<i></i></em>") == "*a*"
+    assert to_md("<b><b>a") == "**a**"
+
+    # Emphasis ends with its block, so a tag in a later block is still needed.
+    assert to_md("<b>a<p>b <b>c</b></p></b>") == "**a\n\nb **c**\n\n**"
+    assert to_md("<b>a<h2>b <b>c</b></h2></b>") == "**a\n## b **c**\n**"
+    assert to_md("<b>a<ul><li><b>c</b></li></ul></b>") == (
+        "**a\n\n- **c**\n\n**"
+    )
+    assert to_md("<b>a<li><b>c</b></li></b>") == "**a\n- **c**\n**"
+    assert to_md("<b>a<samp>b</samp><b>c</b>") == ("**a\n```\nb\n```\n**c****")
+    assert to_md("<b>a<blockquote><b>c</b></blockquote></b>") == (
+        "**a\n\n> **c**\n\n**"
+    )
+
+    # A line break stays inside its block, so the tag is still redundant.
+    assert to_md("<b>a<br><b>c</b></b>") == "**a  \nc**"
+
+    # A table cell is separate text, even in a row that has no table.
+    assert to_md("<b><tr><td><b>c</b></td></tr></b>") == (
+        "**\n| **c** |\n| --- |\n\n**"
+    )
+
     # Empty block content inside emphasis must not leave an opening delimiter.
     assert to_md("<em><ul><li></li></ul></em>x") == "x"
     assert to_md("a<em><ul><li></li></ul></em>b") == "ab"
@@ -2884,14 +2953,42 @@ def test_conversion_html_to_markdown_table_code_pipe():
     conv = HTMLMarkdownConverter()
     assert conv._escape_cell_pipes("a`b|c") == "a`b\\|c"
 
-    # The shared index skips escape pairs and groups runs by exact width.
+    # The shared index groups runs by exact width. A backslash inside code is
+    # plain text, so the backtick after it still ends the code.
     # A lookup returns None when the requested width does not exist.
     assert (
         commonmark_find_backtick_run(
-            commonmark_index_backtick_runs("\\` `"), 0, 1
+            commonmark_index_backtick_runs("`C:\\` `"), 1, 1
         )
-        == 3
+        == 4
     )
+
+    # An escaped backtick on a later line never ends the code, so an escaped
+    # one is only text there. The next plain one is still found.
+    for text, start, run, expected in (
+        ("a ` b\n\nc \\` d", 3, 1, None),
+        ("a ` b\nc \\` d", 3, 1, None),
+        ("a ` b\\\nc \\` d", 3, 1, None),
+        # Every kind of line ending counts
+        ("a ` b\r\n\r\nc \\` d", 3, 1, None),
+        ("a ` b\r\rc \\` d", 3, 1, None),
+        ("a ` b\\\rc \\` d", 3, 1, None),
+        ("a ` b\r`c\\` d", 7, 1, 9),
+        ("a ` b\nc \\` d ` e", 3, 1, 13),
+        ("```\na \\``` b\n```", 3, 3, 13),
+        # On the same line, the nearest one ends it
+        ("x\n`a\\` `", 3, 1, 5),
+        ("``a\\`` b", 2, 2, 4),
+        # An escaped backslash leaves the backtick after it plain
+        ("`a\\\\` b", 1, 1, 4),
+    ):
+        assert (
+            commonmark_find_backtick_run(
+                commonmark_index_backtick_runs(text), start, run
+            )
+            == expected
+        )
+
     assert (
         commonmark_find_backtick_run(
             commonmark_index_backtick_runs("no backticks here"), 0, 1
@@ -3435,6 +3532,16 @@ def test_conversion_commonmark_repair_chunk():
         "more code",
         {"in_code": 3},
     )
+
+    # An escaped fence is still part of the code from the last chunk.
+    assert commonmark_repair_chunk(
+        "\\```\nmore\n```\n**bold**", {"in_code": 3}
+    ) == ("\\\\\\`\\`\\`\nmore\n\n**bold**", {})
+
+    # Code opened and closed after it can still end in a backslash.
+    assert commonmark_repair_chunk(
+        "end``` `C:\\` **bold**", {"in_code": 3}
+    ) == ("end `C:\\` **bold**", {})
 
     # Drop and carry a newly opened single-backtick span.
     assert commonmark_repair_chunk("`code no close", {}) == (

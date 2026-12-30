@@ -153,7 +153,7 @@ class NotifyMailgun(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Target Emails"),
                 "type": "list:string",
             },
         },
@@ -663,7 +663,7 @@ class NotifyMailgun(NotifyBase):
         params.update(self.url_kwargs("+", self.headers, privacy))
 
         # Append our template tokens into our parameters
-        params.update({f":{k}": v for k, v in self.tokens.items()})
+        params.update(self.url_kwargs(":", self.tokens, privacy))
 
         # Extend our parameters
         params.update(self.url_parameters(privacy=privacy, *args, **kwargs))

@@ -28,7 +28,7 @@
 import contextlib
 from copy import deepcopy
 from datetime import datetime, timezone
-from json import dumps, loads
+from json import dumps
 import re
 from typing import Any, Optional
 
@@ -40,6 +40,7 @@ from ..conversion import commonmark_decode_backslash_escapes
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
 from ..url import PrivacyMode
+from ..utils.json import requests_json_payload
 from ..utils.parse import parse_bool, parse_choice, parse_list, validate_regex
 from .base import NotifyBase
 
@@ -172,6 +173,9 @@ class NotifyMastodon(NotifyBase):
     # Default to 1000; users can send up to 1000 DM's and 2400 toot a day
     # This value only get's adjusted if the server sets it that way
     ratelimit_remaining = 1
+
+    # The API path our limits above are for; uploads have their own limit
+    ratelimit_path = None
 
     # Define object templates
     templates = (
@@ -1102,7 +1106,7 @@ class NotifyMastodon(NotifyBase):
         # By default set wait to None
         wait = None
 
-        if self.ratelimit_remaining == 0:
+        if self.ratelimit_remaining == 0 and self.ratelimit_path == path:
             # Determine how long we should wait for or if we should wait at
             # all. This isn't fool-proof because we can't be sure the client
             # time (calling this script) is completely synced up with the
@@ -1133,14 +1137,8 @@ class NotifyMastodon(NotifyBase):
                 allow_redirects=self.redirects,
             )
 
-            try:
-                content = loads(r.content)
-
-            except (AttributeError, TypeError, ValueError):
-                # ValueError = r.content is Unparsable
-                # TypeError = r.content is None
-                # AttributeError = r is None
-                content = {}
+            # Extract JSON Payload
+            content = requests_json_payload(r)
 
             if r.status_code not in (
                 requests.codes.ok,
@@ -1170,9 +1168,13 @@ class NotifyMastodon(NotifyBase):
                 self.ratelimit_remaining = int(
                     r.headers.get("X-RateLimit-Remaining")
                 )
-                self.ratelimit_reset = datetime.fromtimestamp(
-                    int(r.headers.get("X-RateLimit-Limit")), timezone.utc
-                ).replace(tzinfo=None)
+                self.ratelimit_path = path
+
+                # The time is in UTC, such as 2026-01-31T12:30:00.000000Z
+                self.ratelimit_reset = datetime.strptime(
+                    r.headers.get("X-RateLimit-Reset"),
+                    "%Y-%m-%dT%H:%M:%S.%fZ",
+                )
 
             except (TypeError, ValueError):
                 # This is returned if we could not retrieve this information

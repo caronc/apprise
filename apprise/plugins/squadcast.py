@@ -426,7 +426,7 @@ class NotifySquadcast(NotifyBase):
         params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
 
         # Our tags are passed along as +key=value entries
-        params.update({"+{}".format(k): v for k, v in self.tags_map.items()})
+        params.update(self.url_kwargs("+", self.tags_map, privacy))
 
         return "{schema}://{key}/?{params}".format(
             schema=self.secure_protocol,

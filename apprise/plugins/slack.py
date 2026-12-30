@@ -1470,12 +1470,15 @@ class NotifySlack(NotifyBase):
             )
 
             # Attachment posts return a JSON string
-            with contextlib.suppress(AttributeError, TypeError, ValueError):
+            with contextlib.suppress(
+                AttributeError, RecursionError, TypeError, ValueError
+            ):
                 # Load our JSON object if we can
 
                 # ValueError = r.content is Unparsable
                 # TypeError = r.content is None
                 # AttributeError = r is None
+                # RecursionError = r.content is nested too deeply
                 response = loads(r.content)
 
             # We can get a 200 response, but still fail.  A failure message
@@ -1638,11 +1641,14 @@ class NotifySlack(NotifyBase):
             )
 
             # Posts return a JSON string
-            with contextlib.suppress(AttributeError, TypeError, ValueError):
+            with contextlib.suppress(
+                AttributeError, RecursionError, TypeError, ValueError
+            ):
                 # Load our JSON object if we can
                 # ValueError = r.content is Unparsable
                 # TypeError = r.content is None
                 # AttributeError = r is None
+                # RecursionError = r.content is nested too deeply
                 response = loads(r.content)
 
             # Another response type is:
@@ -1814,15 +1820,13 @@ class NotifySlack(NotifyBase):
         }
 
         if self.template:
-            params["template"] = NotifySlack.quote(
-                self.template[0].url(), safe=""
-            )
+            params["template"] = self.template[0].url(privacy=privacy)
 
         # Extend our parameters
         params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
 
         # Store any template token entries if specified
-        params.update({f":{k}": v for k, v in self.tokens.items()})
+        params.update(self.url_kwargs(":", self.tokens, privacy))
 
         # Determine if there is a botname present
         botname = ""
@@ -1983,7 +1987,7 @@ class NotifySlack(NotifyBase):
         # Template Handling
         if "template" in results["qsd"] and results["qsd"]["template"]:
             results["template"] = NotifySlack.unquote(
-                results["qsd"]["template"]
+                results["qsd"]["template"], normalize=True
             )
 
         # Store our tokens

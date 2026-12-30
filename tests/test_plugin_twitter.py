@@ -227,6 +227,7 @@ apprise_url_tests = (
                 "data": [
                     {"id": "12345", "username": "usera"},
                     {"id": "12346", "username": "userb"},
+                    {"id": "12347", "username": "user"},
                     {
                         # A garbage entry we can test exception handling on
                     },
@@ -485,6 +486,7 @@ def test_plugin_twitter_general(mocker):
 
     # Alter pending targets
     obj.targets.append("usera")
+    user_lookup_obj["data"].append({"username": "usera", "id": "9877"})
     # Response still in v2 user_lookup format from above
     request.content = json.dumps(user_lookup_obj)
 
@@ -592,11 +594,16 @@ def test_plugin_twitter_garbage_responses(mocker):
     )
 
     # _user_lookup: response is a list, not a dict
-    # -> isinstance(response, dict) is False -> continue -> no results
+    # -> treated as an empty reply -> no results
     request.content = json.dumps(
         [{"id": "9876", "username": TWITTER_SCREEN_NAME}]
     )
     assert obj2.send(body="test") is False
+
+    # _user_lookup: the request was refused -> continue -> no results
+    request.status_code = requests.codes.internal_server_error
+    assert obj2.send(body="test") is False
+    request.status_code = requests.codes.ok
 
     # _fetch: json=False with a non-None payload -> raw body path
     request.content = json.dumps({})
@@ -1648,3 +1655,158 @@ def test_plugin_twitter_invalid_recipients_kept(mock_post):
         assert o.notify(body="hello") is False
 
     assert mock_post.call_count == 0
+
+
+@patch("requests.get")
+def test_plugin_twitter_unusable_user_lookup(mock_get):
+    """A lookup without a list of users finds nobody."""
+    mock_get.return_value = Mock(
+        status_code=requests.codes.ok,
+        headers={},
+        content=json.dumps({"data": None}),
+    )
+
+    obj = NotifyTwitter(ckey="a", csecret="b", akey="c", asecret="d")
+    assert obj._user_lookup([TWITTER_SCREEN_NAME]) == {}
+
+
+@patch("requests.post")
+@patch("requests.get")
+def test_plugin_twitter_dm_missing_user(mock_get, mock_post):
+    """A user that isn't found fails the send, but others are notified."""
+
+    def reply(name, user_id):
+        """Build a user lookup reply."""
+        return Mock(
+            status_code=requests.codes.ok,
+            headers={},
+            content=json.dumps({"data": [{"id": user_id, "username": name}]}),
+        )
+
+    mock_post.return_value = Mock(
+        status_code=requests.codes.created, headers={}, content=b"{}"
+    )
+    keys = {"ckey": "a", "csecret": "b", "akey": "c", "asecret": "d"}
+
+    # One user is missing
+    mock_get.side_effect = [reply("user1", "1")]
+    obj = NotifyTwitter(targets=["user1", "user2"], **keys)
+    assert obj.notify(body="test") is False
+    assert mock_post.call_count == 1
+
+    # The missing user is found when we try again
+    mock_post.reset_mock()
+    mock_get.side_effect = [reply("user1", "1"), reply("user2", "2")]
+    obj = NotifyTwitter(targets=["user1", "user2"], retry=1, **keys)
+    aobj = Apprise()
+    aobj.add(obj)
+    assert bool(aobj.notify(body="test")) is True
+
+    # Each user was notified once
+    urls = [call[0][0] for call in mock_post.call_args_list]
+    assert [url.split("/")[-2] for url in urls] == ["1", "2"]
+
+
+@patch("requests.post")
+@patch("requests.get")
+def test_plugin_twitter_dm_username_case(mock_get, mock_post):
+    """A user is found no matter which letter case was used."""
+    mock_get.return_value = Mock(
+        status_code=requests.codes.ok,
+        headers={},
+        content=json.dumps({"data": [{"id": "1", "username": "UserOne"}]}),
+    )
+    mock_post.return_value = Mock(
+        status_code=requests.codes.created, headers={}, content=b"{}"
+    )
+
+    obj = NotifyTwitter(
+        ckey="a", csecret="b", akey="c", asecret="d", targets="userone"
+    )
+    assert obj.notify(body="test") is True
+    assert mock_post.call_count == 1
+
+    # The user is remembered, so a second message needs no lookup
+    assert obj.notify(body="test") is True
+    assert mock_post.call_count == 2
+    assert mock_get.call_count == 1
+
+
+@patch("requests.post")
+@patch("requests.get")
+def test_plugin_twitter_dm_retry_username_case(mock_get, mock_post):
+    """A retry only looks up the missing user, whatever the letter case."""
+    mock_get.side_effect = [
+        Mock(
+            status_code=requests.codes.ok,
+            headers={},
+            content=json.dumps({"data": [{"id": i, "username": name}]}),
+        )
+        for i, name in (("1", "UserOne"), ("2", "UserTwo"))
+    ]
+    mock_post.return_value = Mock(
+        status_code=requests.codes.created, headers={}, content=b"{}"
+    )
+
+    obj = NotifyTwitter(
+        ckey="a",
+        csecret="b",
+        akey="c",
+        asecret="d",
+        targets=["userone", "usertwo"],
+        retry=1,
+    )
+    aobj = Apprise()
+    aobj.add(obj)
+    assert bool(aobj.notify(body="test")) is True
+
+    # Only the missing user was asked for the second time
+    assert mock_get.call_args_list[1][0][0].endswith("?usernames=usertwo")
+
+    # Each user was notified once
+    urls = [call[0][0] for call in mock_post.call_args_list]
+    assert [url.split("/")[-2] for url in urls] == ["1", "2"]
+
+
+@patch("requests.post")
+@patch("requests.get")
+def test_plugin_twitter_dm_unusable_username(mock_get, mock_post):
+    """A user without a usable name is ignored, others are notified."""
+    mock_post.return_value = Mock(
+        status_code=requests.codes.created, headers={}, content=b"{}"
+    )
+    keys = {"ckey": "a", "csecret": "b", "akey": "c", "asecret": "d"}
+
+    # One good user alongside bad ones
+    mock_get.return_value = Mock(
+        status_code=requests.codes.ok,
+        headers={},
+        content=json.dumps(
+            {
+                "data": [
+                    {"id": "8", "username": None},
+                    {"id": "9", "username": 42},
+                    {"id": "1", "username": "user1"},
+                ]
+            }
+        ),
+    )
+    obj = NotifyTwitter(targets="user1", **keys)
+    assert obj.notify(body="test") is True
+
+    # The remembered users are safe to use again
+    assert obj.notify(body="test") is True
+    urls = [call[0][0] for call in mock_post.call_args_list]
+    assert [url.split("/")[-2] for url in urls] == ["1", "1"]
+
+    # Our own account has no usable name
+    mock_post.reset_mock()
+    mock_get.return_value = Mock(
+        status_code=requests.codes.ok,
+        headers={},
+        content=json.dumps({"data": {"id": "1", "username": None}}),
+    )
+    obj = NotifyTwitter(**keys)
+    assert obj.notify(body="test") is False
+    assert mock_post.call_count == 0
+    assert obj._user_cache == {}

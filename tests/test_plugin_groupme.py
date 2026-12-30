@@ -638,3 +638,17 @@ def test_plugin_groupme_apprise_integration(mock_post):
     # Failure response
     mock_post.return_value = _mk_resp(requests.codes.internal_server_error)
     assert bool(a.notify(body="Test")) is False
+
+
+@pytest.mark.parametrize("payload", [b"null", b"[]", b'"text"'])
+@mock.patch("requests.post")
+def test_plugin_groupme_upload_without_url(mock_post, payload):
+    """An upload reply without a usable payload fails cleanly."""
+    mock_post.return_value = mock.Mock(
+        status_code=requests.codes.ok,
+        content=b'{"payload": ' + payload + b"}",
+    )
+
+    obj = NotifyGroupMe(bot_id=TEST_BOT_ID, token=TEST_TOKEN)
+    attach = AppriseAttachment(os.path.join(TEST_VAR_DIR, "apprise-test.png"))
+    assert obj.notify(body="Test", attach=attach) is False

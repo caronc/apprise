@@ -1162,10 +1162,11 @@ class NotifyVikunja(NotifyBase):
             try:
                 content = loads(r.content)
 
-            except (AttributeError, TypeError, ValueError):
+            except (AttributeError, RecursionError, TypeError, ValueError):
                 # ValueError = r.content is Unparsable
                 # TypeError = r.content is None
                 # AttributeError = r is None
+                # RecursionError = r.content is nested too deeply
                 content = {}
 
             if r.status_code not in (
@@ -1343,7 +1344,7 @@ class NotifyVikunja(NotifyBase):
                 # What sits in the host spot is really the token
                 results["token"] = NotifyVikunja.unquote(results["host"])
 
-            results["host"] = NotifyVikunja.unquote(results["qsd"]["host"])
+            results["host"] = results["qsd"]["host"]
 
         if results["qsd"].get("port"):
             results["port"] = NotifyVikunja.unquote(results["qsd"]["port"])

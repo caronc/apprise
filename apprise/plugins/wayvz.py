@@ -112,7 +112,7 @@ class NotifyWAYVZ(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Target Phone Numbers"),
                 "type": "list:string",
                 "required": True,
             },
@@ -299,7 +299,7 @@ class NotifyWAYVZ(NotifyBase):
                         if group == "REJECTED":
                             rejected.add(str(m.get("to", "")).lstrip("+"))
 
-                except (AttributeError, TypeError, ValueError):
+                except (AttributeError, RecursionError, TypeError, ValueError):
                     # The request was accepted; we just can't read the
                     # per-number results, so we treat them as accepted.
                     pass

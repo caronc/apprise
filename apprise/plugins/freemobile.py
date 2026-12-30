@@ -203,6 +203,7 @@ class NotifyFreeMobile(NotifyBase):
         # The hostname can act as the password if specified and a password
         # was otherwise not (specified):
         if not results.get("password"):
-            results["password"] = NotifyFreeMobile.unquote(results["host"])
+            # Left encoded here since it is decoded when it is loaded
+            results["password"] = results["host"]
 
         return results

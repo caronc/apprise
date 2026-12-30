@@ -57,13 +57,14 @@
 #   https://docs.notifyre.com/
 
 import base64
-from json import dumps, loads
+from json import dumps
 
 import requests
 
 from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..utils.json import requests_json_payload
 from ..utils.parse import is_phone_no, parse_bool, parse_choice, parse_phone_no
 from .base import NotifyBase
 
@@ -141,7 +142,7 @@ class NotifyNotifyre(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Target Phone Numbers"),
                 "type": "list:string",
             },
         },
@@ -358,15 +359,11 @@ class NotifyNotifyre(NotifyBase):
             )
             self.logger.trace("Notifyre SMS Response: %s", r.content)
 
-            # Defensive JSON parse -- never call r.json()
-            try:
-                content = loads(r.content)
-                if not isinstance(content, dict):
-                    content = {}
-            except (AttributeError, TypeError, ValueError):
-                content = {}
+            # Extract JSON Payload
+            content = requests_json_payload(r)
+            if not content:
                 self.logger.debug(
-                    "Failed to parse Notifyre JSON response; body: %r",
+                    "No usable JSON in Notifyre response; body: %r",
                     (r.content or b"")[:2000],
                 )
 
@@ -529,15 +526,11 @@ class NotifyNotifyre(NotifyBase):
                 )
                 self.logger.trace("Notifyre Fax Response: %s", r.content)
 
-                # Defensive JSON parse -- never call r.json()
-                try:
-                    content = loads(r.content)
-                    if not isinstance(content, dict):
-                        content = {}
-                except (AttributeError, TypeError, ValueError):
-                    content = {}
+                # Extract JSON Payload
+                content = requests_json_payload(r)
+                if not content:
                     self.logger.debug(
-                        "Failed to parse Notifyre JSON response; body: %r",
+                        "No usable JSON in Notifyre response; body: %r",
                         (r.content or b"")[:2000],
                     )
 

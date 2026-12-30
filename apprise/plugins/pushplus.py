@@ -115,6 +115,7 @@ from ..common import NotifyFormat, NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
 from ..url import PrivacyMode
+from ..utils.json import requests_json_payload
 from ..utils.parse import parse_list, validate_regex
 from .base import NotifyBase
 
@@ -558,27 +559,24 @@ class NotifyPushplus(NotifyBase):
                 )
                 return False
 
-            # PushPlus always returns HTTP 200; the real result is in
-            # the JSON body where code == 200 means success.
-            try:
-                content = json.loads(r.content)
-
-            except (AttributeError, TypeError, ValueError):
-                # ValueError = r.content is unparsable
-                # TypeError  = r.content is None
-                # AttributeError = r is None
-                content = {}
+            # Extract JSON Payload
+            content = requests_json_payload(r)
+            if not content:
                 self.logger.debug(
-                    "Failed to parse PushPlus JSON response; body: %r",
+                    "No usable JSON in PushPlus response; body: %r",
                     (r.content or b"")[:2000],
                 )
 
+            # PushPlus always returns HTTP 200; the real result is in
+            # the JSON body where code == 200 means success.
+            #
             # Check the application-level status code
-            api_code = content.get("code") if content else None
+            api_code = content.get("code")
             if api_code != 200:
                 # Application-level failure
                 error_str = PUSHPLUS_RESPONSE_CODES.get(
-                    api_code,
+                    # Only a number can be looked up
+                    api_code if isinstance(api_code, int) else None,
                     # Fall back to the msg field, then a generic string
                     (
                         content.get("msg", "Unknown error")

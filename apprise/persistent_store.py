@@ -1639,14 +1639,17 @@ class PersistentStore:
                 )
 
         try:
-            # Acquire all of the files in question
+            # Acquire all of the files in question.  An empty entry in the
+            # namespace list matches nothing, so a prune can not widen to
+            # every namespace by mistake.
             namespaces = (
                 [
                     ns
                     for ns in filter(is_namespace, os.listdir(path))
                     if not namespace
                     or next(
-                        (True for n in namespace if ns.startswith(n)), False
+                        (True for n in namespace if n and ns.startswith(n)),
+                        False,
                     )
                 ]
                 if closest

@@ -50,7 +50,7 @@
 # API Reference: https://api2.serwersms.pl/
 
 from itertools import chain
-from json import dumps, loads
+from json import dumps
 import re
 
 import requests
@@ -59,6 +59,7 @@ from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
 from ..url import PrivacyMode
+from ..utils.json import requests_json_payload
 from ..utils.parse import (
     is_phone_no,
     parse_list,
@@ -344,23 +345,18 @@ class NotifySerwerSMS(NotifyBase):
                     has_error = True
                     continue
 
-                # Parse JSON response body
-                try:
-                    content = loads(r.content)
-                    if not isinstance(content, dict):
-                        content = {}
-
-                except (AttributeError, TypeError, ValueError):
-                    content = {}
+                # Extract JSON Payload
+                content = requests_json_payload(r)
+                if not content:
                     self.logger.debug(
-                        "Failed to parse SerwerSMS JSON response; body: %r",
+                        "No usable JSON in SerwerSMS response; body: %r",
                         (r.content or b"")[:2000],
                     )
 
                 if not content.get("success"):
                     # API-level failure reported in the response body
-                    error = content.get("error", {})
-                    if error:
+                    error = content.get("error")
+                    if error and isinstance(error, dict):
                         self.logger.warning(
                             "Failed to send SerwerSMS notification to {}: "
                             "API error {} - {}.".format(
@@ -474,24 +470,18 @@ class NotifySerwerSMS(NotifyBase):
                     )
                     return False
 
-                # Parse JSON response body
-                try:
-                    content = loads(r.content)
-                    if not isinstance(content, dict):
-                        content = {}
-
-                except (AttributeError, TypeError, ValueError):
-                    content = {}
+                # Extract JSON Payload
+                content = requests_json_payload(r)
+                if not content:
                     self.logger.debug(
-                        "Failed to parse SerwerSMS MMS JSON response; "
-                        "body: %r",
+                        "No usable JSON in SerwerSMS MMS response; body: %r",
                         (r.content or b"")[:2000],
                     )
 
                 if not content.get("success"):
                     # API-level failure reported in the response body
-                    error = content.get("error", {})
-                    if error:
+                    error = content.get("error")
+                    if error and isinstance(error, dict):
                         self.logger.warning(
                             "Failed to send SerwerSMS MMS notification "
                             "to {}: API error {} - {}.".format(

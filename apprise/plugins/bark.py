@@ -197,7 +197,7 @@ class NotifyBark(NotifyBase):
                 "private": True,
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Target Devices"),
                 "type": "list:string",
                 "required": True,
                 "private": True,
@@ -1003,7 +1003,7 @@ class NotifyBark(NotifyBase):
         # Encryption Key
         if "key" in results["qsd"] and results["qsd"]["key"]:
             results["encryption_key"] = NotifyBark.unquote(
-                results["qsd"]["key"]
+                results["qsd"]["key"], normalize=True
             )
 
         return results

@@ -542,7 +542,7 @@ class NotifySimplePush(NotifyBase):
         try:
             response = loads(r.content)
 
-        except (TypeError, ValueError, AttributeError):
+        except (TypeError, ValueError, AttributeError, RecursionError):
             response = None
 
         if not isinstance(response, dict):
@@ -668,10 +668,11 @@ class NotifySimplePush(NotifyBase):
         try:
             msg = loads(r.content).get("msg")
 
-        except (TypeError, ValueError, AttributeError):
+        except (TypeError, ValueError, AttributeError, RecursionError):
             # TypeError = r.content is not a String
             # ValueError = r.content is Unparsable
             # AttributeError = r.content is None
+            # RecursionError = r.content is nested too deeply
             msg = None
 
         if not msg:
@@ -938,10 +939,11 @@ class NotifySimplePush(NotifyBase):
         try:
             response = loads(r.content)
 
-        except (TypeError, ValueError, AttributeError):
+        except (TypeError, ValueError, AttributeError, RecursionError):
             # TypeError = r.content is not a String
             # ValueError = r.content is Unparsable
             # AttributeError = r.content is None
+            # RecursionError = r.content is nested too deeply
             response = None
 
         return response if isinstance(response, dict) else {}
@@ -1010,6 +1012,7 @@ class NotifySimplePush(NotifyBase):
             TypeError,
             ValueError,
             KeyError,
+            RecursionError,
         ) as e:
             # A connection error can hold the private upload link, so its
             # details are only shown when debugging
@@ -1114,15 +1117,15 @@ class NotifySimplePush(NotifyBase):
         # Topics and @members
         results["targets"] = NotifySimplePush.split_path(results["fullpath"])
 
-        # The password is the user part of the URL
-        if results.get("user"):
-            results["password"] = NotifySimplePush.unquote(results["user"])
-            results["user"] = None
-
-        if "password" in results["qsd"] and len(results["qsd"]["password"]):
-            results["password"] = NotifySimplePush.unquote(
-                results["qsd"]["password"]
-            )
+        # ?password= is used first, then ?pass=, then the user part of the URL
+        results["password"] = (
+            results["qsd"].get("password")
+            or results["qsd"].get("pass")
+            # Left encoded here since it is decoded when it is loaded
+            or results["user"]
+            or results["password"]
+        )
+        results["user"] = None
 
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
             results["targets"] += NotifySimplePush.parse_list(
@@ -1134,10 +1137,15 @@ class NotifySimplePush(NotifyBase):
             "critical_volume",
             "sptag",
             "links",
-            "topic_auth_token",
         ):
             if arg in results["qsd"] and len(results["qsd"][arg]):
                 results[arg] = NotifySimplePush.unquote(results["qsd"][arg])
+
+        # Our topic token; url() writes this one encoded twice
+        if results["qsd"].get("topic_auth_token"):
+            results["topic_auth_token"] = NotifySimplePush.unquote(
+                results["qsd"]["topic_auth_token"], normalize=True
+            )
 
         for arg in ("broadcast", "shared"):
             if arg in results["qsd"] and len(results["qsd"][arg]):

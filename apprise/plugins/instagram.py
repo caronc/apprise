@@ -149,7 +149,7 @@ class NotifyInstagram(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Target User IDs"),
                 "type": "list:string",
                 "required": True,
             },
@@ -288,7 +288,13 @@ class NotifyInstagram(NotifyBase):
                     error = loads(r.content)["error"]
                     status_str = error.get("message") or status_str
 
-                except (AttributeError, TypeError, ValueError, KeyError):
+                except (
+                    AttributeError,
+                    RecursionError,
+                    TypeError,
+                    ValueError,
+                    KeyError,
+                ):
                     # The response was empty, not JSON, or had no error
                     # object, so keep the HTTP status description.
                     pass

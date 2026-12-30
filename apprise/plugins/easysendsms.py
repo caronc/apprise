@@ -41,7 +41,7 @@
 
 from __future__ import annotations
 
-from json import dumps, loads
+from json import dumps
 from typing import Any, Optional, Union
 
 import requests
@@ -49,6 +49,7 @@ import requests
 from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..utils.json import requests_json_payload
 from ..utils.parse import (
     is_phone_no,
     parse_bool,
@@ -136,7 +137,7 @@ class NotifyEasySendSMS(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Target Phone Numbers"),
                 "type": "list:string",
                 "required": True,
             },
@@ -322,18 +323,12 @@ class NotifyEasySendSMS(NotifyBase):
                     allow_redirects=self.redirects,
                 )
 
-                try:
-                    content = loads(r.content)
+                # Extract JSON Payload
+                content = requests_json_payload(r)
 
-                except (AttributeError, TypeError, ValueError):
-                    # Without a readable answer, this is handled as a
-                    # failure below
-                    content = {}
-
-                if not isinstance(content, dict):
-                    # Anything but an object holds nothing we can use
-                    content = {}
-
+                # Without a readable answer, this is handled as a
+                # failure below
+                #
                 # One entry is returned for each phone number, in the order
                 # they were sent
                 results = content.get("messageIds")

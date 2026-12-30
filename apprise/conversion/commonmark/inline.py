@@ -66,7 +66,9 @@ def commonmark_index_backtick_runs(text):
 
     - Lets code-span lookups jump straight to a matching run of the same
       length instead of rescanning the text.
-    - Escaped backticks (``\```) are skipped because they are plain text.
+    - Escaped backticks (``\```) are plain text, so they are listed apart
+      under ``("escaped", length)``. Each has the start of its line too.
+      They can still end code, where a backslash means nothing.
 
     Example: ``"a`b``c"`` returns ``{1: [1], 2: [3]}`` (one single
     backtick at index 1, one double at index 3).
@@ -79,12 +81,31 @@ def commonmark_index_backtick_runs(text):
     i = 0
     n = len(text)
 
+    # Where the current line starts; \n, \r\n and \r all end one
+    line = 0
+
     while i < n:
         ch = text[i]
-        # Skip escaped characters so escaped backticks remain literal.
         if ch == "\\" and i + 1 < n:
+            if text[i + 1] == "`":
+                # Measure the whole run, as code would see it.
+                j = i + 1
+                while j < n and text[j] == "`":
+                    j += 1
+                index.setdefault(("escaped", j - i - 1), []).append(
+                    (i + 1, line)
+                )
+
+            elif text[i + 1] in "\r\n":
+                line = i + 2
+
+            # Skip escaped characters so escaped backticks remain literal.
             i += 2
             continue
+
+        if ch in "\r\n":
+            line = i + 1
+
         if ch == "`":
             # Measure and record the complete backtick run.
             j = i
@@ -104,18 +125,27 @@ def commonmark_find_backtick_run(index, start, run):
 
     - ``index`` comes from ``commonmark_index_backtick_runs()``.
     - Returns the run's start index, or ``None`` if there is no such run.
+    - An escaped run only counts on the line that ``start`` is on, so a stray
+      backtick can not reach into the text that follows.
 
     Example: ``commonmark_find_backtick_run({1: [0, 4]}, 1, 1)`` returns
     ``4``.
     """
 
-    # Return early when no run has the requested width.
-    positions = index.get(run)
-    if not positions:
-        return None
     # Find the first run at or after the requested position.
+    positions = index.get(run, ())
     pos = bisect_left(positions, start)
-    return positions[pos] if pos < len(positions) else None
+    found = positions[pos] if pos < len(positions) else None
+
+    # An escaped run may come before it, such as the end of `C:\\`
+    escaped = index.get(("escaped", run), ())
+    pos = bisect_left(escaped, (start,))
+    if pos < len(escaped):
+        position, line = escaped[pos]
+        if line <= start and (found is None or position < found):
+            return position
+
+    return found
 
 
 def commonmark_decode_backslash_escapes(text):

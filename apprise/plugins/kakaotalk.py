@@ -71,7 +71,7 @@
 
 from __future__ import annotations
 
-from json import dumps, loads
+from json import dumps
 from typing import Any, Optional
 
 import requests
@@ -79,6 +79,7 @@ import requests
 from ..common import NotifyFormat, NotifyType, PersistentStoreMode
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..utils.json import requests_json_payload
 from ..utils.parse import parse_list, validate_regex
 from .base import NotifyBase
 
@@ -182,7 +183,7 @@ class NotifyKakaoTalk(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Target IDs"),
                 "type": "list:string",
             },
         },
@@ -448,15 +449,8 @@ class NotifyKakaoTalk(NotifyBase):
                 allow_redirects=self.redirects,
             )
 
-            try:
-                content = loads(r.content)
-
-            except (AttributeError, TypeError, ValueError):
-                # The response was not JSON; rely on the status code
-                content = {}
-
-            if not isinstance(content, dict):
-                content = {}
+            # Extract JSON Payload
+            content = requests_json_payload(r)
 
             if r.status_code != requests.codes.ok:
                 # An expired or revoked token is fetched again next time

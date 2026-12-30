@@ -74,7 +74,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
-from json import dumps, loads
+from json import dumps
 import re
 from typing import Any, Optional
 from uuid import uuid4
@@ -85,6 +85,7 @@ import requests
 from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..utils.json import requests_json_payload
 from ..utils.parse import (
     is_phone_no,
     parse_bool,
@@ -197,7 +198,7 @@ class NotifyTextbee(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Target Phone Numbers"),
                 "type": "list:string",
                 "required": True,
             },
@@ -493,9 +494,11 @@ class NotifyTextbee(NotifyBase):
                     failures,
                 )
 
+            # The service picks the time and id below, so each is shown in
+            # quotes, which keeps it on a single line.
             if data.get("estimatedCompletionAt"):
                 self.logger.info(
-                    "textbee expects to finish sending by %s.",
+                    "textbee expects to finish sending by %r.",
                     data["estimatedCompletionAt"],
                 )
 
@@ -504,7 +507,7 @@ class NotifyTextbee(NotifyBase):
             self.logger.info(
                 "Sent textbee notification to %d phone number(s)%s.",
                 len(batch),
-                f" (batch {batch_id})" if batch_id else "",
+                f" (batch {batch_id!r})" if batch_id else "",
             )
 
             # Delivered; a retry can safely skip this batch.
@@ -569,16 +572,8 @@ class NotifyTextbee(NotifyBase):
                 allow_redirects=self.redirects,
             )
 
-            try:
-                content = loads(r.content)
-
-            except (AttributeError, TypeError, ValueError):
-                # The response was not JSON; rely on the status code
-                content = {}
-
-            if not isinstance(content, dict):
-                # Any other JSON tells us nothing we can use
-                content = {}
+            # Extract JSON Payload
+            content = requests_json_payload(r)
 
             data = content.get("data")
             if (

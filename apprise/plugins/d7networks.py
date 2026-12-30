@@ -34,13 +34,14 @@
 #
 # API Reference: https://d7networks.com/docs/Messages/Send_Message/
 
-from json import dumps, loads
+from json import dumps
 
 import requests
 
 from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..utils.json import requests_json_payload
 from ..utils.parse import (
     is_phone_no,
     parse_bool,
@@ -108,7 +109,7 @@ class NotifyD7Networks(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Target Phone Numbers"),
                 "type": "list:string",
                 "required": True,
             },
@@ -291,24 +292,18 @@ class NotifyD7Networks(NotifyBase):
                         r.status_code, D7NETWORKS_HTTP_ERROR_MAP
                     )
 
-                    try:
-                        # Update our status response if we can
-                        json_response = loads(r.content)
-                        status_str = json_response.get("message", status_str)
+                    # Extract JSON Payload
+                    json_response = requests_json_payload(r)
 
-                    except (AttributeError, TypeError, ValueError):
-                        # ValueError = r.content is Unparsable
-                        # TypeError = r.content is None
-                        # AttributeError = r is None
-
-                        # We could not parse JSON response.
+                    if not json_response:
                         # We will just use the status we already have.
                         self.logger.debug(
-                            "Failed to parse D7Networks JSON response; "
-                            "body: %r",
+                            "No usable JSON in D7Networks response; body: %r",
                             (r.content or b"")[:2000],
                         )
-                        pass
+
+                    # Update our status response if we can
+                    status_str = json_response.get("message", status_str)
 
                     self.logger.warning(
                         "Failed to send D7 Networks SMS notification to %s: "

@@ -61,8 +61,8 @@
 Apprise is a Python package that simplifies access to many popular \
 notification services. It supports sending alerts to platforms such as: \
 \
-`46elks`, `800.com`, `AfricasTalking`, `alerter`, `Amonit`, `AMQP`, \
-`anypush`, `Apprise API`, `APRS`, `ArabyBot`, \
+`46elks`, `800.com`, `Adafruit IO`, `AfricasTalking`, `alerter`, `Amonit`, \
+`AMQP`, `anypush`, `Apprise API`, `APRS`, `ArabyBot`, \
 `AWS End User Messaging Social`, `AWS SES`, `AWS SNS`, `Bale`, \
 `Azure Communication Services`, `Bark`, `Beepo`, \
 `Better Stack`, `Blink(1)`, `BlueSky`, \
@@ -73,8 +73,8 @@ notification services. It supports sending alerts to platforms such as: \
 `Dot. (Quote/0)`, `E-Mail`, `EasySendSMS`, `EchoNotify`, `Emby`, \
 `Evolution API`, `Exotel`, \
 `Faraz SMS`, `FCM`, `Feishu`, `FireHydrant`, `Flock`, `Flowtriq`, `Fluxer`, \
-`Free Mobile`, `GitHub`, `GoAlert`, `Google Chat`, `Gorush`, `Gotify`, \
-`Groundmail`, `GroupMe`, \
+`Free Mobile`, `GatewayAPI`, `GitHub`, `GoAlert`, `Google Chat`, `Gorush`, \
+`Gotify`, `Groundmail`, `GroupMe`, \
 `Growl`, `Guilded`, `Gupshup`, `Home Assistant`, `hook2push`, \
 `httpSMS`, \
 `HumHub`, `IFTTT`, `ilert`, `incident.io`, `Infobip`, `Instagram`, `IPP`, \
@@ -91,7 +91,8 @@ notification services. It supports sending alerts to platforms such as: \
 `Notifly`, `Notify!`, `Notifyre`, `Nowlark`, \
 `ntfy`, `Octopush`, `Office365`, `OneBot`, `OneSignal`, \
 `Opsgenie`, `OpsiMate`, `Opush`, `PagerDuty`, \
-`PagerTree`, `ParsePlatform`, `Pinglet`, `Pingram`, `Plivo`, `Prowl`, \
+`PagerTree`, `ParsePlatform`, `pingaling`, `Pinglet`, `Pingram`, \
+`Plivo`, `Prowl`, \
 `Postmark`, `Pushalot`, `PushBullet`, \
 `Pushjet`, `PushMe`, `Pushover`, `Pushplus`, `PushSafer`, `PushWard`, \
 `Pushy`, `PushDeer`, \
@@ -104,9 +105,9 @@ notification services. It supports sending alerts to platforms such as: \
 `SMTP2Go`, \
 `Sparetext`, `SparkPost`, `Splunk`, `Spike`, `Spug Push`, `Squadcast`, \
 `Stackfield`, `Stoat`, `Super Toasty`, \
-`Streamlabs`, `Stride`, `swiftDialog`, \
-`Synology Chat`, `Syslog`, `Taskade`, `TeamPager`, `Techulus Push`, \
-`Telegram`, \
+`Streamlabs`, `Stride`, `SupaBird`, \
+`swiftDialog`, `Synology Chat`, `Syslog`, `Taskade`, `TeamPager`, \
+`Techulus Push`, `Telegram`, \
 `Telesign`, `Telnyx`, `Teltonika`, `textbee`, \
 `Threema Gateway`, `Todoist Comms`, `Trigv`, `Twilio`, `Twitter`, \
 `Twist`, `Unlimited Messaging`, `Vapid`, \

@@ -1073,12 +1073,10 @@ class NotifyDiscord(NotifyBase):
 
         if self.template:
             # Include our template reference
-            params["template"] = NotifyDiscord.quote(
-                self.template[0].url(), safe=""
-            )
+            params["template"] = self.template[0].url(privacy=privacy)
 
         # Store any template token entries if specified
-        params.update({f":{k}": v for k, v in self.tokens.items()})
+        params.update(self.url_kwargs(":", self.tokens, privacy))
 
         # Ensure our botname is set
         botname = (
@@ -1160,7 +1158,7 @@ class NotifyDiscord(NotifyBase):
 
         if "botname" in results["qsd"]:
             # Alias to User
-            results["user"] = NotifyDiscord.unquote(results["qsd"]["botname"])
+            results["user"] = results["qsd"]["botname"]
 
         if "flags" in results["qsd"]:
             # Alias to User
@@ -1194,7 +1192,7 @@ class NotifyDiscord(NotifyBase):
         # Template Handling
         if "template" in results["qsd"] and results["qsd"]["template"]:
             results["template"] = NotifyDiscord.unquote(
-                results["qsd"]["template"]
+                results["qsd"]["template"], normalize=True
             )
 
         # Store our template tokens

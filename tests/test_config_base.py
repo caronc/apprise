@@ -3354,6 +3354,108 @@ def test_yaml_alias_depth_is_refused():
 
 
 @pytest.mark.parametrize(
+    "content, services, includes",
+    (
+        # Spaces around the equal sign
+        ("alerts = json://localhost", 1, 0),
+        ("alerts =\tjson://localhost", 1, 0),
+        ("= json://localhost", 1, 0),
+        # Spaces around the line
+        ("  json://localhost", 1, 0),
+        ("\t alerts = json://localhost \t", 1, 0),
+        ("\n\n    2:alerts = json://localhost", 1, 0),
+        ("  family = me, wife\u00a0\nme=json://localhost", 1, 0),
+        # A priority does not make it YAML
+        ("1:alerts = json://localhost", 1, 0),
+        # An include comes first
+        ("include /etc/apprise.cfg", 0, 1),
+        ("include\thttp://localhost/cfg\njson://localhost", 1, 1),
+        ("# comment\n  Include other.cfg\njson://localhost", 1, 1),
+    ),
+)
+def test_config_text_detected_as_parsed(content, services, includes):
+    """A first line that TEXT parsing accepts is detected as TEXT."""
+    assert ConfigBase.detect_config_format(content) is ConfigFormat.TEXT
+
+    # No format is given here, so it has to be detected
+    result, config = ConfigBase.config_parse(content)
+    assert len(result) == services
+    assert len(config) == includes
+
+    # Raw text can only be added once its format is known
+    ac = AppriseConfig()
+    assert ac.add_config(content) is True
+    assert len(ac.services()) == services
+
+
+@pytest.mark.parametrize(
+    "content, includes",
+    (
+        ("include other", ["other"]),
+        ("  Include\tother  ", ["other"]),
+        ("include my other file", ["my other file"]),
+        # An equal sign makes it a tag, or a group of tags
+        ("include = json://localhost", []),
+        ("include other = json://localhost", []),
+        ("include other = a, b", []),
+        ("group = include other", []),
+        # There is nothing to include
+        ("include", []),
+    ),
+)
+def test_config_text_include_plain_name(content, includes):
+    """An include may be a name without a dot or a slash."""
+    _, config = ConfigBase.config_parse_text(content)
+    assert config == includes
+
+
+def test_config_text_include_plain_name_loads(tmpdir):
+    """A plain file name is read from beside the file including it."""
+    tmpdir.join("other").write("json://localhost")
+    main = tmpdir.join("main.cfg")
+    main.write("include other")
+
+    ac = AppriseConfig(paths=str(main), recursion=1)
+    assert len(ac.services()) == 1
+
+
+@pytest.mark.parametrize(
+    "garbage",
+    ("this is garbage", "  <html>", '{"a": 1}', "alerts = !", "include"),
+)
+def test_config_detection_stops_on_garbage(garbage):
+    """The first invalid line ends detection, whatever follows it."""
+    content = f"# comment\n{garbage}\n" + "a = json://localhost\n" * 3
+
+    with mock.patch.object(ConfigBase.logger, "error") as error:
+        assert ConfigBase.detect_config_format(content) is None
+
+    # Only the garbage line was reported
+    error.assert_called_once()
+    assert "line 2." in error.call_args[0][0]
+
+
+@pytest.mark.parametrize(
+    "content, detected",
+    (
+        # The YAML keyword is followed by a colon
+        ("include: /etc/apprise.cfg", ConfigFormat.YAML),
+        ("include:\n  - http://localhost/cfg", ConfigFormat.YAML),
+        # A space before the colon does not make it a TEXT include
+        ("include : /etc/apprise.cfg", None),
+        # There is nothing to include
+        ("include", None),
+        ("include ", None),
+        # Not the include keyword
+        ("includes /etc/apprise.cfg", None),
+    ),
+)
+def test_config_include_detection(content, detected):
+    """Only a TEXT include line is detected as TEXT."""
+    assert ConfigBase.detect_config_format(content) is detected
+
+
+@pytest.mark.parametrize(
     "content,detected",
     (
         (" " * 131000 + "!", None),
@@ -3375,6 +3477,25 @@ def test_config_text_whitespace_performance(content, detected):
     assert config == []
     # The generous limit allows slower CI while catching nonlinear behavior.
     assert elapsed < 5.0
+
+
+@pytest.mark.parametrize(
+    "content",
+    (
+        # The last character rules out TEXT, but only after every space
+        # before it was read
+        "include" + " " * 131000 + ":",
+        "alerts =" + " " * 131000 + "json:/",
+        "alerts = " + "json" * 32000 + ":/",
+    ),
+)
+def test_config_detection_performance(content):
+    """Refusing a very long line stays fast."""
+    start = time.time()
+    assert ConfigBase.detect_config_format(content) is None
+
+    # The generous limit allows slower CI while catching nonlinear behavior.
+    assert time.time() - start < 5.0
 
 
 def test_config_text_whitespace_handling():

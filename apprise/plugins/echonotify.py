@@ -45,7 +45,7 @@
 from __future__ import annotations
 
 import hmac
-from json import dumps, loads
+from json import dumps
 import time
 from typing import Any, Optional
 
@@ -55,6 +55,7 @@ from ..common import NotifyType, OverflowMode
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
 from ..url import PrivacyMode
+from ..utils.json import requests_json_payload
 from ..utils.parse import validate_regex
 from .base import NotifyBase
 
@@ -257,18 +258,8 @@ class NotifyEchoNotify(NotifyBase):
                 )
                 return False
 
-            try:
-                content = loads(r.content)
-
-            except (AttributeError, TypeError, ValueError):
-                # ValueError = r.content is unparsable
-                # TypeError  = r.content is None
-                # AttributeError = r is None
-                content = {}
-
-            # Anything other than a JSON object has nothing to check
-            if not isinstance(content, dict):
-                content = {}
+            # Extract JSON Payload
+            content = requests_json_payload(r)
 
             # A queued message always comes back with a message id
             result = content.get("result")
@@ -355,7 +346,7 @@ class NotifyEchoNotify(NotifyBase):
         # Get our signing key if one was given
         if "secret" in results["qsd"]:
             results["secret"] = NotifyEchoNotify.unquote(
-                results["qsd"]["secret"]
+                results["qsd"]["secret"], normalize=True
             )
 
         return results

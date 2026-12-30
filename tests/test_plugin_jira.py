@@ -756,3 +756,33 @@ def test_plugin_jira_user_round_trip():
     assert obj2.user == "joe@example.com"
     assert obj2.apikey == "apikey"
     assert obj2.url_identifier == obj.url_identifier
+
+
+@mock.patch("requests.post")
+def test_plugin_jira_deep_reply(mock_post):
+    """NotifyJira() sends the next batch when a reply is too deep."""
+
+    mock_post.side_effect = [
+        mock.Mock(content=content, status_code=requests.codes.ok)
+        for content in (b"[" * 200000, JIRA_GOOD_RESPONSE)
+    ]
+
+    obj = apprise.Apprise.instantiate("jira://apikey/@alice/@bob?batch=no")
+    assert isinstance(obj, NotifyJira)
+
+    # The first alert has no id to confirm it, but the second is still sent
+    assert obj.send(body="body", notify_type=NotifyType.FAILURE) is False
+    assert mock_post.call_count == 2
+
+
+@mock.patch("requests.post")
+def test_plugin_jira_list_reply(mock_post):
+    """NotifyJira() treats a reply that is not an object as unconfirmed."""
+
+    mock_post.return_value = mock.Mock(
+        content=b"[]", status_code=requests.codes.ok
+    )
+
+    obj = apprise.Apprise.instantiate("jira://apikey/@alice")
+    assert isinstance(obj, NotifyJira)
+    assert obj.send(body="body", notify_type=NotifyType.FAILURE) is False

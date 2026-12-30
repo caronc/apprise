@@ -463,6 +463,10 @@ class Apprise:
                 # URL information
                 plugin = N_MGR[results["schema"]](**results)
 
+                # Refuse a service that can not be written as a URL. The log
+                # entry below may mask the very value that is the problem.
+                plugin.url()
+
                 # Create log entry of loaded URL
                 logger.debug(
                     "Loaded {} URL: {}".format(

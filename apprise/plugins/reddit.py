@@ -170,7 +170,7 @@ class NotifyReddit(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Target Subreddits"),
                 "type": "list:string",
                 "required": True,
             },
@@ -672,10 +672,11 @@ class NotifyReddit(NotifyBase):
             try:
                 content = loads(r.content)
 
-            except (TypeError, ValueError, AttributeError):
+            except (TypeError, ValueError, AttributeError, RecursionError):
                 # TypeError = r.content is not a String
                 # ValueError = r.content is Unparsable
                 # AttributeError = r.content is None
+                # RecursionError = r.content is nested too deeply
 
                 # We had a problem
                 status_str = NotifyReddit.http_response_code_lookup(
@@ -764,8 +765,8 @@ class NotifyReddit(NotifyBase):
 
         # Kind override
         if "kind" in results["qsd"] and results["qsd"]["kind"]:
-            results["kind"] = NotifyReddit.unquote(
-                results["qsd"]["kind"].strip().lower()
+            results["kind"] = (
+                NotifyReddit.unquote(results["qsd"]["kind"]).strip().lower()
             )
         else:
             results["kind"] = RedditMessageKind.AUTO

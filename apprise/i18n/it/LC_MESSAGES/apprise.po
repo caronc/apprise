@@ -58,6 +58,22 @@ msgstr "Basato sul Web"
 msgid "Memory"
 msgstr "Memoria"
 
+#: apprise/plugins/adafruitio.py:158
+msgid "Paid Account"
+msgstr "Account a pagamento"
+
+#: apprise/plugins/alerter.py:60
+msgid "Requires macOS and the alerter command-line tool."
+msgstr "Richiede macOS e lo strumento da riga di comando alerter."
+
+#: apprise/plugins/alerter.py:66
+msgid "Display Time (seconds)"
+msgstr "Durata di visualizzazione (secondi)"
+
+#: apprise/plugins/alerter.py:75
+msgid "Close Button Label"
+msgstr "Etichetta del pulsante di chiusura"
+
 #: apprise/plugins/__init__.py:282
 msgid "Schema"
 msgstr "Schema"
@@ -301,6 +317,10 @@ msgstr "Modalità batch"
 msgid "Token"
 msgstr "Token"
 
+#: apprise/plugins/bulksms.py:121
+msgid "Token ID"
+msgstr "ID token"
+
 #: apprise/plugins/amqp/base.py:222 apprise/plugins/anypush.py:157
 #: apprise/plugins/dapnet.py:151 apprise/plugins/exotel.py:242
 #: apprise/plugins/firehydrant.py:177 apprise/plugins/gorush.py:200
@@ -447,6 +467,10 @@ msgstr "Nome utente"
 msgid "Target Callsign"
 msgstr "Nominativo di destinazione"
 
+#: apprise/plugins/aprs.py:191 apprise/plugins/dapnet.py:139
+msgid "Target Callsigns"
+msgstr "Nominativi di destinazione"
+
 #: apprise/plugins/aprs.py:208
 msgid "Resend Delay"
 msgstr "Ritardo di reinvio"
@@ -507,6 +531,34 @@ msgstr "ID telefono mittente"
 msgid "Target Phone No"
 msgstr "Numero di telefono di destinazione"
 
+#: apprise/plugins/africas_talking.py:161 apprise/plugins/arabybot.py:138
+#: apprise/plugins/awswhatsapp.py:171 apprise/plugins/bulkvs.py:111
+#: apprise/plugins/burstsms.py:138 apprise/plugins/clawdcall.py:132
+#: apprise/plugins/clickatell.py:94 apprise/plugins/clicksend.py:113
+#: apprise/plugins/cm.py:159 apprise/plugins/d7networks.py:112
+#: apprise/plugins/easysendsms.py:140 apprise/plugins/eight00com.py:129
+#: apprise/plugins/evolution.py:152 apprise/plugins/exotel.py:192
+#: apprise/plugins/farazsms.py:160 apprise/plugins/fortysixelks.py:112
+#: apprise/plugins/gupshup.py:145 apprise/plugins/httpsms.py:98
+#: apprise/plugins/infobip.py:135 apprise/plugins/kaleyra.py:197
+#: apprise/plugins/kavenegar.py:136 apprise/plugins/messagebird.py:100
+#: apprise/plugins/mobilemessage.py:146 apprise/plugins/msg91.py:124
+#: apprise/plugins/notifyre.py:145 apprise/plugins/octopush.py:154
+#: apprise/plugins/plivo.py:120 apprise/plugins/ringcentral.py:226
+#: apprise/plugins/seven.py:89 apprise/plugins/sfr.py:115
+#: apprise/plugins/smpp.py:133 apprise/plugins/smsc.py:157
+#: apprise/plugins/smsmanager.py:120 apprise/plugins/smstunnel.py:137
+#: apprise/plugins/sparetext.py:238 apprise/plugins/telesign.py:150
+#: apprise/plugins/telnyx.py:108 apprise/plugins/teltonika.py:154
+#: apprise/plugins/textbee.py:201 apprise/plugins/voipms.py:109
+#: apprise/plugins/vonage.py:133 apprise/plugins/wayvz.py:115
+msgid "Target Phone Numbers"
+msgstr "Numeri di telefono di destinazione"
+
+#: apprise/plugins/dingtalk.py:127
+msgid "Phone Numbers to Mention"
+msgstr "Numeri di telefono da menzionare"
+
 #: apprise/plugins/awswhatsapp.py:202 apprise/plugins/notifyre.py:173
 #: apprise/plugins/whatsapp.py:129
 msgid "Template Name"
@@ -539,6 +591,11 @@ msgstr "Token del bot"
 msgid "Target Chat ID"
 msgstr "ID chat di destinazione"
 
+#: apprise/plugins/bale.py:117 apprise/plugins/telegram.py:612
+#: apprise/plugins/zalo.py:126
+msgid "Target Chat IDs"
+msgstr "ID delle chat di destinazione"
+
 #: apprise/plugins/bark.py:194 apprise/plugins/fcm/__init__.py:158
 #: apprise/plugins/gorush.py:174 apprise/plugins/home_assistant.py:149
 #: apprise/plugins/opush.py:142 apprise/plugins/pushbullet.py:90
@@ -546,6 +603,10 @@ msgstr "ID chat di destinazione"
 #: apprise/plugins/pushy.py:86
 msgid "Target Device"
 msgstr "Dispositivo di destinazione"
+
+#: apprise/plugins/bark.py:200 apprise/plugins/gorush.py:180
+msgid "Target Devices"
+msgstr "Dispositivi di destinazione"
 
 #: apprise/plugins/bark.py:213 apprise/plugins/gorush.py:209
 #: apprise/plugins/lametric.py:517 apprise/plugins/lauther.py:139
@@ -740,6 +801,10 @@ msgstr "Email di risposta"
 msgid "Secret"
 msgstr "Segreto"
 
+#: apprise/plugins/bulksms.py:127
+msgid "Token Secret"
+msgstr "Segreto del token"
+
 #: apprise/plugins/bulksms.py:141 apprise/plugins/nextcloud.py:142
 #: apprise/plugins/pushover.py:393
 msgid "Target Group"
@@ -783,15 +848,19 @@ msgstr "ID mittente"
 msgid "Country"
 msgstr "Paese"
 
-#: apprise/plugins/burstsms.py:168
-msgid "validity"
-msgstr "validità"
+#: apprise/plugins/burstsms.py:169
+msgid "Validity Period (minutes)"
+msgstr "Periodo di validità (minuti)"
 
 #: apprise/plugins/callmebot.py:212 apprise/plugins/instagram.py:146
 #: apprise/plugins/max.py:187 apprise/plugins/onebot.py:153
 #: apprise/plugins/wxpusher.py:134
 msgid "Target User ID"
 msgstr "ID utente di destinazione"
+
+#: apprise/plugins/instagram.py:152
+msgid "Target User IDs"
+msgstr "ID degli utenti di destinazione"
 
 #: apprise/plugins/callmebot.py:222 apprise/plugins/irc/base.py:138
 #: apprise/plugins/jira.py:259 apprise/plugins/line.py:89
@@ -804,6 +873,11 @@ msgstr "ID utente di destinazione"
 #: apprise/plugins/xmpp/base.py:124 apprise/plugins/zulip.py:147
 msgid "Target User"
 msgstr "Utente di destinazione"
+
+#: apprise/plugins/line.py:94 apprise/plugins/nostr/base.py:246
+#: apprise/plugins/twitter.py:196
+msgid "Target Users"
+msgstr "Utenti di destinazione"
 
 #: apprise/plugins/callmebot.py:243 apprise/plugins/cups.py:163
 #: apprise/plugins/fcm/__init__.py:183 apprise/plugins/fcm/__init__.py:189
@@ -879,6 +953,10 @@ msgstr "Nome del bot"
 #: apprise/plugins/twist.py:113 apprise/plugins/xmpp/base.py:129
 msgid "Target Channel"
 msgstr "Canale di destinazione"
+
+#: apprise/plugins/notifiarr.py:108 apprise/plugins/trigv.py:165
+msgid "Target Channels"
+msgstr "Canali di destinazione"
 
 #: apprise/plugins/cliq.py:185
 msgid "Target Bot"
@@ -1091,6 +1169,10 @@ msgstr "Nome dell'istanza"
 #: apprise/plugins/sinch.py:107 apprise/plugins/twilio.py:148
 msgid "Account SID"
 msgstr "SID dell'account"
+
+#: apprise/plugins/sinch.py:108
+msgid "Service Plan ID"
+msgstr "ID del piano di servizio"
 
 #: apprise/plugins/exotel.py:174
 msgid "From Phone No / Sender ID"
@@ -1322,10 +1404,6 @@ msgstr "Escalation di destinazione"
 msgid "Target Schedule"
 msgstr "Pianificazione di destinazione"
 
-#: apprise/plugins/jira.py:271 apprise/plugins/opsgenie.py:269
-msgid "Targets "
-msgstr "Destinatari "
-
 #: apprise/plugins/jira.py:300 apprise/plugins/opsgenie.py:293
 msgid "Entity"
 msgstr "Entità"
@@ -1371,6 +1449,11 @@ msgstr "Token di aggiornamento"
 #: apprise/plugins/kakaotalk.py:179 apprise/plugins/pingram.py:195
 #: apprise/plugins/vk.py:139 apprise/plugins/wirepusher.py:132
 msgid "Target ID"
+msgstr "ID di destinazione"
+
+#: apprise/plugins/kakaotalk.py:186 apprise/plugins/vk.py:145
+#: apprise/plugins/wirepusher.py:138
+msgid "Target IDs"
 msgstr "ID di destinazione"
 
 #: apprise/plugins/kaleyra.py:226 apprise/plugins/matrix/base.py:385
@@ -1573,6 +1656,10 @@ msgstr "Origine"
 #: apprise/plugins/taskade.py:124
 msgid "Project ID"
 msgstr "ID progetto"
+
+#: apprise/plugins/taskade.py:130
+msgid "Project IDs"
+msgstr "ID dei progetti"
 
 #: apprise/plugins/notifico.py:197
 msgid "Message Hook"
@@ -1886,6 +1973,10 @@ msgstr "ID applicazione"
 msgid "Target Subreddit"
 msgstr "Subreddit di destinazione"
 
+#: apprise/plugins/reddit.py:173
+msgid "Target Subreddits"
+msgstr "Subreddit di destinazione"
+
 #: apprise/plugins/reddit.py:185
 msgid "Kind"
 msgstr "Tipo"
@@ -1921,6 +2012,10 @@ msgstr "Flag di rinvio"
 #: apprise/plugins/revolt.py:161
 msgid "Channel ID"
 msgstr "ID canale"
+
+#: apprise/plugins/revolt.py:170
+msgid "Channel IDs"
+msgstr "ID dei canali"
 
 #: apprise/plugins/revolt.py:188
 msgid "Embed URL"
@@ -2192,6 +2287,22 @@ msgstr "Nome"
 msgid "Identifier"
 msgstr "Identificatore"
 
+#: apprise/plugins/supabird.py
+msgid "Social Set"
+msgstr "Set social"
+
+#: apprise/plugins/supabird.py:185
+msgid "Social Sets"
+msgstr "Set social"
+
+#: apprise/plugins/supabird.py
+msgid "Networks"
+msgstr "Reti"
+
+#: apprise/plugins/supabird.py
+msgid "Schedule"
+msgstr "Programmazione"
+
 #: apprise/plugins/synology.py:128
 msgid "Upload"
 msgstr "Caricamento"
@@ -2320,9 +2431,13 @@ msgstr "Promemoria tra"
 msgid "User Email"
 msgstr "Email utente"
 
-#: apprise/plugins/vapid/__init__.py:189 apprise/plugins/vonage.py:134
-msgid "ttl"
-msgstr "ttl"
+#: apprise/plugins/vonage.py:158
+msgid "Time To Live (ms)"
+msgstr "Durata (ms)"
+
+#: apprise/plugins/vapid/__init__.py:260
+msgid "Time To Live (seconds)"
+msgstr "Durata (secondi)"
 
 #: apprise/plugins/waha.py:210
 msgid "Session"

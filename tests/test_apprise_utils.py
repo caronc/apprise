@@ -914,10 +914,21 @@ def test_parse_url_whitespace_no_redos():
     assert utils.parse.parse_url(" " * 5000 + "json://h/?a\n!") is None
     assert utils.parse.parse_url("json://h/?a=" + " " * 50000 + "\n!") is None
     assert utils.parse.parse_url("json://" + " " * 50000 + "\n?") is None
+    # An empty ? after a long run of slashes is dropped
+    assert utils.parse.parse_url("json:" + "/" * 50000 + "?") is None
+    # A long run of slashes is not retried one slash at a time; the line
+    # break stops the URL from matching, which is what forces a retry
+    assert utils.parse.parse_url("json:" + "/" * 50000 + "?a\n!") is None
     elapsed = time.time() - start
 
     # The generous limit allows slower CI while catching nonlinear behavior.
     assert elapsed < 5.0
+
+    # The slashes before a ? still allow for a URL without a host
+    result = utils.parse.parse_url("json:///?to=a", verify_host=False)
+    assert result["schema"] == "json"
+    assert result["host"] == ""
+    assert result["qsd"] == {"to": "a"}
 
     # Surrounding whitespace is still ignored
     result = utils.parse.parse_url("  \t json://host/path?to=a \r\n")
@@ -926,10 +937,13 @@ def test_parse_url_whitespace_no_redos():
     assert result["fullpath"] == "/path"
     assert result["qsd"] == {"to": "a"}
 
-    # A trailing ? with nothing after it is unparseable, with or without
+    # A trailing ? with nothing after it is ignored, with or without
     # trailing whitespace
-    assert utils.parse.parse_url("json://host/?") is None
-    assert utils.parse.parse_url("json://host/? ") is None
+    for url in ("json://host/?", "json://host/? "):
+        result = utils.parse.parse_url(url)
+        assert result["host"] == "host"
+        assert result["fullpath"] == "/"
+        assert result["qsd"] == {}
 
 
 def test_parse_url_simple():
@@ -2321,6 +2335,11 @@ def test_is_phone_no():
     assert utils.parse.is_phone_no("", min_len=1) is False
     assert utils.parse.is_phone_no("abc", min_len=0) is False
     assert utils.parse.is_phone_no("", min_len=0) is False
+
+    # The largest length accepted can be changed
+    assert utils.parse.is_phone_no("1" * 15) is False
+    assert utils.parse.is_phone_no("1" * 15, max_len=15)["full"] == "1" * 15
+    assert utils.parse.is_phone_no("1" * 16, max_len=15) is False
 
     # Ambigious, but will document it here in this test as such
     results = utils.parse.is_phone_no("+((()))--+", min_len=0)

@@ -137,7 +137,7 @@ class NotifySendPulse(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Target Emails"),
                 "type": "list:string",
             },
         },
@@ -407,9 +407,7 @@ class NotifySendPulse(NotifyBase):
             params["from"] = self.names[self.from_addr]
 
         # Append our template_data into our parameter list
-        params.update(
-            {"+{}".format(k): v for k, v in self.template_data.items()}
-        )
+        params.update(self.url_kwargs("+", self.template_data, privacy))
 
         # a simple boolean check as to whether we display our target emails
         # or not
@@ -722,11 +720,12 @@ class NotifySendPulse(NotifyBase):
             try:
                 response = loads(r.content)
 
-            except (AttributeError, TypeError, ValueError):
+            except (AttributeError, RecursionError, TypeError, ValueError):
                 # This gets thrown if we can't parse our JSON Response
                 #  - ValueError = r.content is Unparsable
                 #  - TypeError = r.content is None
                 #  - AttributeError = r is None
+                #  - RecursionError = r.content is nested too deeply
                 self.logger.warning("Invalid response from SendPulse server.")
                 self.logger.debug(
                     "Response Details:\r\n%r", (r.content or b"")[:2000]
@@ -824,7 +823,7 @@ class NotifySendPulse(NotifyBase):
         #                -from addr-
         if "from" in results["qsd"]:
             results["from_addr"] = NotifySendPulse.unquote(
-                results["qsd"]["from"].rstrip()
+                results["qsd"]["from"]
             )
 
             if is_email(results["from_addr"]):

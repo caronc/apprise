@@ -2902,6 +2902,38 @@ def test_apprise_details_plugin_raw_template_tokens():
                 )
 
 
+def test_apprise_details_field_labels():
+    """Every field has a readable label for forms to show."""
+    for plugin in N_MGR.plugins(include_disabled=True):
+        for section_name in (
+            "template_tokens",
+            "template_args",
+            "template_kwargs",
+        ):
+            for key, token in getattr(plugin, section_name).items():
+                # An alias takes its label from the field it points to
+                if "alias_of" in token:
+                    continue
+
+                label = token["name"]
+                where = f"{plugin.__name__}.{section_name}[{key!r}]"
+
+                # Anything else would still turn into text, such as "None"
+                assert isinstance(label, (str, LazyTranslation)), (
+                    f"{where} label is not text"
+                )
+
+                # Check the English source, whatever language is active
+                name = label if isinstance(label, str) else label.text
+                assert name, f"{where} label is empty"
+
+                # Stray spaces make a second copy of the same translation
+                assert name == name.strip(), f"{where} has stray spaces"
+
+                # The raw key tells the user nothing about the field
+                assert name != key, f"{where} uses its key as its label"
+
+
 def test_apprise_details_email_token_types():
     """Ensure URL email fields declare their token type as ``email``.
 

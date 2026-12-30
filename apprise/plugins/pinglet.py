@@ -424,10 +424,10 @@ class NotifyPinglet(NotifyBase):
         }
 
         # Append our badges into our parameters
-        params.update({f":{k}": v for k, v in self.badges.items()})
+        params.update(self.url_kwargs(":", self.badges, privacy))
 
         # Append our metadata into our parameters
-        params.update({f"+{k}": v for k, v in self.data.items()})
+        params.update(self.url_kwargs("+", self.data, privacy))
 
         # Extend our parameters
         params.update(self.url_parameters(privacy=privacy, *args, **kwargs))

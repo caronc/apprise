@@ -52,7 +52,7 @@
 
 from __future__ import annotations
 
-from json import dumps, loads
+from json import dumps
 import re
 from typing import Any, Optional
 
@@ -78,6 +78,7 @@ from ..conversion import (
 )
 from ..exception import AppriseException, AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..utils.json import requests_json_payload
 from ..utils.parse import (
     is_phone_no,
     parse_bool,
@@ -642,20 +643,12 @@ class NotifyWAHA(NotifyBase):
                 requests.codes.ok,
                 requests.codes.created,
             ):
-                try:
-                    content = loads(r.content)
-
-                except (AttributeError, TypeError, ValueError):
-                    # The response was not JSON
-                    content = {}
+                # Extract JSON Payload
+                content = requests_json_payload(r)
 
                 # An error response looks like:
                 # {"message": "Unauthorized", "statusCode": 401}
-                message = (
-                    content.get("message")
-                    if isinstance(content, dict)
-                    else None
-                )
+                message = content.get("message")
 
                 # Prefer WAHA's own explanation when it gave one
                 status_str = (

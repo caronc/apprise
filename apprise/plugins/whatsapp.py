@@ -518,12 +518,19 @@ class NotifyWhatsApp(NotifyBase):
                             "message", status_str
                         )
 
-                    except (AttributeError, TypeError, ValueError, KeyError):
+                    except (
+                        AttributeError,
+                        RecursionError,
+                        TypeError,
+                        ValueError,
+                        KeyError,
+                    ):
                         # KeyError = r.content is parseable but does not
                         #            contain 'error'
                         # ValueError = r.content is Unparsable
                         # TypeError = r.content is None
                         # AttributeError = r is None
+                        # RecursionError = r.content is nested too deeply
 
                         # We could not parse JSON response.
                         # We will just use the status we already have.
@@ -595,7 +602,7 @@ class NotifyWhatsApp(NotifyBase):
 
         # Payload body extras prefixed with a ':' sign
         # Append our payload extras into our parameters
-        params.update({f":{k}": v for k, v in self.template_mapping.items()})
+        params.update(self.url_kwargs(":", self.template_mapping, privacy))
 
         return "{schema}://{template}{token}@{from_id}/{targets}/?{params}".format(
             schema=self.secure_protocol,

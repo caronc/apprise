@@ -132,7 +132,7 @@ class NotifyNextcloudTalk(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Room IDs"),
                 "type": "list:string",
                 "required": True,
             },

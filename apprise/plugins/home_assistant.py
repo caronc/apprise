@@ -231,7 +231,7 @@ class NotifyHomeAssistant(NotifyBase):
         super().__init__(**kwargs)
 
         self.fullpath = kwargs.get("fullpath", "")
-        self.prefix = prefix if prefix else ""
+        self.prefix = "/{}".format(prefix.strip("/")) if prefix else ""
 
         if not (self.secure or self.port):
             # Use default insecure port
@@ -355,7 +355,7 @@ class NotifyHomeAssistant(NotifyBase):
             return False
 
         base_url = url + (
-            self.fullpath.rstrip("/")
+            (self.prefix or self.fullpath).rstrip("/")
             + "/api/services/persistent_notification/create"
         )
 

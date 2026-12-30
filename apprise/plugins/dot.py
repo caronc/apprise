@@ -66,9 +66,11 @@
 #   Providing image= in the URL without an explicit mode= leaves the mode
 #   as the default (text), which will send the image alongside any text.
 
-from contextlib import suppress
+from __future__ import annotations
+
 import json
 import logging
+from typing import Any, Optional, Union
 
 import requests
 
@@ -208,20 +210,20 @@ class NotifyDot(NotifyBase):
 
     def __init__(
         self,
-        apikey=None,
-        device_id=None,
-        mode=DOT_MODES[0],
-        refresh_now=None,
-        signature=None,
-        icon=None,
-        link=None,
-        border=None,
-        dither_type=None,
-        dither_kernel=None,
-        image_data=None,
-        task_key=None,
-        **kwargs,
-    ):
+        apikey: Optional[str] = None,
+        device_id: Optional[str] = None,
+        mode: Optional[str] = DOT_MODES[0],
+        refresh_now: Optional[Union[bool, str]] = None,
+        signature: Optional[str] = None,
+        icon: Optional[str] = None,
+        link: Optional[str] = None,
+        border: Optional[Union[int, str]] = None,
+        dither_type: Optional[str] = None,
+        dither_kernel: Optional[str] = None,
+        image_data: Optional[str] = None,
+        task_key: Optional[str] = None,
+        **kwargs: Any,
+    ) -> None:
         """Initialize Notify Dot Object."""
         super().__init__(**kwargs)
 
@@ -268,14 +270,38 @@ class NotifyDot(NotifyBase):
         # Link for tap-to-interact navigation.
         self.link = link if isinstance(link, str) else None
 
-        # Border for the Image API
-        self.border = border
+        # Border for the Image API (0 = white, 1 = black)
+        self.border = None
+        if border is not None:
+            try:
+                self.border = int(border)
+                if not (0 <= self.border <= 1):
+                    raise ValueError()
+
+            except (TypeError, ValueError, OverflowError):
+                self.border = None
+                self.logger.warning(
+                    "The specified Dot border (%s) is not valid. "
+                    "Must be 0 or 1",
+                    border,
+                )
 
         # Dither type for Image API
-        self.dither_type = dither_type
+        # The API lists its values in upper case. A value we do not know of is
+        # still passed along, so the API can accept or refuse it
+        self.dither_type = (
+            dither_type.strip().upper() or None
+            if isinstance(dither_type, str)
+            else None
+        )
 
         # Dither kernel for the Image API
-        self.dither_kernel = dither_kernel
+        # Upper case and passed along, the same as the dither type above
+        self.dither_kernel = (
+            dither_kernel.strip().upper() or None
+            if isinstance(dither_kernel, str)
+            else None
+        )
 
         # Task Key for specifying which content to update
         self.task_key = (
@@ -527,7 +553,7 @@ class NotifyDot(NotifyBase):
         return 1 if self.device_id else 0
 
     @staticmethod
-    def parse_url(url):
+    def parse_url(url: str) -> Optional[dict[str, Any]]:
         """Parses the URL and returns enough arguments that can allow us to
         re-instantiate this object."""
 
@@ -591,8 +617,9 @@ class NotifyDot(NotifyBase):
 
         # Border
         if results["qsd"].get("border"):
-            with suppress(TypeError, ValueError):
-                results["border"] = int(results["qsd"]["border"].strip())
+            results["border"] = NotifyDot.unquote(
+                results["qsd"]["border"].strip()
+            )
 
         # Dither Type
         if results["qsd"].get("dither_type"):

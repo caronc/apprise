@@ -97,7 +97,7 @@ class NotifyMessageBird(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Target Phone Numbers"),
                 "type": "list:string",
             },
         },
@@ -268,13 +268,12 @@ class NotifyMessageBird(NotifyBase):
                     )
 
                     self.logger.warning(
-                        "Failed to send MessageBird notification to {}: "
-                        "{}{}error={}.".format(
-                            ",".join(target),
-                            status_str,
-                            ", " if status_str else "",
-                            r.status_code,
-                        )
+                        "Failed to send MessageBird notification to %s: "
+                        "%s%serror=%s.",
+                        target,
+                        status_str,
+                        ", " if status_str else "",
+                        r.status_code,
                     )
 
                     self.logger.debug(

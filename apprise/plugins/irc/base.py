@@ -510,9 +510,7 @@ class NotifyIRC(NotifyBase):
 
         # The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifyIRC.parse_list(
-                NotifyIRC.unquote(results["qsd"]["to"])
-            )
+            results["targets"] += NotifyIRC.parse_list(results["qsd"]["to"])
 
         # Get Join Channel Flag
         results["join"] = parse_bool(

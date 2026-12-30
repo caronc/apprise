@@ -654,9 +654,7 @@ class NotifyAMQP(NotifyBase):
 
         # Values in to= keep the slashes used by many AMQP 1.0 addresses
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifyAMQP.parse_list(
-                NotifyAMQP.unquote(results["qsd"]["to"])
-            )
+            results["targets"] += NotifyAMQP.parse_list(results["qsd"]["to"])
 
         # The AMQP version to use; version= wins over its ver= alias
         if "ver" in results["qsd"] and len(results["qsd"]["ver"]):

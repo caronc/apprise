@@ -27,7 +27,8 @@
 
 from datetime import datetime, timezone
 from email import message_from_string
-from email.header import decode_header
+from email.header import decode_header, make_header
+from email.utils import getaddresses, parseaddr
 from inspect import cleandoc
 import logging
 import os
@@ -38,6 +39,7 @@ import smtplib
 import ssl
 import sys
 import time
+import tracemalloc
 from unittest import mock
 
 import pytest
@@ -1101,32 +1103,15 @@ def test_plugin_email_smtplib_internationalization(mock_smtp):
         def sendmail(self, *args, **kwargs):
             """Capture sendmail calls to check international formatting."""
 
-            match_subject = re.search(
-                r"\n?(?P<line>Subject: (?P<subject>(.+?)))\n(?:[a-z0-9-]+:)",
-                args[2],
-                re.I | re.M | re.S,
-            )
-            assert match_subject is not None
-
-            match_from = re.search(
-                r"^(?P<line>From: (?P<name>.+) <(?P<email>[^>]+)>)$",
-                args[2],
-                re.I | re.M,
-            )
-            assert match_from is not None
+            message = message_from_string(args[2])
 
             # Verify our output was correctly stored
-            assert match_from.group("email") == "user@gmail.com"
+            name, address = parseaddr(message["From"])
+            assert address == "user@gmail.com"
+            assert str(make_header(decode_header(name))) == "Например так"
 
             assert (
-                decode_header(match_from.group("name"))[0][0].decode("utf-8")
-                == "Например так"
-            )
-
-            assert (
-                decode_header(match_subject.group("subject"))[0][0].decode(
-                    "utf-8"
-                )
+                str(make_header(decode_header(message["Subject"])))
                 == "دعونا نجعل العالم مكانا أفضل."
             )
 
@@ -1189,6 +1174,15 @@ def test_plugin_email_url_escaping():
 
     # The password is escaped only 'once'
     assert obj.password == " %20"
+
+    # The same goes for a password given with pass= or password=
+    for key in ("pass", "password"):
+        obj = Apprise.instantiate(
+            f"mailto://user@gmail.com?{key}=a{passwd}&format=text",
+            suppress_exceptions=False,
+        )
+        assert isinstance(obj, email.NotifyEmail)
+        assert obj.password == "a %20"
 
 
 def test_plugin_email_url_variations():
@@ -5314,3 +5308,643 @@ def test_plugin_email_url_reload():
     ):
         first = Apprise.instantiate(url).url()
         assert Apprise.instantiate(first).url() == first
+
+
+def test_plugin_email_long_headers():
+    """Long headers are wrapped for mail servers and decode unchanged."""
+    # A long non-English title and a long Cc list each pass the limit of
+    # 998 characters when they are left on one line
+    subject = "磁盘空间不足请尽快处理" * 30
+    cc = {f"oncall-team-member{i}@example.com" for i in range(40)}
+
+    entries = list(
+        email.NotifyEmail.prepare_emails(
+            subject=subject,
+            body="Email Body",
+            from_addr=(None, "test@test.com"),
+            to=[(None, "apprise@test.com")],
+            cc=cc,
+            reply_to=cc,
+        )
+    )
+    assert len(entries) == 1
+
+    # No line is longer than a mail server accepts
+    body = entries[0].body
+    assert max(len(line) for line in body.splitlines()) <= 998
+
+    # Nothing was lost by wrapping the headers
+    message = message_from_string(body)
+    assert str(make_header(decode_header(message["Subject"]))) == subject
+    assert {addr for _, addr in getaddresses([message["Cc"]])} == cc
+    assert {addr for _, addr in getaddresses([message["Reply-To"]])} == cc
+
+
+@pytest.mark.parametrize(
+    "text",
+    (
+        # Encoded text, starting on the same line as the header name
+        "磁盘空间不足请尽快处理" * 30,
+        "é" * 200,
+        # Plain text with no space to wrap at
+        "x" * 1200,
+        "see https://example.com/" + "z" * 1200 + " now",
+    ),
+)
+def test_plugin_email_encoded_header_width(text):
+    """Encoded headers keep to the RFC 2047 limits and decode unchanged."""
+    entries = list(
+        email.NotifyEmail.prepare_emails(
+            subject=text,
+            body="Email Body",
+            from_addr=(None, "test@test.com"),
+            to=[(None, "apprise@test.com")],
+            headers={"X-Custom": text},
+        )
+    )
+    head = entries[0].body.split("\n\n", 1)[0]
+
+    # At most 75 characters for each encoded word, and 76 for its line
+    assert max(len(word) for word in re.findall(r"=\?\S+\?=", head)) <= 75
+    encoded = [line for line in head.splitlines() if "=?" in line]
+    assert max(len(line) for line in encoded) <= 76
+
+    message = message_from_string(entries[0].body)
+    for name in ("Subject", "X-Custom"):
+        assert str(make_header(decode_header(message[name]))) == text
+
+
+def test_plugin_email_plain_subject_not_encoded():
+    """A long plain subject is wrapped at its spaces without encoding."""
+    subject = " ".join(["word"] * 400)
+    entries = list(
+        email.NotifyEmail.prepare_emails(
+            subject=subject,
+            body="Email Body",
+            from_addr=(None, "test@test.com"),
+            to=[(None, "apprise@test.com")],
+        )
+    )
+    message = message_from_string(entries[0].body)
+    assert "=?" not in message["Subject"]
+    assert " ".join(message["Subject"].split()) == subject
+
+
+@pytest.mark.parametrize("inline", (True, False))
+@pytest.mark.parametrize("name", ("四半期報告😀" * 40, "a" * 1200))
+def test_plugin_email_long_attachment_name(name, inline):
+    """A long attachment name is split up and read back unchanged."""
+    entries = list(
+        email.NotifyEmail.prepare_emails(
+            subject="Test",
+            body=f'<img src="cid:{name}">' if inline else "Email Body",
+            from_addr=(None, "test@test.com"),
+            to=[(None, "apprise@test.com")],
+            attach=[AttachMemory(content="data", name=name)],
+            inline=inline,
+        )
+    )
+    part = message_from_string(entries[0].body).get_payload()[1]
+    assert part.get_filename() == name
+    assert part.get_content_disposition() == (
+        "inline" if inline else "attachment"
+    )
+    lines = part["Content-Disposition"].splitlines()
+    assert max(len(line) for line in lines) <= 76
+
+
+@pytest.mark.parametrize(
+    "name",
+    (
+        "a" * 1200,
+        "報" * 128,
+        "é.png",
+        "a\nBcc: b.png",
+        'a"><b>hi</b>.png',
+        "a&amp;b.png",
+        "a%20b.png",
+        # Every kind of punctuation that is kept as is
+        "a_b-c (1),+=@~.png",
+    ),
+)
+def test_plugin_email_inline_image_id(name):
+    """Every inline image has a short, safe ID that the HTML refers to."""
+    entries = list(
+        email.NotifyEmail.prepare_emails(
+            subject="Test",
+            body="Email Body",
+            from_addr=(None, "test@test.com"),
+            to=[(None, "a@test.com"), (None, "b@test.com")],
+            attach=[
+                AttachMemory(content="data", name=name, mimetype="image/png")
+            ],
+            inline=True,
+        )
+    )
+    assert len(entries) == 2
+
+    for entry in entries:
+        assert max(len(line) for line in entry.body.splitlines()) <= 998
+        content, image = message_from_string(entry.body).get_payload()
+        html = content.get_payload()[1].get_payload(decode=True).decode()
+
+        # The image is shown once, and its name added no markup
+        cid = image["Content-ID"][1:-1]
+        assert re.fullmatch(r"[\w.,()+=@~%-]+", cid, re.ASCII)
+        assert html == f'Email Body<br/><img src="cid:{cid}">'
+        assert image.get_filename() == " ".join(name.splitlines())
+
+
+@pytest.mark.parametrize("word", ("word ", "word; ", "word, "))
+@pytest.mark.parametrize("size", (10, 30, 55, 60, 65, 70, 100, 300, 900, 985))
+def test_plugin_email_attachment_name_not_wrapped(word, size):
+    """A name with spaces is never wrapped in the middle."""
+    name = (word * 200)[:size].strip() + ".pdf"
+    entries = list(
+        email.NotifyEmail.prepare_emails(
+            subject="Test",
+            body="Email Body",
+            from_addr=(None, "test@test.com"),
+            to=[(None, "a@test.com")],
+            attach=[AttachMemory(content="data", name=name)],
+        )
+    )
+    assert max(len(line) for line in entries[0].body.splitlines()) <= 998
+    part = message_from_string(entries[0].body).get_payload()[1]
+    assert part.get_filename() == name
+
+
+@pytest.mark.parametrize(
+    "name",
+    (
+        # Written in double quotes because of the comma
+        "Doe, Jane",
+        "Doe, Jane of the Infrastructure Team, " * 4 + "Canada",
+        # Wrapped at its spaces, as it needs no quotes
+        "Jane Doe of the Infrastructure Team " * 4 + "Canada",
+        # Nowhere to wrap
+        "x" * 1200,
+    ),
+)
+@pytest.mark.parametrize("size", (1, 20, 30, 40, 50, 60))
+def test_plugin_email_display_name_not_wrapped(name, size):
+    """A name written in plain letters is never wrapped in the middle."""
+    address = "a" * size + "@test.com"
+    cc = {f"{i}{address}" for i in range(5)}
+    entries = list(
+        email.NotifyEmail.prepare_emails(
+            subject="Test",
+            body="Email Body",
+            from_addr=(name, address),
+            to=[(name, "to@test.com")],
+            cc=cc,
+            reply_to=cc,
+            names=dict.fromkeys(cc, name),
+        )
+    )
+    assert max(len(line) for line in entries[0].body.splitlines()) <= 998
+
+    message = message_from_string(entries[0].body)
+    for header, count in (("From", 1), ("To", 1), ("Cc", 5), ("Reply-To", 5)):
+        found = getaddresses([message[header]])
+        assert len(found) == count
+        for value, _ in found:
+            assert str(make_header(decode_header(value))) == name
+
+
+def test_plugin_email_attachment_name_spaces():
+    """Spaces around an attachment name are sent as they are."""
+    entries = list(
+        email.NotifyEmail.prepare_emails(
+            subject="Test",
+            body="Email Body",
+            from_addr=(None, "test@test.com"),
+            to=[(None, "a@test.com")],
+            attach=[AttachMemory(content="data", name=" a b.png ")],
+        )
+    )
+    # get_filename() trims the name, so the header is checked instead
+    part = message_from_string(entries[0].body).get_payload()[1]
+    assert part["Content-Disposition"] == 'attachment; filename=" a b.png "'
+
+
+def test_plugin_email_inline_similar_names():
+    """Names that look alike each keep their own inline attachment."""
+    # One long name starts with the other, and two only differ by a space
+    names = ["a" * 160, "a" * 160 + "b", "é.png", "c d.png", "c%20d.png"]
+    entries = list(
+        email.NotifyEmail.prepare_emails(
+            subject="Test",
+            body="".join(f'<img src="cid:{name}">' for name in names[:3]),
+            from_addr=(None, "test@test.com"),
+            to=[(None, "a@test.com")],
+            attach=[
+                AttachMemory(content="data", name=name, mimetype="image/png")
+                for name in names
+            ],
+            inline=True,
+        )
+    )
+    content, *images = message_from_string(entries[0].body).get_payload()
+    html = content.get_payload()[1].get_payload(decode=True).decode()
+
+    # The images are shown in order, each with an ID of its own
+    cids = [image["Content-ID"][1:-1] for image in images]
+    assert re.findall(r'src="cid:([^"]+)"', html) == cids
+    assert len(set(cids)) == len(names)
+
+
+@pytest.mark.parametrize(
+    "name, body",
+    (
+        ("report(1).png", '<img src="cid:report(1).png">'),
+        ("report(final(1)).png", '<img src="cid:report(final(1)).png">'),
+        ("a.png", "<img src='cid:a.png'>"),
+        ("a.png", "<img src=cid:a.png>"),
+        # Spaces are allowed around a reference
+        ("é.png", "<img src= cid:é.png>"),
+        ("é.png", '<img src=" cid:é.png ">'),
+        ("é.png", '<p style="background:url( cid:é.png )">'),
+        ("é.png", '<img srcset="https://localhost/a.png 1x, cid:é.png 2x">'),
+        # A comma can follow a reference, or be part of the name
+        ("é.png", '<img srcset="cid:é.png, https://localhost/a.png 2x">'),
+        ("a,b.png", '<img src="cid:a,b.png">'),
+        # The case of cid: does not matter
+        ("é.png", '<img src="CID:é.png">'),
+        ("é.png", "<style>p > b { background: url(cid:é.png) }</style>"),
+        ("é.png", '<img alt="a > b" src="cid:é.png">'),
+        ("a(1).png", "<p style=\"background:url('cid:a(1).png')\">"),
+        ("my file.png", '<img src="cid:my%20file.png">'),
+        ("résumé.png", '<img src="cid:r%C3%A9sum%C3%A9.png">'),
+        # A percent sign in the name, written plainly and then encoded
+        ("100%25.png", '<img src="cid:100%25.png">'),
+        ("100%.png", '<img src="cid:100%25.png">'),
+        # The last bracket belongs to url()
+        ("a.png", '<p style="background:url(cid:a.png)">'),
+    ),
+)
+def test_plugin_email_inline_reference_formats(name, body):
+    """A reference finds its image, so the image is not added again."""
+    with mock.patch.object(email.base.logger, "warning") as warning:
+        entries = list(
+            email.NotifyEmail.prepare_emails(
+                subject="Test",
+                body=body,
+                from_addr=(None, "test@test.com"),
+                to=[(None, "a@test.com")],
+                attach=[
+                    AttachMemory(
+                        content="data", name=name, mimetype="image/png"
+                    )
+                ],
+                inline=True,
+            )
+        )
+    assert warning.call_count == 0
+
+    content, image = message_from_string(entries[0].body).get_payload()
+    html = content.get_payload()[1].get_payload(decode=True).decode()
+    assert html.lower().count("cid:") == 1
+    assert image["Content-ID"][1:-1] in html
+
+
+@pytest.mark.parametrize(
+    "body",
+    (
+        '<p>acid:é.png, cid:é.png, (cid:é.png) and "cid:é.png"</p>',
+        # A description of an image
+        '<img alt="cid:é.png" src="https://localhost/a.png">',
+        "<p title='see cid:é.png'>Hi</p>",
+        # Part of another URL
+        '<a href="https://localhost/?a=cid:é.png&token=secret">Hi</a>',
+        '<a href="/?a=cid:missing.png&token=secret">Hi</a>',
+        '<a href="https://localhost/cid:é.png">Hi</a>',
+    ),
+)
+def test_plugin_email_inline_text_not_rewritten(body):
+    """Text that only looks like a reference is left alone."""
+    with mock.patch.object(email.base.logger, "warning") as warning:
+        entries = list(
+            email.NotifyEmail.prepare_emails(
+                subject="Test",
+                body=body,
+                from_addr=(None, "test@test.com"),
+                to=[(None, "a@test.com")],
+                attach=[
+                    AttachMemory(
+                        content="data", name="é.png", mimetype="image/png"
+                    )
+                ],
+                inline=True,
+            )
+        )
+    assert warning.call_count == 0
+
+    content, image = message_from_string(entries[0].body).get_payload()
+    html = content.get_payload()[1].get_payload(decode=True).decode()
+
+    # The text is not a reference, so the image is added after it
+    cid = image["Content-ID"][1:-1]
+    assert html == f'{body}<br/><img src="cid:{cid}">'
+
+
+@pytest.mark.parametrize(
+    "names",
+    (
+        ("3/logo.png", "logo.png", "logo.png"),
+        ("logo.png", "logo.png", "2/logo.png"),
+    ),
+)
+def test_plugin_email_inline_unique_ids(names):
+    """An ID made up for a repeated name does not clash with another file."""
+    # Refer to the file whose name looks like a made up ID
+    wanted = next(name for name in names if "/" in name)
+    entries = list(
+        email.NotifyEmail.prepare_emails(
+            subject="Test",
+            body=f'<img src="cid:{wanted}">',
+            from_addr=(None, "test@test.com"),
+            to=[(None, "a@test.com")],
+            attach=[
+                AttachMemory(content="data", name=name, mimetype="image/png")
+                for name in names
+            ],
+            inline=True,
+        )
+    )
+    content, *images = message_from_string(entries[0].body).get_payload()
+    html = content.get_payload()[1].get_payload(decode=True).decode()
+
+    cids = [image["Content-ID"][1:-1] for image in images]
+    assert len(set(cids)) == 3
+
+    # The reference comes first in the body, and finds the right file
+    found = re.findall(r'src="cid:([^"]+)"', html)
+    assert found[0] == cids[names.index(wanted)]
+    assert sorted(found) == sorted(cids)
+
+
+def test_plugin_email_inline_same_name():
+    """Two images with the same name are both shown."""
+    entries = list(
+        email.NotifyEmail.prepare_emails(
+            subject="Test",
+            body='<img src="cid:logo.png">',
+            from_addr=(None, "test@test.com"),
+            to=[(None, "a@test.com")],
+            attach=[
+                AttachMemory(
+                    content=content, name="logo.png", mimetype="image/png"
+                )
+                for content in ("first", "second")
+            ],
+            inline=True,
+        )
+    )
+    content, *images = message_from_string(entries[0].body).get_payload()
+    html = content.get_payload()[1].get_payload(decode=True).decode()
+
+    # The reference shows the first one, and the second is added after it
+    cids = [image["Content-ID"][1:-1] for image in images]
+    assert cids[0] == "logo.png"
+    assert cids[1] != cids[0]
+    assert re.findall(r'src="cid:([^"]+)"', html) == cids
+    assert [image.get_filename() for image in images] == ["logo.png"] * 2
+    assert images[1].get_payload(decode=True) == b"second"
+
+
+def test_plugin_email_inline_missing_reference():
+    """One warning names the missing file as it was written."""
+    name = "é" * 160
+    with mock.patch.object(email.base.logger, "warning") as warning:
+        entries = list(
+            email.NotifyEmail.prepare_emails(
+                subject="Test",
+                body=f'<img src="cid:{name}">',
+                from_addr=(None, "test@test.com"),
+                to=[(None, "a@test.com"), (None, "b@test.com")],
+                attach=[AttachMemory(content="data", name="a.txt")],
+                inline=True,
+            )
+        )
+    assert warning.call_count == 1
+    assert warning.call_args[0][1] == name
+
+    # The reference itself is left alone
+    content = message_from_string(entries[0].body).get_payload()[0]
+    html = content.get_payload()[1].get_payload(decode=True).decode()
+    assert html == f'<img src="cid:{name}">'
+
+
+def test_plugin_email_inline_missing_reference_limits():
+    """Many missing files, or very long names, do not fill the logs."""
+    refs = [f"{no:03}" + "a" * 5000 for no in range(50)]
+    with mock.patch.object(email.base.logger, "warning") as warning:
+        list(
+            email.NotifyEmail.prepare_emails(
+                subject="Test",
+                body="".join(f'<img src="cid:{ref}">' for ref in refs),
+                from_addr=(None, "test@test.com"),
+                to=[(None, "a@test.com")],
+                attach=[AttachMemory(content="data", name="a.txt")],
+                inline=True,
+            )
+        )
+
+    # Ten names are shown, cut short, and the rest are only counted
+    *shown, summary = [call[0] for call in warning.call_args_list]
+    assert [name for _, name in shown] == [ref[:255] for ref in refs[:10]]
+    assert summary[1] == 40
+
+
+@pytest.mark.parametrize(
+    "html",
+    (
+        "<a " + "a" * 1000000,
+        "<a " + "\"'\"''" * 200000,
+        "<style>" + "a<" * 500000,
+        '<img src="cid:' + "a" * 1000000 + '">',
+        '<img src="cid:' + "," * 1000000 + '">',
+        "<a " + ("url(" + " " * 50) * 20000,
+        "<a " + ("alt=" + " " * 50) * 20000,
+    ),
+)
+def test_plugin_email_inline_large_body(html):
+    """A large body, however it is written, does not use up the memory."""
+    # Memory may already be traced, so only count what is added from here
+    was_tracing = tracemalloc.is_tracing()
+    tracemalloc.start()
+    try:
+        tracemalloc.reset_peak()
+        before, _ = tracemalloc.get_traced_memory()
+        body, used, _ = email.common.link_inline(html, {"a.png": "a.png"})
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        if not was_tracing:
+            tracemalloc.stop()
+
+    assert body == html
+    assert not used
+
+    # The worst of these needs about 27 bytes for each character
+    assert peak - before < 50 * len(html)
+
+
+@mock.patch("smtplib.SMTP")
+def test_plugin_email_broken_characters(mock_smtp):
+    """Half of an emoji is replaced instead of losing the email."""
+    response = mock_smtp.return_value
+    response.sendmail.return_value = {}
+
+    obj = Apprise.instantiate("mailto://user:pass@example.com?format=text")
+    assert obj.notify(title="Title \ud83d", body="Body \ud83d") is True
+
+    message = message_from_string(response.sendmail.call_args[0][2])
+    assert message["Subject"] == "Title ?"
+    assert message.get_payload(decode=True) == b"Body ?"
+
+
+def test_plugin_email_header_values():
+    """Header values that are not text are still accepted."""
+    obj = email.NotifyEmail(
+        host="example.com",
+        user="user",
+        password="pass",
+        headers={"X-Priority": 1, "X-Empty": None, " X-Text ": "text"},
+    )
+    assert obj.headers == {"X-Priority": "1", "X-Empty": "", "X-Text": "text"}
+
+
+def test_plugin_email_inline_text_multiple_recipients():
+    """Each plain text email lists its inline images once."""
+    entries = list(
+        email.NotifyEmail.prepare_emails(
+            subject="Test",
+            body="Email Body",
+            from_addr=(None, "test@test.com"),
+            to=[(None, "a@test.com"), (None, "b@test.com")],
+            attach=[
+                AttachMemory(
+                    content="data", name="a.png", mimetype="image/png"
+                )
+            ],
+            notify_format=NotifyFormat.TEXT,
+            inline=True,
+        )
+    )
+    assert len(entries) == 2
+    for entry in entries:
+        text = message_from_string(entry.body).get_payload()[0]
+        assert text.get_payload(decode=True) == (b"Email Body\n[Image: a.png]")
+
+
+@pytest.mark.parametrize("name", ("報" * 128, "é" * 60, "Jörg\nMüller"))
+def test_plugin_email_display_name_width(name):
+    """Long display names keep to the RFC 2047 limits and are not changed."""
+    entries = list(
+        email.NotifyEmail.prepare_emails(
+            subject=None,
+            body="Email Body",
+            from_addr=(name, "a@test.com"),
+            to=[(name, "b@test.com")],
+            cc={"c@test.com"},
+            reply_to={"c@test.com"},
+            names={"c@test.com": name},
+        )
+    )
+    encoded = [line for line in entries[0].body.splitlines() if "=?" in line]
+    assert max(len(line) for line in encoded) <= 76
+
+    message = message_from_string(entries[0].body)
+    for header in ("From", "To", "Cc", "Reply-To"):
+        found, _ = getaddresses([message[header]])[0]
+        assert str(make_header(decode_header(found))) == name.replace(
+            "\n", " "
+        )
+
+
+@mock.patch("smtplib.SMTP")
+def test_plugin_email_header_line_breaks(mock_smtp):
+    """Line breaks in a URL can not break or add to the headers."""
+    obj = Apprise.instantiate(
+        "mailto://user:pass@example.com/to@example.com?name=Joe%0ABcc:%20a"
+        "&cc=user@example.com&+X-Token=secret%0D%0ABcc:%20b&+X%20Bad=c"
+    )
+
+    # Headers with an invalid name are dropped
+    assert obj.headers == {"X-Token": "secret\r\nBcc: b"}
+
+    response = mock_smtp.return_value
+    response.sendmail.return_value = {}
+    attach = AttachMemory(content="data", name="a\nBcc: e")
+    assert obj.send(body="body", title="title", attach=[attach]) is True
+
+    message = message_from_string(response.sendmail.call_args[0][2])
+    assert message["Bcc"] is None
+    assert message["X-Token"] == "secret Bcc: b"
+    assert parseaddr(message["From"])[0] == "Joe Bcc: a"
+    assert parseaddr(message["Cc"])[0] == "Joe Bcc: a"
+    assert message.get_payload()[1].get_filename() == "a Bcc: e"
+
+
+@pytest.mark.parametrize(
+    "subject", ("磁盘空间不足请尽快处理" * 30, "x" * 1200)
+)
+def test_plugin_email_long_headers_encrypted(subject):
+    """Long headers inside an encrypted email are wrapped as well."""
+
+    # Capture the message that would be encrypted
+    pgp = mock.Mock()
+    pgp.encrypt.return_value = "encrypted"
+    pgp.autocrypt_header.return_value = None
+
+    with mock.patch.object(utils.pgp, "PGP_SUPPORT", True):
+        entries = list(
+            email.NotifyEmail.prepare_emails(
+                subject=subject,
+                body="Email Body",
+                from_addr=(None, "test@test.com"),
+                to=[(None, "apprise@test.com")],
+                pgp=pgp,
+                pgp_mode=email.base.PGPMode.ENCRYPT,
+            )
+        )
+    assert len(entries) == 1
+
+    content = pgp.encrypt.call_args[0][0]
+    assert max(len(line) for line in content.splitlines()) <= 998
+
+    message = message_from_string(content)
+    assert str(make_header(decode_header(message["Subject"]))) == subject
+
+
+@pytest.mark.skipif("pgpy" not in sys.modules, reason="Requires PGPy")
+def test_plugin_email_long_headers_signed(tmpdir):
+    """Wrapping long headers leaves the signed content untouched."""
+    prv_path = os.path.join(TEST_VAR_DIR, "pgp", "valid-prv.asc")
+    pgp = utils.pgp.ApprisePGPController(
+        path=str(tmpdir), prv_keyfile=prv_path, email="test@test.com"
+    )
+
+    # This file name does not fit on one line, so the signed part has a long
+    # header of its own
+    attach = AttachMemory(content="data", name="四半期報告" * 40)
+
+    with mock.patch.object(pgp, "sign", wraps=pgp.sign) as mock_sign:
+        entries = list(
+            email.NotifyEmail.prepare_emails(
+                subject="磁盘空间不足请尽快处理" * 30,
+                body="Email Body",
+                from_addr=(None, "test@test.com"),
+                to=[(None, "apprise@test.com")],
+                attach=[attach],
+                pgp=pgp,
+                pgp_mode=email.base.PGPMode.SIGN,
+            )
+        )
+    assert len(entries) == 1
+
+    # The text that was signed is sent exactly as it was
+    body = re.sub(r"\r?\n", "\r\n", entries[0].body)
+    assert mock_sign.call_args[0][0] in body
+    assert max(len(line) for line in body.splitlines()) <= 998

@@ -58,6 +58,22 @@ msgstr "वेब पर आधारित"
 msgid "Memory"
 msgstr "स्मृति"
 
+#: apprise/plugins/adafruitio.py:158
+msgid "Paid Account"
+msgstr "सशुल्क खाता"
+
+#: apprise/plugins/alerter.py:60
+msgid "Requires macOS and the alerter command-line tool."
+msgstr "macOS और alerter कमांड-लाइन टूल आवश्यक हैं।"
+
+#: apprise/plugins/alerter.py:66
+msgid "Display Time (seconds)"
+msgstr "प्रदर्शन अवधि (सेकंड)"
+
+#: apprise/plugins/alerter.py:75
+msgid "Close Button Label"
+msgstr "बंद करने वाले बटन का लेबल"
+
 #: apprise/plugins/__init__.py:282
 msgid "Schema"
 msgstr "स्कीमा"
@@ -301,6 +317,10 @@ msgstr "बैच मोड"
 msgid "Token"
 msgstr "टोकन"
 
+#: apprise/plugins/bulksms.py:121
+msgid "Token ID"
+msgstr "टोकन की आईडी"
+
 #: apprise/plugins/amqp/base.py:222 apprise/plugins/anypush.py:157
 #: apprise/plugins/dapnet.py:151 apprise/plugins/exotel.py:242
 #: apprise/plugins/firehydrant.py:177 apprise/plugins/gorush.py:200
@@ -447,6 +467,10 @@ msgstr "उपयोगकर्ता नाम"
 msgid "Target Callsign"
 msgstr "लक्षित कॉल संकेत"
 
+#: apprise/plugins/aprs.py:191 apprise/plugins/dapnet.py:139
+msgid "Target Callsigns"
+msgstr "लक्षित कॉल संकेत"
+
 #: apprise/plugins/aprs.py:208
 msgid "Resend Delay"
 msgstr "पुनः भेजने में विलंब"
@@ -507,6 +531,34 @@ msgstr "प्रेषक के फ़ोन की आईडी"
 msgid "Target Phone No"
 msgstr "लक्षित फ़ोन नंबर"
 
+#: apprise/plugins/africas_talking.py:161 apprise/plugins/arabybot.py:138
+#: apprise/plugins/awswhatsapp.py:171 apprise/plugins/bulkvs.py:111
+#: apprise/plugins/burstsms.py:138 apprise/plugins/clawdcall.py:132
+#: apprise/plugins/clickatell.py:94 apprise/plugins/clicksend.py:113
+#: apprise/plugins/cm.py:159 apprise/plugins/d7networks.py:112
+#: apprise/plugins/easysendsms.py:140 apprise/plugins/eight00com.py:129
+#: apprise/plugins/evolution.py:152 apprise/plugins/exotel.py:192
+#: apprise/plugins/farazsms.py:160 apprise/plugins/fortysixelks.py:112
+#: apprise/plugins/gupshup.py:145 apprise/plugins/httpsms.py:98
+#: apprise/plugins/infobip.py:135 apprise/plugins/kaleyra.py:197
+#: apprise/plugins/kavenegar.py:136 apprise/plugins/messagebird.py:100
+#: apprise/plugins/mobilemessage.py:146 apprise/plugins/msg91.py:124
+#: apprise/plugins/notifyre.py:145 apprise/plugins/octopush.py:154
+#: apprise/plugins/plivo.py:120 apprise/plugins/ringcentral.py:226
+#: apprise/plugins/seven.py:89 apprise/plugins/sfr.py:115
+#: apprise/plugins/smpp.py:133 apprise/plugins/smsc.py:157
+#: apprise/plugins/smsmanager.py:120 apprise/plugins/smstunnel.py:137
+#: apprise/plugins/sparetext.py:238 apprise/plugins/telesign.py:150
+#: apprise/plugins/telnyx.py:108 apprise/plugins/teltonika.py:154
+#: apprise/plugins/textbee.py:201 apprise/plugins/voipms.py:109
+#: apprise/plugins/vonage.py:133 apprise/plugins/wayvz.py:115
+msgid "Target Phone Numbers"
+msgstr "लक्षित फ़ोन नंबर"
+
+#: apprise/plugins/dingtalk.py:127
+msgid "Phone Numbers to Mention"
+msgstr "उल्लेख करने के लिए फ़ोन नंबर"
+
 #: apprise/plugins/awswhatsapp.py:202 apprise/plugins/notifyre.py:173
 #: apprise/plugins/whatsapp.py:129
 msgid "Template Name"
@@ -539,12 +591,21 @@ msgstr "बॉट टोकन"
 msgid "Target Chat ID"
 msgstr "लक्षित चैट की आईडी"
 
+#: apprise/plugins/bale.py:117 apprise/plugins/telegram.py:612
+#: apprise/plugins/zalo.py:126
+msgid "Target Chat IDs"
+msgstr "लक्षित चैटों की आईडी"
+
 #: apprise/plugins/bark.py:194 apprise/plugins/fcm/__init__.py:158
 #: apprise/plugins/gorush.py:174 apprise/plugins/home_assistant.py:149
 #: apprise/plugins/opush.py:142 apprise/plugins/pushbullet.py:90
 #: apprise/plugins/pushover.py:387 apprise/plugins/pushsafer.py:370
 #: apprise/plugins/pushy.py:86
 msgid "Target Device"
+msgstr "लक्षित उपकरण"
+
+#: apprise/plugins/bark.py:200 apprise/plugins/gorush.py:180
+msgid "Target Devices"
 msgstr "लक्षित उपकरण"
 
 #: apprise/plugins/bark.py:213 apprise/plugins/gorush.py:209
@@ -740,6 +801,10 @@ msgstr "उत्तर के लिए ईमेल"
 msgid "Secret"
 msgstr "गुप्त कुंजी"
 
+#: apprise/plugins/bulksms.py:127
+msgid "Token Secret"
+msgstr "टोकन की गुप्त कुंजी"
+
 #: apprise/plugins/bulksms.py:141 apprise/plugins/nextcloud.py:142
 #: apprise/plugins/pushover.py:393
 msgid "Target Group"
@@ -783,15 +848,19 @@ msgstr "प्रेषक की आईडी"
 msgid "Country"
 msgstr "देश"
 
-#: apprise/plugins/burstsms.py:168
-msgid "validity"
-msgstr "वैधता"
+#: apprise/plugins/burstsms.py:169
+msgid "Validity Period (minutes)"
+msgstr "वैधता अवधि (मिनट)"
 
 #: apprise/plugins/callmebot.py:212 apprise/plugins/instagram.py:146
 #: apprise/plugins/max.py:187 apprise/plugins/onebot.py:153
 #: apprise/plugins/wxpusher.py:134
 msgid "Target User ID"
 msgstr "लक्षित उपयोगकर्ता की आईडी"
+
+#: apprise/plugins/instagram.py:152
+msgid "Target User IDs"
+msgstr "लक्षित उपयोगकर्ताओं की आईडी"
 
 #: apprise/plugins/callmebot.py:222 apprise/plugins/irc/base.py:138
 #: apprise/plugins/jira.py:259 apprise/plugins/line.py:89
@@ -803,6 +872,11 @@ msgstr "लक्षित उपयोगकर्ता की आईडी"
 #: apprise/plugins/twitter.py:188 apprise/plugins/wechat.py:199
 #: apprise/plugins/xmpp/base.py:124 apprise/plugins/zulip.py:147
 msgid "Target User"
+msgstr "लक्षित उपयोगकर्ता"
+
+#: apprise/plugins/line.py:94 apprise/plugins/nostr/base.py:246
+#: apprise/plugins/twitter.py:196
+msgid "Target Users"
 msgstr "लक्षित उपयोगकर्ता"
 
 #: apprise/plugins/callmebot.py:243 apprise/plugins/cups.py:163
@@ -878,6 +952,10 @@ msgstr "बॉट का नाम"
 #: apprise/plugins/slack.py:301 apprise/plugins/trigv.py:157
 #: apprise/plugins/twist.py:113 apprise/plugins/xmpp/base.py:129
 msgid "Target Channel"
+msgstr "लक्षित चैनल"
+
+#: apprise/plugins/notifiarr.py:108 apprise/plugins/trigv.py:165
+msgid "Target Channels"
 msgstr "लक्षित चैनल"
 
 #: apprise/plugins/cliq.py:185
@@ -1091,6 +1169,10 @@ msgstr "इंस्टेंस का नाम"
 #: apprise/plugins/sinch.py:107 apprise/plugins/twilio.py:148
 msgid "Account SID"
 msgstr "खाते का SID"
+
+#: apprise/plugins/sinch.py:108
+msgid "Service Plan ID"
+msgstr "सेवा योजना की आईडी"
 
 #: apprise/plugins/exotel.py:174
 msgid "From Phone No / Sender ID"
@@ -1322,10 +1404,6 @@ msgstr "लक्षित उन्नयन"
 msgid "Target Schedule"
 msgstr "लक्षित समय सारणी"
 
-#: apprise/plugins/jira.py:271 apprise/plugins/opsgenie.py:269
-msgid "Targets "
-msgstr "लक्ष्य "
-
 #: apprise/plugins/jira.py:300 apprise/plugins/opsgenie.py:293
 msgid "Entity"
 msgstr "इकाई"
@@ -1371,6 +1449,11 @@ msgstr "रीफ़्रेश टोकन"
 #: apprise/plugins/kakaotalk.py:179 apprise/plugins/pingram.py:195
 #: apprise/plugins/vk.py:139 apprise/plugins/wirepusher.py:132
 msgid "Target ID"
+msgstr "लक्षित आईडी"
+
+#: apprise/plugins/kakaotalk.py:186 apprise/plugins/vk.py:145
+#: apprise/plugins/wirepusher.py:138
+msgid "Target IDs"
 msgstr "लक्षित आईडी"
 
 #: apprise/plugins/kaleyra.py:226 apprise/plugins/matrix/base.py:385
@@ -1573,6 +1656,10 @@ msgstr "स्रोत"
 #: apprise/plugins/taskade.py:124
 msgid "Project ID"
 msgstr "परियोजना की आईडी"
+
+#: apprise/plugins/taskade.py:130
+msgid "Project IDs"
+msgstr "परियोजनाओं की आईडी"
 
 #: apprise/plugins/notifico.py:197
 msgid "Message Hook"
@@ -1886,6 +1973,10 @@ msgstr "अनुप्रयोग की आईडी"
 msgid "Target Subreddit"
 msgstr "लक्षित सबरेडिट"
 
+#: apprise/plugins/reddit.py:173
+msgid "Target Subreddits"
+msgstr "लक्षित सबरेडिट"
+
 #: apprise/plugins/reddit.py:185
 msgid "Kind"
 msgstr "किस्म"
@@ -1921,6 +2012,10 @@ msgstr "पुनः प्रस्तुत करने का फ़्ल�
 #: apprise/plugins/revolt.py:161
 msgid "Channel ID"
 msgstr "चैनल की आईडी"
+
+#: apprise/plugins/revolt.py:170
+msgid "Channel IDs"
+msgstr "चैनलों की आईडी"
 
 #: apprise/plugins/revolt.py:188
 msgid "Embed URL"
@@ -2192,6 +2287,22 @@ msgstr "नाम"
 msgid "Identifier"
 msgstr "पहचानकर्ता"
 
+#: apprise/plugins/supabird.py
+msgid "Social Set"
+msgstr "सोशल सेट"
+
+#: apprise/plugins/supabird.py:185
+msgid "Social Sets"
+msgstr "सोशल सेट"
+
+#: apprise/plugins/supabird.py
+msgid "Networks"
+msgstr "नेटवर्क"
+
+#: apprise/plugins/supabird.py
+msgid "Schedule"
+msgstr "शेड्यूल"
+
 #: apprise/plugins/synology.py:128
 msgid "Upload"
 msgstr "अपलोड"
@@ -2320,9 +2431,13 @@ msgstr "याद दिलाने में समय"
 msgid "User Email"
 msgstr "उपयोगकर्ता का ईमेल"
 
-#: apprise/plugins/vapid/__init__.py:189 apprise/plugins/vonage.py:134
-msgid "ttl"
-msgstr "ttl"
+#: apprise/plugins/vonage.py:158
+msgid "Time To Live (ms)"
+msgstr "जीवनकाल (मिलीसेकंड)"
+
+#: apprise/plugins/vapid/__init__.py:260
+msgid "Time To Live (seconds)"
+msgstr "जीवनकाल (सेकंड)"
 
 #: apprise/plugins/waha.py:210
 msgid "Session"

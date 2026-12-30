@@ -193,7 +193,7 @@ The **storage** action has the following sub actions:
   days. You can optionally set the `--storage-prune-days` to alter this
   default value.
 
-  `clean`:
+  `clear`:
   Removes all persistent storage regardless of age.
 
 ## EXIT STATUS

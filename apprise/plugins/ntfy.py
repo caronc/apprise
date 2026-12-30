@@ -46,11 +46,13 @@ from ..common import NotifyFormat, NotifyImageSize, NotifyType, OverflowMode
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
 from ..utils.parse import (
+    URL_ENCODED_PATH_SAFE_CHARS,
     is_hostname,
     parse_bool,
     parse_list,
     validate_regex,
 )
+from ..utils.urlfilter import INVALID_PERCENT_ESCAPE
 from .base import NotifyBase
 
 
@@ -239,7 +241,7 @@ class NotifyNtfy(NotifyBase):
                 "regex": (r"^[a-z0-9_-]{1,64}$", "i"),
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Topics"),
                 "type": "list:string",
                 "required": True,
             },
@@ -382,16 +384,7 @@ class NotifyNtfy(NotifyBase):
         self.filename = filename
 
         # A clickthrough option for notifications
-        # Support Internationalized URLs
-        self.click = (
-            None
-            if not isinstance(click, str)
-            else (
-                click
-                if not any(ord(char) > 127 for char in click)
-                else quote(click, safe=":/?&=[]")
-            )
-        )
+        self.click = click if isinstance(click, str) else None
 
         # Time delay for notifications (various string formats)
         self.delay = delay
@@ -681,7 +674,13 @@ class NotifyNtfy(NotifyBase):
             headers["X-Delay"] = self.delay
 
         if self.click is not None:
-            headers["X-Click"] = quote(self.click, safe=":/?@&=#")
+            # Support Internationalized URLs
+            # Escapes already in the link (such as %20) are kept as they are.
+            # A % that is not part of an escape is sent as %25.
+            headers["X-Click"] = quote(
+                INVALID_PERCENT_ESCAPE.sub("%25", self.click),
+                safe=URL_ENCODED_PATH_SAFE_CHARS + "?#[],;",
+            )
 
         if self.email is not None:
             headers["X-Email"] = self.email
@@ -738,10 +737,11 @@ class NotifyNtfy(NotifyBase):
                     status_str = response.get("error", status_str)
                     status_code = int(response.get("code", status_code))
 
-                except (AttributeError, TypeError, ValueError):
+                except (AttributeError, RecursionError, TypeError, ValueError):
                     # ValueError = r.content is Unparsable
                     # TypeError = r.content is None
                     # AttributeError = r is None
+                    # RecursionError = r.content is nested too deeply
 
                     # We could not parse JSON response.
                     # We will just use the status we already have.
@@ -1021,8 +1021,8 @@ class NotifyNtfy(NotifyBase):
 
         # Auth override
         if "auth" in results["qsd"] and results["qsd"]["auth"]:
-            results["auth"] = NotifyNtfy.unquote(
-                results["qsd"]["auth"].strip().lower()
+            results["auth"] = (
+                NotifyNtfy.unquote(results["qsd"]["auth"]).strip().lower()
             )
 
         if (
@@ -1056,8 +1056,8 @@ class NotifyNtfy(NotifyBase):
 
         # Mode override
         if "mode" in results["qsd"] and results["qsd"]["mode"]:
-            results["mode"] = NotifyNtfy.unquote(
-                results["qsd"]["mode"].strip().lower()
+            results["mode"] = (
+                NotifyNtfy.unquote(results["qsd"]["mode"]).strip().lower()
             )
 
         else:

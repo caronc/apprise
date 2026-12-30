@@ -441,7 +441,7 @@ class NotifyGoAlert(NotifyBase):
         params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
 
         # Metadata is prefixed with a '+' sign
-        params.update({f"+{k}": v for k, v in self.meta.items()})
+        params.update(self.url_kwargs("+", self.meta, privacy))
 
         # Our default port
         default_port = 443 if self.secure else 80

@@ -57,6 +57,7 @@ from ...exception import AppriseImproperlyConfigured, ApprisePluginException
 from ...locale import gettext_lazy as _
 from ...url import PrivacyMode
 from ...utils.http import is_secure_http_url, read_bounded_response
+from ...utils.json import requests_json_payload
 from ...utils.parse import (
     is_hostname,
     parse_bool,
@@ -3280,10 +3281,8 @@ class NotifyMatrix(NotifyBase):
             self.logger.debug(f"Socket Exception: {e!s}")
             return False
 
-        try:
-            upload_resp = loads(r.content)
-        except Exception:
-            upload_resp = {}
+        # Extract JSON Payload
+        upload_resp = requests_json_payload(r)
 
         self.logger.debug(
             "Matrix E2EE: upload response HTTP %d body=%r.",
@@ -3697,8 +3696,9 @@ class NotifyMatrix(NotifyBase):
             results["mode"]
             and results["mode"].lower() == MatrixWebhookMode.T2BOT
         ):
-            # unquote our hostname and pass it in as the password/token
-            results["password"] = NotifyMatrix.unquote(results["host"])
+            # pass our hostname in as the password/token, which is unquoted
+            # when this object is created
+            results["password"] = results["host"]
 
             # t2bot has no host of our own; reporting one would read the
             # webhook token twice
@@ -3712,7 +3712,7 @@ class NotifyMatrix(NotifyBase):
 
         # Support the use of the token= keyword
         if "token" in results["qsd"] and len(results["qsd"]["token"]):
-            results["password"] = NotifyMatrix.unquote(results["qsd"]["token"])
+            results["password"] = results["qsd"]["token"]
 
         elif not results["password"] and results["user"]:
             # swap

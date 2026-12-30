@@ -235,9 +235,8 @@ def test_plugin_signl4_url_round_trip():
 def test_plugin_signl4_filtering_parsing():
     """NotifySIGNL4() filtering= survives a percent encoded value."""
 
-    # An escaped percent sign reaches the plugin still encoded, so the
-    # value has to make it through unquote() without tripping over it
-    obj = Apprise.instantiate("signl4://secret/?filtering=%2579es")
+    # An option is decoded once, so %79es is read as yes
+    obj = Apprise.instantiate("signl4://secret/?filtering=%79es")
     assert isinstance(obj, NotifySIGNL4)
     assert obj.filtering is True
 

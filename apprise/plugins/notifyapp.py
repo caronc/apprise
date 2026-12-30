@@ -43,7 +43,7 @@
 
 from __future__ import annotations
 
-from json import dumps, loads
+from json import dumps
 import re
 from typing import Any, Optional
 
@@ -52,6 +52,7 @@ import requests
 from ..common import NotifyImageSize, NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..utils.json import requests_json_payload
 from ..utils.parse import parse_bool, validate_regex
 from .base import NotifyBase
 
@@ -267,17 +268,12 @@ class NotifyNotifyApp(NotifyBase):
                 # Mark our failure
                 return False
 
-            try:
-                content = loads(r.content)
+            # Extract JSON Payload
+            content = requests_json_payload(r)
 
-            except (AttributeError, TypeError, ValueError):
-                # An unreadable response still means it was accepted
-                content = {}
-
+            # An unreadable response still means it was accepted
+            #
             # A Device Group reports devices it could not reach
-            if not isinstance(content, dict):
-                content = {}
-
             failures = content.get("failureCount")
             if failures:
                 self.logger.warning(

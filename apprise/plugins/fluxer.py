@@ -997,8 +997,8 @@ class NotifyFluxer(NotifyBase):
 
         # Mode override
         if "mode" in results["qsd"] and results["qsd"]["mode"]:
-            results["mode"] = NotifyFluxer.unquote(
-                results["qsd"]["mode"].strip().lower()
+            results["mode"] = (
+                NotifyFluxer.unquote(results["qsd"]["mode"]).strip().lower()
             )
 
         else:
@@ -1042,10 +1042,10 @@ class NotifyFluxer(NotifyBase):
         )
 
         if "botname" in results["qsd"]:
-            results["user"] = NotifyFluxer.unquote(results["qsd"]["botname"])
+            results["user"] = results["qsd"]["botname"]
 
         elif "name" in results["qsd"]:
-            results["user"] = NotifyFluxer.unquote(results["qsd"]["name"])
+            results["user"] = results["qsd"]["name"]
 
         if "flags" in results["qsd"]:
             results["flags"] = NotifyFluxer.unquote(results["qsd"]["flags"])
@@ -1094,7 +1094,7 @@ class NotifyFluxer(NotifyBase):
 
         # path= overrides URL segments and can explicitly select the host root.
         if "path" in results["qsd"] and results["qsd"]["path"]:
-            results["fullpath"] = NotifyFluxer.unquote(results["qsd"]["path"])
+            results["fullpath"] = results["qsd"]["path"]
 
         if results["mode"] == FluxerMode.CLOUD:
             # Cloud mode always posts to fluxer.app, so there is no host of

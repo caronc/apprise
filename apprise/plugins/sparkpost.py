@@ -451,17 +451,17 @@ class NotifySparkPost(NotifyBase):
                 # }
                 #
                 with contextlib.suppress(
-                    AttributeError, TypeError, ValueError
+                    AttributeError, RecursionError, TypeError, ValueError
                 ):
                     # Load our JSON Object if we can
                     # ValueError = r.content is Unparsable
                     # TypeError = r.content is None
                     # AttributeError = r is None
+                    # RecursionError = r.content is nested too deeply
                     json_response = loads(r.content)
 
                 status_code = r.status_code
 
-                payload["recipients"] = []
                 if status_code == requests.codes.ok:
                     self.logger.info(
                         f"Sent SparkPost notification to {verbose_dest}."
@@ -470,7 +470,7 @@ class NotifySparkPost(NotifyBase):
 
                 # We had a problem if we get here
                 status_str = NotifyBase.http_response_code_lookup(
-                    status_code, SPARKPOST_API_LOOKUP
+                    status_code, SPARKPOST_HTTP_ERROR_MAP
                 )
 
                 self.logger.warning(
@@ -735,7 +735,7 @@ class NotifySparkPost(NotifyBase):
         params.update(self.url_kwargs("+", self.headers, privacy))
 
         # Append our template tokens into our parameters
-        params.update({f":{k}": v for k, v in self.tokens.items()})
+        params.update(self.url_kwargs(":", self.tokens, privacy))
 
         # Extend our parameters
         params.update(self.url_parameters(privacy=privacy, *args, **kwargs))

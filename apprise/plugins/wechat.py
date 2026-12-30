@@ -84,6 +84,7 @@ import requests
 from ..common import NotifyFormat, NotifyType, PersistentStoreMode
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..utils.json import requests_json_payload
 from ..utils.parse import parse_list, validate_regex
 from .base import NotifyBase
 
@@ -363,13 +364,11 @@ class NotifyWeChat(NotifyBase):
                 # Return None to indicate failure
                 return None
 
-            # Parse the JSON response body
-            try:
-                content = json.loads(r.content)
-            except (AttributeError, TypeError, ValueError):
-                content = {}
+            # Extract JSON Payload
+            content = requests_json_payload(r)
+            if not content:
                 self.logger.debug(
-                    "Failed to parse WeChat JSON response; body: %r",
+                    "No usable JSON in WeChat response; body: %r",
                     (r.content or b"")[:2000],
                 )
 
@@ -377,7 +376,8 @@ class NotifyWeChat(NotifyBase):
             errcode = content.get("errcode", 0) if content else -1
             if errcode != 0:
                 errmsg = WECHAT_ERROR_CODES.get(
-                    errcode,
+                    # Only a number can be looked up
+                    errcode if isinstance(errcode, int) else None,
                     content.get("errmsg", "Unknown error")
                     if content
                     else "Unknown error",
@@ -511,13 +511,11 @@ class NotifyWeChat(NotifyBase):
                 # Return; we're done
                 return False
 
-            # Parse the JSON response body
-            try:
-                content = json.loads(r.content)
-            except (AttributeError, TypeError, ValueError):
-                content = {}
+            # Extract JSON Payload
+            content = requests_json_payload(r)
+            if not content:
                 self.logger.debug(
-                    "Failed to parse WeChat JSON response; body: %r",
+                    "No usable JSON in WeChat response; body: %r",
                     (r.content or b"")[:2000],
                 )
 
@@ -526,11 +524,15 @@ class NotifyWeChat(NotifyBase):
             if errcode != 0:
                 # Token error codes mean the cached token has expired;
                 # evict it so the next call fetches a fresh one
-                if errcode in WECHAT_TOKEN_ERROR_CODES:
+                if (
+                    isinstance(errcode, int)
+                    and errcode in WECHAT_TOKEN_ERROR_CODES
+                ):
                     self.store.set("access_token", None, expires=1)
 
                 errmsg = WECHAT_ERROR_CODES.get(
-                    errcode,
+                    # Only a number can be looked up
+                    errcode if isinstance(errcode, int) else None,
                     content.get("errmsg", "Unknown error")
                     if content
                     else "Unknown error",

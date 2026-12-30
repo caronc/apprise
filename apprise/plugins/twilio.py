@@ -45,7 +45,6 @@
 #
 from __future__ import annotations
 
-from json import loads
 import re
 from typing import Any
 from xml.sax.saxutils import escape
@@ -56,6 +55,7 @@ from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
 from ..url import PrivacyMode
+from ..utils.json import requests_json_payload
 from ..utils.parse import (
     is_phone_no,
     parse_choice,
@@ -487,24 +487,19 @@ class NotifyTwilio(NotifyBase):
                     # set up our status code to use
                     status_code = r.status_code
 
-                    try:
-                        # Update our status response if we can
-                        json_response = loads(r.content)
-                        status_code = json_response.get("code", status_code)
-                        status_str = json_response.get("message", status_str)
+                    # Extract JSON Payload
+                    json_response = requests_json_payload(r)
 
-                    except (AttributeError, TypeError, ValueError):
-                        # ValueError = r.content is Unparsable
-                        # TypeError = r.content is None
-                        # AttributeError = r is None
-
-                        # We could not parse JSON response.
+                    if not json_response:
                         # We will just use the status we already have.
                         self.logger.debug(
-                            "Failed to parse Twilio JSON response; body: %r",
+                            "No usable JSON in Twilio response; body: %r",
                             (r.content or b"")[:2000],
                         )
-                        pass
+
+                    # Update our status response if we can
+                    status_code = json_response.get("code", status_code)
+                    status_str = json_response.get("message", status_str)
 
                     self.logger.warning(
                         "Failed to send Twilio notification to {}: "

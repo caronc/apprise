@@ -136,7 +136,7 @@ class NotifyDapnet(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Target Callsigns"),
                 "type": "list:string",
                 "required": True,
             },

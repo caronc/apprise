@@ -25,10 +25,13 @@
 # ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 # POSSIBILITY OF SUCH DAMAGE.
 
+# Replies to an IP address that sends too often:
+# https://open.dingtalk.com/document/development/call-frequency-limit
+
 import base64
 import hashlib
 import hmac
-from json import dumps, loads
+from json import dumps
 import re
 import time
 from typing import Any, Optional
@@ -39,6 +42,7 @@ from ..common import NotifyFormat, NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
 from ..url import PrivacyMode
+from ..utils.json import requests_json_payload
 from ..utils.parse import parse_list, validate_regex
 from .base import NotifyBase
 
@@ -120,7 +124,7 @@ class NotifyDingTalk(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Phone Numbers to Mention"),
                 "type": "list:string",
             },
         },
@@ -305,31 +309,34 @@ class NotifyDingTalk(NotifyBase):
                 return False
 
             else:
+                # Extract JSON Payload
+                content = requests_json_payload(r)
+
                 # DingTalk answers a refused message with HTTP 200 and a
                 # non-zero errcode, so the response body needs inspecting.
-                try:
-                    content = loads(r.content)
-
-                except (AttributeError, RecursionError, TypeError, ValueError):
-                    # Not JSON (or nested too deeply to read); the HTTP
-                    # status is all we have to go on
-                    content = {}
-
-                # Anything other than a JSON object has no code to check
-                errcode = (
-                    content.get("errcode")
-                    if isinstance(content, dict)
-                    else None
-                )
+                # An unreadable reply has no code to check
+                errcode = content.get("errcode")
 
                 # A code of 0 is a success; DingTalk's documentation shows
-                # it as both a number and a string
-                if errcode not in (None, 0, "0"):
+                # it as both a number and a string.  A reply without a code
+                # is a refusal too: an IP address that sends too often gets a
+                # web page, or {"status": 1111, "punish": "deny"}, instead.
+                # Python treats false as 0, so that is ruled out as well.
+                if isinstance(errcode, bool) or errcode not in (0, "0"):
+                    try:
+                        # Only a number is shown in our warning
+                        error = int(errcode)
+
+                    except (OverflowError, TypeError, ValueError):
+                        # Not a number; the debug output holds the reply
+                        error = None
+
                     self.logger.warning(
-                        "DingTalk rejected our notification: "
-                        "errcode=%s errmsg=%s",
-                        errcode,
-                        content.get("errmsg"),
+                        "DingTalk refused the notification: error=%s.", error
+                    )
+
+                    self.logger.debug(
+                        "Response Details:\r\n%r", (r.content or b"")[:2000]
                     )
 
                     # Return; we're done

@@ -475,9 +475,7 @@ class NotifyOpush(NotifyBase):
 
         # The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and results["qsd"]["to"]:
-            results["targets"] += NotifyOpush.parse_list(
-                NotifyOpush.unquote(results["qsd"]["to"])
-            )
+            results["targets"] += NotifyOpush.parse_list(results["qsd"]["to"])
 
         # Include images with our message
         results["include_image"] = parse_bool(

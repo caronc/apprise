@@ -909,6 +909,53 @@ def test_plugin_fcm_keyfile_parse_keyfile_failures(mock_post: mock.Mock):
 @pytest.mark.skipif(
     "cryptography" not in sys.modules, reason="Requires cryptography"
 )
+@pytest.mark.parametrize(
+    "content",
+    [
+        # Not JSON
+        b"{",
+        # No body
+        None,
+        # Not an object
+        b"[]",
+        # No token
+        b'{"expires_in": 3599}',
+        # Not a usable token
+        b'{"access_token": null}',
+        b'{"access_token": {}}',
+    ],
+)
+def test_plugin_fcm_unusable_token_reply(mock_post, content):
+    """A good HTTP status without a usable token fails cleanly."""
+    mock_post.return_value.content = content
+
+    oauth = GoogleOAuth()
+    assert oauth.load(FCM_KEYFILE) is True
+    assert oauth.access_token is None
+
+
+@pytest.mark.skipif(
+    "cryptography" not in sys.modules, reason="Requires cryptography"
+)
+@pytest.mark.parametrize("expires_in", [None, "soon", 10**30])
+def test_plugin_fcm_unusable_token_expiry(mock_post, expires_in):
+    """An unusable expiry falls back to our own, so the token is kept."""
+    mock_post.return_value.content = json.dumps(
+        {"access_token": "ya29.c.abcd", "expires_in": expires_in}
+    )
+
+    oauth = GoogleOAuth()
+    assert oauth.load(FCM_KEYFILE) is True
+    assert oauth.access_token == "ya29.c.abcd"
+
+    # The token is reused until it expires
+    assert oauth.access_token == "ya29.c.abcd"
+    assert mock_post.call_count == 1
+
+
+@pytest.mark.skipif(
+    "cryptography" not in sys.modules, reason="Requires cryptography"
+)
 def test_plugin_fcm_keyfile_parse_token_failures(mock_post):
     """Test some web errors that can occur when speaking upstream with Google
     to get our token generated."""

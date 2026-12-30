@@ -53,7 +53,6 @@
 
 from __future__ import annotations
 
-from json import loads
 from typing import Any, Optional
 
 import requests
@@ -61,6 +60,7 @@ import requests
 from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..utils.json import requests_json_payload
 from ..utils.parse import is_phone_no, parse_phone_no, validate_regex
 from .base import NotifyBase
 
@@ -147,7 +147,7 @@ class NotifyTelesign(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Target Phone Numbers"),
                 "type": "list:string",
                 "required": True,
             },
@@ -315,14 +315,11 @@ class NotifyTelesign(NotifyBase):
                 )
 
                 if r.status_code != requests.codes.ok:
+                    # Extract JSON Payload
+                    content = requests_json_payload(r)
+
                     # We had a problem
-                    try:
-                        content = loads(r.content)
-
-                    except (AttributeError, TypeError, ValueError):
-                        # The response was not JSON; rely on the status code
-                        content = {}
-
+                    #
                     # An error response might look like:
                     # {
                     #   "reference_id": "0123456789ABCDEF0123456789ABCDEF",
@@ -332,11 +329,7 @@ class NotifyTelesign(NotifyBase):
                     #                       phone_number."
                     #   }
                     # }
-                    status = (
-                        content.get("status")
-                        if isinstance(content, dict)
-                        else None
-                    )
+                    status = content.get("status")
 
                     # Prefer Telesign's own explanation when it gave one
                     status_str = (
@@ -444,7 +437,7 @@ class NotifyTelesign(NotifyBase):
 
         # Allow the API Key to be given as ?key= instead
         if results["qsd"].get("key"):
-            results["password"] = NotifyTelesign.unquote(results["qsd"]["key"])
+            results["password"] = results["qsd"]["key"]
 
         # Support ?to= for targets
         if results["qsd"].get("to"):

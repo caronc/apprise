@@ -122,7 +122,7 @@ def test_plugin_pushdeer_general(mock_post):
     """NotifyPushDeer() General Checks."""
 
     response = mock.Mock()
-    response.content = ""
+    response.content = b'{"code": 0}'
     response.status_code = requests.codes.ok
 
     # Prepare Mock
@@ -148,7 +148,7 @@ def test_plugin_pushdeer_verify(mock_post):
     """NotifyPushDeer() verify= is applied to the request."""
 
     mock_post.return_value = mock.Mock(
-        content="", status_code=requests.codes.ok
+        content=b'{"code": 0}', status_code=requests.codes.ok
     )
 
     for value, expected in (("no", False), ("yes", True)):
@@ -185,11 +185,15 @@ def test_plugin_pushdeer_url_options():
     [
         (b'{"code": 0, "content": {"result": []}}', True),
         (b'{"code": "0"}', True),
-        # Nothing to go on but the HTTP status
-        (b"{}", True),
-        (b"[]", True),
-        (b"not json", True),
-        (None, True),
+        # Nothing that confirms the delivery
+        (b"", False),
+        (b"{}", False),
+        (b"[]", False),
+        (b"not json", False),
+        (b'{"code": null}', False),
+        (b'{"code": false}', False),
+        # Nested too deeply to read
+        pytest.param(b"[" * 200000, False, id="deep"),
         # The answer to an invalid key
         ('{"code": 80501, "error": "错误的Key"}'.encode(), False),
         (b'{"code": "80501"}', False),

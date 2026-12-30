@@ -567,7 +567,7 @@ class NotifyPagerDuty(NotifyBase):
             params["dedup"] = self.dedup
 
         # Append our custom entries our parameters
-        params.update({f"+{k}": v for k, v in self.details.items()})
+        params.update(self.url_kwargs("+", self.details, privacy))
 
         # Extend our parameters
         params.update(self.url_parameters(privacy=privacy, *args, **kwargs))

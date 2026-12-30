@@ -118,13 +118,13 @@ class NotifyBulkSMS(NotifyBase):
         NotifyBase.template_tokens,
         **{
             "token_id": {
-                "name": _("Token"),
+                "name": _("Token ID"),
                 "type": "string",
                 "required": True,
                 "map_to": "user",
             },
             "token_secret": {
-                "name": _("Secret"),
+                "name": _("Token Secret"),
                 "type": "string",
                 "private": True,
                 "required": True,

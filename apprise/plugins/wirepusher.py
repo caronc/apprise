@@ -135,7 +135,7 @@ class NotifyWirePusher(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Target IDs"),
                 "type": "list:string",
                 "required": True,
             },
@@ -396,7 +396,7 @@ class NotifyWirePusher(NotifyBase):
                     results = content.get("results")
                     emergency = content.get("emergency")
 
-                except (AttributeError, TypeError, ValueError):
+                except (AttributeError, RecursionError, TypeError, ValueError):
                     # ValueError = r.content is not JSON
                     # TypeError / AttributeError = unexpected structure
                     self.logger.warning(
@@ -567,9 +567,17 @@ class NotifyWirePusher(NotifyBase):
             )
 
         # The remaining options are passed through as given
-        for key in ("priority", "callback", "action", "image_url", "password"):
+        for key in ("priority", "callback", "action", "image_url"):
             if key in results["qsd"] and results["qsd"][key]:
                 results[key] = NotifyWirePusher.unquote(results["qsd"][key])
+
+        # Our password; url() writes this one encoded twice. ?password= is
+        # used first when ?pass= is given too
+        password = results["qsd"].get("password") or results["qsd"].get("pass")
+        if password:
+            results["password"] = NotifyWirePusher.unquote(
+                password, normalize=True
+            )
 
         return results
 

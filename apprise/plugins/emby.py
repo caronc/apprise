@@ -249,10 +249,11 @@ class NotifyEmby(NotifyBase):
         try:
             results = loads(r.content)
 
-        except (AttributeError, TypeError, ValueError):
+        except (AttributeError, RecursionError, TypeError, ValueError):
             # ValueError = r.content is Unparsable
             # TypeError = r.content is None
             # AttributeError = r is None
+            # RecursionError = r.content is nested too deeply
 
             # This is a problem; abort
             return False
@@ -415,10 +416,11 @@ class NotifyEmby(NotifyBase):
         try:
             results = loads(r.content)
 
-        except (AttributeError, TypeError, ValueError):
+        except (AttributeError, RecursionError, TypeError, ValueError):
             # ValueError = r.content is Unparsable
             # TypeError = r.content is None
             # AttributeError = r is None
+            # RecursionError = r.content is nested too deeply
 
             # We need to abort at this point
             return sessions

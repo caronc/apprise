@@ -59,6 +59,22 @@ msgstr "على الويب"
 msgid "Memory"
 msgstr "الذاكرة"
 
+#: apprise/plugins/adafruitio.py:158
+msgid "Paid Account"
+msgstr "حساب مدفوع"
+
+#: apprise/plugins/alerter.py:60
+msgid "Requires macOS and the alerter command-line tool."
+msgstr "يتطلب macOS وأداة سطر الأوامر alerter."
+
+#: apprise/plugins/alerter.py:66
+msgid "Display Time (seconds)"
+msgstr "مدة العرض (بالثواني)"
+
+#: apprise/plugins/alerter.py:75
+msgid "Close Button Label"
+msgstr "تسمية زر الإغلاق"
+
 #: apprise/plugins/__init__.py:282
 msgid "Schema"
 msgstr "المخطط"
@@ -302,6 +318,10 @@ msgstr "وضع الدفعات"
 msgid "Token"
 msgstr "الرمز"
 
+#: apprise/plugins/bulksms.py:121
+msgid "Token ID"
+msgstr "معرّف الرمز"
+
 #: apprise/plugins/amqp/base.py:222 apprise/plugins/anypush.py:157
 #: apprise/plugins/dapnet.py:151 apprise/plugins/exotel.py:242
 #: apprise/plugins/firehydrant.py:177 apprise/plugins/gorush.py:200
@@ -448,6 +468,10 @@ msgstr "اسم المستخدم"
 msgid "Target Callsign"
 msgstr "رمز النداء المستهدف"
 
+#: apprise/plugins/aprs.py:191 apprise/plugins/dapnet.py:139
+msgid "Target Callsigns"
+msgstr "رموز النداء المستهدفة"
+
 #: apprise/plugins/aprs.py:208
 msgid "Resend Delay"
 msgstr "تأخير إعادة الإرسال"
@@ -508,6 +532,34 @@ msgstr "معرّف هاتف المرسل"
 msgid "Target Phone No"
 msgstr "رقم الهاتف المستهدف"
 
+#: apprise/plugins/africas_talking.py:161 apprise/plugins/arabybot.py:138
+#: apprise/plugins/awswhatsapp.py:171 apprise/plugins/bulkvs.py:111
+#: apprise/plugins/burstsms.py:138 apprise/plugins/clawdcall.py:132
+#: apprise/plugins/clickatell.py:94 apprise/plugins/clicksend.py:113
+#: apprise/plugins/cm.py:159 apprise/plugins/d7networks.py:112
+#: apprise/plugins/easysendsms.py:140 apprise/plugins/eight00com.py:129
+#: apprise/plugins/evolution.py:152 apprise/plugins/exotel.py:192
+#: apprise/plugins/farazsms.py:160 apprise/plugins/fortysixelks.py:112
+#: apprise/plugins/gupshup.py:145 apprise/plugins/httpsms.py:98
+#: apprise/plugins/infobip.py:135 apprise/plugins/kaleyra.py:197
+#: apprise/plugins/kavenegar.py:136 apprise/plugins/messagebird.py:100
+#: apprise/plugins/mobilemessage.py:146 apprise/plugins/msg91.py:124
+#: apprise/plugins/notifyre.py:145 apprise/plugins/octopush.py:154
+#: apprise/plugins/plivo.py:120 apprise/plugins/ringcentral.py:226
+#: apprise/plugins/seven.py:89 apprise/plugins/sfr.py:115
+#: apprise/plugins/smpp.py:133 apprise/plugins/smsc.py:157
+#: apprise/plugins/smsmanager.py:120 apprise/plugins/smstunnel.py:137
+#: apprise/plugins/sparetext.py:238 apprise/plugins/telesign.py:150
+#: apprise/plugins/telnyx.py:108 apprise/plugins/teltonika.py:154
+#: apprise/plugins/textbee.py:201 apprise/plugins/voipms.py:109
+#: apprise/plugins/vonage.py:133 apprise/plugins/wayvz.py:115
+msgid "Target Phone Numbers"
+msgstr "أرقام الهواتف المستهدفة"
+
+#: apprise/plugins/dingtalk.py:127
+msgid "Phone Numbers to Mention"
+msgstr "أرقام الهواتف المراد الإشارة إليها"
+
 #: apprise/plugins/awswhatsapp.py:202 apprise/plugins/notifyre.py:173
 #: apprise/plugins/whatsapp.py:129
 msgid "Template Name"
@@ -540,6 +592,11 @@ msgstr "رمز البوت"
 msgid "Target Chat ID"
 msgstr "معرّف الدردشة المستهدفة"
 
+#: apprise/plugins/bale.py:117 apprise/plugins/telegram.py:612
+#: apprise/plugins/zalo.py:126
+msgid "Target Chat IDs"
+msgstr "معرّفات الدردشات المستهدفة"
+
 #: apprise/plugins/bark.py:194 apprise/plugins/fcm/__init__.py:158
 #: apprise/plugins/gorush.py:174 apprise/plugins/home_assistant.py:149
 #: apprise/plugins/opush.py:142 apprise/plugins/pushbullet.py:90
@@ -547,6 +604,10 @@ msgstr "معرّف الدردشة المستهدفة"
 #: apprise/plugins/pushy.py:86
 msgid "Target Device"
 msgstr "الجهاز المستهدف"
+
+#: apprise/plugins/bark.py:200 apprise/plugins/gorush.py:180
+msgid "Target Devices"
+msgstr "الأجهزة المستهدفة"
 
 #: apprise/plugins/bark.py:213 apprise/plugins/gorush.py:209
 #: apprise/plugins/lametric.py:517 apprise/plugins/lauther.py:139
@@ -741,6 +802,10 @@ msgstr "بريد الرد"
 msgid "Secret"
 msgstr "السر"
 
+#: apprise/plugins/bulksms.py:127
+msgid "Token Secret"
+msgstr "سر الرمز"
+
 #: apprise/plugins/bulksms.py:141 apprise/plugins/nextcloud.py:142
 #: apprise/plugins/pushover.py:393
 msgid "Target Group"
@@ -784,15 +849,19 @@ msgstr "معرّف المرسل"
 msgid "Country"
 msgstr "البلد"
 
-#: apprise/plugins/burstsms.py:168
-msgid "validity"
-msgstr "الصلاحية"
+#: apprise/plugins/burstsms.py:169
+msgid "Validity Period (minutes)"
+msgstr "فترة الصلاحية (دقائق)"
 
 #: apprise/plugins/callmebot.py:212 apprise/plugins/instagram.py:146
 #: apprise/plugins/max.py:187 apprise/plugins/onebot.py:153
 #: apprise/plugins/wxpusher.py:134
 msgid "Target User ID"
 msgstr "معرّف المستخدم المستهدف"
+
+#: apprise/plugins/instagram.py:152
+msgid "Target User IDs"
+msgstr "معرّفات المستخدمين المستهدفين"
 
 #: apprise/plugins/callmebot.py:222 apprise/plugins/irc/base.py:138
 #: apprise/plugins/jira.py:259 apprise/plugins/line.py:89
@@ -805,6 +874,11 @@ msgstr "معرّف المستخدم المستهدف"
 #: apprise/plugins/xmpp/base.py:124 apprise/plugins/zulip.py:147
 msgid "Target User"
 msgstr "المستخدم المستهدف"
+
+#: apprise/plugins/line.py:94 apprise/plugins/nostr/base.py:246
+#: apprise/plugins/twitter.py:196
+msgid "Target Users"
+msgstr "المستخدمون المستهدفون"
 
 #: apprise/plugins/callmebot.py:243 apprise/plugins/cups.py:163
 #: apprise/plugins/fcm/__init__.py:183 apprise/plugins/fcm/__init__.py:189
@@ -880,6 +954,10 @@ msgstr "اسم البوت"
 #: apprise/plugins/twist.py:113 apprise/plugins/xmpp/base.py:129
 msgid "Target Channel"
 msgstr "القناة المستهدفة"
+
+#: apprise/plugins/notifiarr.py:108 apprise/plugins/trigv.py:165
+msgid "Target Channels"
+msgstr "القنوات المستهدفة"
 
 #: apprise/plugins/cliq.py:185
 msgid "Target Bot"
@@ -1092,6 +1170,10 @@ msgstr "اسم النسخة"
 #: apprise/plugins/sinch.py:107 apprise/plugins/twilio.py:148
 msgid "Account SID"
 msgstr "معرّف SID للحساب"
+
+#: apprise/plugins/sinch.py:108
+msgid "Service Plan ID"
+msgstr "معرّف خطة الخدمة"
 
 #: apprise/plugins/exotel.py:174
 msgid "From Phone No / Sender ID"
@@ -1323,10 +1405,6 @@ msgstr "مستوى التصعيد المستهدف"
 msgid "Target Schedule"
 msgstr "الجدول المستهدف"
 
-#: apprise/plugins/jira.py:271 apprise/plugins/opsgenie.py:269
-msgid "Targets "
-msgstr "الأهداف "
-
 #: apprise/plugins/jira.py:300 apprise/plugins/opsgenie.py:293
 msgid "Entity"
 msgstr "الكيان"
@@ -1373,6 +1451,11 @@ msgstr "رمز التحديث"
 #: apprise/plugins/vk.py:139 apprise/plugins/wirepusher.py:132
 msgid "Target ID"
 msgstr "المعرّف المستهدف"
+
+#: apprise/plugins/kakaotalk.py:186 apprise/plugins/vk.py:145
+#: apprise/plugins/wirepusher.py:138
+msgid "Target IDs"
+msgstr "المعرّفات المستهدفة"
 
 #: apprise/plugins/kaleyra.py:226 apprise/plugins/matrix/base.py:385
 #: apprise/plugins/pingram.py:177 apprise/plugins/telesign.py:170
@@ -1574,6 +1657,10 @@ msgstr "المصدر"
 #: apprise/plugins/taskade.py:124
 msgid "Project ID"
 msgstr "معرّف المشروع"
+
+#: apprise/plugins/taskade.py:130
+msgid "Project IDs"
+msgstr "معرّفات المشاريع"
 
 #: apprise/plugins/notifico.py:197
 msgid "Message Hook"
@@ -1887,6 +1974,10 @@ msgstr "معرّف التطبيق"
 msgid "Target Subreddit"
 msgstr "منتدى Reddit الفرعي المستهدف"
 
+#: apprise/plugins/reddit.py:173
+msgid "Target Subreddits"
+msgstr "منتديات Reddit الفرعية المستهدفة"
+
 #: apprise/plugins/reddit.py:185
 msgid "Kind"
 msgstr "النوعية"
@@ -1922,6 +2013,10 @@ msgstr "علامة إعادة الإرسال"
 #: apprise/plugins/revolt.py:161
 msgid "Channel ID"
 msgstr "معرّف القناة"
+
+#: apprise/plugins/revolt.py:170
+msgid "Channel IDs"
+msgstr "معرّفات القنوات"
 
 #: apprise/plugins/revolt.py:188
 msgid "Embed URL"
@@ -2193,6 +2288,22 @@ msgstr "الاسم"
 msgid "Identifier"
 msgstr "المعرّف"
 
+#: apprise/plugins/supabird.py
+msgid "Social Set"
+msgstr "مجموعة الحسابات الاجتماعية"
+
+#: apprise/plugins/supabird.py:185
+msgid "Social Sets"
+msgstr "مجموعات الحسابات الاجتماعية"
+
+#: apprise/plugins/supabird.py
+msgid "Networks"
+msgstr "الشبكات"
+
+#: apprise/plugins/supabird.py
+msgid "Schedule"
+msgstr "الجدولة"
+
 #: apprise/plugins/synology.py:128
 msgid "Upload"
 msgstr "الرفع"
@@ -2321,9 +2432,13 @@ msgstr "التذكير خلال"
 msgid "User Email"
 msgstr "بريد المستخدم"
 
-#: apprise/plugins/vapid/__init__.py:189 apprise/plugins/vonage.py:134
-msgid "ttl"
-msgstr "ttl"
+#: apprise/plugins/vonage.py:158
+msgid "Time To Live (ms)"
+msgstr "مدة الصلاحية (مللي ثانية)"
+
+#: apprise/plugins/vapid/__init__.py:260
+msgid "Time To Live (seconds)"
+msgstr "مدة الصلاحية (ثوانٍ)"
 
 #: apprise/plugins/waha.py:210
 msgid "Session"

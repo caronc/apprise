@@ -390,10 +390,11 @@ class NotifyMattermost(NotifyBase):
             try:
                 data = loads(r.content.decode("utf-8"))
 
-            except (AttributeError, TypeError, ValueError):
+            except (AttributeError, RecursionError, TypeError, ValueError):
                 # ValueError = r.content is Unparsable
                 # TypeError = r.content is None
                 # AttributeError = r is None
+                # RecursionError = r.content is nested too deeply
                 self.logger.debug(
                     "Mattermost channel lookup response was not JSON:\r\n%r",
                     (r.content or b"")[:2000],
@@ -616,6 +617,7 @@ class NotifyMattermost(NotifyBase):
 
                         except (
                             AttributeError,
+                            RecursionError,
                             TypeError,
                             ValueError,
                             IndexError,
@@ -838,9 +840,10 @@ class NotifyMattermost(NotifyBase):
 
         # Support both 'to' (for yaml configuration) and channel(s)=
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            # Allow the user to specify the channel to post to
+            # Allow the user to specify the channel to post to.  url() writes
+            # each of these encoded twice, so they are decoded again
             results["targets"].extend(
-                NotifyMattermost.parse_list(results["qsd"]["to"])
+                NotifyMattermost.parse_list(str(results["qsd"]["to"]))
             )
 
         if "channel" in results["qsd"] and len(results["qsd"]["channel"]):
@@ -867,14 +870,12 @@ class NotifyMattermost(NotifyBase):
 
         # Team support (bot mode lookup). This maps to `user`.
         if "team" in results["qsd"] and results["qsd"]["team"]:
-            results["user"] = NotifyMattermost.unquote(results["qsd"]["team"])
+            results["user"] = results["qsd"]["team"]
             if "mode" not in results:
                 results["mode"] = MattermostMode.BOT
 
         elif "botname" in results["qsd"] and results["qsd"]["botname"]:
-            results["user"] = NotifyMattermost.unquote(
-                results["qsd"]["botname"]
-            )
+            results["user"] = results["qsd"]["botname"]
 
         if "icon_url" in results["qsd"]:
             results["icon_url"] = NotifyMattermost.unquote(
