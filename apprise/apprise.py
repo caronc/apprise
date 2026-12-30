@@ -2075,6 +2075,31 @@ class Apprise:
                 # Differentiat between what is a custom loaded plugin and
                 # which is native.
                 "category": getattr(plugin, "category", None),
+                # Message length limits so callers can split or truncate
+                # before sending instead of reading plugin internals. A
+                # limit of None means it is not fixed for the service;
+                # it varies with the configured URL (for example a tweet
+                # versus a direct message), so only an instantiated
+                # plugin can report it.
+                "body_maxlen": (
+                    plugin.body_maxlen
+                    if isinstance(getattr(plugin, "body_maxlen", None), int)
+                    else None
+                ),
+                "title_maxlen": (
+                    plugin.title_maxlen
+                    if isinstance(getattr(plugin, "title_maxlen", None), int)
+                    else None
+                ),
+                # True when the limits above count UTF-8 bytes instead
+                # of characters
+                "maxlen_in_bytes": bool(
+                    getattr(plugin, "maxlen_in_bytes", False)
+                ),
+                # True when the title length counts against body_maxlen
+                "overflow_amalgamate_title": bool(
+                    getattr(plugin, "overflow_amalgamate_title", False)
+                ),
             }
 
             # Standard protocol(s) should be None or a tuple
