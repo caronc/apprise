@@ -5674,3 +5674,13 @@ def test_commonmark_repair_lookahead_skips_escaped_marker():
         "\\*hello \\",
         {"in_escape": True},
     )
+
+
+@pytest.mark.parametrize("section", ["<![ignored]>", "<![ >"])
+def test_html_with_bad_marked_section(section):
+    """A bad "<![" section does not stop the conversion."""
+    for target in (NotifyFormat.TEXT, NotifyFormat.MARKDOWN):
+        result = convert_between(
+            NotifyFormat.HTML, target, f"<p>ok</p> {section}"
+        )
+        assert result.strip() == "ok"
