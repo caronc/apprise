@@ -1722,6 +1722,41 @@ def test_plugin_office365_personal_large_attachment(
     )
 
 
+@pytest.mark.parametrize("field", ["cc", "bcc"])
+@mock.patch("requests.post")
+def test_plugin_office365_copy_recipients_per_request(mock_post, field):
+    """Each message carries its own CC and BCC recipients."""
+
+    mock_post.return_value = mock.Mock(
+        status_code=requests.codes.accepted, content=b""
+    )
+    obj = NotifyOffice365(
+        source="user@example.net",
+        tenant="ff-gg-hh-ii-jj",
+        client_id="aa-bb-cc",
+        secret="secret",
+        targets=["a@example.com", "b@example.com"],
+        **{field: "b@example.com"},
+    )
+    with mock.patch.object(obj, "authenticate", return_value=True):
+        assert obj.send(body="test") is True
+
+    first, second = [
+        loads(call.kwargs["data"])["message"]
+        for call in mock_post.call_args_list
+    ]
+    key = f"{field}Recipients"
+    assert first["toRecipients"] == [
+        {"emailAddress": {"address": "a@example.com"}}
+    ]
+    assert first[key] == [{"emailAddress": {"address": "b@example.com"}}]
+    assert second["toRecipients"] == [
+        {"emailAddress": {"address": "b@example.com"}}
+    ]
+    assert "ccRecipients" not in second
+    assert "bccRecipients" not in second
+
+
 def test_plugin_office365_cc_bcc_invalid_branch():
     """NotifyOffice365() CC/BCC/Reply-To invalid entries dropped."""
 

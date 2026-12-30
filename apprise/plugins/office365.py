@@ -803,6 +803,8 @@ class NotifyOffice365(NotifyBase):
                         ),
                     )
                 )
+            else:
+                payload["message"].pop("ccRecipients", None)
 
             if bcc:
                 # Prepare our BCC list
@@ -835,6 +837,8 @@ class NotifyOffice365(NotifyBase):
                         ),
                     )
                 )
+            else:
+                payload["message"].pop("bccRecipients", None)
 
             # Perform upstream post
             postokay, response = self._fetch(

@@ -531,10 +531,14 @@ class NotifyMailgun(NotifyBase):
                         for addr in cc
                     ]
                 )
+            else:
+                payload.pop("cc", None)
 
             # Format our bcc addresses to support the Name field
             if bcc:
                 payload["bcc"] = ",".join(bcc)
+            else:
+                payload.pop("bcc", None)
 
             # Store our token entries; users can reference these as %value%
             # in their email message.

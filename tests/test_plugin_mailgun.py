@@ -699,6 +699,35 @@ def test_plugin_mailgun_url_from_round_trip(mock_post):
     assert reloaded.targets == [("Luke", "luke@rebels.com")]
 
 
+@pytest.mark.parametrize("field", ["cc", "bcc"])
+@mock.patch("requests.post")
+def test_plugin_mailgun_copy_recipients_per_request(mock_post, field):
+    """Copy fields only include recipients for the current request."""
+
+    sent = []
+
+    def post(*args, **kwargs):
+        sent.append(kwargs["data"].copy())
+        return mock.Mock(status_code=requests.codes.ok, content=b"")
+
+    mock_post.side_effect = post
+    obj = Apprise.instantiate(
+        "mailgun://user@localhost.localdomain/abc123"
+        f"/a@example.com/b@example.com?batch=no&{field}=b@example.com"
+        "&+X-Campaign=Apprise"
+    )
+
+    assert obj.send(body="test") is True
+
+    first, second = sent
+    assert first["to"] == "a@example.com"
+    assert first[field] == "b@example.com"
+    assert second["to"] == "b@example.com"
+    assert "cc" not in second
+    assert "bcc" not in second
+    assert first["h:X-Campaign"] == second["h:X-Campaign"] == "Apprise"
+
+
 def test_plugin_mailgun_cc_bcc_invalid_branch():
     """NotifyMailgun() CC/BCC validation: invalid entries are dropped."""
 

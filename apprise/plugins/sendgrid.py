@@ -464,11 +464,15 @@ class NotifySendGrid(NotifyBase):
                 payload["personalizations"][0]["cc"] = [
                     {"email": email} for email in cc
                 ]
+            else:
+                payload["personalizations"][0].pop("cc", None)
 
             if len(bcc):
                 payload["personalizations"][0]["bcc"] = [
                     {"email": email} for email in bcc
                 ]
+            else:
+                payload["personalizations"][0].pop("bcc", None)
 
             # Some Debug Logging
             if self.logger.isEnabledFor(logging.DEBUG):

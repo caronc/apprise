@@ -697,6 +697,8 @@ class NotifySparkPost(NotifyBase):
 
             if headers:
                 payload["content"]["headers"] = headers
+            else:
+                payload["content"].pop("headers", None)
 
             # Send our message
             status_code, _response = self.__post(

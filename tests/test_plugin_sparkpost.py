@@ -570,6 +570,57 @@ def test_plugin_sparkpost_attachments(mock_post):
     assert mock_post.call_count == 1
 
 
+@pytest.mark.parametrize(
+    "field, custom_headers, first_headers",
+    [
+        ("cc", {}, {"CC": "b@example.com"}),
+        (
+            "cc",
+            {"X-Campaign": "Apprise"},
+            {"X-Campaign": "Apprise", "CC": "b@example.com"},
+        ),
+        ("cc", {"CC": "custom@example.com"}, {"CC": "b@example.com"}),
+        ("bcc", {}, {}),
+    ],
+    ids=["cc", "cc-custom-header", "cc-custom-cc", "bcc"],
+)
+@mock.patch("requests.post")
+def test_plugin_sparkpost_copy_recipients_per_request(
+    mock_post, field, custom_headers, first_headers
+):
+    """Rebuild the recipients and merge headers for each transmission."""
+
+    mock_post.return_value = mock.Mock(
+        status_code=requests.codes.ok, content=b"{}"
+    )
+    obj = NotifySparkPost(
+        apikey="abc123",
+        user="user",
+        host="example.com",
+        targets=["a@example.com", "b@example.com"],
+        batch=False,
+        headers=custom_headers,
+        **{field: "b@example.com"},
+    )
+
+    assert obj.send(body="test") is True
+
+    first, second = [
+        loads(call.kwargs["data"]) for call in mock_post.call_args_list
+    ]
+    assert first["recipients"] == [
+        {"address": {"email": "a@example.com"}},
+        {"address": {"email": "b@example.com", "header_to": "a@example.com"}},
+    ]
+    assert second["recipients"] == [{"address": {"email": "b@example.com"}}]
+    assert first["content"].get("headers") == (first_headers or None)
+    if custom_headers:
+        assert second["content"]["headers"] == custom_headers
+    else:
+        assert "headers" not in second["content"]
+    assert obj.headers == custom_headers
+
+
 def test_plugin_sparkpost_cc_bcc_invalid_branch():
     """NotifySparkPost() CC/BCC validation: invalid entries are dropped."""
 

@@ -329,6 +329,30 @@ def test_plugin_sendgrid_attachment_mimetype(mock_post):
     assert attachments[0]["type"] == "image/gif"
 
 
+@pytest.mark.parametrize("field", ["cc", "bcc"])
+@mock.patch("requests.post")
+def test_plugin_sendgrid_copy_recipients_per_request(mock_post, field):
+    """Each personalization carries its own CC and BCC recipients."""
+
+    mock_post.return_value = mock.Mock(status_code=requests.codes.ok)
+    obj = Apprise.instantiate(
+        "sendgrid://abcd:user@example.com/a@example.com/b@example.com"
+        f"?{field}=b@example.com"
+    )
+
+    assert obj.send(body="test") is True
+
+    first, second = [
+        loads(call.kwargs["data"])["personalizations"][0]
+        for call in mock_post.call_args_list
+    ]
+    assert first["to"] == [{"email": "a@example.com"}]
+    assert first[field] == [{"email": "b@example.com"}]
+    assert second["to"] == [{"email": "b@example.com"}]
+    assert "cc" not in second
+    assert "bcc" not in second
+
+
 def test_plugin_sendgrid_invalid_recipients_kept():
     """Invalid recipients never fall back to the sender's address."""
 
