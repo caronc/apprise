@@ -293,7 +293,7 @@ class LametricSound:
         ("positive6", "positive06", "pos06", "p6", "++++++"),
     )
     STATISTIC = (LametricSoundCategory.NOTIFICATIONS, ("statistic", "stat"))
-    THUNDER = (LametricSoundCategory.NOTIFICATIONS, "thunder")
+    THUNDER = (LametricSoundCategory.NOTIFICATIONS, ("thunder",))
     WATER01 = (LametricSoundCategory.NOTIFICATIONS, ("water1", "water01"))
     WATER02 = (LametricSoundCategory.NOTIFICATIONS, ("water2", "water02"))
     WIN01 = (LametricSoundCategory.NOTIFICATIONS, ("win", "win01", "win1"))
@@ -349,7 +349,7 @@ LAMETRIC_SOUNDS = (
     LametricSound.POSITIVE03,
     LametricSound.POSITIVE04,
     LametricSound.POSITIVE05,
-    LametricSound.POSITIVE01,
+    LametricSound.POSITIVE06,
     LametricSound.STATISTIC,
     LametricSound.THUNDER,
     LametricSound.WATER02,
@@ -661,6 +661,12 @@ class NotifyLametric(NotifyBase):
         """A simple match function that takes string and returns the
         LametricSound object it was found in."""
 
+        # An exact name always wins, whatever its place in the list
+        for x in LAMETRIC_SOUNDS:
+            if lookup in x[1]:
+                return x
+
+        # Otherwise look for the first sound the name is short for
         for x in LAMETRIC_SOUNDS:
             if parse_choice(lookup, x[1]):
                 # We're done
