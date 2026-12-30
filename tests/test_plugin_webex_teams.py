@@ -362,10 +362,62 @@ def test_plugin_webex_teams_body_maxlen():
     # Webhook mode: 1000 chars
     obj = NotifyWebexTeams(token=WEBHOOK_TOKEN)
     assert obj.body_maxlen == 1000
+    assert obj.maxlen_in_bytes is False
 
-    # Bot mode: 7439 chars
+    # Bot mode: 7439 bytes
     obj = NotifyWebexTeams(access_token=BOT_TOKEN, targets=[ROOM_ID])
     assert obj.body_maxlen == 7439
+    assert obj.maxlen_in_bytes is True
+
+
+@pytest.mark.parametrize("fmt", ["text", "markdown"])
+@pytest.mark.parametrize("overflow,count", [("split", 2), ("truncate", 1)])
+@pytest.mark.parametrize(
+    "body,first",
+    [
+        # Nothing changes for plain ASCII
+        ("a" * 8000, 7439),
+        # 1 byte, and 2 bytes for the umlaut
+        ("aä" * 4000, 4959),
+        # 4 bytes
+        ("😊" * 2000, 1859),
+    ],
+    # Short names keep the long bodies out of the test output
+    ids=["ascii", "umlaut", "emoji"],
+)
+@mock.patch("requests.post")
+def test_plugin_webex_teams_bot_limit_in_bytes(
+    mock_post, body, first, overflow, count, fmt
+):
+    """NotifyWebexTeams() counts the Bot API limit in bytes."""
+    mock_post.return_value = mock.Mock(
+        content=b"{}", status_code=requests.codes.ok
+    )
+
+    obj = Apprise.instantiate(
+        f"wxteams://{BOT_TOKEN}/{ROOM_ID}?overflow={overflow}&format={fmt}"
+    )
+    assert isinstance(obj, NotifyWebexTeams)
+    assert obj.notify(body=body) is True
+
+    messages = [loads(c[1]["data"])[fmt] for c in mock_post.call_args_list]
+    assert len(messages) == count
+    assert all(len(message.encode("utf-8")) <= 7439 for message in messages)
+    assert messages[0] == body[:first]
+    if overflow == "split":
+        assert "".join(messages) == body
+
+
+@mock.patch("requests.post")
+def test_plugin_webex_teams_webhook_limit_in_characters(mock_post):
+    """NotifyWebexTeams() still counts the webhook limit in characters."""
+    mock_post.return_value = mock.Mock(
+        content=b"", status_code=requests.codes.no_content
+    )
+
+    obj = Apprise.instantiate(f"wxteams://{WEBHOOK_TOKEN}?overflow=split")
+    assert obj.notify(body="ä" * 1000) is True
+    assert mock_post.call_count == 1
 
 
 def test_plugin_webex_teams_mode_detection():
