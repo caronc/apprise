@@ -35,6 +35,7 @@ import requests
 
 from ..common import NotifyImageSize, NotifyType
 from ..locale import gettext_lazy as _
+from ..utils.json import requests_json_payload
 from ..utils.parse import parse_bool
 from .base import NotifyBase
 
@@ -65,6 +66,9 @@ class NotifyXBMC(NotifyBase):
     # Disable throttle rate for XBMC/KODI requests since they are normally
     # local anyway
     request_rate_per_sec = 0
+
+    # Kodi refuses a notification that is shown for less than this
+    displaytime_min = 1500
 
     # Limit results to just the first 2 line otherwise there is just to much
     # content to display
@@ -186,9 +190,10 @@ class NotifyXBMC(NotifyBase):
             "params": {
                 "title": title,
                 "message": body,
-                # displaytime is defined in microseconds so we need to just
-                # do some simple math
-                "displaytime": int(self.duration * 1000),
+                # displaytime is defined in milliseconds
+                "displaytime": max(
+                    self.displaytime_min, int(self.duration * 1000)
+                ),
             },
             "id": 1,
         }
@@ -224,9 +229,10 @@ class NotifyXBMC(NotifyBase):
             "params": {
                 "title": title,
                 "message": body,
-                # displaytime is defined in microseconds so we need to just
-                # do some simple math
-                "displaytime": int(self.duration * 1000),
+                # displaytime is defined in milliseconds
+                "displaytime": max(
+                    self.displaytime_min, int(self.duration * 1000)
+                ),
             },
             "id": 1,
         }
@@ -304,8 +310,27 @@ class NotifyXBMC(NotifyBase):
                 # Return; we're done
                 return False
 
-            else:
-                self.logger.info("Sent XBMC/KODI notification.")
+            # A call that was refused is answered with HTTP 200 as well; the
+            # reply then has an error instead of a result:
+            # {
+            #   "error": {"code": -32602, "message": "Invalid params."},
+            #   "id": 1,
+            #   "jsonrpc": "2.0"
+            # }
+            if requests_json_payload(r).get("error"):
+                self.logger.warning(
+                    "XBMC/KODI refused the notification; "
+                    "the reason is in the debug output."
+                )
+
+                self.logger.debug(
+                    "Response Details:\r\n%r", (r.content or b"")[:2000]
+                )
+
+                # Return; we're done
+                return False
+
+            self.logger.info("Sent XBMC/KODI notification.")
 
         except requests.RequestException as e:
             self.logger.warning(

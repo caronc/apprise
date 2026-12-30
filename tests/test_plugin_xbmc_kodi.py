@@ -26,6 +26,7 @@
 # POSSIBILITY OF SUCH DAMAGE.
 
 # Disable logging for a cleaner testing output
+from json import dumps, loads
 import logging
 from unittest import mock
 
@@ -364,3 +365,103 @@ def test_plugin_xbmc_kodi_url_id_port():
     default = Apprise.instantiate("kodi://host").url_id()
     assert Apprise.instantiate("kodi://host:80").url_id() == default
     assert Apprise.instantiate("kodi://host:8080").url_id() != default
+
+
+@pytest.mark.parametrize("schema", ["kodi", "xbmc"])
+@pytest.mark.parametrize(
+    ("duration", "displaytime"),
+    [
+        # Kodi refuses anything below 1500
+        ("0", 1500),
+        ("1", 1500),
+        # These are sent as they are
+        ("2", 2000),
+        ("14", 14000),
+        # Our default
+        ("", 12000),
+    ],
+)
+@mock.patch("requests.post")
+def test_plugin_xbmc_kodi_displaytime(
+    mock_post, duration, displaytime, schema
+):
+    """NotifyXBMC() never asks for less time than Kodi accepts."""
+    mock_post.return_value = mock.Mock(
+        content=b"", status_code=requests.codes.ok
+    )
+
+    obj = Apprise.instantiate(f"{schema}://localhost?duration={duration}")
+    assert isinstance(obj, NotifyXBMC)
+    assert obj.notify(body="test") is True
+
+    payload = loads(mock_post.call_args[1]["data"])
+    assert payload["params"]["displaytime"] == displaytime
+
+    # The duration itself is kept
+    assert f"duration={duration or 12}" in obj.url()
+
+
+@pytest.mark.parametrize("schema", ["kodi", "xbmc"])
+@pytest.mark.parametrize(
+    ("content", "expected"),
+    [
+        # Shown
+        (dumps({"id": 1, "jsonrpc": "2.0", "result": "OK"}).encode(), True),
+        # Refused
+        (
+            dumps(
+                {
+                    "error": {"code": -32602, "message": "Invalid params."},
+                    "id": 1,
+                    "jsonrpc": "2.0",
+                }
+            ).encode(),
+            False,
+        ),
+        # Nothing to go on but the HTTP status
+        (b"{}", True),
+        (b"[]", True),
+        (b"not json", True),
+        (b"", True),
+        (None, True),
+    ],
+)
+@mock.patch("requests.post")
+def test_plugin_xbmc_kodi_refused(mock_post, content, expected, schema):
+    """NotifyXBMC() reports a refused call that has an HTTP 200."""
+    mock_post.return_value = mock.Mock(
+        content=content, status_code=requests.codes.ok
+    )
+
+    obj = Apprise.instantiate(f"{schema}://localhost")
+    assert isinstance(obj, NotifyXBMC)
+    assert obj.notify(body="test") is expected
+
+
+@mock.patch("requests.post")
+def test_plugin_xbmc_kodi_refused_log(mock_post, caplog):
+    """NotifyXBMC() keeps the reply to a refused call out of warnings."""
+    mock_post.return_value = mock.Mock(
+        content=dumps(
+            {"error": {"code": -32602, "message": "REASON"}}
+        ).encode(),
+        status_code=requests.codes.ok,
+    )
+    obj = Apprise.instantiate("kodi://localhost")
+
+    # Our other tests run with logging turned off
+    logging.disable(logging.NOTSET)
+    try:
+        with caplog.at_level(logging.DEBUG, logger="apprise"):
+            assert obj.send(body="test") is False
+
+    finally:
+        logging.disable(logging.CRITICAL)
+
+    warnings = [
+        r.getMessage() for r in caplog.records if r.levelno == logging.WARNING
+    ]
+    assert len(warnings) == 1
+    assert "refused the notification" in warnings[0]
+    assert "REASON" not in warnings[0]
+    assert "REASON" in caplog.text
