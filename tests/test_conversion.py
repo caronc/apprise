@@ -2635,6 +2635,103 @@ def test_conversion_html_to_markdown_list_indentation():
     ) == ("- outer\n  - inner:\n    ```\n      x = 1\n    ```")
 
 
+def test_conversion_html_to_markdown_after_list_or_quote():
+    """Test content that follows a list or a quote stays out of it."""
+
+    def to_md(body):
+        """Wrapper to simplify html-to-markdown conversion tests."""
+        return convert_between(NotifyFormat.HTML, NotifyFormat.MARKDOWN, body)
+
+    table = (
+        "<table><tr><th>Host</th></tr><tr><td>nas01</td></tr></table>",
+        "| Host |\n| --- |\n| nas01 |",
+    )
+
+    # A list that ends in a nested list
+    nested = "<ul><li>Disk<ul><li>/dev/sda1</li></ul></li></ul>"
+    for html, expected in (
+        ("<p>Run it</p>", "Run it"),
+        ("Run it", "Run it"),
+        ("<h3>Next</h3>", "### Next"),
+        ("<pre>df -h</pre>", "```\ndf -h\n```"),
+        table,
+    ):
+        assert to_md(nested + html) == f"- Disk\n  - /dev/sda1\n\n{expected}"
+        assert (
+            to_md(f"<blockquote>{nested}<p>More</p></blockquote>{html}")
+            == f"> - Disk\n>   - /dev/sda1\n>\n> More\n\n{expected}"
+        )
+
+    # A quote or a list that ends in a heading
+    for html, expected in (("<p>Run it</p>", "Run it"), table):
+        assert (
+            to_md(f"<blockquote><h3>Alert</h3></blockquote>{html}")
+            == f"> ### Alert\n\n{expected}"
+        )
+        assert (
+            to_md(f"<ul><li><h3>Alert</h3></li></ul>{html}")
+            == f"- ### Alert\n\n{expected}"
+        )
+
+    # Two quotes do not become one
+    quote = "<blockquote><h3>Alert</h3></blockquote>"
+    assert to_md(quote + quote) == "> ### Alert\n\n> ### Alert"
+
+    # Content that is still inside the list or quote keeps its prefix, and the
+    # next item needs no blank line
+    assert (
+        to_md("<blockquote><h3>Alert</h3>Run it</blockquote>")
+        == "> ### Alert\n> Run it"
+    )
+    assert (
+        to_md("<ul><li><h3>Alert</h3>Run it</li><li>b</li></ul>")
+        == "- ### Alert\n  Run it\n- b"
+    )
+    assert (
+        to_md("<ul><li><h3>Alert</h3></li><li>b</li></ul>")
+        == "- ### Alert\n- b"
+    )
+    assert (
+        to_md(
+            "<blockquote><h3>Alert</h3><blockquote>a</blockquote></blockquote>"
+        )
+        == "> ### Alert\n> > a"
+    )
+    assert (
+        to_md("<ul><li><h3>Alert</h3><blockquote>a</blockquote></li></ul>")
+        == "- ### Alert\n  > a"
+    )
+
+
+def test_conversion_html_to_markdown_empty_item():
+    """Test an empty list item leaves no marker on what follows it."""
+
+    def to_md(body):
+        """Wrapper to simplify html-to-markdown conversion tests."""
+        return convert_between(NotifyFormat.HTML, NotifyFormat.MARKDOWN, body)
+
+    for empty in ("<li></li>", "<li><p></p></li>", "<li><b></b></li>"):
+        # The only item, and the last item
+        assert to_md(f"<ul>{empty}</ul><p>Run it</p>") == "Run it"
+        assert (
+            to_md(f"<ul><li>Disk</li>{empty}</ul><p>Run it</p>")
+            == "- Disk\n\nRun it"
+        )
+
+        # The end of a nested list
+        nested = f"<li>Disk<ul>{empty}</ul></li>"
+        assert to_md(f"<ul>{nested}</ul><p>Run it</p>") == "- Disk\n\nRun it"
+        assert to_md(f"<ul>{nested}<li>CPU</li></ul>") == "- Disk\n- CPU"
+
+        # A quote keeps its own prefix
+        assert (
+            to_md(f"<blockquote><ul>{empty}</ul>a</blockquote>b") == "> a\n\nb"
+        )
+
+        # Numbering skips the empty item
+        assert to_md(f"<ol><li>a</li>{empty}<li>b</li></ol>") == "1. a\n2. b"
+
+
 def test_conversion_html_to_markdown_br():
     """Test CommonMark hard breaks."""
 
