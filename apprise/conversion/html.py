@@ -54,6 +54,28 @@ MAX_FRAME_DEPTH = 200
 # at the first space keeps long runs efficient.
 HTML_NEWLINE_RE = re.compile(r"(?:(?<![ \t])[ \t]+)?[\r\n]+[ \t]*")
 
+# Browsers show each of these on lines of its own, the same as a <div>.
+DIV_LIKE_TAGS = (
+    "address",
+    "article",
+    "aside",
+    "center",
+    "dd",
+    "details",
+    "dl",
+    "dt",
+    "fieldset",
+    "figcaption",
+    "figure",
+    "footer",
+    "header",
+    "legend",
+    "main",
+    "nav",
+    "section",
+    "summary",
+)
+
 
 class _Marker(str):
     """Identify converter-generated structure."""
@@ -131,6 +153,7 @@ class HTMLConverter(HTMLParser):
         "pre",
         "label",
         "li",
+        *DIV_LIKE_TAGS,
     )
 
     # the folowing tags ignore any internal text
@@ -322,11 +345,14 @@ class HTMLMarkdownConverter(HTMLConverter):
             "samp",
             "label",
             "li",
+            *DIV_LIKE_TAGS,
         }
     )
 
     # Paragraph-like blocks need blank-line separation in CommonMark.
-    _PARA_LIKE_TAGS = frozenset({"p", "div", "td", "th", "label"})
+    _PARA_LIKE_TAGS = frozenset(
+        {"p", "div", "td", "th", "label", *DIV_LIKE_TAGS}
+    )
 
     # Reuse a plain paragraph boundary outside blockquotes.
     PARA_BREAK = _ParaBreak()

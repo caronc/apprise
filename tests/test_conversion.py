@@ -360,6 +360,70 @@ def test_conversion_html_without_body(to_format, expected):
     assert convert("<html>\n  <head></head>\n</html>") == ""
 
 
+@pytest.mark.parametrize(
+    ("to_format", "gap"),
+    ((NotifyFormat.TEXT, "\n"), (NotifyFormat.MARKDOWN, "\n\n")),
+)
+def test_conversion_html_div_like_tags(to_format, gap):
+    """conversion: Block tags such as <section> do not join their text"""
+
+    def convert(body):
+        """Convert our HTML to the format being tested."""
+        return convert_between(NotifyFormat.HTML, to_format, body)
+
+    # Definition lists have no other tag that separates their text
+    assert convert(
+        "<dl><dt>Host</dt><dd>web1</dd><dt>State</dt><dd>down</dd></dl>"
+    ) == gap.join(("Host", "web1", "State", "down"))
+
+    assert convert(
+        "<header>Nightly backup</header>"
+        "<section>Disk is <b>full</b></section>"
+        "<footer>Sent by nas01</footer>"
+    ).replace("*", "") == gap.join(
+        ("Nightly backup", "Disk is full", "Sent by nas01")
+    )
+
+    assert convert(
+        "<details><summary>Error</summary>Disk is full</details>"
+    ) == gap.join(("Error", "Disk is full"))
+
+    # Each of them reads the same as a <div> in the same place
+    tags = [
+        "address",
+        "article",
+        "aside",
+        "center",
+        "dd",
+        "details",
+        "dl",
+        "dt",
+        "fieldset",
+        "figcaption",
+        "figure",
+        "footer",
+        "header",
+        "legend",
+        "main",
+        "nav",
+        "section",
+        "summary",
+    ]
+    for body in (
+        "a<div>b</div>c",
+        "<div>a</div>\n<div>b</div>",
+        "<div><h1>a</h1><p>b</p></div>c",
+        "<div></div>a<div> </div>b",
+        "<ul><li><div>a</div>b</li><li>c</li></ul>",
+        "<table><tr><td><div>a</div>b</td><td>c</td></tr></table>",
+        "<blockquote><div>a</div>b</blockquote>c",
+        "<b>a<div>b</div></b>c",
+        "<form><div>a</div></form>b",
+    ):
+        for tag in tags:
+            assert convert(body.replace("div>", f"{tag}>")) == convert(body)
+
+
 def test_conversion_html_task_list():
     """conversion: HTML task lists stay nested in Markdown"""
 
