@@ -360,6 +360,12 @@ LAMETRIC_SOUNDS = (
     LametricSound.WIN02,
 )
 
+# Every sound name and alias, pointing to its sound. The order above decides
+# which sound a shortened name (such as 'alarm') plays
+LAMETRIC_SOUND_MAP = {
+    name: sound for sound in LAMETRIC_SOUNDS for name in sound[1]
+}
+
 
 class NotifyLametric(NotifyBase):
     """A wrapper for LaMetric Notifications."""
@@ -648,32 +654,16 @@ class NotifyLametric(NotifyBase):
 
         self.sound = None
         if isinstance(sound, str):
-            # If sound is set, get it's match
-            self.sound = self.sound_lookup(sound.strip().lower())
+            # If sound is set, get it's match; all of the names are compared
+            # at once, so that 'win' is not taken for 'wind'
+            self.sound = LAMETRIC_SOUND_MAP.get(
+                parse_choice(sound, LAMETRIC_SOUND_MAP)
+            )
             if self.sound is None:
                 self.logger.warning(
                     f"An invalid LaMetric sound ({sound}) was specified."
                 )
         return
-
-    @staticmethod
-    def sound_lookup(lookup):
-        """A simple match function that takes string and returns the
-        LametricSound object it was found in."""
-
-        # An exact name always wins, whatever its place in the list
-        for x in LAMETRIC_SOUNDS:
-            if lookup in x[1]:
-                return x
-
-        # Otherwise look for the first sound the name is short for
-        for x in LAMETRIC_SOUNDS:
-            if parse_choice(lookup, x[1]):
-                # We're done
-                return x
-
-        # No match was found
-        return None
 
     def _cloud_notification_payload(self, body, notify_type, headers):
         """Return URL and payload for cloud directed requests."""
