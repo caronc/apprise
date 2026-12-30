@@ -293,7 +293,7 @@ class LametricSound:
         ("positive6", "positive06", "pos06", "p6", "++++++"),
     )
     STATISTIC = (LametricSoundCategory.NOTIFICATIONS, ("statistic", "stat"))
-    THUNDER = (LametricSoundCategory.NOTIFICATIONS, "thunder")
+    THUNDER = (LametricSoundCategory.NOTIFICATIONS, ("thunder",))
     WATER01 = (LametricSoundCategory.NOTIFICATIONS, ("water1", "water01"))
     WATER02 = (LametricSoundCategory.NOTIFICATIONS, ("water2", "water02"))
     WIN01 = (LametricSoundCategory.NOTIFICATIONS, ("win", "win01", "win1"))
@@ -349,7 +349,7 @@ LAMETRIC_SOUNDS = (
     LametricSound.POSITIVE03,
     LametricSound.POSITIVE04,
     LametricSound.POSITIVE05,
-    LametricSound.POSITIVE01,
+    LametricSound.POSITIVE06,
     LametricSound.STATISTIC,
     LametricSound.THUNDER,
     LametricSound.WATER02,
@@ -359,6 +359,12 @@ LAMETRIC_SOUNDS = (
     LametricSound.WIN01,
     LametricSound.WIN02,
 )
+
+# Every sound name and alias, pointing to its sound. The order above decides
+# which sound a shortened name (such as 'alarm') plays
+LAMETRIC_SOUND_MAP = {
+    name: sound for sound in LAMETRIC_SOUNDS for name in sound[1]
+}
 
 
 class NotifyLametric(NotifyBase):
@@ -648,26 +654,16 @@ class NotifyLametric(NotifyBase):
 
         self.sound = None
         if isinstance(sound, str):
-            # If sound is set, get it's match
-            self.sound = self.sound_lookup(sound.strip().lower())
+            # If sound is set, get it's match; all of the names are compared
+            # at once, so that 'win' is not taken for 'wind'
+            self.sound = LAMETRIC_SOUND_MAP.get(
+                parse_choice(sound, LAMETRIC_SOUND_MAP)
+            )
             if self.sound is None:
                 self.logger.warning(
                     f"An invalid LaMetric sound ({sound}) was specified."
                 )
         return
-
-    @staticmethod
-    def sound_lookup(lookup):
-        """A simple match function that takes string and returns the
-        LametricSound object it was found in."""
-
-        for x in LAMETRIC_SOUNDS:
-            if parse_choice(lookup, x[1]):
-                # We're done
-                return x
-
-        # No match was found
-        return None
 
     def _cloud_notification_payload(self, body, notify_type, headers):
         """Return URL and payload for cloud directed requests."""

@@ -457,3 +457,48 @@ def test_plugin_lametric_cycles_zero(mock_post):
     # The setting is kept when the URL is rebuilt
     assert "cycles=0" in obj.url()
     assert Apprise.instantiate(obj.url()).cycles == 0
+
+
+@pytest.mark.parametrize(
+    ("sound", "category", "sound_id"),
+    [
+        # A full name is not taken for a longer one that starts with it
+        ("alarm1", "alarms", "alarm1"),
+        ("a1", "alarms", "alarm1"),
+        ("dog", "notifications", "dog"),
+        ("dog1", "notifications", "dog"),
+        ("lose", "notifications", "lose1"),
+        ("notification", "notifications", "notification"),
+        ("win", "notifications", "win"),
+        ("WIN1", "notifications", "win"),
+        # These two could not be played at all
+        ("thunder", "notifications", "thunder"),
+        ("positive6", "notifications", "positive6"),
+        # Other names and shortened ones work as before
+        ("alarm13", "alarms", "alarm13"),
+        ("alarm", "alarms", "alarm13"),
+        ("bike", "notifications", "bicycle"),
+        ("wind", "notifications", "wind"),
+    ],
+)
+@mock.patch("requests.post")
+def test_plugin_lametric_sound_names(mock_post, sound, category, sound_id):
+    """The sound that was named is played, also after a URL rebuild."""
+    response = requests.Request()
+    response.status_code = requests.codes.ok
+    mock_post.return_value = response
+
+    obj = Apprise.instantiate(f"lametric://{UUID4}@192.168.1.2/?sound={sound}")
+    for service in (obj, Apprise.instantiate(obj.url())):
+        assert service.notify(body="body")
+        payload = loads(mock_post.call_args[1]["data"])
+        assert payload["model"]["sound"]["category"] == category
+        assert payload["model"]["sound"]["id"] == sound_id
+
+
+def test_plugin_lametric_unknown_sound():
+    """A name that matches no sound leaves the sound out."""
+    obj = Apprise.instantiate(f"lametric://{UUID4}@192.168.1.2/?sound=invalid")
+    assert isinstance(obj, NotifyLametric)
+    assert obj.sound is None
+    assert "sound=" not in obj.url()
