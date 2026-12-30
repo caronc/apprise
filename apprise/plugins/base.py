@@ -1765,22 +1765,21 @@ class NotifyBase(URLBase):
 
         if not repair:
             # Nothing is added to the text, so every cut fits as it is
-            texts = smart_split(body, first_limit, body_format, in_bytes)
-            if first_limit != limit:
-                # Only the first piece shares its room with the title
-                rest = body[len(texts[0]) :]
-                texts = [
-                    texts[0],
-                    *smart_split(rest, limit, body_format, in_bytes),
-                ]
-
+            # Only the first piece shares its room with the title
+            texts = smart_split(
+                body, limit, body_format, in_bytes, first_limit
+            )
             return [tidy(text) for text in texts]
 
         def cut(start: int, room: int) -> str:
             """Return the piece of ``body`` that begins at ``start``."""
             # Splitting never looks further ahead than this
-            end = start + room * 2 + HTML_ENTITY_MAXLEN + 1
-            return smart_split(body[start:end], room, body_format, in_bytes)[0]
+            end = start + room + max(room, limit) + HTML_ENTITY_MAXLEN + 1
+
+            # The piece after this one has all the room the service allows
+            return smart_split(
+                body[start:end], limit, body_format, in_bytes, room
+            )[0]
 
         # A service with its own dialect is sized again after its conversion
         resize = type(self).dialect_convert is NotifyBase.dialect_convert
