@@ -139,7 +139,6 @@ class HTMLConverter(HTMLParser):
         "ol",
         "style",
         "title",
-        "html",
         "head",
         "script",
     )

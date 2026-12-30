@@ -315,6 +315,47 @@ def test_conversion_html_void_tags(to_format):
         )
 
 
+@pytest.mark.parametrize(
+    ("to_format", "expected"),
+    (
+        (NotifyFormat.TEXT, "Backup failed on nas01\nDisk is full"),
+        (NotifyFormat.MARKDOWN, "Backup **failed** on nas01  \nDisk is full"),
+    ),
+)
+def test_conversion_html_without_body(to_format, expected):
+    """conversion: Text in <html> is kept when there is no <body>"""
+
+    def convert(body):
+        """Convert our HTML to the format being tested."""
+        return convert_between(NotifyFormat.HTML, to_format, body)
+
+    message = "Backup <b>failed</b> on nas01<br>Disk is full"
+
+    # The <body> tag is optional in HTML
+    assert convert(f"<html>{message}</html>") == expected
+    assert convert(f'<!DOCTYPE html>\n<HTML lang="en">{message}') == expected
+    assert (
+        convert(f"<html><head><title>x</title></head>{message}</html>")
+        == expected
+    )
+
+    # It makes no difference when it is there
+    assert convert(f"<html><body>{message}</body></html>") == expected
+
+    # Text added behind </body>, such as a footer, is shown by browsers too
+    assert convert(f"<html><body></body>{message}</html>") == expected
+
+    # What is hidden inside <html> stays hidden
+    assert (
+        convert(
+            "<html><title>x</title><style>x</style><script>x</script>"
+            f"<p>{message}</p></html>"
+        )
+        == expected
+    )
+    assert convert("<html>\n  <head></head>\n</html>") == ""
+
+
 def test_conversion_html_task_list():
     """conversion: HTML task lists stay nested in Markdown"""
 
