@@ -29,6 +29,7 @@
 
 import re
 
+from ...utils.format import MARKDOWN_BLANK_LINE_RE, markdown_address_end
 from .emphasis import (
     commonmark_can_close_emphasis,
     commonmark_can_open_emphasis,
@@ -38,10 +39,9 @@ from .emphasis import (
 )
 from .inline import (
     _commonmark_escape_literal,
-    _scan_angle_terminator,
+    _commonmark_link_rest,
     commonmark_find_backtick_run,
     commonmark_index_backtick_runs,
-    commonmark_scan_angle_dest,
     commonmark_scan_autolink_dest,
     commonmark_scan_paren_dest,
 )
@@ -189,8 +189,46 @@ class _CmBulletFinder:
         return self._prefix_pos == i
 
 
+def _commonmark_carried_end(text, pending):
+    """Return how much of ``text`` belongs to what the last cut divided.
+
+    That may be code, a link, an autolink or an escaped character. Any markup
+    in it is plain text. All of ``text`` belongs to it if it does not end.
+    """
+    if pending.get("in_code"):
+        width = pending["in_code"]
+        closers = commonmark_index_backtick_runs(text).get(width)
+        return closers[0] + width if closers else len(text)
+
+    if "in_link_dest" in pending or "in_title" in pending:
+        return _commonmark_link_rest(text, 0, dict(pending))
+
+    if pending.get("in_autolink"):
+        return text.find(">") + 1 or len(text)
+
+    return 1 if pending.get("in_escape") else 0
+
+
+def _commonmark_link_end(text, i, n):
+    """Return where the link address opened at ``i`` closes, or -1.
+
+    A plain address that nests too deeply to have its title checked still
+    counts when it is complete.
+    """
+    link_end = markdown_address_end(text, i, n)
+    if link_end != -1:
+        return link_end
+
+    close = commonmark_scan_paren_dest(text, i, n)
+    return -1 if close is None else close
+
+
 def commonmark_lookahead_closer_widths(
-    next_chunk, boundary_prev_ch=None, boundary_next_ch=None, bullet_start=None
+    next_chunk,
+    boundary_prev_ch=None,
+    boundary_next_ch=None,
+    bullet_start=None,
+    start=0,
 ):
     """Find which emphasis runs could be closed by text that follows.
 
@@ -202,6 +240,8 @@ def commonmark_lookahead_closer_widths(
       other new block.
     - ``bullet_start`` says where a bullet may begin on the first line (see
       ``commonmark_bullet_start()``).
+    - ``start`` is where to begin, when the first part belongs to code or a
+      link that was cut.
 
     Examples:
 
@@ -214,7 +254,7 @@ def commonmark_lookahead_closer_widths(
 
     # Scan once for all pending openers.
     widths = {}
-    i = 0
+    i = start
     n = len(next_chunk)
     # Index backticks so ``*`` and ``_`` inside code are not treated as markup.
     backtick_runs = commonmark_index_backtick_runs(next_chunk)
@@ -238,24 +278,14 @@ def commonmark_lookahead_closer_widths(
                 continue
             # Ignore the rest because it is still part of the unfinished code.
             break
-        # Both destination forms below start with "]", so check that
-        # cheap single-character condition first instead of paying for
-        # a startswith() call at every position regardless of ch.
-        if ch == "]" and next_chunk.startswith("](<", i):
-            close = commonmark_scan_angle_dest(next_chunk, i, n)
-            if close is not None:
-                # Skip this URL so markup characters inside it stay text.
-                i = close + 2
+        if ch == "]" and next_chunk.startswith("(", i + 1):
+            link_end = _commonmark_link_end(next_chunk, i + 1, n)
+            if link_end != -1:
+                # Skip this URL and its title so markup in them stays text.
+                i = link_end + 1
                 continue
+
             # Ignore the rest because it is still part of the unfinished URL.
-            break
-        if ch == "]" and next_chunk.startswith("](", i):
-            close = commonmark_scan_paren_dest(next_chunk, i + 1, n)
-            if close is not None:
-                # Skip this URL so markup characters inside it stay text.
-                i = close + 1
-                continue
-            # Same reasoning as an unterminated code span above.
             break
         if ch == "<":
             close, still_valid = commonmark_scan_autolink_dest(
@@ -381,27 +411,10 @@ def commonmark_repair_chunk(
             {"text": "".join(out[_resume_start:]), "pending": dict(pending)},
         )
 
-    elif pending.pop("in_link_dest", False):
-        # Complete a terminator split between the previous and current chunk.
-        if pending.pop("dest_gt", False) and n and text[0] == ")":
-            out.append("\\)")
-            i = 1
-        else:
-            # Find the end of a destination already treated as literal text.
-            close, trailing_gt = _scan_angle_terminator(text, 0, n)
-
-            if close is not None:
-                # Escape the remaining destination and its closing marker.
-                out.append(_commonmark_escape_literal(text[:close]))
-                out.append("\\>\\)")
-                i = close + 2
-            else:
-                # Carry the destination and any split closing marker forward.
-                out.append(_commonmark_escape_literal(text))
-                pending["in_link_dest"] = True
-                if trailing_gt:
-                    pending["dest_gt"] = True
-                i = n
+    elif "in_link_dest" in pending or "in_title" in pending:
+        # Keep the rest of a link that was cut as plain text.
+        i = _commonmark_link_rest(text, 0, pending)
+        out.append(_commonmark_escape_literal(text[:i]))
         _record(
             0,
             i,
@@ -464,6 +477,10 @@ def commonmark_repair_chunk(
         # Remember where this parsed section begins so it can be reused later.
         start = i
         ch = text[i]
+
+        # Pass over any new block that was inside code or a link read above
+        while new_blocks and new_blocks[-1] < i:
+            new_blocks.pop()
 
         # Preserve escapes already present in the CommonMark source.
         if ch == "\\":
@@ -633,71 +650,60 @@ def commonmark_repair_chunk(
             had_link_label = True
             continue
 
-        if text.startswith("](<", i):
-            # We are at the "](<" that may close a pending link label.
-            close = commonmark_scan_angle_dest(text, i, n)
-            if close is not None and link_stack:
-                # Record the opener separately from the completed link ending.
-                open_index, open_start = link_stack.pop()
-                _record(open_start, open_start + 1, "literal", out[open_index])
-                out.append(text[i : close + 2])
-                _record(start, close + 2, "literal", text[i : close + 2])
-                i = close + 2
+        if ch == "]" and link_stack:
+            # This ends the innermost label, so its "[" is now settled
+            open_index, open_start = link_stack.pop()
+            _record(open_start, open_start + 1, "literal", out[open_index])
+
+            link_end = (
+                _commonmark_link_end(text, i + 1, n)
+                if text.startswith("(", i + 1)
+                else -1
+            )
+            if link_end != -1:
+                # Copy the end of a complete link, with any title it has.
+                out.append(text[i : link_end + 1])
+                i = link_end + 1
+                _record(start, i, "literal", out[-1])
                 continue
 
-            # Keep an incomplete link as escaped literal text.
-            if link_stack:
-                open_index, open_start = link_stack.pop()
-                _record(open_start, open_start + 1, "literal", out[open_index])
+        # The "](<" may be cut in two as well
+        opening = text[i : i + 3] if ch == "]" else ""
+        if opening and i + 3 > n:
+            opening += (next_chunk or "")[: i + 3 - n]
 
+        if opening == "](<":
+            # This "](<" does not end a complete link.
+            # Keep an incomplete link as escaped literal text.
             # The shared scanner stops at a real ``[``, so reaching this point
             # without a label is safe to record as literal or continued text.
-            _dest_start = len(out)
-            if close is not None:
-                out.append("\\]\\(")
-                out.append(_commonmark_escape_literal(text[i + 3 : close]))
-                out.append("\\>\\)")
-                i = close + 2
-                _record(start, i, "literal", "".join(out[_dest_start:]))
-
-            else:
-                out.append("\\]\\(")
-                out.append(_commonmark_escape_literal(text[i + 3 :]))
-                pending["in_link_dest"] = True
-                # Record a trailing ">" that may close in the next chunk.
-                _, trailing_gt = _scan_angle_terminator(text, i + 3, n)
-                if trailing_gt:
-                    pending["dest_gt"] = True
-                i = n
+            pending["in_link_dest"] = True
+            i = _commonmark_link_rest(text, min(start + 3, n), pending)
+            out.append(
+                _commonmark_escape_literal(
+                    text[start : start + 2] + text[start + 3 : i]
+                )
+            )
+            if "in_link_dest" in pending or "in_title" in pending:
+                # The next chunk carries on from here
                 _record(
                     start,
                     i,
                     "resume",
-                    {
-                        "text": "".join(out[_dest_start:]),
-                        "pending": dict(pending),
-                    },
+                    {"text": out[-1], "pending": dict(pending)},
                 )
+            elif text[i - 1] in "\r\n":
+                # It ended at a blank line, which emphasis cannot carry past
+                block_start = len(delimiters)
+                _record(start, i, "block", out[-1])
+            else:
+                _record(start, i, "literal", out[-1])
             continue
 
         if text.startswith("](", i):
-            # A bare "](" (the angle-bracket form above already handled
-            # "](<") that may close a pending link label with an
-            # unbracketed destination.
+            # A bare "](" that does not end a complete link either (the
+            # angle-bracket form above already handled "](<").
             close = commonmark_scan_paren_dest(text, i + 1, n)
-            if close is not None and link_stack:
-                # Record the opener separately from the completed link ending.
-                open_index, open_start = link_stack.pop()
-                _record(open_start, open_start + 1, "literal", out[open_index])
-                out.append(text[i : close + 1])
-                _record(start, close + 1, "literal", text[i : close + 1])
-                i = close + 1
-                continue
-
-            # This failed label now has its final literal value.
-            if link_stack:
-                open_index, open_start = link_stack.pop()
-                _record(open_start, open_start + 1, "literal", out[open_index])
 
             if close is not None:
                 # Without a matching ``[``, escape this URL as literal text so
@@ -712,15 +718,12 @@ def commonmark_repair_chunk(
 
             # Leave the unfinished URL untouched and do not inspect its markup.
             # Only angle-style URLs carry state because Apprise creates them.
-            out.append(text[i:])
-            i = n
+            # A link cannot carry on past the end of its paragraph.
+            i = new_blocks[-1] if new_blocks else n
+            out.append(text[start:i])
             # No cross-chunk state changed, so record this as literal text.
             _record(start, i, "literal", out[-1])
             continue
-
-        # Pass over any that were inside code or links read above
-        while new_blocks and new_blocks[-1] < i:
-            new_blocks.pop()
 
         if new_blocks and new_blocks[-1] == i:
             # Emphasis cannot carry on past this point
@@ -805,9 +808,21 @@ def _commonmark_resolve_emphasis(
     # Resolve emphasis after every run in the chunk is known.
     commonmark_match_emphasis(delimiters)
 
+    # Work on a copy so the caller's state is left as it was
+    new_pending = dict(pending)
+
+    if "in_link_dest" in new_pending or "in_title" in new_pending:
+        # A link cannot go on past a blank line. Join both sides of the cut to
+        # see one that was divided, or trimmed from between them.
+        last = out[-1] if out else ""
+        gap = last[len(last.rstrip(" \t\r\n")) :] + (next_chunk or "")
+        gap += next_chunk_boundary_ch or ""
+        if MARKDOWN_BLANK_LINE_RE.match(gap.lstrip(" \t")):
+            for key in ("in_link_dest", "dest_gt", "in_title", "in_escape"):
+                new_pending.pop(key, None)
+
     # Force eligible unmatched openers closed for this chunk and carry their
     # state forward. Runs already ruled out by CommonMark stay literal.
-    new_pending = dict(pending)
 
     # Treat a final single marker as literal and a final empty pair as noise.
     last_index = len(delimiters) - 1
@@ -818,11 +833,18 @@ def _commonmark_resolve_emphasis(
     # Classify edge runs using the characters around the lookahead slice,
     # unless a caller already worked this out from a shared index.
     if closer_widths is None:
+        # Pass over the rest of any code or link that was cut
+        carried = (
+            _commonmark_carried_end(next_chunk, new_pending)
+            if next_chunk
+            else 0
+        )
         lookahead_closer_widths = commonmark_lookahead_closer_widths(
             next_chunk,
             boundary_prev_ch=last_char,
             boundary_next_ch=next_chunk_boundary_ch,
             bullet_start=next_bullet_start,
+            start=carried,
         )
     else:
         lookahead_closer_widths = closer_widths
