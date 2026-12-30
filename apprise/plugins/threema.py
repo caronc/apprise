@@ -72,6 +72,9 @@ class NotifyThreema(NotifyBase):
     # The maximum length of the body
     body_maxlen = 3500
 
+    # Threema counts the message in bytes
+    maxlen_in_bytes = True
+
     # No title support
     title_maxlen = 0
 
