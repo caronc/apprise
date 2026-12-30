@@ -35,7 +35,12 @@ from .. import exception
 from ..common import NotifyFormat, NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
-from ..utils.parse import URL_PATH_SAFE_CHARS, parse_list, validate_regex
+from ..utils.parse import (
+    URL_PATH_SAFE_CHARS,
+    is_config_id,
+    parse_list,
+    validate_regex,
+)
 from ..utils.sanitize import sanitize_payload
 from .base import NotifyBase
 
@@ -152,7 +157,13 @@ class NotifyAppriseAPI(NotifyBase):
                 "type": "string",
                 "required": True,
                 "private": True,
-                "regex": (r"^[A-Z0-9_-]{1,128}$", "i"),
+                # Letters and numbers of any language, dashes and
+                # underscores; nothing blank or hidden.
+                "regex": (
+                    r"^[^\s\x00-,./:-@\[-^`{-\x7f\u115f\u1160\u200b-\u200f"
+                    r"\u202a-\u202e\u2060-\u206f\u3164\ufeff\uffa0]{1,128}$",
+                    "i",
+                ),
             },
         },
     )
@@ -210,7 +221,9 @@ class NotifyAppriseAPI(NotifyBase):
         self.token = validate_regex(
             token, *self.template_tokens["token"]["regex"]
         )
-        if not self.token:
+        # Apply the same rules as the server; the pattern above only guides
+        # the forms that read it
+        if not is_config_id(self.token):
             msg = "An invalid Apprise API token was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
@@ -445,13 +458,16 @@ class NotifyAppriseAPI(NotifyBase):
         url += "{}".format("/" + fullpath) if fullpath else ""
         url += "/notify"
 
+        # Our configuration ID may hold letters from any language
+        token = NotifyAppriseAPI.quote(self.token, safe="")
+
         if self.version == AppriseAPIVersion.V1:
             # Version 1 places the configuration ID in the request path.
-            url += f"/{self.token}"
+            url += f"/{token}"
 
         else:
             # Version 2 keeps the ID out of the request URL and access logs.
-            headers["X-Apprise-Config-ID"] = self.token
+            headers["X-Apprise-Config-ID"] = token
 
         # Some entries can not be over-ridden
         headers.update(

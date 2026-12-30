@@ -1,4 +1,3 @@
-#
 # BSD 2-Clause License
 #
 # Apprise - Push Notification Library.

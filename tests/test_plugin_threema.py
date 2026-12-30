@@ -33,6 +33,7 @@ from helpers import AppriseURLTester
 import pytest
 import requests
 
+from apprise import Apprise
 from apprise.exception import AppriseImproperlyConfigured
 from apprise.plugins.threema import NotifyThreema
 
@@ -205,3 +206,38 @@ def test_plugin_threema_edge_cases(mock_post):
     assert details[1]["params"]["from"] == gwid
     assert details[1]["params"]["phone"] == "15551239876"
     assert details[1]["params"]["text"] == "body 😊".encode()
+
+
+@pytest.mark.parametrize("overflow,count", [("split", 2), ("truncate", 1)])
+@pytest.mark.parametrize(
+    "body,first",
+    [
+        # Nothing changes for plain ASCII
+        ("a" * 4000, 3500),
+        # 1 byte, and 2 bytes for the umlaut
+        ("aä" * 2000, 2333),
+        # 4 bytes
+        ("😊" * 1000, 875),
+    ],
+)
+@mock.patch("requests.post")
+def test_plugin_threema_message_limit_in_bytes(
+    mock_post, body, first, overflow, count
+):
+    """NotifyThreema() counts the message limit in bytes."""
+    mock_post.return_value = mock.Mock(
+        content=b"", status_code=requests.codes.ok
+    )
+
+    obj = Apprise.instantiate(
+        f"threema://*THEGWID@secret/16134443333?overflow={overflow}"
+    )
+    assert isinstance(obj, NotifyThreema)
+    assert obj.notify(body=body) is True
+
+    messages = [c[1]["params"]["text"] for c in mock_post.call_args_list]
+    assert len(messages) == count
+    assert all(len(message) <= 3500 for message in messages)
+    assert messages[0].decode("utf-8") == body[:first]
+    if overflow == "split":
+        assert b"".join(messages).decode("utf-8") == body

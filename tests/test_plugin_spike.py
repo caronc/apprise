@@ -1,4 +1,3 @@
-#
 # BSD 2-Clause License
 #
 # Apprise - Push Notification Library.
@@ -25,6 +24,7 @@
 # CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
 # ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 # POSSIBILITY OF SUCH DAMAGE.
+
 import logging
 
 from helpers import AppriseURLTester

@@ -26,7 +26,6 @@
 # POSSIBILITY OF SUCH DAMAGE.
 
 from datetime import datetime
-from email.header import Header
 from email.mime.application import MIMEApplication
 from email.mime.base import MIMEBase
 from email.mime.multipart import MIMEMultipart
@@ -44,24 +43,43 @@ from ...logger import logger
 from ...url import PrivacyMode
 from ...utils import pgp as _pgp, wkd as _wkd
 from ...utils.parse import (
-    formataddr,
+    EMAIL_DELIMITERS,
+    format_email,
+    format_emails,
+    format_sender,
     is_email,
     is_hostname,
     is_ipaddr,
     parse_bool,
     parse_choice,
     parse_emails,
+    parse_sender,
+    rename_sender,
 )
 from ..base import NotifyBase
 from . import templates
 from .common import (
+    MAX_MISSING_WARNINGS,
+    MISSING_REF_LIMIT,
     SECURE_MODES,
     AppriseEmailException,
     EmailMessage,
     SecureMailMode,
     WebBaseLogin,
+    add_disposition,
+    clean_text,
+    content_id,
+    email_as_string,
+    email_header,
+    header_address,
+    join_addresses,
+    link_inline,
+    one_line,
 )
 from .smtp import AppriseSMTPController
+
+# A header name is visible ASCII characters without a colon (RFC 5322 2.2)
+IS_HEADER_NAME = re.compile(r"[!-9;-~]+")
 
 
 class PGPMode:
@@ -87,10 +105,6 @@ PGP_MODES = (
 
 # The mode used when ?pgp= is absent or empty
 PGP_MODE_DEFAULT = PGPMode.NONE
-
-# Trimmed from either end of a sender. A comma there is treated like a
-# space, so "Chris <a@b.ca>," is still one sender
-SENDER_TRIM = " ,\t\r\n\x0b\x0c"
 
 
 class NotifyEmail(NotifyBase):
@@ -312,7 +326,15 @@ class NotifyEmail(NotifyBase):
         self.headers = {}
         if headers:
             # Store our extra headers
-            self.headers.update(headers)
+            for key, value in headers.items():
+                key = str(key).strip()
+                if not IS_HEADER_NAME.fullmatch(key):
+                    self.logger.warning(
+                        "Dropped an email header with an invalid name."
+                    )
+                    continue
+                # A value such as a priority can be given as a number
+                self.headers[key] = "" if value is None else str(value)
 
         # Now we want to construct the To and From email
         # addresses from the URL provided
@@ -355,7 +377,7 @@ class NotifyEmail(NotifyBase):
                 continue
 
             self.logger.warning(
-                "Dropped invalid Carbon Copy email ({}) specified.".format(
+                "Dropped invalid Carbon Copy email ({!r}) specified.".format(
                     recipient
                 ),
             )
@@ -374,7 +396,7 @@ class NotifyEmail(NotifyBase):
 
             self.logger.warning(
                 "Dropped invalid Blind Carbon Copy email "
-                "({}) specified.".format(recipient),
+                "({!r}) specified.".format(recipient),
             )
 
         # Validate recipients (reply-to:) and drop bad ones:
@@ -390,7 +412,7 @@ class NotifyEmail(NotifyBase):
                 continue
 
             self.logger.warning(
-                "Dropped invalid Reply To email ({}) specified.".format(
+                "Dropped invalid Reply To email ({!r}) specified.".format(
                     recipient
                 ),
             )
@@ -400,12 +422,13 @@ class NotifyEmail(NotifyBase):
 
         if self.user:
             if self.host:
-                # Prepare the bases of our email
+                # Prepare the bases of our email. The domain is lowercase, as
+                # is_email() returns it, so the same address always matches
                 self.from_addr = [
                     self.app_id,
                     "{}@{}".format(
                         re.split(r"[\s@]+", self.user)[0],
-                        self.host,
+                        self.host.lower(),
                     ),
                 ]
 
@@ -414,45 +437,35 @@ class NotifyEmail(NotifyBase):
                 if result:
                     # Prepare the bases of our email and include domain
                     self.host = result["domain"]
-                    self.from_addr = [self.app_id, self.user]
+                    self.from_addr = [self.app_id, result["full_email"]]
 
         if name:
             # A YAML file can still set the deprecated name; the sender
             # comes back already trimmed
             from_addr = NotifyEmail.named_sender(from_addr, name)
 
-        elif isinstance(from_addr, str):
-            # The sender is one name, one address, or both. A comma
-            # followed by a second address is refused further below
-            from_addr = from_addr.strip(SENDER_TRIM)
-
         if from_addr:
-            result = is_email(from_addr)
-            if result:
-                # A comma between the name and the address only separates
-                # them ("Chris Caron, a@b.ca"), so it is not kept in the name
-                sender = result["name"].rstrip(" ,")
-                self.from_addr = (
-                    sender if sender else False,
-                    result["full_email"],
-                )
-
-            elif parse_emails(from_addr, store_unparseable=False):
-                # Text shaped like an address (rather than a display name
-                # such as "Ops @ Home") that can't be used is refused, so
-                # mail is never quietly sent from the login's own address
-                msg = f"Invalid ~From~ email specified: {from_addr}"
+            # The sender is one name, one address, or both
+            sender = parse_sender(from_addr)
+            if not sender:
+                # Refused, so mail is never quietly sent from the login's own
+                # address
+                msg = f"Invalid ~From~ email specified: {from_addr!r}"
                 self.logger.warning(msg)
                 raise AppriseImproperlyConfigured(msg)
 
-            else:
+            sender_name, sender_addr = sender
+            if sender_addr:
+                self.from_addr = (sender_name or False, sender_addr)
+
+            elif sender_name:
                 # Only update the string but use the already detected info
-                self.from_addr[0] = from_addr
+                self.from_addr[0] = sender_name
 
         result = is_email(self.from_addr[1])
         if not result:
             # Parse Source domain based on from_addr
-            msg = "Invalid ~From~ email specified: {}".format(
+            msg = "Invalid ~From~ email specified: {!r}".format(
                 "{} <{}>".format(self.from_addr[0], self.from_addr[1])
                 if self.from_addr[0]
                 else "{}".format(self.from_addr[1])
@@ -480,7 +493,7 @@ class NotifyEmail(NotifyBase):
                     continue
 
                 self.logger.warning(
-                    "Dropped invalid To email ({}) specified.".format(
+                    "Dropped invalid To email ({!r}) specified.".format(
                         recipient
                     ),
                 )
@@ -640,8 +653,9 @@ class NotifyEmail(NotifyBase):
                     if is_email(self.user):
                         if WebBaseLogin.EMAIL not in login_type:
                             # Email specified but login type
-                            # not supported; switch it to user id
-                            self.user = match.group("id")
+                            # not supported; switch it to user id, which is
+                            # everything ahead of the @ (ops+alerts)
+                            self.user = self.user.split("@")[0]
 
                         else:
                             # Enforce our host information
@@ -658,7 +672,8 @@ class NotifyEmail(NotifyBase):
                 ):
                     # Update our from address if defined
                     self.from_addr[1] = "{}@{}".format(
-                        templates.EMAIL_TEMPLATES[i][2]["from_user"], self.host
+                        templates.EMAIL_TEMPLATES[i][2]["from_user"],
+                        self.host.lower(),
                     )
 
                 break
@@ -771,26 +786,6 @@ class NotifyEmail(NotifyBase):
 
         return not has_error
 
-    def _url_address(self, email: str, name: Optional[str] = None) -> str:
-        """Return ``email`` with its display name (if any) for url().
-
-        - ``name`` is looked up when not given.
-        """
-        if name is None:
-            name = self.names.get(email)
-
-        if not name:
-            return email
-
-        # Quote a name holding a list delimiter (or @) so it is not split
-        # apart.  Apprise parses the name back as is, so no RFC 2047
-        # encoding or escaping is wanted here.
-        return (
-            f'"{name}" <{email}>'
-            if any(c in name for c in ",;@")
-            else f"{name} <{email}>"
-        )
-
     def url(self, privacy=False, *args, **kwargs):
         """
         Returns the URL built dynamically based on specified arguments.
@@ -839,13 +834,25 @@ class NotifyEmail(NotifyBase):
         # Extend our parameters
         params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
 
-        from_addr = None
-        if not self.user or self.from_addr[1] != "{}@{}".format(
-            re.split(r"[\s@]+", self.user)[0], self.host
-        ):
-            # A custom email was provided.  Write it out unless the next
-            # parse would rebuild the same address from user@host.
-            from_addr = self.from_addr[1]
+        # The address we get from user@host when this URL is loaded again
+        default_addr = (
+            "{}@{}".format(
+                re.split(r"[\s@]+", self.user)[0], self.host.lower()
+            )
+            if self.user
+            else None
+        )
+
+        # The sender can be a name, an address or both. Our own name is used
+        # when there isn't one, so it is left out
+        from_name, from_addr = self.from_addr
+        sender = format_sender(
+            from_addr,
+            from_name if from_name != self.app_id else None,
+            default_addr,
+        )
+        if sender:
+            params["from"] = sender
 
         if self.smtp_host != self.host:
             # Apply our SMTP Host only if it differs from the provided hostname
@@ -855,32 +862,17 @@ class NotifyEmail(NotifyBase):
             # Mode is only required if we're dealing with a secure connection
             params["mode"] = self.secure_mode
 
-        if self.from_addr[0] and self.from_addr[0] != self.app_id:
-            # A custom name was provided
-            params["from"] = (
-                self.from_addr[0]
-                if not from_addr
-                else formataddr(
-                    (self.from_addr[0], from_addr), charset="utf-8"
-                )
-            )
-
-        elif from_addr:
-            params["from"] = formataddr((False, from_addr), charset="utf-8")
-
         if self.cc:
             # Handle our Carbon Copy Addresses
-            params["cc"] = ",".join([self._url_address(e) for e in self.cc])
+            params["cc"] = format_emails(self.cc, self.names)
 
         if self.bcc:
             # Handle our Blind Carbon Copy Addresses
-            params["bcc"] = ",".join([self._url_address(e) for e in self.bcc])
+            params["bcc"] = format_emails(self.bcc, self.names)
 
         if self.reply_to:
             # Handle our Reply-To Addresses
-            params["reply"] = ",".join(
-                [self._url_address(e) for e in self.reply_to]
-            )
+            params["reply"] = format_emails(self.reply_to, self.names)
 
         # pull email suffix from username (if present)
         user = None if not self.user else self.user.split("@")[0]
@@ -888,16 +880,22 @@ class NotifyEmail(NotifyBase):
         # Determine Authentication
         auth = ""
         if self.user and self.password:
+            if user != self.user:
+                # The login is a full email address. Keep all of it, since
+                # the mail server may not accept only the first part
+                params["user"] = self.user
+
             auth = "{user}:{password}@".format(
                 user=NotifyEmail.quote(user, safe=""),
                 password=self.pprint(
                     self.password, privacy, mode=PrivacyMode.Secret, safe=""
                 ),
             )
-        elif user:
-            # user url
+        elif self.user:
+            # user url. The whole login is written here, since what is ahead
+            # of the host is read as the password when ?user= is also set
             auth = "{user}@".format(
-                user=NotifyEmail.quote(user, safe=""),
+                user=NotifyEmail.quote(self.user, safe=""),
             )
 
         # Default Port setup
@@ -929,15 +927,7 @@ class NotifyEmail(NotifyBase):
                 else "/".join(
                     [
                         NotifyEmail.quote(
-                            # A name holding a list delimiter (or @) is
-                            # quoted, so "Doe, Jane" isn't split apart when
-                            # the URL is read back; other names keep the
-                            # shorter Name:address form
-                            self._url_address(e[1], e[0])
-                            if e[0] and any(c in e[0] for c in ",;@")
-                            else "{}{}".format(
-                                "" if not e[0] else "{}:".format(e[0]), e[1]
-                            ),
+                            format_email(e[1], e[0], short=True),
                             safe="",
                         )
                         for e in self.targets
@@ -997,9 +987,11 @@ class NotifyEmail(NotifyBase):
         # Commas and spaces at either end are ignored, the same as for
         # from=. YAML may hand us a number or similar; treat it as text
         from_addr = (
-            from_addr.strip(SENDER_TRIM) if isinstance(from_addr, str) else ""
+            from_addr.strip(EMAIL_DELIMITERS)
+            if isinstance(from_addr, str)
+            else ""
         )
-        name = str(name).strip(SENDER_TRIM)
+        name = str(name).strip(EMAIL_DELIMITERS)
 
         named = is_email(name)
         if not from_addr or (named and named["name"]):
@@ -1009,11 +1001,7 @@ class NotifyEmail(NotifyBase):
 
         # name gives the sender's name. When from= holds a name of its
         # own, only its address is kept
-        sender = is_email(from_addr)
-        return formataddr(
-            (name, sender["full_email"] if sender else from_addr),
-            charset="utf-8",
-        )
+        return rename_sender(from_addr, name)
 
     @staticmethod
     def parse_url(url):
@@ -1097,19 +1085,19 @@ class NotifyEmail(NotifyBase):
 
         # Attempt to detect 'from' email address
         if "from" in results["qsd"] and len(results["qsd"]["from"]):
-            from_addr = NotifyEmail.unquote(results["qsd"]["from"])
+            from_addr = results["qsd"]["from"]
 
         if "name" in results["qsd"] and len(results["qsd"]["name"]):
             # The deprecated name= is folded into the sender here, so the
             # parsed results already hold it
             from_addr = NotifyEmail.named_sender(
-                from_addr, NotifyEmail.unquote(results["qsd"]["name"])
+                from_addr, results["qsd"]["name"]
             )
 
         # Store SMTP Host if specified
         if "smtp" in results["qsd"] and len(results["qsd"]["smtp"]):
             # Extract the smtp server
-            smtp_host = NotifyEmail.unquote(results["qsd"]["smtp"])
+            smtp_host = results["qsd"]["smtp"]
 
         if "mode" in results["qsd"] and len(results["qsd"]["mode"]):
             # Extract the security mode override.
@@ -1132,23 +1120,9 @@ class NotifyEmail(NotifyBase):
 
         # Add our Meta Headers that the user can provide with their outbound
         # emails
-        results["headers"] = {
-            NotifyBase.unquote(x): NotifyBase.unquote(y)
-            for x, y in results["qsd+"].items()
-        }
+        results["headers"] = results["qsd+"]
 
         return results
-
-    @staticmethod
-    def _get_charset(input_string):
-        """Use UTF-8 only when text contains non-ASCII characters.
-
-        Encoding ASCII unnecessarily can trigger spam filters such as
-        Rspamd's ``SUBJ_EXCESS_QP`` rule.
-        """
-        if not input_string:
-            return None
-        return "utf-8" if not all(ord(c) < 128 for c in input_string) else None
 
     @staticmethod
     def prepare_emails(
@@ -1180,7 +1154,7 @@ class NotifyEmail(NotifyBase):
         """Yield prepared email messages.
 
         - ``from_addr`` is ``(name, address)``; ``to`` contains those pairs.
-        - ``cc`` and ``bcc`` are address sets; ``reply_to`` is one address.
+        - ``cc``, ``bcc`` and ``reply_to`` are address sets.
         - ``smtp_host`` forms the Message-ID, and ``notify_format`` selects
           plain text or HTML.
         - ``attach`` contains Apprise attachments; ``headers`` adds headers.
@@ -1228,7 +1202,73 @@ class NotifyEmail(NotifyBase):
             # as described by RFC 5322 section 2.2.3.
             subject = " ".join(subject.split())
 
+        # Broken characters would stop the email from being written
+        body = clean_text(body)
+
         logger.debug(f"SMTP Host: {smtp_host}")
+
+        # Prepare inline attachments once, as every recipient gets the same:
+        # - HTML appends missing image references.
+        # - Plain text adds an [Image: name] marker.
+        # Non-images remain regular attachments unless explicitly linked.
+        cids = []
+        cid_refs = set()
+        if inline and attach:
+            filenames = [
+                one_line(a.name or f"file{no:03}.dat")
+                for no, a in enumerate(attach, start=1)
+            ]
+            images = [
+                (a.mimetype or "").lower().startswith("image/") for a in attach
+            ]
+
+            if notify_format == NotifyFormat.HTML:
+                # Give each attachment an ID. A name used before gets a
+                # different one, so both files can be shown
+                ids = {}
+                for no, filename in enumerate(filenames, start=1):
+                    cid = content_id(filename)
+                    name = filename
+                    while cid in cids:
+                        name = f"{no}/{name}"
+                        cid = content_id(name)
+                    cids.append(cid)
+
+                    # A reference to a repeated name means the first file
+                    ids.setdefault(filename, cid)
+
+                # Point the references in the body at these IDs
+                body, cid_refs, missing = link_inline(body, ids)
+                for ref in sorted(missing)[:MAX_MISSING_WARNINGS]:
+                    logger.warning(
+                        "Email inline: no attachment matches "
+                        "cid:%s -- check the filename.",
+                        ref.replace("%20", " ")[:MISSING_REF_LIMIT],
+                    )
+
+                if len(missing) > MAX_MISSING_WARNINGS:
+                    # Summarize the rest so they do not fill the logs
+                    logger.warning(
+                        "Email inline: %d more references have no attachment.",
+                        len(missing) - MAX_MISSING_WARNINGS,
+                    )
+
+                # Append inline anchors for any image not yet listed
+                for cid, is_image in zip(cids, images):
+                    if is_image and cid not in cid_refs:
+                        cid_refs.add(cid)
+                        body += f'<br/><img src="cid:{cid}">'
+
+                logger.debug("Email Inline Attachments: %d", len(cid_refs))
+
+            else:
+                # Plain text: annotate inline images with a short text
+                # placeholder (images cannot be embedded here)
+                body += "".join(
+                    f"\n[Image: {filename}]"
+                    for filename, is_image in zip(filenames, images)
+                    if is_image
+                )
 
         # Create a copy of the targets list
         emails = list(to)
@@ -1246,26 +1286,17 @@ class NotifyEmail(NotifyBase):
             reply_to_ = reply_to - {to_addr}
 
             # Format our cc addresses to support the Name field
-            cc_ = [
-                formataddr((names.get(addr, False), addr), charset="utf-8")
-                for addr in cc_
-            ]
+            cc_ = [header_address(names.get(addr), addr) for addr in cc_]
 
             # Format our bcc addresses to support the Name field
-            bcc_ = [
-                formataddr((names.get(addr, False), addr), charset="utf-8")
-                for addr in bcc_
-            ]
+            bcc_ = [header_address(names.get(addr), addr) for addr in bcc_]
 
             # Format our reply-to addresses to support the Name field
             reply_to_ = [
-                formataddr((names.get(addr, False), addr), charset="utf-8")
-                for addr in reply_to_
+                header_address(names.get(addr), addr) for addr in reply_to_
             ]
 
-            logger.debug(
-                "Email From: {}".format(formataddr(from_addr, charset="utf-8"))
-            )
+            logger.debug("Email From: {}".format(header_address(*from_addr)))
 
             logger.debug("Email To: {}".format(to_addr))
             if cc_:
@@ -1274,77 +1305,6 @@ class NotifyEmail(NotifyBase):
                 logger.debug("Email Bcc: {}".format(", ".join(bcc_)))
             if reply_to_:
                 logger.debug("Email Reply-To: {}".format(", ".join(reply_to_)))
-
-            # Prepare inline attachments before building the MIME body:
-            # - HTML appends missing image references.
-            # - Plain text adds an [Image: name] marker.
-            # Non-images remain regular attachments unless explicitly linked.
-            cid_refs = set()
-            if inline and attach:
-                if notify_format == NotifyFormat.HTML:
-                    # Collect filenames already referenced via cid:;
-                    # decode %20 to spaces so filenames with spaces match
-                    # the raw attachment name regardless of how the caller
-                    # encoded the URI.
-                    cid_refs = {
-                        ref.replace("%20", " ")
-                        for ref in re.findall(r'cid:([^\s"\'>\)]+)', body)
-                    }
-
-                    # Build a set of all attachment filenames so we can
-                    # warn about cid: refs that have no matching file
-                    _attach_names = {
-                        _a.name or f"file{_no:03}.dat"
-                        for _no, _a in enumerate(attach, start=1)
-                    }
-
-                    # Warn when a cid: reference has no matching attachment.
-                    for _ref in sorted(cid_refs - _attach_names):
-                        logger.warning(
-                            "Email inline: no attachment matches "
-                            "cid:%s -- check the filename.",
-                            _ref,
-                        )
-
-                    # Ignore missing files when selecting the MIME wrapper.
-                    # Explicit matching references may use any file type.
-                    cid_refs &= _attach_names
-
-                    # Append inline anchors for any image not yet listed
-                    img_appends = []
-                    for _no, _a in enumerate(attach, start=1):
-                        _fname = _a.name or f"file{_no:03}.dat"
-                        if (_a.mimetype or "").lower().startswith(
-                            "image/"
-                        ) and _fname not in cid_refs:
-                            img_appends.append(_fname)
-                            cid_refs.add(_fname)
-
-                    if img_appends:
-                        # Encode spaces as %20 in cid: URIs so filenames
-                        # with spaces remain valid HTML attribute values
-                        body = body + "".join(
-                            '<br/><img src="cid:{}">'.format(
-                                n.replace(" ", "%20")
-                            )
-                            for n in img_appends
-                        )
-
-                else:
-                    # Plain text: annotate inline images with a short
-                    # text placeholder (images cannot be embedded here)
-                    txt_imgs = []
-                    for _no, _a in enumerate(attach, start=1):
-                        _fname = _a.name or f"file{_no:03}.dat"
-                        if (_a.mimetype or "").lower().startswith("image/"):
-                            txt_imgs.append(_fname)
-
-                    if txt_imgs:
-                        body = (
-                            body
-                            + "\n"
-                            + "\n".join(f"[Image: {n}]" for n in txt_imgs)
-                        )
 
             # Prepare Email Message
             if notify_format == NotifyFormat.HTML:
@@ -1399,34 +1359,19 @@ class NotifyEmail(NotifyBase):
                             else f"file{no:03}.dat"
                         )
 
-                        if filename in cid_refs:
+                        # IDs are only prepared for inline HTML emails
+                        cid = cids[no - 1] if cids else None
+                        if cid in cid_refs:
                             # Filename is referenced by a cid: anchor in
                             # the HTML body; embed it inline so clients
                             # render it in-place rather than as a download
-                            # The name is passed as a parameter, so quotes
-                            # in it are escaped and accents are encoded
-                            app.add_header(
-                                "Content-Disposition",
-                                "inline",
-                                filename=filename,
-                            )
-                            app.add_header(
-                                "Content-ID",
-                                # Encode spaces so the Content-ID matches
-                                # the cid: URI in the HTML anchor
-                                "<{}>".format(filename.replace(" ", "%20")),
-                            )
+                            add_disposition(app, "inline", filename)
+                            app.add_header("Content-ID", f"<{cid}>")
 
                         else:
                             # Non-image or plain-text-email attachment;
                             # keep it as a regular downloadable file
-                            # The name is passed as a parameter, so quotes
-                            # in it are escaped and accents are encoded
-                            app.add_header(
-                                "Content-Disposition",
-                                "attachment",
-                                filename=filename,
-                            )
+                            add_disposition(app, "attachment", filename)
                         mixed.attach(app)
 
                 base = mixed
@@ -1439,6 +1384,7 @@ class NotifyEmail(NotifyBase):
                 logger.debug("Securing Email with PGP Signature")
                 # RFC 3156 requires the signature to be computed over the CRLF
                 # to guarantee all recipients can verify against it.
+                # as_string() is used as signed headers must not be wrapped.
                 sig_result = pgp.sign(
                     re.sub(r"(?:\r\n|\n|\r(?!\n))", "\r\n", base.as_string())
                 )
@@ -1521,13 +1467,9 @@ class NotifyEmail(NotifyBase):
             elif pgp and pgp_mode == PGPMode.ENCRYPT:
                 logger.debug("Securing Email with PGP Encryption")
                 # Set our header information to include in the encryption
-                base["From"] = formataddr(
-                    (None, from_addr[1]), charset="utf-8"
-                )
-                base["To"] = formataddr((None, to_addr), charset="utf-8")
-                base["Subject"] = Header(
-                    subject, NotifyEmail._get_charset(subject)
-                )
+                base["From"] = header_address(None, from_addr[1])
+                base["To"] = header_address(None, to_addr)
+                base["Subject"] = email_header("Subject", subject)
 
                 # External recipients need an existing key. Self-sends may
                 # generate the sender's key when pgp_autogen permits it.
@@ -1535,7 +1477,7 @@ class NotifyEmail(NotifyBase):
                     None if to_addr.lower() == from_addr[1].lower() else False
                 )
                 encrypted_content = pgp.encrypt(
-                    base.as_string(), to_addr, autogen=autogen
+                    email_as_string(base), to_addr, autogen=autogen
                 )
 
                 if not encrypted_content:
@@ -1576,26 +1518,24 @@ class NotifyEmail(NotifyBase):
                     if autocrypt_seen:
                         continue
                     autocrypt_seen = True
-                base[k] = Header(v, NotifyEmail._get_charset(v))
+                base[k] = email_header(k, v)
 
-            base["Subject"] = Header(
-                subject, NotifyEmail._get_charset(subject)
-            )
-            base["From"] = formataddr(from_addr, charset="utf-8")
-            base["To"] = formataddr((to_name, to_addr), charset="utf-8")
+            base["Subject"] = email_header("Subject", subject)
+            base["From"] = header_address(*from_addr)
+            base["To"] = header_address(to_name, to_addr)
             base["Message-ID"] = make_msgid(domain=smtp_host)
             base["Date"] = format_datetime(datetime.now(tz=tzinfo))
 
             if cc_:
-                base["Cc"] = ",".join(cc_)
+                base["Cc"] = join_addresses(cc_)
 
             if reply_to_:
-                base["Reply-To"] = ",".join(reply_to_)
+                base["Reply-To"] = join_addresses(reply_to_)
 
             yield EmailMessage(
                 recipient=to_addr,
                 to_addrs=[to_addr, *list(cc_), *list(bcc_)],
-                body=base.as_string(),
+                body=email_as_string(base),
             )
 
     @staticmethod

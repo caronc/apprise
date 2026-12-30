@@ -1006,6 +1006,25 @@ def test_pingram_email_copies_per_recipient(mock_post):
     assert "ccAddresses" not in second
 
 
+@pytest.mark.parametrize("target", ("@user1", "+15551234567", "a@b.ca"))
+@mock.patch("requests.post")
+def test_pingram_bcc_is_never_in_cc(mock_post, target):
+    """A blind copy stays hidden for every type of recipient."""
+    mock_post.return_value = mock.Mock(
+        status_code=200, content=PINGRAM_GOOD_RESPONSE
+    )
+    obj = Apprise.instantiate(
+        f"pingram://pingram_sk_demo/{target}?channels=email,inapp"
+        "&cc=copy@c.ca,both@c.ca&bcc=both@c.ca"
+    )
+    assert obj.notify(title="Status", body="Ready")
+    mock_post.assert_called_once()
+
+    payload = loads(mock_post.call_args.kwargs["data"])
+    assert payload["options"]["email"]["ccAddresses"] == ["copy@c.ca"]
+    assert payload["options"]["email"]["bccAddresses"] == ["both@c.ca"]
+
+
 @mock.patch("requests.post")
 def test_pingram_mixed_channels_keep_send(mock_post):
     """A second channel must not be discarded by the email shortcut."""

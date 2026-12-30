@@ -25,10 +25,13 @@
 # ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 # POSSIBILITY OF SUCH DAMAGE.
 
+from base64 import b64decode
 from datetime import datetime, timezone
 from email import message_from_string
-from email.header import decode_header
+from email.header import decode_header, make_header
+from email.utils import formataddr, getaddresses, parseaddr
 from inspect import cleandoc
+from json import dumps, loads
 import logging
 import os
 import pickle
@@ -38,9 +41,12 @@ import smtplib
 import ssl
 import sys
 import time
+import tracemalloc
 from unittest import mock
+from urllib.parse import parse_qsl
 
 import pytest
+import requests
 
 from apprise import (
     Apprise,
@@ -56,7 +62,7 @@ from apprise import (
 from apprise.attachment.memory import AttachMemory
 from apprise.config import ConfigBase
 from apprise.exception import AppriseException, AppriseImproperlyConfigured
-from apprise.plugins import email
+from apprise.plugins import email, office365
 
 try:
     import pgpy
@@ -1101,32 +1107,15 @@ def test_plugin_email_smtplib_internationalization(mock_smtp):
         def sendmail(self, *args, **kwargs):
             """Capture sendmail calls to check international formatting."""
 
-            match_subject = re.search(
-                r"\n?(?P<line>Subject: (?P<subject>(.+?)))\n(?:[a-z0-9-]+:)",
-                args[2],
-                re.I | re.M | re.S,
-            )
-            assert match_subject is not None
-
-            match_from = re.search(
-                r"^(?P<line>From: (?P<name>.+) <(?P<email>[^>]+)>)$",
-                args[2],
-                re.I | re.M,
-            )
-            assert match_from is not None
+            message = message_from_string(args[2])
 
             # Verify our output was correctly stored
-            assert match_from.group("email") == "user@gmail.com"
+            name, address = parseaddr(message["From"])
+            assert address == "user@gmail.com"
+            assert str(make_header(decode_header(name))) == "Например так"
 
             assert (
-                decode_header(match_from.group("name"))[0][0].decode("utf-8")
-                == "Например так"
-            )
-
-            assert (
-                decode_header(match_subject.group("subject"))[0][0].decode(
-                    "utf-8"
-                )
+                str(make_header(decode_header(message["Subject"])))
                 == "دعونا نجعل العالم مكانا أفضل."
             )
 
@@ -1584,6 +1573,9 @@ def test_plugin_email_yaml_name_is_deprecated(entry, from_addr):
         ("Chris Caron, me@b.ca", ("Chris Caron", "me@b.ca")),
         # commas at either end are ignored
         ("Chris <me@b.ca>, ", ("Chris", "me@b.ca")),
+        # unless it is inside of the quotes around the name
+        ('"ACME," <me@b.ca>', ("ACME,", "me@b.ca")),
+        ('"ACME," <user@a.ca>', ("ACME,", "user@a.ca")),
         ("me@b.ca,", (False, "me@b.ca")),
         (",Chris Caron,", ("Chris Caron", "user@a.ca")),
         ("Chris <me@b.ca>,\x0b", ("Chris", "me@b.ca")),
@@ -1672,6 +1664,26 @@ def test_plugin_email_named_self_recipient_kept(target, written):
         "me@b.ca,you@b.ca",
         "Chris Caron, John Smith <me@b.ca>,you@b.ca",
         "Chris <me@b.ca>, John",
+        "me@b.ca, you@b.ca",
+        "me@b.ca; you@b.ca",
+        "me@b.ca, John you@b.ca",
+        "o'brien@b.ca, you@b.ca",
+        "o'brien@b.ca,you@b.ca",
+        "'me@b.ca', 'you@b.ca'",
+        "'me@b.ca','you@b.ca'",
+        '"me@b.ca", "you@b.ca"',
+        "<me@b.ca>, <you@b.ca>",
+        "me@b.ca you@b.ca",
+        "'me@b.ca' 'you@b.ca'",
+        "me@b.ca\nyou@b.ca",
+        "me@b.ca, Pat <you@b.ca>",
+        "me@b.ca Pat <you@b.ca>",
+        "me@b.ca\n<you@b.ca>",
+        "'me@b.ca', 'Pat' <you@b.ca>",
+        # Only double quotes keep a comma inside of the name
+        "'me@b.ca, Team' <you@b.ca>",
+        "me@b.ca,tag+you@b.ca",
+        "me@localhost, you@localhost",
     ),
 )
 def test_plugin_email_from_one_sender_only(sender):
@@ -1680,6 +1692,166 @@ def test_plugin_email_from_one_sender_only(sender):
         email.NotifyEmail(
             host="a.ca", user="user", password="pass", from_addr=sender
         )
+
+
+@pytest.mark.parametrize(
+    "sender, name",
+    (
+        ("me@b.ca <you@b.ca>", "me@b.ca"),
+        ("me@b.ca: you@b.ca", "me@b.ca"),
+        # Double quotes keep a comma inside of the name
+        ('"me@b.ca, Team" <you@b.ca>', "me@b.ca, Team"),
+    ),
+)
+def test_plugin_email_from_named_by_address(sender, name):
+    """A sender may use an address in its name."""
+    obj = email.NotifyEmail(
+        host="a.ca", user="user", password="pass", from_addr=sender
+    )
+    again = Apprise.instantiate(obj.url(privacy=False))
+    for entry in (obj, again):
+        assert entry.from_addr == (name, "you@b.ca")
+
+
+def test_plugin_email_apostrophe_round_trip():
+    """Addresses holding an apostrophe survive url()."""
+    address = "o'brien@b.ca"
+    obj = email.NotifyEmail(
+        host="a.ca",
+        user="user",
+        password="pass",
+        from_addr=f"Pat O'Brien <{address}>",
+        targets=["'jane@b.ca", f"James' Phone <{address}>"],
+        cc=address,
+        bcc=address,
+        reply_to=address,
+    )
+
+    again = Apprise.instantiate(obj.url(privacy=False))
+    for entry in (obj, again):
+        assert entry.from_addr == ("Pat O'Brien", address)
+        assert entry.targets == [
+            (False, "'jane@b.ca"),
+            ("James' Phone", address),
+        ]
+        assert entry.cc == entry.bcc == entry.reply_to == {address}
+
+
+@pytest.mark.parametrize("separator", (";", "%3B", ";%20", ",", "%2C%20"))
+def test_plugin_email_recipient_separators(separator):
+    """A comma or a semicolon divides recipients in a URL."""
+    entry = f"me@b.ca{separator}Pat%20<you@b.ca>"
+    expected = [(False, "me@b.ca"), ("Pat", "you@b.ca")]
+
+    # As the target of the URL
+    obj = Apprise.instantiate(f"mailtos://user:pass@a.ca/{entry}")
+    assert obj.targets == expected
+
+    # As an option
+    obj = Apprise.instantiate(
+        f"mailtos://user:pass@a.ca?to={entry}&cc={entry}"
+        f"&bcc={entry}&reply={entry}"
+    )
+    again = Apprise.instantiate(obj.url(privacy=False))
+    for result in (obj, again):
+        assert result.targets == expected
+        assert result.cc == {"me@b.ca", "you@b.ca"}
+        assert result.bcc == result.reply_to == result.cc
+
+
+@pytest.mark.parametrize(
+    "sender, expected",
+    (
+        ("me@b.ca;", (False, "me@b.ca")),
+        ("Pat <me@b.ca>;", ("Pat", "me@b.ca")),
+        ("Pat; me@b.ca", ("Pat", "me@b.ca")),
+    ),
+)
+def test_plugin_email_from_semicolon(sender, expected):
+    """A semicolon around a sender is treated the same as a comma."""
+    obj = email.NotifyEmail(
+        host="a.ca", user="user", password="pass", from_addr=sender
+    )
+    assert obj.from_addr == expected
+
+
+@mock.patch("smtplib.SMTP")
+def test_plugin_email_tag_delivered(mock_smtp):
+    """Mail is sent to the address with its tags in place."""
+    # An empty reply means the server accepted every recipient
+    sendmail = mock_smtp.return_value.sendmail
+    sendmail.return_value = {}
+
+    address = "user+a+b@gmail.com"
+    obj = Apprise.instantiate(f"mailtos://user:pass@a.ca?to={address}")
+    again = Apprise.instantiate(obj.url(privacy=False))
+    for result in (obj, again):
+        assert result.notify("body")
+        assert sendmail.call_args[0][1] == [address]
+
+
+@pytest.mark.parametrize("name", ("C@k3MiX", "me@b.ca", "Chris C"))
+@pytest.mark.parametrize("style", ("{} <you@b.ca>", "{}: you@b.ca"))
+def test_plugin_email_recipient_name_with_at(name, style):
+    """A recipient's name may hold an @ and is never sent to."""
+    obj = Apprise.instantiate(
+        "mailtos://user:pass@a.ca?to={}".format(
+            email.NotifyEmail.quote(style.format(name), safe="")
+        )
+    )
+    again = Apprise.instantiate(obj.url(privacy=False))
+    for result in (obj, again):
+        assert result.targets == [(name, "you@b.ca")]
+        assert result.invalid_targets == []
+
+
+@pytest.mark.parametrize("value", (";;a@b.ca", "a@b.ca;;", ";%20;a@b.ca"))
+def test_plugin_email_repeated_semicolons(value):
+    """Extra semicolons never turn a recipient into the sender."""
+    obj = Apprise.instantiate(f"mailtos://user:pass@a.ca?to={value}")
+    assert obj.targets == [(False, "a@b.ca")]
+
+
+@pytest.mark.parametrize(
+    "address",
+    (
+        "<you@test.exämple>",
+        "<bad>",
+        "<>",
+        "<@b.ca>",
+        "<bad",
+        ": bad",
+        ": @b.ca",
+        ": you@",
+        "?cc=you@b.ca",
+    ),
+)
+def test_plugin_email_unusable_address_beside_name(address):
+    """An unusable address never sends to the name in front of it."""
+    entry = f"me@b.ca{address}"
+    obj = Apprise.instantiate(
+        "mailtos://user:pass@a.ca?to={}".format(
+            email.NotifyEmail.quote(entry, safe="")
+        )
+    )
+    again = Apprise.instantiate(obj.url(privacy=False))
+    for result in (obj, again):
+        assert result.targets == []
+        assert result.invalid_targets == [entry]
+
+
+def test_plugin_email_shortened_recipient_refused():
+    """A recipient that can't be used is never sent to a shorter one."""
+    bad = "o'brien@test.exämple"
+    obj = email.NotifyEmail(
+        host="a.ca", user="user", password="pass", targets=[bad]
+    )
+
+    again = Apprise.instantiate(obj.url(privacy=False))
+    for entry in (obj, again):
+        # Nobody is left to notify, and the sender is not used instead
+        assert entry.targets == []
+        assert entry.invalid_targets == [bad]
 
 
 def test_plugin_email_non_ascii_tag_refused():
@@ -5259,6 +5431,1468 @@ def test_plugin_email_reply_to_multiple_recipients():
         assert "Reply-To: Chris <noreply@example.com>" in headers
 
 
+@pytest.mark.parametrize(
+    "name",
+    (
+        'Pat "PJ" Doe',
+        'Ops "old, old@b.ca, new" team',
+        "Support: Billing",
+        "a < b",
+        "'t Hooft",
+        "Back\\slash, Pat\\",
+    ),
+)
+def test_plugin_email_names_reload(name):
+    """Names are the same once the URL is read back."""
+    entry = formataddr((name, "pat@b.ca"))
+    obj = email.NotifyEmail(
+        host="a.ca",
+        user="user",
+        password="pass",
+        from_addr=formataddr((name, "me@b.ca")),
+        targets=[entry, "x@b.ca"],
+        cc=formataddr((name, "cc@b.ca")),
+    )
+    again = Apprise.instantiate(obj.url(privacy=False))
+    for result in (obj, again):
+        assert result.targets == [(name, "pat@b.ca"), (False, "x@b.ca")]
+        assert tuple(result.from_addr) == (name, "me@b.ca")
+        assert result.names["cc@b.ca"] == name
+        assert not result.invalid_targets
+
+
+# Names that would be split apart, or refused, if written without care
+RECIPIENT_NAMES = (
+    "Pat",
+    "Pat O'Brien",
+    "'t Hooft",
+    "Doe, Jane",
+    "Ops, old@b.ca, new",
+    "Support: Billing",
+    'Pat "PJ" Doe',
+    "a < b; c",
+    "Back\\slash, Pat\\",
+    "Ünal Müller",
+    "Müller, Ünal",
+    "C@k3MiX",
+    "C++",
+    # Side by side, the text between these two would read as a comment
+    "Pat =(",
+    "Sam =)",
+    "Pat (Ops)",
+    # Spacing is part of a name
+    "Alpha  Team",
+    "Alpha\tTeam",
+    "Alpha\u00a0Team",
+    # The longest name that needs no quotes, and the first that does
+    "x" * 128,
+    "x" * 129,
+)
+
+# A URL of each service that sends email, up to its recipients
+EMAIL_SERVICES = {
+    "acs": "acs://me@b.ca/{}/contoso.communication.azure.com/".format(
+        "YWJj" * 22
+    ),
+    "brevo": "brevo://abcd:me@b.ca/",
+    "email": "mailtos://me:pass@b.ca/",
+    "groundmail": "groundmail://abcd:me@b.ca/",
+    "mailgun": "mailgun://me@b.ca/{}-{}-{}/".format(
+        "a" * 32, "b" * 8, "c" * 8
+    ),
+    "mailersend": "mailersend://abcd:me@b.ca/",
+    "office365": "o365://me@b.ca/ab-cd-ef-gh/aa-bb-cc-dd/abcd1234/",
+    "pingram": "pingram://pingram_sk_key/",
+    "postmark": "postmark://abcd:me@b.ca/",
+    "resend": "resend://abcd:me@b.ca/",
+    "sendpulse": "sendpulse://me@b.ca/abcd/efgh/",
+    "sequenzy": "sequenzy://sq_live_123:me@b.ca/",
+    "sendgrid": "sendgrid://abcd:me@b.ca/",
+    "ses": "ses://me@b.ca/T1JJ3TD4JD/TIiajkdnlazk7FQ/us-west-2/",
+    "smtp2go": "smtp2go://me@b.ca/{}/".format("a" * 32),
+    "sparkpost": "sparkpost://me@b.ca/{}/".format("a" * 32),
+}
+
+# These send to an address only, and have no use for its name
+UNNAMED_SERVICES = {"brevo", "mailersend", "sendgrid"}
+
+# These accept a name with the sender's address in ?from=
+NAMED_SENDER_SERVICES = {
+    "email",
+    "groundmail",
+    "mailgun",
+    "postmark",
+    "resend",
+    "sendpulse",
+    "sequenzy",
+    "ses",
+}
+
+# These have a ?reply= option (Office 365 calls it ?reply_to=)
+NAMED_REPLY_SERVICES = {
+    "acs",
+    "email",
+    "groundmail",
+    "office365",
+    "postmark",
+    "resend",
+    "sequenzy",
+}
+REPLY_SERVICES = NAMED_REPLY_SERVICES | {
+    "brevo",
+    "mailersend",
+    "pingram",
+    "ses",
+}
+
+
+def target_emails(obj):
+    """Returns the addresses a service will send to, sorted."""
+    return sorted(
+        target["email"]
+        if isinstance(target, dict)
+        else (target[1] if isinstance(target, tuple) else target)
+        for target in obj.targets
+        if not isinstance(target, dict) or "email" in target
+    )
+
+
+@pytest.mark.parametrize("name", RECIPIENT_NAMES)
+@pytest.mark.parametrize("short", (True, False))
+def test_format_email(name, short):
+    """What format_email() writes is read back as the same email."""
+    entry = utils.parse.format_email("pat@b.ca", name, short=short)
+    results = utils.parse.parse_emails(f"a@b.ca, {entry}, c@b.ca")
+    assert results == ["a@b.ca", entry, "c@b.ca"]
+
+    result = utils.parse.is_email(entry)
+    assert (result["name"], result["full_email"]) == (name, "pat@b.ca")
+
+
+@pytest.mark.parametrize(
+    "value",
+    (
+        "b@b.ca, a@b.ca;b@b.ca c@b.ca",
+        "[b@b.ca, a@b.ca]",
+        ["b@b.ca", "a@b.ca", "b@b.ca", None, 5],
+        "",
+        "[]",
+        ";,",
+        None,
+    ),
+)
+def test_parse_emails_unique_plain(value):
+    """Plain emails are split like parse_list(), in the order given."""
+    results = utils.parse.parse_emails(value, unique=True)
+    expected = utils.parse.parse_list(value, sort=False)
+    assert results == list(dict.fromkeys(expected))
+
+
+def test_parse_emails_unique_named():
+    """The first entry for an address is the one that is kept."""
+    named = '"Doe, Jane" <jane@b.ca>'
+    emails = ([f"b@b.ca, {named}", "jane@b.ca"], "bad@, bad@")
+    assert utils.parse.parse_emails(*emails, unique=True) == [
+        "b@b.ca",
+        named,
+        "bad@",
+    ]
+
+    # Everything is listed unless asked otherwise
+    assert len(utils.parse.parse_emails(*emails)) == 5
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    (
+        ('"a@b.ca, b@b.ca"', ["a@b.ca", "b@b.ca"]),
+        ('"Pat <a@b.ca>, Bob <b@b.ca>"', ["Pat <a@b.ca>", "Bob <b@b.ca>"]),
+        ('"a@b.ca, b@b.ca"; c@b.ca', ["a@b.ca", "b@b.ca", "c@b.ca"]),
+        # Here the quotes are around a name
+        ('"a@b.ca, b@b.ca" <c@b.ca>', ['"a@b.ca, b@b.ca" <c@b.ca>']),
+        ('"a@b.ca, b@b.ca": c@b.ca', ['"a@b.ca, b@b.ca": c@b.ca']),
+    ),
+)
+def test_parse_emails_double_quoted_list(text, expected):
+    """Double quotes can surround a list, a part of it, or a name."""
+    assert utils.parse.parse_emails(text) == expected
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    (
+        ('"Doe, Jane" (work) <a@b.ca>', []),
+        ('"Doe, Jane"(work)<a@b.ca>', []),
+        ('"Doe, Jane" (work): a@b.ca', []),
+        # The address in a name or a comment is not used instead
+        ('"old@b.ca" (work) <a@b.ca>', []),
+        ('"Pat" (old@b.ca) <a@b.ca>', []),
+        ('"Pat" (work <a@b.ca>', []),
+        ('"Pat" (was (old@b.ca)) <a@b.ca>', []),
+        # The next entry is still read
+        ('"Pat" (x, y) <a@b.ca>, p@b.ca', [("", "p@b.ca")]),
+        # A name with no quotes can hold a comment
+        ("Pat (work) <a@b.ca>", [("Pat (work)", "a@b.ca")]),
+        # These are two emails
+        ('"a@b.ca" p@b.ca', [("", "a@b.ca"), ("", "p@b.ca")]),
+    ),
+)
+def test_parse_emails_comment_after_quoted_name(text, expected):
+    """A quoted name needs its address right after it."""
+    found = filter(
+        None, map(utils.parse.is_email, utils.parse.parse_emails(text))
+    )
+    assert [(e["name"], e["full_email"]) for e in found] == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    (
+        '"a@b.ca" (x) ',
+        '"a" (x)',
+        '"a@b.ca"' + " (x)" * 50,
+        '"a" (',
+        "a@b.ca(x)",
+        "((x)",
+        "(" + "(x)" * 50,
+        '"a@b.ca" ((x)) ',
+        '"a"\n (x) ',
+        "(\n@",
+        "a@",
+        "a@" + "b" * 254,
+        '"a\n ',
+        '"a\n b" (x) ',
+        '"a@b.ca" x ',
+        '"a"' + " " * 500,
+        '"a@b.ca" "x"',
+    ),
+)
+def test_parse_emails_comments_are_quick(text):
+    """Long text made of names and comments does not slow us down."""
+    text = text * (60000 // len(text))
+    start = time.monotonic()
+    utils.parse.parse_emails(text)
+    utils.parse.is_email(text)
+    Apprise.instantiate(
+        {"schema": "pingram", "apikey": "pingram_sk_key", "targets": text}
+    )
+    assert time.monotonic() - start < 10
+
+
+@pytest.mark.parametrize(
+    "text, name",
+    (
+        ("C++ <a@b.ca>", "C++"),
+        ("C++: a@b.ca", "C++"),
+        ("A+ Team+ <a@b.ca>", "A+ Team+"),
+        # A + that touches what follows is a space from a URL
+        ("Pat+<a@b.ca>", "Pat"),
+        ("Pat+:a@b.ca", "Pat"),
+        ("Pat + <a@b.ca>", "Pat +"),
+    ),
+)
+def test_is_email_plus_after_name(text, name):
+    """A + at the end of a name is kept when a real space follows it."""
+    result = utils.parse.is_email(text)
+    assert (result["name"], result["full_email"]) == (name, "a@b.ca")
+    assert utils.parse.parse_emails(text) == [text]
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    (
+        # Brackets in a name are kept
+        ("Pat [Ops] <a@b.ca>", ["Pat [Ops] <a@b.ca>"]),
+        ("[Ops] Pat <a@b.ca>, b@b.ca", ["[Ops] Pat <a@b.ca>", "b@b.ca"]),
+        ("[Ops] [EU] <a@b.ca>", ["[Ops] [EU] <a@b.ca>"]),
+        ('"Doe, [x], Pat" <a@b.ca>', ['"Doe, [x], Pat" <a@b.ca>']),
+        # and those around a list are not
+        (
+            '["Doe, [x], Pat" <a@b.ca>], [Jo <b@b.ca>]',
+            ['"Doe, [x], Pat" <a@b.ca>', "Jo <b@b.ca>"],
+        ),
+        # A list inside of another one is not supported
+        ("[[a@b.ca], [b@b.ca]]", ["[[a@b.ca]", "[b@b.ca]]"]),
+        ("[]", []),
+    ),
+)
+def test_parse_emails_square_brackets(text, expected):
+    """Square brackets are only removed when they surround a list."""
+    assert utils.parse.parse_emails(text) == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    ("[", "[]", ",[", "[,", '["', "[\\", ',[\\"', "[a@b.ca],", "[ ", '"[\\"'),
+)
+def test_square_brackets_are_quick(text):
+    """Many square brackets do not slow us down."""
+    start = time.monotonic()
+    utils.parse.remove_list_brackets(text * 50000 + "x")
+    assert time.monotonic() - start < 5
+
+
+@pytest.mark.parametrize("service", sorted(set(EMAIL_SERVICES) - {"pingram"}))
+def test_email_services_default_sender_capitals(service):
+    """Capitals in our own domain never make us a second recipient."""
+    url = EMAIL_SERVICES[service].replace("me@b.ca", "me@B.CA")
+    url = url.replace("pass@b.ca", "pass@B.CA")
+    obj = Apprise.instantiate(
+        url + "?cc=me@B.CA&bcc=me@b.ca", suppress_exceptions=False
+    )
+    assert "B.CA" in url
+    for result in (obj, Apprise.instantiate(obj.url())):
+        assert target_emails(result) == ["me@b.ca"]
+        assert set(result.cc) | set(result.bcc) <= {"me@b.ca"}
+
+        # Our own address is still not written as an option
+        assert "from=" not in result.url()
+
+
+@pytest.mark.parametrize("name", RECIPIENT_NAMES)
+def test_plugin_email_legacy_name_reload(name):
+    """The older name= option keeps any name as it was given."""
+    obj = Apprise.instantiate(
+        "mailtos://me:pass@b.ca/to@b.ca?from=ops@b.ca&name="
+        + NotifyBase.quote(name, safe="")
+    )
+    for result in (obj, Apprise.instantiate(obj.url())):
+        assert tuple(result.from_addr) == (name, "ops@b.ca")
+
+
+@pytest.mark.parametrize("service", sorted(NAMED_SENDER_SERVICES))
+def test_email_services_sender_on_two_lines(service):
+    """A sender has to be on one line."""
+    sender = NotifyBase.quote('"Support:\r\n Billing"\r\n <pat@b.ca>', safe="")
+    with pytest.raises(AppriseImproperlyConfigured):
+        Apprise.instantiate(
+            EMAIL_SERVICES[service] + f"?from={sender}",
+            suppress_exceptions=False,
+        )
+
+
+def test_pingram_long_list_is_quick():
+    """A long list of ids is read in full, and does not slow us down."""
+    start = time.monotonic()
+    obj = Apprise.instantiate(
+        {
+            "schema": "pingram",
+            "apikey": "pingram_sk_key",
+            "targets": "bob " * 40000 + "a@b.ca",
+        }
+    )
+    assert time.monotonic() - start < 10
+    assert len(obj.targets) == 40000
+    assert obj.targets[-1] == {"id": "bob", "email": "a@b.ca"}
+
+
+@pytest.mark.parametrize("service", sorted(EMAIL_SERVICES))
+@pytest.mark.parametrize(
+    "text, expected",
+    (
+        ("pat@b.ca (formerly, old@c.ca, retired)", ["pat@b.ca"]),
+        ("pat@b.ca (formerly\nold@c.ca, retired)", ["pat@b.ca"]),
+        # A comment that has another one inside of it
+        ("pat@b.ca (formerly (work), old@c.ca, retired)", ["pat@b.ca"]),
+        ('pat@b.ca (formerly "Ops (EU)", old@c.ca, retired)', ["pat@b.ca"]),
+        ("old@c.ca(work) <pat@b.ca>", ["pat@b.ca"]),
+        # Only a part of the name is in quotes
+        ('Pat "old@c.ca" Smith <pat@b.ca>', []),
+        ('"old@c.ca" Smith: pat@b.ca', []),
+        ('"old@c.ca" "new@c.ca" <pat@b.ca>', []),
+        # A comment can't be next to a name in quotes, or touch an address
+        ('"old@c.ca" (work) <pat@b.ca>', []),
+        ('"old@c.ca" (Ops (EU)): pat@b.ca', []),
+        ('"old@c.ca"(work) <pat@b.ca>', []),
+        ("pat@b.ca(was, old@c.ca)", []),
+    ),
+)
+def test_email_services_address_in_comment(service, text, expected):
+    """An address in a comment, or in a name, is never emailed."""
+    obj = Apprise.instantiate(
+        EMAIL_SERVICES[service] + "?to=" + NotifyBase.quote(text, safe="")
+    )
+    for result in (obj, Apprise.instantiate(obj.url())):
+        assert target_emails(result) == expected
+        if not expected:
+            # Nobody is left to notify, even by an id
+            assert not result.targets
+            assert result.url().count("old%40c.ca") == 1
+
+
+@pytest.mark.parametrize(
+    "text",
+    (
+        '"a@b.ca"\n<p@b.ca>',
+        '"a@b.ca"\n "p@b.ca"',
+        '"a@b.ca,\n p@b.ca"',
+        '"a@b.ca",\n "p@b.ca"',
+        '"a@b.ca", Pat <p@b.ca>',
+        '"a@b.ca"\n Pat <p@b.ca>',
+        "a@b.ca\n p@b.ca",
+        '"a@b.ca" (Ops (EU)), p@b.ca',
+        '"a@b.ca" (Ops (EU)), Pat (work) <p@b.ca>',
+    ),
+)
+def test_parse_emails_separate_entries(text):
+    """An address on its own is not mistaken for the name of the next one."""
+    found = map(utils.parse.is_email, utils.parse.parse_emails(text))
+    assert [e["full_email"] for e in found if e] == ["a@b.ca", "p@b.ca"]
+
+
+def test_format_email_quotes():
+    """Quotes are only added when the name needs them."""
+    write = utils.parse.format_email
+    assert write("pat@b.ca") == "pat@b.ca"
+    assert write("pat@b.ca", False) == "pat@b.ca"
+    assert write("pat@b.ca", "Pat") == "Pat <pat@b.ca>"
+    assert write("pat@b.ca", "Pat", short=True) == "Pat:pat@b.ca"
+    for short in (True, False):
+        entry = write("pat@b.ca", "Doe, Pat", short=short)
+        assert entry == '"Doe, Pat" <pat@b.ca>'
+
+
+@pytest.mark.parametrize("name", RECIPIENT_NAMES)
+@pytest.mark.parametrize("service", EMAIL_SERVICES)
+@pytest.mark.parametrize("place", ("{}/?", "?to={}&"))
+def test_email_services_names_reload(place, service, name):
+    """Every recipient is the same once the URL is read back."""
+    write = utils.parse.format_email
+    options = "&".join(
+        "{}={}".format(
+            key, NotifyBase.quote(write(f"{key}@b.ca", name), safe="")
+        )
+        for key in ("cc", "bcc", "reply")
+    )
+    if service == "office365":
+        options = options.replace("reply=", "reply_to=")
+
+    url = "{}{}{}".format(
+        EMAIL_SERVICES[service],
+        place.format(NotifyBase.quote(write("to@b.ca", name), safe="")),
+        options,
+    )
+    obj = Apprise.instantiate(url, suppress_exceptions=False)
+    again = Apprise.instantiate(obj.url(), suppress_exceptions=False)
+
+    # Nobody is lost or added, before or after
+    for result in (obj, again):
+        assert target_emails(result) == ["to@b.ca"]
+        assert set(result.cc) == {"cc@b.ca"}
+        assert set(result.bcc) == {"bcc@b.ca"}
+        if service in REPLY_SERVICES:
+            assert "reply@b.ca" in str(result.reply_to)
+
+        # The names are kept wherever the service uses them
+        if service in UNNAMED_SERVICES:
+            assert not hasattr(result, "names")
+            continue
+
+        assert result.names["cc@b.ca"] == name
+        if service in NAMED_REPLY_SERVICES:
+            assert result.names["reply@b.ca"] == name
+
+        if service in ("acs", "postmark", "sendpulse"):
+            assert result.names["to@b.ca"] == name
+
+        elif isinstance(result.targets[0], tuple):
+            assert result.targets == [(name, "to@b.ca")]
+
+
+# Recipients the way people type them, and who is to be emailed
+TYPED_RECIPIENTS = (
+    # An address used as a name
+    ("me@c.ca: jane@b.ca", ["jane@b.ca"]),
+    ("me@c.ca <jane@b.ca>", ["jane@b.ca"]),
+    # Quotes and brackets around a whole list, or an entry
+    ("'alice@b.ca', 'bob@b.ca'", ["alice@b.ca", "bob@b.ca"]),
+    ('"alice@b.ca", "bob@b.ca"', ["alice@b.ca", "bob@b.ca"]),
+    ('alice@b.ca, "bob@b.ca"', ["alice@b.ca", "bob@b.ca"]),
+    ('"alice@b.ca, bob@b.ca"', ["alice@b.ca", "bob@b.ca"]),
+    ('"alice@b.ca bob@b.ca"', ["alice@b.ca", "bob@b.ca"]),
+    ('"a@b.ca, b@b.ca", c@b.ca', ["a@b.ca", "b@b.ca", "c@b.ca"]),
+    ("alice@b.ca, 'bob@b.ca'", ["alice@b.ca", "bob@b.ca"]),
+    ("[alice@b.ca, bob@b.ca]", ["alice@b.ca", "bob@b.ca"]),
+    ("[a@b.ca],[b@b.ca]", ["a@b.ca", "b@b.ca"]),
+    ("[a@b.ca] [b@b.ca], c@b.ca", ["a@b.ca", "b@b.ca", "c@b.ca"]),
+    ("[a@b.ca][b@b.ca, c@b.ca]", ["a@b.ca", "b@b.ca", "c@b.ca"]),
+    # Every way to separate one from the next
+    ("a@b.ca,b@b.ca", ["a@b.ca", "b@b.ca"]),
+    ("a@b.ca; b@b.ca", ["a@b.ca", "b@b.ca"]),
+    ("a@b.ca c@b.ca b@b.ca", ["a@b.ca", "b@b.ca", "c@b.ca"]),
+    # Comments
+    ("pat@b.ca (at work)", ["pat@b.ca"]),
+    ("pat@b.ca (formerly old@b.ca retired)", ["pat@b.ca"]),
+    # Addresses holding characters a URL uses
+    ("sales/eu@b.ca", ["sales/eu@b.ca"]),
+    ("o'brien@b.ca, a+b@b.ca", ["a+b@b.ca", "o'brien@b.ca"]),
+    # An apostrophe that starts an address belongs to it
+    ("'alice@b.ca", ["'alice@b.ca"]),
+    ("<'alice@b.ca>", ["'alice@b.ca"]),
+    ("a@b.ca, 'alice@b.ca", ["'alice@b.ca", "a@b.ca"]),
+)
+
+
+@pytest.mark.parametrize("text, expected", TYPED_RECIPIENTS)
+@pytest.mark.parametrize("service", EMAIL_SERVICES)
+@pytest.mark.parametrize("place", ("{}/", "?to={}"))
+def test_email_services_typed_recipients(place, service, text, expected):
+    """Every service emails the same people for the same text."""
+    if service == "pingram" and ("(" in text or "me@c.ca" in text):
+        pytest.skip("Pingram reads words with no quotes as recipient ids")
+
+    if (service, place) == ("office365", "{}/") and (
+        text[-1] in ")]'\"" or text[0] in '["'
+    ):
+        pytest.skip("Office 365 keeps this as part of the secret")
+
+    url = EMAIL_SERVICES[service] + place.format(
+        NotifyBase.quote(text, safe="")
+    )
+    obj = Apprise.instantiate(url, suppress_exceptions=False)
+    assert target_emails(obj) == expected
+
+    again = Apprise.instantiate(obj.url(), suppress_exceptions=False)
+    assert target_emails(again) == expected
+
+
+@pytest.mark.parametrize(
+    "ending",
+    (
+        "part2,foo@bar.ca",
+        "foo@bar.ca,part2",
+        "part2;foo@bar.ca",
+        "foo@bar.ca part2",
+        "##,foo@bar.ca",
+        ",foo@bar.ca",
+        "(x),foo@bar.ca",
+        "[foo@bar.ca]",
+    ),
+)
+def test_office365_secret_kept_whole(ending):
+    """A secret that has a slash and an address in it is never cut short."""
+    obj = Apprise.instantiate(
+        "o365://me@b.ca/ab-cd-ef-gh/aa-bb-cc-dd/abcd1234/{}/to@b.ca".format(
+            NotifyBase.quote(ending, safe="")
+        )
+    )
+    for result in (obj, Apprise.instantiate(obj.url())):
+        assert result.secret == f"abcd1234/{ending}"
+        assert target_emails(result) == ["to@b.ca"]
+        assert not result.invalid_targets
+
+    # No part of it is shown when it is to be hidden
+    assert "part2" not in obj.url(privacy=True)
+    assert "bar.ca" not in obj.url(privacy=True)
+
+
+@pytest.mark.parametrize(
+    "value", ("sales%20eu", "sales/eu", "sales?eu", "sales#eu", "a%2Fb", "a+b")
+)
+def test_office365_url_decoded_once(value):
+    """Every part of the URL is the same once it is read back."""
+    address = f"{value}@b.ca"
+    obj = Apprise.instantiate(
+        {
+            "schema": "o365",
+            "source": address,
+            "tenant": "ab-cd-ef-gh",
+            "client_id": "aa-bb-cc-dd",
+            "secret": value,
+            "targets": [address],
+        },
+        suppress_exceptions=False,
+    )
+    again = Apprise.instantiate(obj.url(), suppress_exceptions=False)
+    for result in (obj, again):
+        assert result.source == address
+        assert result.secret == value
+        assert result.targets == [(False, address)]
+
+
+@mock.patch("requests.get")
+@mock.patch("requests.post")
+def test_office365_sender_in_request(mock_post, mock_get):
+    """A sender with a # in it is escaped in the requests to Microsoft."""
+    response = mock.Mock(
+        status_code=202,
+        content=b'{"access_token": "abc", "expires_in": 3600}',
+        headers={},
+    )
+    mock_post.return_value = response
+    mock_get.return_value = response
+    obj = Apprise.instantiate(
+        EMAIL_SERVICES["office365"] + "to@b.ca?from=pat_c.ca%23EXT%23@b.ca"
+    )
+    assert obj.notify("body") is True
+    assert mock_post.call_args[0][0].endswith(
+        "/users/pat_c.ca%23EXT%23@b.ca/sendMail"
+    )
+
+
+def test_office365_named_list_with_secret():
+    """A list of names is read from the path if the secret is elsewhere."""
+    text = NotifyBase.quote("Pat <pat@b.ca>, Bob <bob@c.ca>", safe="")
+    obj = Apprise.instantiate(
+        f"o365://me@b.ca/ab-cd-ef-gh/aa-bb-cc-dd/{text}?oauth_secret=abcd"
+    )
+    for result in (obj, Apprise.instantiate(obj.url())):
+        assert result.secret == "abcd"
+        assert sorted(result.targets) == [
+            ("Bob", "bob@c.ca"),
+            ("Pat", "pat@b.ca"),
+        ]
+
+
+@pytest.mark.parametrize(
+    "path, expected",
+    (
+        ("pat@b.ca/other", ["pat@b.ca"]),
+        ("other/pat@b.ca", ["pat@b.ca"]),
+        ("a@b.ca/other/c@b.ca", ["a@b.ca", "c@b.ca"]),
+    ),
+)
+def test_office365_recipients_with_secret(path, expected):
+    """All recipients are found, and nothing else in the path is shown."""
+    obj = Apprise.instantiate(
+        f"o365://me@b.ca/ab-cd-ef-gh/aa-bb-cc-dd/{path}?oauth_secret=abcd"
+    )
+    for result in (obj, Apprise.instantiate(obj.url())):
+        assert result.secret == "abcd"
+        assert target_emails(result) == expected
+        assert not result.invalid_targets
+        assert "other" not in result.url()
+
+
+@pytest.mark.parametrize(
+    "path", ("other,pat@b.ca", "pat@b.ca,other", "Pat <pat@b.ca>,other")
+)
+def test_office365_unused_path_stays_hidden(path):
+    """Path text that is not all emails is never used, saved or shown."""
+    path = NotifyBase.quote(path, safe="")
+    obj = Apprise.instantiate(
+        f"o365://me@b.ca/ab-cd-ef-gh/aa-bb-cc-dd/{path}?oauth_secret=abcd"
+    )
+    for result in (obj, Apprise.instantiate(obj.url())):
+        assert result.secret == "abcd"
+        assert target_emails(result) == ["me@b.ca"]
+        assert not result.invalid_targets
+        assert "other" not in result.url(privacy=True)
+
+
+@pytest.mark.parametrize("key", ("to", "cc", "bcc", "reply_to"))
+def test_office365_plus_in_address(key):
+    """A + is a space in these URLs, so one in an address is encoded."""
+    obj = Apprise.instantiate(
+        EMAIL_SERVICES["office365"] + f"?{key}=sam%2Balerts@b.ca"
+    )
+    for result in (obj, Apprise.instantiate(obj.url())):
+        found = target_emails(result) if key == "to" else getattr(result, key)
+        assert list(found) == ["sam+alerts@b.ca"]
+
+
+@pytest.mark.parametrize(
+    "targets, expected",
+    (
+        (["a@b.ca", None, 5], ["a@b.ca"]),
+        (["a@b.ca", ["b@b.ca", ("c@b.ca",)]], ["a@b.ca", "b@b.ca", "c@b.ca"]),
+        ({"a@b.ca"}, ["a@b.ca"]),
+        (5, []),
+    ),
+)
+def test_pingram_target_lists(targets, expected):
+    """Lists inside of lists are read, and anything not text is ignored."""
+    obj = Apprise.instantiate(
+        {"schema": "pingram", "apikey": "pingram_sk_key", "targets": targets},
+        suppress_exceptions=False,
+    )
+    assert target_emails(obj) == expected
+
+
+@pytest.mark.parametrize("service", sorted(UNNAMED_SERVICES))
+def test_email_services_send_once(service):
+    """The same address is emailed once, even if its names differ."""
+    text = NotifyBase.quote("Pat <a@b.ca>, Jane <a@b.ca>", safe="")
+    for place in (f"{text}/", f"?to={text}"):
+        obj = Apprise.instantiate(EMAIL_SERVICES[service] + place)
+        assert obj.targets == ["a@b.ca"]
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    (
+        # An id goes with the email or phone number after it
+        (
+            "@alice pat@b.ca, Bob <bob@b.ca>",
+            [
+                {"id": "alice", "email": "pat@b.ca"},
+                {"id": "Bob", "email": "bob@b.ca"},
+            ],
+        ),
+        (
+            "@alice a@b.ca +15551234567 @bob",
+            [
+                {"id": "alice", "email": "a@b.ca", "number": "+15551234567"},
+                {"id": "bob"},
+            ],
+        ),
+        # Quotes around an email do not matter
+        (
+            "alice \"a@b.ca\", bob 'b@b.ca'",
+            [
+                {"id": "alice", "email": "a@b.ca"},
+                {"id": "bob", "email": "b@b.ca"},
+            ],
+        ),
+        # A name in double quotes is not an id
+        (
+            '@alice "Doe, Jane" <jane@b.ca>, "Ops: b@b.ca": c@b.ca',
+            [{"id": "alice", "email": "jane@b.ca"}, {"email": "c@b.ca"}],
+        ),
+        # When an email is refused, the id ahead of it is not used either
+        ('@alice "old@c.ca" (Ops (EU)) <a@b.ca>', []),
+        # A comment after an email is not used
+        (
+            "@alice a@b.ca (was (EU), old@c.ca)",
+            [{"id": "alice", "email": "a@b.ca"}],
+        ),
+        ('alice "old@c.ca" Smith <a@b.ca>, b@b.ca', [{"email": "b@b.ca"}]),
+        ("alice alice@, b@b.ca", [{"email": "b@b.ca"}]),
+        ("alice +15551234567 alice@, b@b.ca", [{"email": "b@b.ca"}]),
+        ("b@b.ca, alice alice@", [{"email": "b@b.ca"}]),
+        # An entry of its own is skipped on its own
+        ("alice, bad!, a@b.ca", [{"id": "alice", "email": "a@b.ca"}]),
+        # Slashes stay in the address
+        (
+            "@alice sales/eu@b.ca",
+            [{"id": "alice", "email": "sales/eu@b.ca"}],
+        ),
+        # Each recipient in its own square brackets
+        (
+            "[alice, pat@b.ca], [bob, sam@c.ca]",
+            [
+                {"id": "alice", "email": "pat@b.ca"},
+                {"id": "bob", "email": "sam@c.ca"},
+            ],
+        ),
+    ),
+)
+def test_pingram_recipient_groups(text, expected):
+    """Ids, emails and phone numbers stay with the right recipient."""
+    obj = Apprise.instantiate(
+        EMAIL_SERVICES["pingram"] + NotifyBase.quote(text, safe="")
+    )
+    assert obj.targets == expected
+    assert Apprise.instantiate(obj.url()).targets == expected
+
+
+@pytest.mark.parametrize(
+    "name", ("Support: old@b.ca", "old@b.ca", "C++", "Doe, Jane", "Ops")
+)
+def test_plugin_email_sender_name_reload(name):
+    """A sender's name never becomes the address that is emailed."""
+    sender = utils.parse.format_email("me@b.ca", name)
+    obj = Apprise.instantiate(
+        "mailtos://me:pass@b.ca/me@b.ca?from="
+        + NotifyBase.quote(sender, safe="")
+    )
+    for result in (obj, Apprise.instantiate(obj.url())):
+        assert tuple(result.from_addr) == (name, "me@b.ca")
+        assert result.targets == [(False, "me@b.ca")]
+
+
+def sender_details(obj):
+    """Returns the name and address a service sends from."""
+    if isinstance(obj.from_addr, (list, tuple)):
+        name, address = obj.from_addr
+
+    else:
+        address = obj.from_addr
+        name = getattr(obj, "from_name", None) or obj.names.get(address)
+
+    return name, address
+
+
+@pytest.mark.parametrize("name", ("old@c.ca", "Ops: old@c.ca", "C++", "Pat"))
+@pytest.mark.parametrize("service", sorted(NAMED_SENDER_SERVICES))
+def test_email_services_sender_name_reload(service, name):
+    """A sender's name never becomes its address, or moves other details."""
+    sender = utils.parse.format_email("me@b.ca", name)
+    obj = Apprise.instantiate(
+        EMAIL_SERVICES[service] + "?from=" + NotifyBase.quote(sender, safe="")
+    )
+    result = Apprise.instantiate(obj.url())
+    assert sender_details(obj) == (name, "me@b.ca")
+    assert sender_details(result) == (name, "me@b.ca")
+    assert target_emails(result) == target_emails(obj)
+    assert result.url_identifier == obj.url_identifier
+    assert result.invalid_targets == obj.invalid_targets
+
+
+@pytest.mark.parametrize("user", ("a/b", "a#b", "a?b", "a%41", "a+b", "o'b"))
+@pytest.mark.parametrize("service", sorted(set(EMAIL_SERVICES) - {"pingram"}))
+def test_email_services_sender_escaped(service, user):
+    """A sender holding characters used by URLs is read back the same."""
+    login = NotifyBase.quote(user, safe="")
+    url = (
+        EMAIL_SERVICES[service]
+        .replace("//me:pass@", f"//{login}:pass@")
+        .replace("me@b.ca", f"{login}@b.ca")
+    )
+    obj = Apprise.instantiate(url)
+    result = Apprise.instantiate(obj.url())
+    assert target_emails(obj) == [f"{user}@b.ca"]
+    assert target_emails(result) == [f"{user}@b.ca"]
+    assert result.url_identifier == obj.url_identifier
+    assert not result.invalid_targets
+
+
+@pytest.mark.parametrize("name", ("old@c.ca", "Ops: old@c.ca", "C++"))
+@mock.patch("requests.post")
+def test_office365_sender_name_reload(mock_post, name):
+    """The sender's name is kept, and only its address is in the request."""
+    mock_post.return_value = mock.Mock(
+        status_code=200,
+        content='{"access_token": "abcd", "expires_in": 3600}',
+    )
+    sender = NotifyBase.quote(
+        utils.parse.format_email("me@b.ca", name), safe=""
+    )
+    obj = Apprise.instantiate(EMAIL_SERVICES["office365"] + f"?from={sender}")
+    for result in (obj, Apprise.instantiate(obj.url())):
+        assert result.source == "me@b.ca"
+        assert result.from_name == name
+        assert target_emails(result) == ["me@b.ca"]
+        assert result.secret == "abcd1234"
+        result.notify(body="body")
+        assert "/users/me@b.ca/" in mock_post.call_args[0][0]
+
+
+@pytest.mark.parametrize("name", ("old@c.ca", "Ops: old@c.ca"))
+@pytest.mark.parametrize("option", ("", "?from="))
+def test_sendpulse_secret_stays_hidden(name, option):
+    """A name that reads as an email never moves the id and secret."""
+    text = NotifyBase.quote(utils.parse.format_email("me@b.ca", name), safe="")
+    obj = Apprise.instantiate(EMAIL_SERVICES["sendpulse"] + option + text)
+    for result in (obj, Apprise.instantiate(obj.url())):
+        assert result.from_addr == "me@b.ca"
+        assert result.client_id == "abcd"
+        assert result.client_secret == "efgh"
+        assert not result.invalid_targets
+        assert "efgh" not in result.url(privacy=True)
+
+
+@pytest.mark.parametrize(
+    "path, name, address",
+    (
+        # The sender is in the URL, and in an option
+        ("me@b.ca/abcd/efgh/to@c.ca?user=sam@c.ca", None, "sam@c.ca"),
+        ("me:pw@b.ca/abcd/efgh/to@c.ca?user=sam@c.ca", None, "sam@c.ca"),
+        ("me@b.ca/abcd/efgh/to@c.ca?user=Pat<sam@c.ca>", "Pat", "sam@c.ca"),
+        ("me@b.ca/abcd/efgh/to@c.ca?from=sam@c.ca", None, "sam@c.ca"),
+        ("me@b.ca/abcd/efgh/to@c.ca?user=sam", None, "sam@b.ca"),
+        # The sender is only in an option
+        ("abcd/efgh/to@c.ca?user=sam@c.ca", None, "sam@c.ca"),
+        ("abcd/efgh/to@c.ca?user=Pat<sam@c.ca>", "Pat", "sam@c.ca"),
+        ("abcd/efgh/to@c.ca?from=sam@c.ca", None, "sam@c.ca"),
+        ("b.ca/abcd/efgh/to@c.ca?user=sam", None, "sam@b.ca"),
+        ("?id=abcd&secret=efgh&user=sam@c.ca&to=to@c.ca", None, "sam@c.ca"),
+        (
+            "abcd/efgh/to@c.ca?user=%22old@d.ca%22%20<sam@c.ca>",
+            "old@d.ca",
+            "sam@c.ca",
+        ),
+        # Both options; the address in from= is used first
+        ("abcd/efgh/to@c.ca?from=sam@c.ca&user=bob", None, "sam@c.ca"),
+        ("abcd/efgh/to@c.ca?from=sam@c.ca&user=me@b.ca", None, "sam@c.ca"),
+        ("abcd/efgh/to@c.ca?from=Pat&user=sam@c.ca", "Pat", "sam@c.ca"),
+        (
+            "me@b.ca/abcd/efgh/to@c.ca?from=Pat&user=sam@c.ca",
+            "Pat",
+            "sam@c.ca",
+        ),
+    ),
+)
+def test_sendpulse_sender_options(path, name, address):
+    """from= and user= set the sender, and never move the id and secret."""
+    obj = Apprise.instantiate(f"sendpulse://{path}")
+    for result in (obj, Apprise.instantiate(obj.url())):
+        assert result.from_addr == address
+        assert result.names[address] == (name or result.app_id)
+        assert result.client_id == "abcd"
+        assert result.client_secret == "efgh"
+        assert result.targets == ["to@c.ca"]
+        assert not result.invalid_targets
+        assert "efgh" not in result.url(privacy=True)
+
+
+@pytest.mark.parametrize(
+    "source, mode, shown",
+    (
+        ("me@outlook.com", "org", True),
+        ("me@outlook.com", "personal", True),
+        ("me@b.ca", "personal", True),
+        # An organization is the default here, so it is left out
+        ("me@b.ca", "org", False),
+    ),
+)
+def test_office365_mode_reload(source, mode, shown):
+    """The chosen mode is kept, and so are the details that rely on it."""
+    tenant = "ab-cd-ef-gh/" if mode == "org" else ""
+    obj = Apprise.instantiate(
+        f"o365://{source}/{tenant}aa-bb-cc-dd/abcd1234/to@c.ca?mode={mode}"
+    )
+    assert ("mode=" in obj.url()) is shown
+    for result in (obj, Apprise.instantiate(obj.url())):
+        assert result.mode == mode
+        assert result.tenant == (tenant.rstrip("/") or None)
+        assert result.client_id == "aa-bb-cc-dd"
+        assert result.secret == "abcd1234"
+        assert target_emails(result) == ["to@c.ca"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    (
+        "Pat <pat@b.ca> (was (at work), old@b.ca)",
+        'pat@b.ca (was ("old@b.ca"))',
+        '"Pat <pat@b.ca> (was (at work), old@b.ca)"',
+        "Pat (was (at work), old@b.ca) <pat@b.ca>",
+        "Pat (Ops (EU)) <pat@b.ca>",
+        "pat@b.ca (at work (EU))",
+        '"Pat ((" <pat@b.ca>',
+        "Pat ( <pat@b.ca>",
+        "pat@b.ca (work), (home)",
+    ),
+)
+def test_parse_emails_nested_comments(text):
+    """An address inside of a comment is never used."""
+    found = utils.parse.parse_emails(text, store_unparseable=False)
+    assert [utils.parse.is_email(entry)["full_email"] for entry in found] == [
+        "pat@b.ca"
+    ]
+
+
+@pytest.mark.parametrize("service", sorted(EMAIL_SERVICES))
+def test_email_services_comment_reported(service):
+    """A comment that holds an address is refused, and kept in the URL."""
+    comment = "(was (work), old@c.ca)"
+    text = NotifyBase.quote(f"a@b.ca {comment}, Pat <pat@b.ca>", safe="")
+    obj = Apprise.instantiate(EMAIL_SERVICES[service] + f"?to={text}")
+    for result in (obj, Apprise.instantiate(obj.url())):
+        assert target_emails(result) == ["a@b.ca", "pat@b.ca"]
+        invalid = getattr(result, "invalid_targets", None)
+        assert (invalid or result._invalid_targets) == [comment]
+
+
+# These accept ?from=; the others use the address that is in their URL
+SENDER_SERVICES = NAMED_SENDER_SERVICES | {"acs", "office365", "pingram"}
+
+
+@pytest.mark.parametrize("name", ("", "&name=Ops"))
+@pytest.mark.parametrize(
+    "sender",
+    (
+        # More than one sender
+        "a@c.ca, Pat <pat@c.ca>",
+        "a@c.ca; pat@c.ca",
+        "a@c.ca Pat <pat@c.ca>",
+        # An address that can't be used as it is
+        "Pat <pat@c.ca> (work)",
+        "pat@c.ca(work)",
+        "pat@c.ca.",
+        "pat@bad..ca",
+    ),
+)
+@pytest.mark.parametrize("service", sorted(SENDER_SERVICES))
+def test_email_services_unusable_sender(service, sender, name):
+    """A sender that can't be used never falls back to another address."""
+    url = EMAIL_SERVICES[service] + "?from=" + NotifyBase.quote(sender) + name
+    with pytest.raises(AppriseImproperlyConfigured):
+        Apprise.instantiate(url, suppress_exceptions=False)
+
+
+@pytest.mark.parametrize("service", ("brevo", "mailersend", "sendgrid"))
+def test_email_services_one_from_email(service):
+    """A list is refused when it is passed in as the sender."""
+    url = EMAIL_SERVICES[service]
+    results = Apprise.instantiate(url).parse_url(url)
+    results["schema"] = service
+    results["from_email"] = "Pat <pat@c.ca>"
+    assert Apprise.instantiate(dict(results)).from_email == "pat@c.ca"
+
+    results["from_email"] = "a@c.ca, Pat <pat@c.ca>"
+    with pytest.raises(AppriseImproperlyConfigured):
+        Apprise.instantiate(results, suppress_exceptions=False)
+
+
+@pytest.mark.parametrize("sender", ("pat@c.ca,", "Pat <pat@c.ca>;"))
+@pytest.mark.parametrize("service", sorted(SENDER_SERVICES))
+def test_email_services_sender_outer_commas(service, sender):
+    """Commas and semicolons around the sender are ignored."""
+    obj = Apprise.instantiate(
+        EMAIL_SERVICES[service] + "?from=" + NotifyBase.quote(sender)
+    )
+    for result in (obj, Apprise.instantiate(obj.url())):
+        address = getattr(result, "from_email", None) or result.from_addr
+        if isinstance(address, tuple):
+            address = address[1]
+
+        assert address == "pat@c.ca"
+
+
+@pytest.mark.parametrize("service", ("brevo", "mailersend", "ses"))
+def test_email_services_one_reply_to(service):
+    """These take one Reply-To address, so a list of them is refused."""
+    url = EMAIL_SERVICES[service] + "?reply="
+    obj = Apprise.instantiate(url + NotifyBase.quote("Pat <pat@c.ca>"))
+    assert obj.reply_to in ("pat@c.ca", ("Pat", "pat@c.ca"))
+
+    reply = NotifyBase.quote("a@c.ca, Pat <pat@c.ca>")
+    with pytest.raises(AppriseImproperlyConfigured):
+        Apprise.instantiate(url + reply, suppress_exceptions=False)
+
+
+def test_pingram_one_reply_to():
+    """A Reply-To that can't be used is reported and left out."""
+    url = EMAIL_SERVICES["pingram"] + "to@b.ca?reply="
+    obj = Apprise.instantiate(url + NotifyBase.quote("Pat <pat@c.ca>"))
+    assert obj.reply_to == {"senderName": "Pat", "senderEmail": "pat@c.ca"}
+
+    for reply in ("a@c.ca, Pat <pat@c.ca>", "Pat"):
+        with mock.patch("apprise.plugins.pingram.NotifyPingram.logger") as log:
+            obj = Apprise.instantiate(url + NotifyBase.quote(reply))
+
+        assert obj.reply_to == {}
+        assert "Reply-To" in str(log.warning.mock_calls)
+
+
+def test_office365_personal_sender_outer_comma():
+    """A comma after the sender does not change the mode or the details."""
+    obj = Apprise.instantiate(
+        "o365://me@b.ca/aa-bb-cc-dd/abcd1234/to@c.ca?from=me@outlook.com,"
+    )
+    for result in (obj, Apprise.instantiate(obj.url())):
+        assert result.mode == "personal"
+        assert result.source == "me@outlook.com"
+        assert result.client_id == "aa-bb-cc-dd"
+        assert result.secret == "abcd1234"
+
+
+@pytest.mark.parametrize(
+    "sender, expected",
+    (
+        ("Pat <pat@c.ca>", "Ops <pat@c.ca>"),
+        ("pat@c.ca,", "Ops <pat@c.ca>"),
+        ("Pat", "Ops <Pat>"),
+        # There is nothing to keep
+        (",", "Ops"),
+        (None, "Ops"),
+        # A sender that can't be used is left as it is
+        ("a@c.ca, Pat <pat@c.ca>", "a@c.ca, Pat <pat@c.ca>"),
+        ("Pat <pat@bad..ca>", "Pat <pat@bad..ca>"),
+    ),
+)
+def test_rename_sender(sender, expected):
+    """rename_sender() replaces the name, and never hides a bad sender."""
+    assert utils.parse.rename_sender(sender, "Ops") == expected
+
+
+@pytest.mark.parametrize("service", ("email", "mailgun", "sendpulse"))
+def test_email_services_sender_forms(service):
+    """from= takes a name, an address or both, and ignores outer commas."""
+    for sender, expected in (
+        ("pat@c.ca,", (None, "pat@c.ca")),
+        ("Pat <pat@c.ca>;", ("Pat", "pat@c.ca")),
+        ("Ops @ Home", ("Ops @ Home", "me@b.ca")),
+        # There is nothing to use, so the defaults are kept
+        (",", ("Apprise", "me@b.ca")),
+    ):
+        obj = Apprise.instantiate(
+            EMAIL_SERVICES[service] + "?from=" + NotifyBase.quote(sender)
+        )
+        for result in (obj, Apprise.instantiate(obj.url())):
+            name, address = sender_details(result)
+            assert address == expected[1]
+            # SendPulse uses our own name when there isn't one
+            assert name == expected[0] or (
+                not expected[0] and name in (False, "Apprise")
+            )
+            assert target_emails(result) == [address]
+
+
+@pytest.mark.parametrize("service", ("email", "mailgun", "sendpulse"))
+def test_email_services_number_as_sender(service):
+    """A number given as the sender is used as its name."""
+    results = Apprise.instantiate(EMAIL_SERVICES[service]).parse_url(
+        EMAIL_SERVICES[service]
+    )
+    results.update({"schema": EMAIL_SERVICES[service].split(":")[0]})
+    results["from_addr"] = 5
+    obj = Apprise.instantiate(results, suppress_exceptions=False)
+    for result in (obj, Apprise.instantiate(obj.url())):
+        assert sender_details(result) == ("5", "me@b.ca")
+
+
+def test_office365_number_as_source():
+    """A number given as the source is read as text."""
+    obj = Apprise.instantiate(
+        {
+            "schema": "o365",
+            "source": 5,
+            "tenant": "ab-cd-ef-gh",
+            "client_id": "aa-bb-cc-dd",
+            "secret": "abcd1234",
+            "targets": "to@c.ca",
+        },
+        suppress_exceptions=False,
+    )
+    assert obj.source == "5"
+    assert obj.url().startswith("azure://5/")
+
+
+@pytest.mark.parametrize("count", (0, 1, 500))
+def test_office365_ignored_path_entries(count):
+    """Skipped entries are reported once, without showing what they hold."""
+    url = "o365://me@b.ca/ab-cd-ef-gh/aa-bb-cc-dd/{}to@c.ca?{}".format(
+        "old-secret/" * count, "oauth_secret=abcd1234"
+    )
+    with mock.patch("apprise.plugins.office365.NotifyOffice365.logger") as log:
+        results = office365.NotifyOffice365.parse_url(url)
+
+    assert results["targets"] == ["to@c.ca"]
+    assert results["secret"] == "abcd1234"
+    assert log.warning.call_count == (1 if count else 0)
+    assert not count or log.warning.call_args[0][1] == count
+    assert "old-secret" not in str(log.mock_calls)
+
+
+@pytest.mark.parametrize("option", ("to", "cc", "bcc", "reply", "from"))
+@pytest.mark.parametrize("service", sorted(EMAIL_SERVICES))
+def test_email_services_log_on_one_line(service, option):
+    """A new line in a refused address never starts a line in the log."""
+    if service == "office365" and option == "reply":
+        option = "reply_to"
+
+    text = "a@b.ca (x (y)\r\nFAKE\r\n z@c.ca)"
+    messages = []
+    handler = logging.Handler()
+    handler.emit = lambda record: messages.append(record.getMessage())
+
+    logger = logging.getLogger("apprise")
+    logger.addHandler(handler)
+    logging.disable(logging.NOTSET)
+    try:
+        Apprise.instantiate(
+            EMAIL_SERVICES[service]
+            + f"?{option}="
+            + NotifyBase.quote(text, safe="")
+        )
+
+    finally:
+        logging.disable(logging.CRITICAL)
+        logger.removeHandler(handler)
+
+    refused = [message for message in messages if "FAKE" in message]
+    assert not any("\n" in message for message in refused)
+
+    # Every service reports a recipient that it refused
+    assert refused or option != "to"
+
+
+@pytest.mark.parametrize("short", (True, False))
+def test_format_emails_keeps_every_entry(short):
+    """No name in a list changes how the others are read."""
+    names = {f"u{no}@b.ca": name for no, name in enumerate(RECIPIENT_NAMES)}
+    entries = utils.parse.parse_emails(
+        utils.parse.format_emails(names, names, short=short)
+    )
+    results = [utils.parse.is_email(entry) for entry in entries]
+    assert {r["full_email"]: r["name"] for r in results} == names
+
+
+def test_is_email_domain_capitals():
+    """Only the domain of an address loses its capitals."""
+    result = utils.parse.is_email("Pat <Tag+Pat@Example.COM>")
+    assert result["name"] == "Pat"
+    assert result["full_email"] == "Tag+Pat@example.com"
+    assert result["email"] == "Pat@example.com"
+    assert result["domain"] == "example.com"
+
+
+@pytest.mark.parametrize("service", sorted(EMAIL_SERVICES))
+def test_email_services_decode_options_once(service):
+    """A percent sign in an option, header or token is kept."""
+    plugin = type(Apprise.instantiate(EMAIL_SERVICES[service]))
+
+    # %2541 is read as %41, which would be an A if it was decoded again
+    options = [*plugin.template_args, "%2Bx-%2541", ":x-%2541"]
+    results = plugin.parse_url(
+        EMAIL_SERVICES[service]
+        + "?"
+        + "&".join(f"{option}=zq%2541" for option in options)
+    )
+    assert results["qsd+"] == {"x-%41": "zq%41"}
+    assert results["qsd:"] == {"x-%41": "zq%41"}
+
+    # Look at everything that was read, other than the URL itself
+    del results["url"]
+    assert "zq%41" in str(results)
+    assert "zqA" not in str(results)
+    assert "x-A" not in str(results)
+
+
+def copied_emails(service, data):
+    """Returns the (cc, bcc) addresses found in a request, sorted."""
+    find = re.compile(r"[a-z]+@c\.ca").findall
+
+    if service == "mailgun":
+        fields = data
+
+    elif service == "ses":
+        # The CC list is in the email itself, which is sent as base64
+        fields = dict(parse_qsl(data))
+        message = message_from_string(
+            b64decode(fields.pop("RawMessage.Data")).decode("utf-8")
+        )
+        assert "Bcc" not in message
+        fields["cc"] = message.get("Cc", "")
+
+    else:
+        fields = loads(data)
+
+    # Find the lists, as each service keeps them in a different place
+    found = {"cc": [], "bcc": []}
+    entries = [fields]
+    while entries:
+        entry = entries.pop()
+        if isinstance(entry, list):
+            entries.extend(entry)
+
+        elif isinstance(entry, dict):
+            for key, value in entry.items():
+                name = re.match("b?cc", key.lower())
+                if name:
+                    found[name.group()] += find(str(value))
+                else:
+                    entries.append(value)
+
+    if service in ("ses", "sparkpost"):
+        # These have no BCC list. The email is sent to everyone, and those
+        # left out of its "To" and "Cc" are the blind copies
+        everyone = (
+            [v for k, v in fields.items() if k.startswith("Destinations")]
+            if service == "ses"
+            else [r["address"]["email"] for r in fields["recipients"]]
+        )
+        found["bcc"] = find(str(everyone[1:]))
+        for address in found["cc"]:
+            found["bcc"].remove(address)
+
+    return sorted(found["cc"]), sorted(found["bcc"])
+
+
+@pytest.mark.parametrize(
+    "options, first, second",
+    (
+        # The second recipient is also the only copy
+        ("cc=copy@c.ca", (["copy@c.ca"], []), ([], [])),
+        ("bcc=copy@c.ca", ([], ["copy@c.ca"]), ([], [])),
+        # An address in both lists is only a blind copy
+        (
+            "cc=copy@c.ca,both@c.ca&bcc=both@c.ca",
+            (["copy@c.ca"], ["both@c.ca"]),
+            ([], ["both@c.ca"]),
+        ),
+        # Capitals in a domain do not make it a different address
+        (
+            "cc=copy@C.ca,both@C.CA&bcc=both@c.ca",
+            (["copy@c.ca"], ["both@c.ca"]),
+            ([], ["both@c.ca"]),
+        ),
+    ),
+)
+@pytest.mark.parametrize("service", sorted(set(EMAIL_SERVICES) - {"email"}))
+def test_email_services_copied_recipients(service, options, first, second):
+    """Each email holds the right CC and BCC lists."""
+    obj = Apprise.instantiate(
+        EMAIL_SERVICES[service]
+        + f"?to=first@c.ca,copy@c.ca&{options}&batch=no"
+    )
+    obj.request_rate_per_sec = 0
+
+    # Read each request as it is sent, as a payload may be used again
+    sent = []
+
+    def post(*args, **kwargs):
+        data = kwargs["data"]
+        data = data.decode("utf-8") if isinstance(data, bytes) else data
+
+        # Ignore requests that only log in
+        if "c.ca" in NotifyBase.unquote(str(data)):
+            sent.append(copied_emails(service, data))
+
+        content = {"access_token": "abcd", "expires_in": 3600, "id": "a"}
+        return mock.Mock(
+            status_code=requests.codes.ok,
+            content=dumps(content).encode("utf-8"),
+            text=dumps(content),
+            headers={},
+            json=mock.Mock(return_value=content),
+        )
+
+    with mock.patch("requests.post", side_effect=post):
+        obj.send(body="body", title="title")
+
+    assert sent == [first, second]
+
+
+def test_plugin_email_long_sender_is_quick():
+    """A very long name is not searched for addresses it can't hold."""
+    with mock.patch("apprise.utils.parse.parse_emails") as parsed:
+        name = "(\r\n" * 50000
+        assert utils.parse.parse_sender(name) == (name.strip(), "")
+        assert utils.parse.format_sender("a@b.ca", "Pat", "a@b.ca") == "Pat"
+
+    parsed.assert_not_called()
+
+    # Text that could hold an address is only read once
+    with mock.patch(
+        "apprise.utils.parse.parse_emails",
+        side_effect=utils.parse.parse_emails,
+    ) as parsed:
+        assert utils.parse.parse_sender("Ops @ Home") == ("Ops @ Home", "")
+        assert utils.parse.parse_sender("pat@bad..ca") is None
+
+    assert parsed.call_count == 2
+
+
+def test_ses_invalid_sender_message():
+    """The error shows the sender that was refused."""
+    with pytest.raises(AppriseImproperlyConfigured, match="pat@bad"):
+        Apprise.instantiate(
+            EMAIL_SERVICES["ses"] + "?from=pat@bad..ca",
+            suppress_exceptions=False,
+        )
+
+
+def test_mailgun_name_replaces_sender_name():
+    """name= is used in place of the name in from=."""
+    obj = Apprise.instantiate(
+        EMAIL_SERVICES["mailgun"] + "?name=Ops&from=Pat%20%3Cpat@c.ca%3E"
+    )
+    for result in (obj, Apprise.instantiate(obj.url())):
+        assert result.from_addr == ("Ops", "pat@c.ca")
+
+
+@pytest.mark.parametrize("short", (True, False))
+@pytest.mark.parametrize("name", ("Pat\nDoe", "Pat\r\nDoe", "Doe,\r\nPat"))
+def test_format_email_name_on_one_line(name, short):
+    """A new line in a name becomes a space, so it can be read back."""
+    text = utils.parse.format_email("pat@b.ca", name, short=short)
+    assert utils.parse.parse_emails(text) == [text]
+    result = utils.parse.is_email(text)
+    assert result["name"] == " ".join(name.split())
+    assert result["full_email"] == "pat@b.ca"
+
+
+def test_format_emails():
+    """format_emails() writes a list that parse_emails() reads back."""
+    emails = ["a@b.ca", "c@b.ca", "d@b.ca"]
+    names = {"a@b.ca": "Doe, Jane", "c@b.ca": "Pat", "d@b.ca": False}
+    assert (
+        utils.parse.format_emails(emails, names)
+        == '"Doe, Jane" <a@b.ca>,Pat <c@b.ca>,d@b.ca'
+    )
+    text = utils.parse.format_emails(emails, names, short=True)
+    assert text == '"Doe, Jane" <a@b.ca>,Pat:c@b.ca,d@b.ca'
+    results = map(utils.parse.is_email, utils.parse.parse_emails(text))
+    assert [result["full_email"] for result in results] == emails
+    assert utils.parse.format_emails([], names) == ""
+
+
+@pytest.mark.parametrize(
+    "sender, expected",
+    (
+        (None, ("", "")),
+        ("", ("", "")),
+        (" ,; ", ("", "")),
+        ("Ops", ("Ops", "")),
+        ("Ops @ Home", ("Ops @ Home", "")),
+        (5, ("5", "")),
+        ("pat@b.ca", ("", "pat@b.ca")),
+        ("Pat, pat@b.ca", ("Pat", "pat@b.ca")),
+        ('"Doe, Pat" <pat@b.ca>,', ("Doe, Pat", "pat@b.ca")),
+        # Punctuation inside of the quotes is part of the name
+        ('"ACME," <pat@b.ca>', ("ACME,", "pat@b.ca")),
+        ('"ACME;": pat@b.ca', ("ACME;", "pat@b.ca")),
+        # Outside of them it only separates the name from the address
+        ("ACME, <pat@b.ca>", ("ACME", "pat@b.ca")),
+        ("pat@localhost", ("", "pat@localhost")),
+        # A name that starts with what could be an address
+        ("C@k3MiX Jr", ("C@k3MiX Jr", "")),
+        ("pat@b.ca, jim@b.ca", None),
+        ("Pat <pat@bad..ca>", None),
+        # There is no address in this, so it is used as it was typed
+        ("Pat <pat@>", ("Pat <pat@>", "")),
+        # These can't be read as text
+        (["pat@b.ca"], None),
+        (b"pat@b.ca", None),
+    ),
+)
+def test_parse_sender(sender, expected):
+    """parse_sender() reads a name, an address, or both."""
+    assert utils.parse.parse_sender(sender) == expected
+
+
+@pytest.mark.parametrize(
+    "name, expected",
+    (
+        # There is nothing to write
+        (None, ""),
+        (False, ""),
+        # The name reads back as it is, so it can be on its own
+        ("Pat", "Pat"),
+        ("C++", "C++"),
+        ("Ops @ Home", "Ops @ Home"),
+        # These would not, so our address is next to them
+        ("old@b.ca", '"old@b.ca" <a@b.ca>'),
+        ("Ops: old@b.ca", '"Ops: old@b.ca" <a@b.ca>'),
+        ("old@bad..ca", '"old@bad..ca" <a@b.ca>'),
+        ("Pat,", '"Pat," <a@b.ca>'),
+    ),
+)
+def test_format_sender(name, expected):
+    """The default address is only written when the name needs it."""
+    assert utils.parse.format_sender("a@b.ca", name, "a@b.ca") == expected
+
+    # Any other address is always written
+    result = utils.parse.format_sender("a@b.ca", name, "c@d.ca")
+    assert utils.parse.parse_sender(result) == (name or "", "a@b.ca")
+
+
+def test_parse_emails_checks_each_address_once():
+    """The words of a name are not checked as if they were addresses."""
+    text = ",".join(f"Pat Doe <pat{i}@b.ca>" for i in range(20))
+    with mock.patch(
+        "apprise.utils.parse.is_email", side_effect=utils.parse.is_email
+    ) as checked:
+        assert len(utils.parse.parse_emails(text)) == 20
+
+    assert checked.call_count == 20
+
+
+def test_plugin_email_from_unusable_address():
+    """A sender with an unusable address is refused, not used as a name."""
+    with pytest.raises(AppriseImproperlyConfigured):
+        email.NotifyEmail(
+            host="a.ca",
+            user="user",
+            password="pass",
+            from_addr="Pat <user@b..ca>",
+        )
+
+
 def test_plugin_email_cc_without_recipient():
     """NotifyEmail() leaves out the Cc header when it would be empty."""
 
@@ -5323,3 +6957,716 @@ def test_plugin_email_url_reload():
     ):
         first = Apprise.instantiate(url).url()
         assert Apprise.instantiate(first).url() == first
+
+
+@pytest.mark.parametrize(
+    "login, host, expected",
+    (
+        # These providers log in with the full address
+        ("user", "gmail.com", "user@gmail.com"),
+        ("user", "outlook.com", "user@outlook.com"),
+        ("user", "hotmail.com", "user@hotmail.com"),
+        ("user", "yahoo.com", "user@yahoo.com"),
+        ("ops+alerts", "gmail.com", "ops+alerts@gmail.com"),
+        # These log in with what is ahead of the @
+        ("user", "yandex.com", "user"),
+        ("user@yandex.com", "yandex.com", "user"),
+        ("ops+alerts", "yandex.com", "ops+alerts"),
+        ("ops+alerts@yandex.com", "yandex.com", "ops+alerts"),
+        ("ops+alerts@sendgrid.com", "sendgrid.com", "ops+alerts"),
+        # Any other server is given the login as it was typed
+        ("user", "example.com", "user"),
+        ("user@example.org", "example.com", "user@example.org"),
+    ),
+)
+@pytest.mark.parametrize("password", ("pass", None))
+@mock.patch("smtplib.SMTP_SSL")
+@mock.patch("smtplib.SMTP")
+def test_plugin_email_login_reload(
+    mock_smtp, mock_smtp_ssl, password, login, host, expected
+):
+    """The login, sender and recipient are the same after a reload."""
+    obj = Apprise.instantiate(
+        "mailtos://{}{}@{}".format(
+            email.NotifyEmail.quote(login, safe=""),
+            f":{password}" if password else "",
+            host,
+        ),
+        suppress_exceptions=False,
+    )
+    again = Apprise.instantiate(obj.url(), suppress_exceptions=False)
+    address = "{}@{}".format(login.split("@")[0], host)
+    for result in (obj, again):
+        assert (result.user, result.password) == (expected, password)
+        mock_smtp.reset_mock()
+        mock_smtp_ssl.reset_mock()
+
+        # An empty result means that nobody was refused
+        mock_smtp.return_value.sendmail.return_value = {}
+        mock_smtp_ssl.return_value.sendmail.return_value = {}
+        assert result.from_addr[1] == address
+        assert result.targets == [(False, address)]
+
+        # What the mail server is given to log in with. There is no login
+        # without a password
+        assert result.notify("test") is True
+        logins = (
+            mock_smtp.return_value.login.call_args_list
+            + mock_smtp_ssl.return_value.login.call_args_list
+        )
+        assert logins == ([mock.call(expected, password)] if password else [])
+
+    assert again.url() == obj.url()
+    assert again.url_id() == obj.url_id()
+
+
+@pytest.mark.parametrize("option", ("cc", "bcc"))
+@mock.patch("smtplib.SMTP")
+def test_plugin_email_own_copy_with_capitals(mock_smtp, option):
+    """We are only emailed once when our domain is typed with capitals."""
+    sendmail = mock_smtp.return_value.sendmail
+    sendmail.return_value = {}
+    obj = Apprise.instantiate(f"mailto://me:pass@B.CA?{option}=me@B.CA")
+    assert obj.notify("test") is True
+    assert sendmail.call_count == 1
+    assert sendmail.call_args[0][:2] == ("me@b.ca", ["me@b.ca"])
+
+
+def test_plugin_email_long_headers():
+    """Long headers are wrapped for mail servers and decode unchanged."""
+    # A long non-English title and a long Cc list each pass the limit of
+    # 998 characters when they are left on one line
+    subject = "磁盘空间不足请尽快处理" * 30
+    cc = {f"oncall-team-member{i}@example.com" for i in range(40)}
+
+    entries = list(
+        email.NotifyEmail.prepare_emails(
+            subject=subject,
+            body="Email Body",
+            from_addr=(None, "test@test.com"),
+            to=[(None, "apprise@test.com")],
+            cc=cc,
+            reply_to=cc,
+        )
+    )
+    assert len(entries) == 1
+
+    # No line is longer than a mail server accepts
+    body = entries[0].body
+    assert max(len(line) for line in body.splitlines()) <= 998
+
+    # Nothing was lost by wrapping the headers
+    message = message_from_string(body)
+    assert str(make_header(decode_header(message["Subject"]))) == subject
+    assert {addr for _, addr in getaddresses([message["Cc"]])} == cc
+    assert {addr for _, addr in getaddresses([message["Reply-To"]])} == cc
+
+
+@pytest.mark.parametrize(
+    "text",
+    (
+        # Encoded text, starting on the same line as the header name
+        "磁盘空间不足请尽快处理" * 30,
+        "é" * 200,
+        # Plain text with no space to wrap at
+        "x" * 1200,
+        "see https://example.com/" + "z" * 1200 + " now",
+    ),
+)
+def test_plugin_email_encoded_header_width(text):
+    """Encoded headers keep to the RFC 2047 limits and decode unchanged."""
+    entries = list(
+        email.NotifyEmail.prepare_emails(
+            subject=text,
+            body="Email Body",
+            from_addr=(None, "test@test.com"),
+            to=[(None, "apprise@test.com")],
+            headers={"X-Custom": text},
+        )
+    )
+    head = entries[0].body.split("\n\n", 1)[0]
+
+    # At most 75 characters for each encoded word, and 76 for its line
+    assert max(len(word) for word in re.findall(r"=\?\S+\?=", head)) <= 75
+    encoded = [line for line in head.splitlines() if "=?" in line]
+    assert max(len(line) for line in encoded) <= 76
+
+    message = message_from_string(entries[0].body)
+    for name in ("Subject", "X-Custom"):
+        assert str(make_header(decode_header(message[name]))) == text
+
+
+def test_plugin_email_plain_subject_not_encoded():
+    """A long plain subject is wrapped at its spaces without encoding."""
+    subject = " ".join(["word"] * 400)
+    entries = list(
+        email.NotifyEmail.prepare_emails(
+            subject=subject,
+            body="Email Body",
+            from_addr=(None, "test@test.com"),
+            to=[(None, "apprise@test.com")],
+        )
+    )
+    message = message_from_string(entries[0].body)
+    assert "=?" not in message["Subject"]
+    assert " ".join(message["Subject"].split()) == subject
+
+
+@pytest.mark.parametrize("inline", (True, False))
+@pytest.mark.parametrize("name", ("四半期報告😀" * 40, "a" * 1200))
+def test_plugin_email_long_attachment_name(name, inline):
+    """A long attachment name is split up and read back unchanged."""
+    entries = list(
+        email.NotifyEmail.prepare_emails(
+            subject="Test",
+            body=f'<img src="cid:{name}">' if inline else "Email Body",
+            from_addr=(None, "test@test.com"),
+            to=[(None, "apprise@test.com")],
+            attach=[AttachMemory(content="data", name=name)],
+            inline=inline,
+        )
+    )
+    part = message_from_string(entries[0].body).get_payload()[1]
+    assert part.get_filename() == name
+    assert part.get_content_disposition() == (
+        "inline" if inline else "attachment"
+    )
+    lines = part["Content-Disposition"].splitlines()
+    assert max(len(line) for line in lines) <= 76
+
+
+@pytest.mark.parametrize(
+    "name",
+    (
+        "a" * 1200,
+        "報" * 128,
+        "é.png",
+        "a\nBcc: b.png",
+        'a"><b>hi</b>.png',
+        "a&amp;b.png",
+        "a%20b.png",
+        # Every kind of punctuation that is kept as is
+        "a_b-c (1),+=@~.png",
+    ),
+)
+def test_plugin_email_inline_image_id(name):
+    """Every inline image has a short, safe ID that the HTML refers to."""
+    entries = list(
+        email.NotifyEmail.prepare_emails(
+            subject="Test",
+            body="Email Body",
+            from_addr=(None, "test@test.com"),
+            to=[(None, "a@test.com"), (None, "b@test.com")],
+            attach=[
+                AttachMemory(content="data", name=name, mimetype="image/png")
+            ],
+            inline=True,
+        )
+    )
+    assert len(entries) == 2
+
+    for entry in entries:
+        assert max(len(line) for line in entry.body.splitlines()) <= 998
+        content, image = message_from_string(entry.body).get_payload()
+        html = content.get_payload()[1].get_payload(decode=True).decode()
+
+        # The image is shown once, and its name added no markup
+        cid = image["Content-ID"][1:-1]
+        assert re.fullmatch(r"[\w.,()+=@~%-]+", cid, re.ASCII)
+        assert html == f'Email Body<br/><img src="cid:{cid}">'
+        assert image.get_filename() == " ".join(name.splitlines())
+
+
+@pytest.mark.parametrize("word", ("word ", "word; ", "word, "))
+@pytest.mark.parametrize("size", (10, 30, 55, 60, 65, 70, 100, 300, 900, 985))
+def test_plugin_email_attachment_name_not_wrapped(word, size):
+    """A name with spaces is never wrapped in the middle."""
+    name = (word * 200)[:size].strip() + ".pdf"
+    entries = list(
+        email.NotifyEmail.prepare_emails(
+            subject="Test",
+            body="Email Body",
+            from_addr=(None, "test@test.com"),
+            to=[(None, "a@test.com")],
+            attach=[AttachMemory(content="data", name=name)],
+        )
+    )
+    assert max(len(line) for line in entries[0].body.splitlines()) <= 998
+    part = message_from_string(entries[0].body).get_payload()[1]
+    assert part.get_filename() == name
+
+
+@pytest.mark.parametrize(
+    "name",
+    (
+        # Written in double quotes because of the comma
+        "Doe, Jane",
+        "Doe, Jane of the Infrastructure Team, " * 4 + "Canada",
+        # Wrapped at its spaces, as it needs no quotes
+        "Jane Doe of the Infrastructure Team " * 4 + "Canada",
+        # Nowhere to wrap
+        "x" * 1200,
+    ),
+)
+@pytest.mark.parametrize("size", (1, 20, 30, 40, 50, 60))
+def test_plugin_email_display_name_not_wrapped(name, size):
+    """A name written in plain letters is never wrapped in the middle."""
+    address = "a" * size + "@test.com"
+    cc = {f"{i}{address}" for i in range(5)}
+    entries = list(
+        email.NotifyEmail.prepare_emails(
+            subject="Test",
+            body="Email Body",
+            from_addr=(name, address),
+            to=[(name, "to@test.com")],
+            cc=cc,
+            reply_to=cc,
+            names=dict.fromkeys(cc, name),
+        )
+    )
+    assert max(len(line) for line in entries[0].body.splitlines()) <= 998
+
+    message = message_from_string(entries[0].body)
+    for header, count in (("From", 1), ("To", 1), ("Cc", 5), ("Reply-To", 5)):
+        found = getaddresses([message[header]])
+        assert len(found) == count
+        for value, _ in found:
+            assert str(make_header(decode_header(value))) == name
+
+
+def test_plugin_email_attachment_name_spaces():
+    """Spaces around an attachment name are sent as they are."""
+    entries = list(
+        email.NotifyEmail.prepare_emails(
+            subject="Test",
+            body="Email Body",
+            from_addr=(None, "test@test.com"),
+            to=[(None, "a@test.com")],
+            attach=[AttachMemory(content="data", name=" a b.png ")],
+        )
+    )
+    # get_filename() trims the name, so the header is checked instead
+    part = message_from_string(entries[0].body).get_payload()[1]
+    assert part["Content-Disposition"] == 'attachment; filename=" a b.png "'
+
+
+def test_plugin_email_inline_similar_names():
+    """Names that look alike each keep their own inline attachment."""
+    # One long name starts with the other, and two only differ by a space
+    names = ["a" * 160, "a" * 160 + "b", "é.png", "c d.png", "c%20d.png"]
+    entries = list(
+        email.NotifyEmail.prepare_emails(
+            subject="Test",
+            body="".join(f'<img src="cid:{name}">' for name in names[:3]),
+            from_addr=(None, "test@test.com"),
+            to=[(None, "a@test.com")],
+            attach=[
+                AttachMemory(content="data", name=name, mimetype="image/png")
+                for name in names
+            ],
+            inline=True,
+        )
+    )
+    content, *images = message_from_string(entries[0].body).get_payload()
+    html = content.get_payload()[1].get_payload(decode=True).decode()
+
+    # The images are shown in order, each with an ID of its own
+    cids = [image["Content-ID"][1:-1] for image in images]
+    assert re.findall(r'src="cid:([^"]+)"', html) == cids
+    assert len(set(cids)) == len(names)
+
+
+@pytest.mark.parametrize(
+    "name, body",
+    (
+        ("report(1).png", '<img src="cid:report(1).png">'),
+        ("report(final(1)).png", '<img src="cid:report(final(1)).png">'),
+        ("a.png", "<img src='cid:a.png'>"),
+        ("a.png", "<img src=cid:a.png>"),
+        # Spaces are allowed around a reference
+        ("é.png", "<img src= cid:é.png>"),
+        ("é.png", '<img src=" cid:é.png ">'),
+        ("é.png", '<p style="background:url( cid:é.png )">'),
+        ("é.png", '<img srcset="https://localhost/a.png 1x, cid:é.png 2x">'),
+        # A comma can follow a reference, or be part of the name
+        ("é.png", '<img srcset="cid:é.png, https://localhost/a.png 2x">'),
+        ("a,b.png", '<img src="cid:a,b.png">'),
+        # The case of cid: does not matter
+        ("é.png", '<img src="CID:é.png">'),
+        ("é.png", "<style>p > b { background: url(cid:é.png) }</style>"),
+        ("é.png", '<img alt="a > b" src="cid:é.png">'),
+        ("a(1).png", "<p style=\"background:url('cid:a(1).png')\">"),
+        ("my file.png", '<img src="cid:my%20file.png">'),
+        ("résumé.png", '<img src="cid:r%C3%A9sum%C3%A9.png">'),
+        # A percent sign in the name, written plainly and then encoded
+        ("100%25.png", '<img src="cid:100%25.png">'),
+        ("100%.png", '<img src="cid:100%25.png">'),
+        # The last bracket belongs to url()
+        ("a.png", '<p style="background:url(cid:a.png)">'),
+    ),
+)
+def test_plugin_email_inline_reference_formats(name, body):
+    """A reference finds its image, so the image is not added again."""
+    with mock.patch.object(email.base.logger, "warning") as warning:
+        entries = list(
+            email.NotifyEmail.prepare_emails(
+                subject="Test",
+                body=body,
+                from_addr=(None, "test@test.com"),
+                to=[(None, "a@test.com")],
+                attach=[
+                    AttachMemory(
+                        content="data", name=name, mimetype="image/png"
+                    )
+                ],
+                inline=True,
+            )
+        )
+    assert warning.call_count == 0
+
+    content, image = message_from_string(entries[0].body).get_payload()
+    html = content.get_payload()[1].get_payload(decode=True).decode()
+    assert html.lower().count("cid:") == 1
+    assert image["Content-ID"][1:-1] in html
+
+
+@pytest.mark.parametrize(
+    "body",
+    (
+        '<p>acid:é.png, cid:é.png, (cid:é.png) and "cid:é.png"</p>',
+        # A description of an image
+        '<img alt="cid:é.png" src="https://localhost/a.png">',
+        "<p title='see cid:é.png'>Hi</p>",
+        # Part of another URL
+        '<a href="https://localhost/?a=cid:é.png&token=secret">Hi</a>',
+        '<a href="/?a=cid:missing.png&token=secret">Hi</a>',
+        '<a href="https://localhost/cid:é.png">Hi</a>',
+    ),
+)
+def test_plugin_email_inline_text_not_rewritten(body):
+    """Text that only looks like a reference is left alone."""
+    with mock.patch.object(email.base.logger, "warning") as warning:
+        entries = list(
+            email.NotifyEmail.prepare_emails(
+                subject="Test",
+                body=body,
+                from_addr=(None, "test@test.com"),
+                to=[(None, "a@test.com")],
+                attach=[
+                    AttachMemory(
+                        content="data", name="é.png", mimetype="image/png"
+                    )
+                ],
+                inline=True,
+            )
+        )
+    assert warning.call_count == 0
+
+    content, image = message_from_string(entries[0].body).get_payload()
+    html = content.get_payload()[1].get_payload(decode=True).decode()
+
+    # The text is not a reference, so the image is added after it
+    cid = image["Content-ID"][1:-1]
+    assert html == f'{body}<br/><img src="cid:{cid}">'
+
+
+@pytest.mark.parametrize(
+    "names",
+    (
+        ("3/logo.png", "logo.png", "logo.png"),
+        ("logo.png", "logo.png", "2/logo.png"),
+    ),
+)
+def test_plugin_email_inline_unique_ids(names):
+    """An ID made up for a repeated name does not clash with another file."""
+    # Refer to the file whose name looks like a made up ID
+    wanted = next(name for name in names if "/" in name)
+    entries = list(
+        email.NotifyEmail.prepare_emails(
+            subject="Test",
+            body=f'<img src="cid:{wanted}">',
+            from_addr=(None, "test@test.com"),
+            to=[(None, "a@test.com")],
+            attach=[
+                AttachMemory(content="data", name=name, mimetype="image/png")
+                for name in names
+            ],
+            inline=True,
+        )
+    )
+    content, *images = message_from_string(entries[0].body).get_payload()
+    html = content.get_payload()[1].get_payload(decode=True).decode()
+
+    cids = [image["Content-ID"][1:-1] for image in images]
+    assert len(set(cids)) == 3
+
+    # The reference comes first in the body, and finds the right file
+    found = re.findall(r'src="cid:([^"]+)"', html)
+    assert found[0] == cids[names.index(wanted)]
+    assert sorted(found) == sorted(cids)
+
+
+def test_plugin_email_inline_same_name():
+    """Two images with the same name are both shown."""
+    entries = list(
+        email.NotifyEmail.prepare_emails(
+            subject="Test",
+            body='<img src="cid:logo.png">',
+            from_addr=(None, "test@test.com"),
+            to=[(None, "a@test.com")],
+            attach=[
+                AttachMemory(
+                    content=content, name="logo.png", mimetype="image/png"
+                )
+                for content in ("first", "second")
+            ],
+            inline=True,
+        )
+    )
+    content, *images = message_from_string(entries[0].body).get_payload()
+    html = content.get_payload()[1].get_payload(decode=True).decode()
+
+    # The reference shows the first one, and the second is added after it
+    cids = [image["Content-ID"][1:-1] for image in images]
+    assert cids[0] == "logo.png"
+    assert cids[1] != cids[0]
+    assert re.findall(r'src="cid:([^"]+)"', html) == cids
+    assert [image.get_filename() for image in images] == ["logo.png"] * 2
+    assert images[1].get_payload(decode=True) == b"second"
+
+
+def test_plugin_email_inline_missing_reference():
+    """One warning names the missing file as it was written."""
+    name = "é" * 160
+    with mock.patch.object(email.base.logger, "warning") as warning:
+        entries = list(
+            email.NotifyEmail.prepare_emails(
+                subject="Test",
+                body=f'<img src="cid:{name}">',
+                from_addr=(None, "test@test.com"),
+                to=[(None, "a@test.com"), (None, "b@test.com")],
+                attach=[AttachMemory(content="data", name="a.txt")],
+                inline=True,
+            )
+        )
+    assert warning.call_count == 1
+    assert warning.call_args[0][1] == name
+
+    # The reference itself is left alone
+    content = message_from_string(entries[0].body).get_payload()[0]
+    html = content.get_payload()[1].get_payload(decode=True).decode()
+    assert html == f'<img src="cid:{name}">'
+
+
+def test_plugin_email_inline_missing_reference_limits():
+    """Many missing files, or very long names, do not fill the logs."""
+    refs = [f"{no:03}" + "a" * 5000 for no in range(50)]
+    with mock.patch.object(email.base.logger, "warning") as warning:
+        list(
+            email.NotifyEmail.prepare_emails(
+                subject="Test",
+                body="".join(f'<img src="cid:{ref}">' for ref in refs),
+                from_addr=(None, "test@test.com"),
+                to=[(None, "a@test.com")],
+                attach=[AttachMemory(content="data", name="a.txt")],
+                inline=True,
+            )
+        )
+
+    # Ten names are shown, cut short, and the rest are only counted
+    *shown, summary = [call[0] for call in warning.call_args_list]
+    assert [name for _, name in shown] == [ref[:255] for ref in refs[:10]]
+    assert summary[1] == 40
+
+
+@pytest.mark.parametrize(
+    "html",
+    (
+        "<a " + "a" * 1000000,
+        "<a " + "\"'\"''" * 200000,
+        "<style>" + "a<" * 500000,
+        '<img src="cid:' + "a" * 1000000 + '">',
+        '<img src="cid:' + "," * 1000000 + '">',
+        "<a " + ("url(" + " " * 50) * 20000,
+        "<a " + ("alt=" + " " * 50) * 20000,
+    ),
+)
+def test_plugin_email_inline_large_body(html):
+    """A large body, however it is written, does not use up the memory."""
+    # Memory may already be traced, so only count what is added from here
+    was_tracing = tracemalloc.is_tracing()
+    tracemalloc.start()
+    try:
+        tracemalloc.reset_peak()
+        before, _ = tracemalloc.get_traced_memory()
+        body, used, _ = email.common.link_inline(html, {"a.png": "a.png"})
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        if not was_tracing:
+            tracemalloc.stop()
+
+    assert body == html
+    assert not used
+
+    # The worst of these needs about 27 bytes for each character
+    assert peak - before < 50 * len(html)
+
+
+@mock.patch("smtplib.SMTP")
+def test_plugin_email_broken_characters(mock_smtp):
+    """Half of an emoji is replaced instead of losing the email."""
+    response = mock_smtp.return_value
+    response.sendmail.return_value = {}
+
+    obj = Apprise.instantiate("mailto://user:pass@example.com?format=text")
+    assert obj.notify(title="Title \ud83d", body="Body \ud83d") is True
+
+    message = message_from_string(response.sendmail.call_args[0][2])
+    assert message["Subject"] == "Title ?"
+    assert message.get_payload(decode=True) == b"Body ?"
+
+
+def test_plugin_email_header_values():
+    """Header values that are not text are still accepted."""
+    obj = email.NotifyEmail(
+        host="example.com",
+        user="user",
+        password="pass",
+        headers={"X-Priority": 1, "X-Empty": None, " X-Text ": "text"},
+    )
+    assert obj.headers == {"X-Priority": "1", "X-Empty": "", "X-Text": "text"}
+
+
+def test_plugin_email_inline_text_multiple_recipients():
+    """Each plain text email lists its inline images once."""
+    entries = list(
+        email.NotifyEmail.prepare_emails(
+            subject="Test",
+            body="Email Body",
+            from_addr=(None, "test@test.com"),
+            to=[(None, "a@test.com"), (None, "b@test.com")],
+            attach=[
+                AttachMemory(
+                    content="data", name="a.png", mimetype="image/png"
+                )
+            ],
+            notify_format=NotifyFormat.TEXT,
+            inline=True,
+        )
+    )
+    assert len(entries) == 2
+    for entry in entries:
+        text = message_from_string(entry.body).get_payload()[0]
+        assert text.get_payload(decode=True) == (b"Email Body\n[Image: a.png]")
+
+
+@pytest.mark.parametrize("name", ("報" * 128, "é" * 60, "Jörg\nMüller"))
+def test_plugin_email_display_name_width(name):
+    """Long display names keep to the RFC 2047 limits and are not changed."""
+    entries = list(
+        email.NotifyEmail.prepare_emails(
+            subject=None,
+            body="Email Body",
+            from_addr=(name, "a@test.com"),
+            to=[(name, "b@test.com")],
+            cc={"c@test.com"},
+            reply_to={"c@test.com"},
+            names={"c@test.com": name},
+        )
+    )
+    encoded = [line for line in entries[0].body.splitlines() if "=?" in line]
+    assert max(len(line) for line in encoded) <= 76
+
+    message = message_from_string(entries[0].body)
+    for header in ("From", "To", "Cc", "Reply-To"):
+        found, _ = getaddresses([message[header]])[0]
+        assert str(make_header(decode_header(found))) == name.replace(
+            "\n", " "
+        )
+
+
+@mock.patch("smtplib.SMTP")
+def test_plugin_email_header_line_breaks(mock_smtp):
+    """Line breaks in a URL can not break or add to the headers."""
+    obj = Apprise.instantiate(
+        "mailto://user:pass@example.com/to@example.com?name=Joe%0ABcc:%20a"
+        "&cc=user@example.com&+X-Token=secret%0D%0ABcc:%20b&+X%20Bad=c"
+    )
+
+    # Headers with an invalid name are dropped
+    assert obj.headers == {"X-Token": "secret\r\nBcc: b"}
+
+    response = mock_smtp.return_value
+    response.sendmail.return_value = {}
+    attach = AttachMemory(content="data", name="a\nBcc: e")
+    assert obj.send(body="body", title="title", attach=[attach]) is True
+
+    message = message_from_string(response.sendmail.call_args[0][2])
+    assert message["Bcc"] is None
+    assert message["X-Token"] == "secret Bcc: b"
+    assert parseaddr(message["From"])[0] == "Joe Bcc: a"
+    assert parseaddr(message["Cc"])[0] == "Joe Bcc: a"
+    assert message.get_payload()[1].get_filename() == "a Bcc: e"
+
+
+@pytest.mark.parametrize(
+    "subject", ("磁盘空间不足请尽快处理" * 30, "x" * 1200)
+)
+def test_plugin_email_long_headers_encrypted(subject):
+    """Long headers inside an encrypted email are wrapped as well."""
+
+    # Capture the message that would be encrypted
+    pgp = mock.Mock()
+    pgp.encrypt.return_value = "encrypted"
+    pgp.autocrypt_header.return_value = None
+
+    with mock.patch.object(utils.pgp, "PGP_SUPPORT", True):
+        entries = list(
+            email.NotifyEmail.prepare_emails(
+                subject=subject,
+                body="Email Body",
+                from_addr=(None, "test@test.com"),
+                to=[(None, "apprise@test.com")],
+                pgp=pgp,
+                pgp_mode=email.base.PGPMode.ENCRYPT,
+            )
+        )
+    assert len(entries) == 1
+
+    content = pgp.encrypt.call_args[0][0]
+    assert max(len(line) for line in content.splitlines()) <= 998
+
+    message = message_from_string(content)
+    assert str(make_header(decode_header(message["Subject"]))) == subject
+
+
+@pytest.mark.skipif("pgpy" not in sys.modules, reason="Requires PGPy")
+def test_plugin_email_long_headers_signed(tmpdir):
+    """Wrapping long headers leaves the signed content untouched."""
+    prv_path = os.path.join(TEST_VAR_DIR, "pgp", "valid-prv.asc")
+    pgp = utils.pgp.ApprisePGPController(
+        path=str(tmpdir), prv_keyfile=prv_path, email="test@test.com"
+    )
+
+    # This file name does not fit on one line, so the signed part has a long
+    # header of its own
+    attach = AttachMemory(content="data", name="四半期報告" * 40)
+
+    with mock.patch.object(pgp, "sign", wraps=pgp.sign) as mock_sign:
+        entries = list(
+            email.NotifyEmail.prepare_emails(
+                subject="磁盘空间不足请尽快处理" * 30,
+                body="Email Body",
+                from_addr=(None, "test@test.com"),
+                to=[(None, "apprise@test.com")],
+                attach=[attach],
+                pgp=pgp,
+                pgp_mode=email.base.PGPMode.SIGN,
+            )
+        )
+    assert len(entries) == 1
+
+    # The text that was signed is sent exactly as it was
+    body = re.sub(r"\r?\n", "\r\n", entries[0].body)
+    assert mock_sign.call_args[0][0] in body
+    assert max(len(line) for line in body.splitlines()) <= 998

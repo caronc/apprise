@@ -40,7 +40,16 @@ from ..common import NotifyFormat, NotifyType, PersistentStoreMode
 from ..conversion import convert_between
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
-from ..utils.parse import is_email, parse_emails, validate_regex
+from ..utils.parse import (
+    format_email,
+    format_emails,
+    format_sender,
+    is_email,
+    parse_emails,
+    parse_sender,
+    parse_url,
+    validate_regex,
+)
 from ..utils.sanitize import sanitize_payload
 from .base import NotifyBase
 
@@ -210,12 +219,13 @@ class NotifySendPulse(NotifyBase):
 
         if self.user:
             if self.host:
-                # Prepare the bases of our email
+                # Prepare the bases of our email. The domain is lowercase, as
+                # is_email() returns it, so the same address always matches
                 from_addr_ = [
                     from_addr_[0],
                     "{}@{}".format(
                         re.split(r"[\s@]+", self.user)[0],
-                        self.host,
+                        self.host.lower(),
                     ),
                 ]
 
@@ -226,24 +236,29 @@ class NotifySendPulse(NotifyBase):
                     self.host = result["domain"]
                     from_addr_ = [
                         result["name"] if result["name"] else from_addr_[0],
-                        self.user,
+                        result["full_email"],
                     ]
 
-        if isinstance(from_addr, str):
-            result = is_email(from_addr)
-            if result:
-                from_addr_ = (
-                    result["name"] if result["name"] else from_addr_[0],
-                    result["full_email"],
-                )
-            else:
-                # Only update the string but use the already detected info
-                from_addr_[0] = from_addr
+        if from_addr:
+            # The sender is one name, one address, or both
+            sender = parse_sender(from_addr)
+            if not sender:
+                # Refused, so mail is never quietly sent from another address
+                msg = f"Invalid ~From~ email specified: {from_addr!r}"
+                self.logger.warning(msg)
+                raise AppriseImproperlyConfigured(msg)
+
+            # Anything that wasn't given uses the already detected info
+            sender_name, sender_addr = sender
+            from_addr_ = (
+                sender_name or from_addr_[0],
+                sender_addr or from_addr_[1],
+            )
 
         result = is_email(from_addr_[1])
         if not result:
             # Parse Source domain based on from_addr
-            msg = "Invalid ~From~ email specified: {}".format(
+            msg = "Invalid ~From~ email specified: {!r}".format(
                 "{} <{}>".format(from_addr_[0], from_addr_[1])
                 if from_addr_[0]
                 else "{}".format(from_addr_[1])
@@ -320,7 +335,7 @@ class NotifySendPulse(NotifyBase):
                     continue
 
                 self.logger.warning(
-                    "Dropped invalid To email (%s) specified.", recipient
+                    "Dropped invalid To email (%r) specified.", recipient
                 )
                 self.invalid_targets.append(recipient)
 
@@ -338,7 +353,7 @@ class NotifySendPulse(NotifyBase):
                 continue
 
             self.logger.warning(
-                "Dropped invalid Carbon Copy email ({}) specified.".format(
+                "Dropped invalid Carbon Copy email ({!r}) specified.".format(
                     recipient
                 ),
             )
@@ -354,24 +369,10 @@ class NotifySendPulse(NotifyBase):
 
             self.logger.warning(
                 "Dropped invalid Blind Carbon Copy email "
-                "({}) specified.".format(recipient),
+                "({!r}) specified.".format(recipient),
             )
 
         return
-
-    def _url_address(self, email: str) -> str:
-        """Return ``email`` with its display name (if any) for url()."""
-        name = self.names.get(email)
-        if not name:
-            return email
-
-        # Quote a name holding a list delimiter (or @) so it is not split
-        # apart when the URL is parsed again
-        return (
-            f'"{name}" <{email}>'
-            if any(c in name for c in ",;@")
-            else f"{name} <{email}>"
-        )
 
     @property
     def url_identifier(self):
@@ -392,19 +393,23 @@ class NotifySendPulse(NotifyBase):
 
         if len(self.cc) > 0:
             # Handle our Carbon Copy Addresses
-            params["cc"] = ",".join([self._url_address(e) for e in self.cc])
+            params["cc"] = format_emails(self.cc, self.names)
 
         if len(self.bcc) > 0:
             # Handle our Blind Carbon Copy Addresses
-            params["bcc"] = ",".join([self._url_address(e) for e in self.bcc])
+            params["bcc"] = format_emails(self.bcc, self.names)
 
         if self.template:
             # Handle our Template ID if if was specified
             params["template"] = self.template
 
         # handle from=
-        if self.names[self.from_addr] != self.app_id:
-            params["from"] = self.names[self.from_addr]
+        from_name = self.names[self.from_addr]
+        if from_name != self.app_id:
+            # Our address is already at the front of the URL
+            params["from"] = format_sender(
+                self.from_addr, from_name, self.from_addr
+            )
 
         # Append our template_data into our parameter list
         params.update(self.url_kwargs("+", self.template_data, privacy))
@@ -417,14 +422,17 @@ class NotifySendPulse(NotifyBase):
 
         return "{schema}://{source}/{cid}/{secret}/{targets}?{params}".format(
             schema=self.secure_protocol,
-            source=self.from_addr,
+            # Only the @ is needed as is; the rest is escaped
+            source=NotifySendPulse.quote(self.from_addr, safe="@+'"),
             cid=self.pprint(self.client_id, privacy, safe=""),
             secret=self.pprint(self.client_secret, privacy, safe=""),
             targets=""
             if not has_targets
             else "/".join(
                 [
-                    NotifySendPulse.quote(self._url_address(x), safe="")
+                    NotifySendPulse.quote(
+                        format_email(x, self.names.get(x)), safe=""
+                    )
                     for x in self.targets
                 ]
                 # Recipients that were dropped are written back too, so
@@ -822,24 +830,25 @@ class NotifySendPulse(NotifyBase):
         #                 |       |
         #                -from addr-
         if "from" in results["qsd"]:
-            results["from_addr"] = NotifySendPulse.unquote(
-                results["qsd"]["from"]
-            )
+            results["from_addr"] = results["qsd"]["from"]
 
-            if is_email(results["from_addr"]):
+        # from= and user= can each hold the full email of our sender
+        sender = parse_sender(results["from_addr"])
+        if (sender and sender[1]) or (
+            "user" in results["qsd"]
+            and is_email(NotifySendPulse.unquote(results["user"]))
+        ):
+            # user= has already replaced the user in our results, so look at
+            # the URL itself to see if it has a sender (user@host) too
+            source = parse_url(results["url"], verify_host=False)
+            if results["host"] and not (source and source["user"]):
                 # Our hostname is free'd up to be interpreted as part of the
                 # targets
                 results["targets"].append(
                     NotifySendPulse.unquote(results["host"])
                 )
-                results["host"] = ""
 
-        if "user" in results["qsd"] and is_email(
-            NotifySendPulse.unquote(results["user"])
-        ):
-            # Our hostname is free'd up to be interpreted as part of the
-            # targets
-            results["targets"].append(NotifySendPulse.unquote(results["host"]))
+            # Our hostname is no longer part of our sender
             results["host"] = ""
 
         # Get our potential email targets
@@ -848,9 +857,7 @@ class NotifySendPulse(NotifyBase):
         # check for our client id
         if "id" in results["qsd"] and len(results["qsd"]["id"]):
             # Store our Client ID
-            results["client_id"] = NotifySendPulse.unquote(
-                results["qsd"]["id"]
-            )
+            results["client_id"] = results["qsd"]["id"]
 
         elif results["targets"]:
             # Store our Client ID
@@ -858,9 +865,7 @@ class NotifySendPulse(NotifyBase):
 
         if "secret" in results["qsd"] and len(results["qsd"]["secret"]):
             # Store our Client Secret
-            results["client_secret"] = NotifySendPulse.unquote(
-                results["qsd"]["secret"]
-            )
+            results["client_secret"] = results["qsd"]["secret"]
 
         elif results["targets"]:
             # Store our Client Secret
@@ -868,23 +873,19 @@ class NotifySendPulse(NotifyBase):
 
         # The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"].append(
-                NotifySendPulse.unquote(results["qsd"]["to"])
-            )
+            results["targets"].append(results["qsd"]["to"])
 
         # Handle Carbon Copy Addresses
         if "cc" in results["qsd"] and len(results["qsd"]["cc"]):
-            results["cc"] = NotifySendPulse.unquote(results["qsd"]["cc"])
+            results["cc"] = results["qsd"]["cc"]
 
         # Handle Blind Carbon Copy Addresses
         if "bcc" in results["qsd"] and len(results["qsd"]["bcc"]):
-            results["bcc"] = NotifySendPulse.unquote(results["qsd"]["bcc"])
+            results["bcc"] = results["qsd"]["bcc"]
 
         # Handle Blind Carbon Copy Addresses
         if "template" in results["qsd"] and len(results["qsd"]["template"]):
-            results["template"] = NotifySendPulse.unquote(
-                results["qsd"]["template"]
-            )
+            results["template"] = results["qsd"]["template"]
 
         # Add any template substitutions
         results["template_data"] = results["qsd+"]
