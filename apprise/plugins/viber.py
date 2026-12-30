@@ -61,10 +61,9 @@ class NotifyViber(NotifyBase):
     # Viber notification endpoint
     notify_url = "https://chatapi.viber.com/pa/send_message"
 
-    # Service limits (documented maximum is 30KB)
-    # Note: this is not exact byte accounting (UTF-8 vs chars), but it keeps
-    # messages in the expected range.
-    body_maxlen = 30000
+    # The maximum length of a text message.  The whole request is limited to
+    # 30KB as well, which leaves room for 7000 characters of any script.
+    body_maxlen = 7000
 
     # We don't support titles for Viber notifications
     title_maxlen = 0
@@ -237,7 +236,10 @@ class NotifyViber(NotifyBase):
             try:
                 r = requests.post(
                     self.notify_url,
-                    data=dumps(payload),
+                    # Unescaped text takes up less of the 30KB limit
+                    data=dumps(payload, ensure_ascii=False).encode(
+                        "utf-8", "replace"
+                    ),
                     headers=headers,
                     verify=self.verify_certificate,
                     timeout=self.request_timeout,
