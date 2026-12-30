@@ -2025,7 +2025,7 @@ class PersistentStore:
         if self._cache is None and not self.__load_cache():
             raise KeyError("Could not initialize cache")
 
-        if key not in self._cache and not self.set(key, value):
+        if key not in self and not self.set(key, value):
             raise KeyError("Could not set cache")
 
         else:
@@ -2063,7 +2063,7 @@ class PersistentStore:
             # There are no keys to return
             return {}.keys()
 
-        return self._cache.keys()
+        return {k for k, v in self._cache.items() if v}
 
     def delete(
         self,

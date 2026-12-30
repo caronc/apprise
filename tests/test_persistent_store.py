@@ -1813,3 +1813,16 @@ def test_persistent_storage_unsavable_value(tmpdir, problem):
     assert store.set("key", value) is True
     assert store.flush() is False
     assert not os.path.isfile(store.cache_file)
+
+
+def test_persistent_storage_expired_entry(tmpdir):
+    """An expired entry is not listed and can be assigned again."""
+    store = PersistentStore(
+        path=str(tmpdir), namespace="abc", mode=PersistentStoreMode.MEMORY
+    )
+    store.set("key", "old", datetime.now(tz=timezone.utc) - timedelta(1))
+    assert "key" not in store.keys()
+
+    store["key"] = "new"
+    assert store["key"] == "new"
+    assert "key" in store.keys()
