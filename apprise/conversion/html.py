@@ -236,8 +236,27 @@ class HTMLConverter(HTMLParser):
                 else self.WS_TRIM.sub(" ", data)
             )
 
+            # A marker already ends in the space its text needs.
+            if self._marker_is_pending() and not self._pre_depth:
+                content = content.lstrip()
+                if not content:
+                    return
+
             # Preserve the normalized fragment for final assembly.
             self._result.append(content)
+
+    def _marker_is_pending(self):
+        """Return whether a bullet or quote marker still awaits its text."""
+
+        return bool(self._result) and isinstance(self._result[-1], _Marker)
+
+    def _end_line(self, tag):
+        """Add the line boundary of a block element."""
+
+        # The first block of a list item or quote shares its marker's line.
+        # Text inside <pre> starts on its own line to keep its columns.
+        if tag in ("li", "pre") or not self._marker_is_pending():
+            self._result.append(self.BLOCK_END)
 
     def handle_starttag(self, tag, attrs):
         """Process our starting HTML Tag."""
@@ -255,11 +274,11 @@ class HTMLConverter(HTMLParser):
 
         # Start block elements on a fresh output line.
         if tag in self.BLOCK_TAGS:
-            self._result.append(self.BLOCK_END)
+            self._end_line(tag)
 
         # Prefix each list item with a plain-text bullet.
         if tag == "li":
-            self._result.append("- ")
+            self._result.append(_ListMarker("- "))
 
         # Preserve explicit HTML line breaks.
         elif tag == "br":
@@ -275,7 +294,7 @@ class HTMLConverter(HTMLParser):
 
         # Mark the start of quoted plain text.
         elif tag == "blockquote":
-            self._result.append(" >")
+            self._result.append(_QuoteMarker(" >"))
 
     def handle_endtag(self, tag):
         """Edge case handling of open/close tags."""
@@ -293,6 +312,10 @@ class HTMLConverter(HTMLParser):
 
         # Close block elements with a line boundary.
         if tag in self.BLOCK_TAGS:
+            self._end_line(tag)
+
+        # The marker of an empty quote does not wait for the text after it.
+        elif tag == "blockquote" and self._marker_is_pending():
             self._result.append(self.BLOCK_END)
 
 
