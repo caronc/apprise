@@ -119,7 +119,7 @@ class NotifyFreeMobile(NotifyBase):
 
         return "{schema}://{user}@{password}/?{params}".format(
             schema=self.secure_protocol,
-            user=self.user,
+            user=self.quote(self.user, safe=""),
             password=self.pprint(self.password, privacy, safe=""),
             params=NotifyFreeMobile.urlencode(params),
         )

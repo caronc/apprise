@@ -99,3 +99,9 @@ def test_plugin_freemobile_urls():
 
     # Run our general tests
     AppriseURLTester(tests=apprise_url_tests).run_all()
+
+
+def test_plugin_freemobile_url_encodes_user():
+    """A user holding a reserved character survives url() and back."""
+    obj = Apprise.instantiate("freemobile://user%40example.com@password")
+    assert Apprise.instantiate(obj.url()).user == obj.user

@@ -404,7 +404,7 @@ class NotifySFR(NotifyBase):
 
         return "{schema}://{user}:{password}@{sid}/{targets}?{params}".format(
             schema=self.secure_protocol if self.secure else self.protocol,
-            user=self.user,
+            user=self.quote(self.user, safe=""),
             password=self.pprint(
                 self.password,
                 privacy,

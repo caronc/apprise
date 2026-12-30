@@ -310,7 +310,9 @@ class Notify46Elks(NotifyBase):
         return "{schema}://{user}:{pw}@{source}/{targets}?{params}".format(
             schema=self.secure_protocol[0],
             user=self.quote(self.user, safe=""),
-            source=self.source if self.source else "",
+            source=(
+                self.quote(self.source, safe="+") if self.source else ""
+            ),
             pw=self.pprint(
                 self.password, privacy, mode=PrivacyMode.Secret, safe=""
             ),

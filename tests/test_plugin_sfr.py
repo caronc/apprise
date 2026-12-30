@@ -623,3 +623,9 @@ def test_plugin_sfr_failure(mock_post):
             space_id=int("8" * 10),
             targets=None,
         )
+
+
+def test_plugin_sfr_url_encodes_user():
+    """A user holding a reserved character survives url() and back."""
+    obj = Apprise.instantiate("sfr://user%40example.com:pw@siteid/0612345678")
+    assert Apprise.instantiate(obj.url()).user == "user@example.com"

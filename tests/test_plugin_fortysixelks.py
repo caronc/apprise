@@ -182,3 +182,9 @@ def test_plugin_46elks_invalid_recipients_kept():
     assert obj.targets == []
     assert obj.invalid_targets == ["abc"]
     assert reloaded(obj) == []
+
+
+def test_plugin_46elks_url_encodes_source():
+    """A source holding a reserved character survives url() and back."""
+    obj = Apprise.instantiate("46elks://user:pass@+15551234567?from=Team%231")
+    assert Apprise.instantiate(obj.url()).source == "Team#1"
