@@ -79,6 +79,21 @@ def test_attach_memory_parse_url():
         # garbage in, garbage out
         AttachMemory(content=3)
 
+    # Bytes-like content (e.g. a bytearray buffer or a memoryview over
+    # an mmap) is accepted and copied, so later mutation of the
+    # caller's buffer does not change the attachment
+    buffer = bytearray(b"binary-data")
+    mem_bytes_like = AttachMemory(content=buffer, name="raw.dat")
+    buffer[:] = b"changed-data"
+    with mem_bytes_like.open() as fp:
+        assert fp.read() == b"binary-data"
+
+    mem_bytes_like = AttachMemory(
+        content=memoryview(b"binary-data"), name="raw.dat"
+    )
+    with mem_bytes_like.open() as fp:
+        assert fp.read() == b"binary-data"
+
     # Each open call returns an independent pointer to our data.
     first = mem.open()
     second = mem.open()

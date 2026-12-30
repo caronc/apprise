@@ -77,6 +77,12 @@ class AttachMemory(AttachBase):
                 # Generate a unique filename
                 name = str(uuid.uuid4()) + ".txt"
 
+        elif isinstance(content, (bytearray, memoryview)):
+            # Bytes-like content (a bytearray buffer, a memoryview over
+            # an mmap, ...); copy it so later mutation of the caller's
+            # buffer does not change the attachment
+            content = bytes(content)
+
         elif not isinstance(content, bytes):
             raise AppriseImproperlyConfigured(
                 "Provided content for memory attachment is invalid"
