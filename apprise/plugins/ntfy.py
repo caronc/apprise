@@ -75,6 +75,15 @@ NTFY_MODES = (
 # otherwise specified:
 NTFY_AUTH_DETECT_RE = re.compile(r"tk_[^ \t]+", re.IGNORECASE)
 
+# Finds text already encoded for a header, such as =?UTF-8?B?w6k=?=
+# See https://www.rfc-editor.org/rfc/rfc2047#section-2
+#
+# Only the character sets ntfy can read are listed. It gives up on the whole
+# header when it finds another one, so those are treated as plain text.
+NTFY_ENCODED_RE = re.compile(
+    r"(=\?(?:utf-8|iso-8859-1|us-ascii)\?[BQ]\?[!->@-~]*\?=)", re.IGNORECASE
+)
+
 
 class NtfyAuth:
     """Define ntfy Authentication Modes."""
@@ -646,7 +655,10 @@ class NotifyNtfy(NotifyBase):
                 return False, None
 
         if image_url:
-            headers["X-Icon"] = image_url
+            # The address may hold letters from any language
+            headers["X-Icon"] = self.http_header_encode(
+                image_url, keep_encoded=True
+            )
 
         if title and attach is None:
             virt_payload["title"] = title
@@ -671,7 +683,10 @@ class NotifyNtfy(NotifyBase):
             headers["X-Priority"] = self.priority
 
         if self.delay is not None:
-            headers["X-Delay"] = self.delay
+            # The delay may be written in any language
+            headers["X-Delay"] = self.http_header_encode(
+                self.delay, keep_encoded=True
+            )
 
         if self.click is not None:
             # Support Internationalized URLs
@@ -683,13 +698,22 @@ class NotifyNtfy(NotifyBase):
             )
 
         if self.email is not None:
-            headers["X-Email"] = self.email
+            # The address may hold letters from any language
+            headers["X-Email"] = self.http_header_encode(
+                self.email, keep_encoded=True
+            )
 
         if self.__tags:
-            headers["X-Tags"] = ",".join(self.__tags)
+            # Tags may be written in any language
+            headers["X-Tags"] = self.http_header_encode(
+                ",".join(self.__tags), keep_encoded=True
+            )
 
         if self.__actions:
-            headers["X-Actions"] = self.__actions
+            # Button labels and links may be written in any language
+            headers["X-Actions"] = self.http_header_encode(
+                self.__actions, keep_encoded=True
+            )
 
         self.logger.debug(
             "ntfy POST URL:"
@@ -791,18 +815,39 @@ class NotifyNtfy(NotifyBase):
         return False, response
 
     @staticmethod
-    def http_header_encode(text: str) -> str:
+    def http_header_encode(text: str, keep_encoded: bool = False) -> str:
         """Return text in a form that is safe to send as a header.
 
         Plain English text is left as it is. Anything else is encoded in a
         way ntfy can read: https://docs.ntfy.sh/publish/
-        """
-        text = text.strip()
-        if text.isascii() and text.isprintable() and "=?" not in text:
-            return text
 
-        encoded = b64encode(text.encode("utf-8", "replace")).decode("ascii")
-        return f"=?UTF-8?B?{encoded}?="
+        Set ``keep_encoded`` to leave text that is already encoded alone.
+        """
+        # YAML can give a number or a yes/no value in place of text
+        text = str(text).strip()
+
+        # Separate what is already encoded from the plain text around it
+        parts = NTFY_ENCODED_RE.split(text) if keep_encoded else [text]
+
+        result = ""
+        for index, part in enumerate(parts):
+            # Every second part is one that was already encoded
+            if index % 2 or (
+                part.isascii()
+                and part.isprintable()
+                # ntfy takes =? as the start of encoded text, so plain text
+                # with it is encoded to be shown exactly as it was typed
+                and "=?" not in part
+            ):
+                result += part
+                continue
+
+            # Spaces are encoded with the text, since ntfy drops those found
+            # between two encoded parts
+            encoded = b64encode(part.encode("utf-8", "replace"))
+            result += "=?UTF-8?B?{}?=".format(encoded.decode("ascii"))
+
+        return result
 
     @property
     def request_rate_per_sec(self) -> float:

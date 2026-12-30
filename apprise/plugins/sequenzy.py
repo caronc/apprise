@@ -416,8 +416,13 @@ class NotifySequenzy(NotifyBase):
             else body
         )
 
+        # Prepare our from_name; use our application name if none was given
+        from_name = self.from_addr[0] if self.from_addr[0] else self.app_id
+
         payload_ = {
-            "from": formataddr(self.from_addr, charset="utf-8"),
+            "from": formataddr(
+                (from_name, self.from_addr[1]), charset="utf-8"
+            ),
             # A subject is a requirement, so if none is specified we must
             # set a default with at least 1 character or Sequenzy will deny
             # our request

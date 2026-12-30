@@ -34,6 +34,7 @@ from time import process_time
 from timeit import default_timer
 from unittest import mock
 
+from helpers import untraced
 import pytest
 
 from apprise import NotifyFormat
@@ -1237,6 +1238,10 @@ def test_conversion_html_to_markdown_hardening():
     assert "text" in out_em
     assert out_em.replace("*", "").strip() == "text"
 
+    # Repeated emphasis shares one delimiter, so fill the stack with another
+    # tag to have the emphasis frame itself refused.
+    assert to_md("<body>" * depth + "<em>text</em>") == "text"
+
     # Same guard for <a> -- no unmatched "[" in the output.
     a_open = '<a href="https://example.com">' * depth
     a_close = "</a>" * depth
@@ -2258,15 +2263,16 @@ def test_conversion_headings_to_bold_repeated_fences_bounded_memory():
     baseline = "\n" * 800_000 + "# heading\n"
     ambiguous = "\n" * 800_000 + " ~~~\n"
 
-    tracemalloc.start()
-    commonmark_headings_to_bold(baseline)
-    _, baseline_peak = tracemalloc.get_traced_memory()
-    tracemalloc.stop()
+    with untraced():
+        tracemalloc.start()
+        commonmark_headings_to_bold(baseline)
+        _, baseline_peak = tracemalloc.get_traced_memory()
+        tracemalloc.stop()
 
-    tracemalloc.start()
-    commonmark_headings_to_bold(ambiguous)
-    _, ambiguous_peak = tracemalloc.get_traced_memory()
-    tracemalloc.stop()
+        tracemalloc.start()
+        commonmark_headings_to_bold(ambiguous)
+        _, ambiguous_peak = tracemalloc.get_traced_memory()
+        tracemalloc.stop()
 
     # Allow allocator overhead while rejecting a document-sized index.
     assert ambiguous_peak < baseline_peak * 5 + 1024 * 1024
@@ -4035,9 +4041,10 @@ def test_conversion_split_dialect_chunk():
     # A large body with a small limit should remain linear and preserve text.
     n = 200000
     body = "hello world " * (n // 12)
-    start = default_timer()
-    pieces = split_dialect_chunk(body, 100, identity)
-    elapsed = default_timer() - start
+    with untraced():
+        start = default_timer()
+        pieces = split_dialect_chunk(body, 100, identity)
+        elapsed = default_timer() - start
     assert "".join(pieces) == body
     # Generous bound -- see the note on the equivalent check above.
     assert elapsed < 90.0
@@ -4045,11 +4052,12 @@ def test_conversion_split_dialect_chunk():
     # Many dangling openers share one scan and remain escaped literals.
     many_openers = " *a" * 5000
     huge_tail = "x" * 2000000
-    start = default_timer()
-    text, pending = commonmark_repair_chunk(
-        many_openers, {}, next_chunk=huge_tail
-    )
-    elapsed = default_timer() - start
+    with untraced():
+        start = default_timer()
+        text, pending = commonmark_repair_chunk(
+            many_openers, {}, next_chunk=huge_tail
+        )
+        elapsed = default_timer() - start
     assert text == " \\*a" * 5000
     assert pending == {}
     # Generous bound -- see the note on the equivalent check above.
@@ -4069,9 +4077,10 @@ def test_conversion_split_dialect_chunk():
     # and fast across many pieces.
     unit = "_abc" + ("x" * 32) + "_word "
     body = unit * 2000
-    start = default_timer()
-    pieces = split_dialect_chunk(body, 50, identity)
-    elapsed = default_timer() - start
+    with untraced():
+        start = default_timer()
+        pieces = split_dialect_chunk(body, 50, identity)
+        elapsed = default_timer() - start
     assert "".join(pieces) == body.replace("_", "\\_")
     # Generous bound -- see the note on the equivalent check above.
     assert elapsed < 90.0
@@ -4113,17 +4122,21 @@ def test_conversion_split_dialect_chunk():
     # limit allows slow test hosts while still catching severe regressions.
     n = 20000
     body = ("*a " * (n // 3))[:n]
-    start = default_timer()
-    pieces = split_dialect_chunk(body, 160, identity)
-    elapsed = default_timer() - start
+    with untraced():
+        start = default_timer()
+        pieces = split_dialect_chunk(body, 160, identity)
+        elapsed = default_timer() - start
     assert "".join(pieces) == body.replace("*", "\\*")
     assert elapsed < 45.0
 
     # Exercise one real Slack-sized split and the shared repair path.
     slack_body = ("*a " * ((80000 + 2) // 3))[:80000]
-    start = default_timer()
-    split_dialect_chunk(slack_body, 35000, NotifySlack._commonmark_to_slack)
-    elapsed = default_timer() - start
+    with untraced():
+        start = default_timer()
+        split_dialect_chunk(
+            slack_body, 35000, NotifySlack._commonmark_to_slack
+        )
+        elapsed = default_timer() - start
 
     # Generous bound -- see the note on the equivalent check above.
     assert elapsed < 90.0
@@ -4138,16 +4151,22 @@ def test_conversion_split_dialect_chunk():
     # timing noise.
     small_time = large_time = None
     for _ in range(2):
-        start = default_timer()
-        split_dialect_chunk(small_body, 200, NotifySlack._commonmark_to_slack)
-        elapsed = default_timer() - start
+        with untraced():
+            start = default_timer()
+            split_dialect_chunk(
+                small_body, 200, NotifySlack._commonmark_to_slack
+            )
+            elapsed = default_timer() - start
         small_time = (
             elapsed if small_time is None else min(small_time, elapsed)
         )
 
-        start = default_timer()
-        split_dialect_chunk(large_body, 200, NotifySlack._commonmark_to_slack)
-        elapsed = default_timer() - start
+        with untraced():
+            start = default_timer()
+            split_dialect_chunk(
+                large_body, 200, NotifySlack._commonmark_to_slack
+            )
+            elapsed = default_timer() - start
         large_time = (
             elapsed if large_time is None else min(large_time, elapsed)
         )
@@ -4437,9 +4456,10 @@ def test_conversion_commonmark_match_emphasis():
     # counted.
     small_time = large_time = None
     for _ in range(5):
-        start = process_time()
-        text, pending = commonmark_repair_chunk(small_body, {})
-        elapsed = process_time() - start
+        with untraced():
+            start = process_time()
+            text, pending = commonmark_repair_chunk(small_body, {})
+            elapsed = process_time() - start
         small_time = (
             elapsed if small_time is None else min(small_time, elapsed)
         )
@@ -4447,9 +4467,10 @@ def test_conversion_commonmark_match_emphasis():
         assert text == small_body
         assert pending == {}
 
-        start = process_time()
-        text, pending = commonmark_repair_chunk(large_body, {})
-        elapsed = process_time() - start
+        with untraced():
+            start = process_time()
+            text, pending = commonmark_repair_chunk(large_body, {})
+            elapsed = process_time() - start
         large_time = (
             elapsed if large_time is None else min(large_time, elapsed)
         )
@@ -4962,9 +4983,10 @@ def test_repair_chunk_bullet_performance():
         # The fastest of three runs is the least affected by other work
         best = None
         for _ in range(3):
-            began = process_time()
-            commonmark_repair_chunk(text, {})
-            taken = process_time() - began
+            with untraced():
+                began = process_time()
+                commonmark_repair_chunk(text, {})
+                taken = process_time() - began
             best = taken if best is None else min(best, taken)
 
         return best

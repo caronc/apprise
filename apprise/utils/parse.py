@@ -139,6 +139,23 @@ GET_EMAIL_RE = re.compile(
     re.IGNORECASE | re.ASCII,
 )
 
+# The longest Apprise Server Config ID, in UTF-8 bytes. A plain letter is 1,
+# an accented one 2 and a Chinese or Japanese one 3. This keeps every ID short
+# enough for a file name, an HTTP header and a QR code.
+CONFIG_ID_MAXLEN = 128
+
+# A Config ID holds the letters and numbers of any language, underscores and
+# dashes. The four characters named here are blank ones that Unicode calls
+# letters (Hangul fillers), so they are left out. Every other blank or hidden
+# character is not a letter to begin with.
+#
+# Apprise Server also builds its web addresses from this. A pattern can only
+# count characters, so check an ID with is_config_id() instead.
+CONFIG_ID_PATTERN = (
+    rf"(?:[^\W\u115f\u1160\u3164\uffa0]|-){{1,{CONFIG_ID_MAXLEN}}}"
+)
+IS_CONFIG_ID = re.compile(rf"^{CONFIG_ID_PATTERN}\Z")
+
 # A simple verification check to make sure the content specified
 # rougly conforms to a phone number before we parse it further
 IS_PHONE_NO = re.compile(r"^\+?(?P<phone>[0-9\s)(+-]+)$")
@@ -384,6 +401,16 @@ def is_uuid(uuid):
         return False
 
     return bool(match)
+
+
+def is_config_id(config_id: Any) -> bool:
+    """Determine if the entry can be used as an Apprise Server Config ID."""
+    return (
+        isinstance(config_id, str)
+        and IS_CONFIG_ID.match(config_id) is not None
+        # Letters outside of ASCII take up more than one byte
+        and len(config_id.encode("utf-8")) <= CONFIG_ID_MAXLEN
+    )
 
 
 def is_domain_service_target(entry, domain="notify"):

@@ -390,11 +390,13 @@ class NotifyResend(NotifyBase):
         # error tracking (used for function return)
         has_error = False
 
-        # Prepare our from_name
-        self.from_addr[0] if self.from_addr[0] is not False else self.app_id
+        # Prepare our from_name; use our application name if none was given
+        from_name = self.from_addr[0] if self.from_addr[0] else self.app_id
 
         payload_ = {
-            "from": formataddr(self.from_addr, charset="utf-8"),
+            "from": formataddr(
+                (from_name, self.from_addr[1]), charset="utf-8"
+            ),
             # A subject is a requirement, so if none is specified we must
             # set a default with at least 1 character or Resend will deny
             # our request
