@@ -577,7 +577,8 @@ class ConfigBase(URLBase):
             r"(%[^\r\n]*)|"
             r"(?P<text>((?P<tag>[ \t,a-z0-9_:-]*)=\s*)?[a-z0-9]+://.*|"
             r"include\s+[^\s:].*)|"
-            r"((?P<yaml>[a-z0-9]+):.*)|"
+            # A "2:family=me" priority group is left to the assign group
+            r"((?P<yaml>(?!\d+:[ \t,a-z0-9_-]*=)[a-z0-9]+):.*)|"
             r"(?P<assign>[ \t,a-z0-9_:-]*=[a-z0-9, \t_-]+))?$",
             re.I,
         )

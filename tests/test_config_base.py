@@ -4185,3 +4185,9 @@ def test_config_text_invalid_line(caplog):
 
     finally:
         logging.disable(logging.CRITICAL)
+
+
+def test_config_base_detect_priority_group():
+    """A group assignment with a priority prefix is TEXT, not YAML."""
+    content = "2:family=me,wife\nme=json://localhost\n"
+    assert ConfigBase.detect_config_format(content) is ConfigFormat.TEXT
