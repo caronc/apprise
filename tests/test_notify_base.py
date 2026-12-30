@@ -724,3 +724,14 @@ def test_notify_base_parse_url_options():
     assert results["retry"] == "2"
     assert results["wait"] == "1.5"
     assert results["optional"] is True
+
+
+def test_split_overflow_sends_no_empty_message():
+    """A whitespace run longer than the limit adds no empty piece."""
+    obj = NotifyBase(overflow="split")
+    obj.body_maxlen = 160
+    for fmt in (NotifyFormat.TEXT, NotifyFormat.MARKDOWN):
+        chunks = obj._apply_overflow(
+            body="A" * 10 + "\n" * 400 + "B", body_format=fmt
+        )
+        assert [c["body"] for c in chunks] == ["A" * 10, "B"]

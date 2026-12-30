@@ -1808,7 +1808,8 @@ class NotifyBase(URLBase):
             texts = smart_split(
                 body, limit, body_format, in_bytes, first_limit
             )
-            return [tidy(text) for text in texts]
+            # A long run of whitespace can leave a piece with nothing in it
+            return [t for t in map(tidy, texts) if t] or [""]
 
         def cut(start: int, room: int) -> str:
             """Return the piece of ``body`` that begins at ``start``."""
@@ -1879,7 +1880,7 @@ class NotifyBase(URLBase):
             )
             start = end
 
-        return pieces
+        return [piece for piece in pieces if piece] or [""]
 
     def _apply_dialect_overflow(
         self,
