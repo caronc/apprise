@@ -29,24 +29,39 @@
 from __future__ import annotations
 
 import ast
+from copy import deepcopy
 import inspect
 from json import dumps
+from pathlib import Path
+import pickle
 import re
 from unittest import mock
 from urllib.parse import quote
 
+from helpers.rest import assert_decoded_once, assert_written_encoded
 import pytest
 import yaml
 
-from apprise import Apprise, AppriseConfig
+from apprise import Apprise, AppriseConfig, plugins
+from apprise.attachment.http import AttachHTTP
 from apprise.config.base import ConfigBase
+from apprise.config.file import ConfigFile
+from apprise.config.http import ConfigHTTP
 from apprise.manager_plugins import NotificationManager
-from apprise.url import URLBase
+from apprise.plugins.base import NotifyBase
+from apprise.url import PrivacyMode, URLBase
 from apprise.utils import parse
-from apprise.utils.parse import URLDecodedStr, parse_qsd
+from apprise.utils.parse import (
+    URLDecodedStr,
+    parse_qsd,
+    url_decode,
+)
 
 # Grant access to our Notification Manager Singleton
 N_MGR = NotificationManager()
+
+# Where our plugins are
+PLUGINS = Path(plugins.__file__).parent
 
 # A link whose percent-encoding matters
 LINK = "https://example.com/a%2Fb?q=50%25+off"
@@ -121,14 +136,16 @@ def test_decoded_text():
     """Decoded text is not decoded again, unlike the rest of a URL."""
     value = parse_qsd(f"key= {ENCODED} ")["qsd"]["key"]
     assert value == TEXT
-    assert URLBase.unquote(value) == TEXT
+    assert url_decode(value) == TEXT
 
-    # It stays that way when it is trimmed, and ends up as plain text
-    assert URLBase.unquote(URLDecodedStr(f" {TEXT}/").strip(" /")) == TEXT
-    assert type(URLBase.unquote(value)) is str
+    # It stays that way when it is trimmed
+    assert url_decode(URLDecodedStr(f" {TEXT}/").strip(" /")) == TEXT
+
+    # Decoding a second time is harmless
+    assert url_decode(url_decode(ENCODED)) == TEXT
 
     # Anything else is still decoded
-    assert URLBase.unquote(TEXT) == "5 off"
+    assert url_decode(TEXT) == "5 off"
 
 
 @pytest.mark.parametrize("layout", ["child", "sibling", "list"])
@@ -368,7 +385,7 @@ def test_new_prefix_supported():
         results = parse.parse_url(f"json://localhost?$id={ENCODED}")
 
     assert results["qsd$"] == {"id": TEXT}
-    assert URLBase.unquote(results["qsd$"]["id"]) == TEXT
+    assert url_decode(results["qsd$"]["id"]) == TEXT
 
     # Its values are masked by the same rules
     obj = Apprise.instantiate("json://localhost")
@@ -593,7 +610,6 @@ DECODED_AGAIN = {
             ("discord", "template"),
             ("guilded", "template"),
             ("hassio", "to"),
-            ("mmost", "to"),
             ("slack", "template"),
             ("workflows", "template"),
         )
@@ -640,3 +656,531 @@ def test_split_path_decoded_once():
     assert URLBase.split_path(f"/a/{ENCODED}") == ["a", TEXT]
     assert URLBase.split_path(URLDecodedStr(f"/a/{TEXT}")) == ["a", TEXT]
     assert URLBase.split_path(ENCODED, unquote=False) == [ENCODED]
+
+
+def test_parsed_url_is_decoded():
+    """The host, user and password are decoded, while the path is not."""
+    url = f"json://{ENCODED}:{ENCODED}@{ENCODED}/a%2Fb/c"
+    results = URLBase.parse_url(url, verify_host=False)
+    for key in ("host", "user", "password"):
+        assert results[key] == TEXT
+        assert url_decode(results[key]) == TEXT
+
+    # The slash inside the first entry does not split it
+    assert results["fullpath"] == "/a%2Fb/c"
+    assert URLBase.split_path(results["fullpath"]) == ["a/b", "c"]
+
+    # The URL is still one that can be read again
+    assert URLBase.parse_url(results["url"], verify_host=False) == {
+        **results,
+        "qsd": {},
+    }
+
+    # The utility only decodes when asked
+    assert parse.parse_url(url, verify_host=False)["user"] == ENCODED
+
+
+def test_password_ahead_of_user_option():
+    """A password moved aside by ?user= is decoded once."""
+    results = URLBase.parse_url(f"json://{ENCODED}@localhost?user=me")
+    obj = URLBase(**results)
+    assert obj.user == "me"
+    assert obj.password == TEXT
+
+    # A host that is really a token makes no difference
+    results = URLBase.parse_url(
+        f"json://{ENCODED}@tok_en!x?user=me", verify_host=False
+    )
+    assert results["password"] == TEXT
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "apprise://localhost/{}/token12345",
+        "goalert://localhost/{}/ab12cd34-ab12-4c5d-8e9f-0123456789ab",
+        "gotify://localhost/{}/" + "A" * 15,
+        "mmost://localhost/{}/" + "a" * 24,
+        "notica://localhost/{}/abc123",
+        "pinglet://abc123@localhost/{}/acme/deploys",
+    ],
+)
+def test_server_path_decoded_once(url):
+    """The path a server is hosted under is decoded once."""
+    for text in (TEXT, "a b"):
+        obj = Apprise.instantiate(url.format(quote(text)))
+        for service in (obj, Apprise.instantiate(obj.url())):
+            assert service.fullpath.strip("/") == text
+
+
+@mock.patch("requests.post")
+def test_server_path_encoded_when_sent(mock_post):
+    """The server is sent the same path that was typed in the URL."""
+    mock_post.return_value = mock.Mock(status_code=200, content=b"")
+    for url in (
+        "apprise://localhost/{}/token12345",
+        "fluxer://localhost/{}/" + "0" * 24 + "/" + "B" * 64,
+        "goalert://localhost/{}/ab12cd34-ab12-4c5d-8e9f-0123456789ab",
+        "gotify://localhost/{}/" + "A" * 15,
+        "hassio://localhost/?token=long.lived.token&prefix=/{}",
+        "hassio://localhost/?token=long.lived.token&prefix=/{}&to=notify.a",
+        "mmost://localhost/{}/" + "a" * 24,
+        "mmost://team@localhost/{}/" + "a" * 24 + "?mode=bot&to=%2Bchannel",
+        "notica://localhost/{}/abc123",
+        "pinglet://abc123@localhost/{}/acme/deploys",
+        "revolt://localhost/" + "b" * 64 + "/" + "0" * 26 + "?path=/{}/",
+    ):
+        # Text that looks encoded, and symbols that a URL gives a meaning to
+        for path in (ENCODED, "a%3Fb%23c", "%7Bname%7D", "a%20b"):
+            obj = Apprise.instantiate(url.format(path))
+            assert obj.notify(body="test")
+            assert f"/{path}/" in mock_post.call_args[0][0]
+
+
+def test_list_of_decoded_text():
+    """Only the entries that are not decoded yet are decoded."""
+    entries = parse.parse_list([URLDecodedStr(f"{TEXT},b"), "c%20d"])
+    assert [url_decode(x) for x in entries] == [TEXT, "b", "c d"]
+
+
+def test_decoded_text_copied():
+    """Decoded text stays protected when it is copied."""
+    results = N_MGR["json"].parse_url(f"json://me:{ENCODED}@localhost")
+    for copied in (deepcopy(results), pickle.loads(pickle.dumps(results))):
+        assert Apprise.instantiate(copied).password == TEXT
+
+
+def test_encoded_bot_token():
+    """A bot token may have encoded digits, the same as any other text."""
+    for schema in ("bale", "tgram", "zalo"):
+        token = "123456789:" + "a" * 35
+        url = f"{schema}://12345678%39:{'a' * 35}/12315544"
+        results = N_MGR[schema].parse_url(url)
+        assert token in (results.get("token"), results.get("bot_token"))
+
+
+def test_url_assembly_encodes_decoded_text():
+    """Decoded text is encoded again, and anything else is left alone."""
+    login = "p@ss:w/rd"
+    url = parse.url_assembly(
+        schema="json",
+        user=URLDecodedStr("me+you"),
+        password=URLDecodedStr(login),
+        host=URLDecodedStr("[::1]"),
+        port=80,
+        fullpath="/a%20b",
+    )
+    assert url == "json://me+you:p%40ss%3Aw%2Frd@[::1]:80/a%20b"
+    assert URLBase.parse_url(url)["password"] == login
+
+    # A colon is not mistaken for the start of a port
+    assert (
+        parse.url_assembly(schema="json", host=URLDecodedStr("a:b"))
+        == "json://a%3Ab"
+    )
+
+    # A normal string is expected to be encoded already
+    assert (
+        parse.url_assembly(schema="json", user="a%20b", host="localhost")
+        == "json://a%20b@localhost"
+    )
+
+
+def test_plugins_leave_decoding_to_the_parser():
+    """No plugin decodes a value that parse_url() already decoded."""
+    failed = []
+    for path in sorted(PLUGINS.glob("**/*.py")):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if not isinstance(node, ast.Call):
+                continue
+
+            # Text such as NotifyJSON.parse_list or url_decode
+            name = ast.unparse(node.func)
+            old = re.search(r"\.(unquote|parse_list|parse_phone_no)$", name)
+            again = (
+                name == "url_decode"
+                # normalize= is for options that are encoded twice
+                and not node.keywords
+                and re.fullmatch(
+                    r"results(\[|\.get\()'(host|user|password|qsd)'.*",
+                    ast.unparse(node.args[0]),
+                )
+            )
+            if old or again:
+                failed.append(f"{path.name}: {ast.unparse(node)}")
+
+    assert not failed
+
+
+@pytest.mark.parametrize("decode, reason", [(0, "not read"), (2, "twice")])
+def test_decoding_mistakes_found(decode, reason):
+    """The shared URL tester notices a value decoded wrongly."""
+
+    class Mistake(NotifyBase):
+        @staticmethod
+        def parse_url(url):
+            results = NotifyBase.parse_url(url, verify_host=False)
+            value = re.search(r"key=([^&]*)", url).group(1)
+            for _ in range(decode):
+                value = parse.unquote(value)
+
+            results["key"] = value
+            return results
+
+    with pytest.raises(AssertionError, match=reason):
+        assert_decoded_once(Mistake, "json://localhost?key=abc")
+
+
+def test_path_and_refusal_mistakes_found():
+    """The shared URL tester checks the path, and what is refused."""
+
+    class Rebuilt(NotifyBase):
+        @staticmethod
+        def parse_url(url):
+            results = NotifyBase.parse_url(url)
+            if results:
+                entries = NotifyBase.split_path(results["fullpath"])
+                results["fullpath"] = "/".join(entries)
+
+            return results
+
+    with pytest.raises(AssertionError, match="twice"):
+        assert_decoded_once(Rebuilt, "json://localhost/abc")
+
+    class Refused(NotifyBase):
+        @staticmethod
+        def parse_url(url):
+            if "%" in url:
+                return None
+
+            results = NotifyBase.parse_url(url)
+            results["key"] = results["qsd"]["key"]
+            return results
+
+    with pytest.raises(AssertionError, match="not read"):
+        assert_decoded_once(Refused, "json://localhost?key=abc")
+
+
+def test_writing_mistakes_found():
+    """The shared URL tester notices a value url() does not encode."""
+
+    class Raw(NotifyBase):
+        def url(self, *args, **kwargs):
+            return f"json://{self.user}@localhost"
+
+        @property
+        def url_identifier(self):
+            return self.user
+
+    with (
+        mock.patch.object(
+            Apprise,
+            "instantiate",
+            lambda url: Raw(**NotifyBase.parse_url(url)),
+        ),
+        pytest.raises(AssertionError, match="Encode each value"),
+    ):
+        assert_written_encoded("json://user@localhost")
+
+
+@pytest.mark.parametrize(
+    "url, attribute, expected",
+    [
+        ("sfr://a%40b%2Fc:pass@space/0612345678", "user", "a@b/c"),
+        ("freemobile://a%40b%23c@pass", "user", "a@b#c"),
+        ("46elks://user:pass@My%2FApp%23/+15551234567", "source", "My/App#"),
+        ("voipms://pass:a%23b@example.com/15551234567", "email", None),
+        ("pushdeer://a%40b/" + "a" * 32, "host", "a@b"),
+        ("blink1://ab%2Fcd", "serial", None),
+        ("rocket://localhost/#a?webhook=a/b@c", "webhook", "a/b@c"),
+        (
+            "ntfy://topic?attach=http://localhost/a&filename=b%2F",
+            "filename",
+            "a",
+        ),
+    ],
+)
+def test_written_value_read_back(url, attribute, expected):
+    """A value with a reserved character survives url()."""
+    obj = Apprise.instantiate(url)
+    if expected is None:
+        # The plugin tidies or refuses this one, but never writes it raw
+        assert obj is None or "#" not in obj.url()
+        return
+
+    assert getattr(obj, attribute) == expected
+    again = Apprise.instantiate(obj.url())
+    assert getattr(again, attribute) == expected
+    assert again.url() == obj.url()
+
+
+@pytest.mark.parametrize(
+    "targets, expected",
+    [("a/b", ["a", "b"]), ("a%2Fb/c", ["a/b", "c"])],
+)
+def test_slash_between_targets_kept(targets, expected):
+    """Only a slash inside of a target is encoded, not one between two."""
+    obj = Apprise.instantiate(f"pbul://{'a' * 32}/{targets}")
+    assert list(obj.targets) == expected
+    assert f"/{targets}/?" in obj.url()
+
+
+@pytest.mark.parametrize(
+    "entries, expected",
+    [([], "/"), (["a", "b"], "/a/b/"), (["a/", "/", "b/c"], "/a/b/c/")],
+)
+def test_join_path(entries, expected):
+    """Path entries are joined without an empty one."""
+    path = URLBase.join_path(entries)
+    assert path == expected
+    assert isinstance(path, URLDecodedStr)
+
+
+class Demo(NotifyBase):
+    """A plugin to put URLs together with."""
+
+    protocol = "demo"
+    secure_protocol = ("demos", "demosecure")
+
+
+@pytest.mark.parametrize(
+    "kwargs, expected",
+    [
+        # Everything is taken from the plugin
+        ({}, "demos://a%40b:p%2Fw@localhost:8080/"),
+        # The first target takes the place of a missing host
+        (
+            {"user": "", "host": "", "targets": ["a@b", "c"]},
+            "demos://a%40b/c/",
+        ),
+        ({"user": "", "host": ""}, "demos://"),
+        # Our login and port only go with our own host
+        ({"host": "token"}, "demos://token/"),
+        ({"user": "me", "host": "token"}, "demos://me@token/"),
+        (
+            {"user": "me", "password": "x", "host": "h", "port": 1},
+            "demos://me:x@h:1/",
+        ),
+        # A port is always written, and does not have to be a number
+        ({"port": 443}, "demos://a%40b:p%2Fw@localhost:443/"),
+        ({"host": "123", "port": "a/b"}, "demos://123:a%2Fb/"),
+        # Numbers can be used as they are
+        (
+            {"user": 1, "password": 2, "host": 3, "targets": [4, 0]},
+            "demos://1:2@3/4/0/",
+        ),
+        ({"host": "h", "targets": 5}, "demos://h/5/"),
+        # A path keeps its slashes, and a target does not
+        (
+            {"user": "", "path": "a//b", "targets": "c/d"},
+            "demos://localhost:8080/a/b/c%2Fd/",
+        ),
+        # What targets often start with is easy to read
+        (
+            {
+                "user": "",
+                "targets": ["#a#b", "@c", "+1", "x-y:z", "(!)", "", None],
+            },
+            "demos://localhost:8080/#a%23b/@c/+1/x-y:z/(!)/",
+        ),
+        ({"schema": "other", "user": ""}, "other://localhost:8080/"),
+        # An IPv6 address keeps its colons
+        ({"host": "[::1]"}, "demos://[::1]/"),
+        ({"host": "a@b/c:d"}, "demos://a%40b%2Fc%3Ad/"),
+    ],
+)
+def test_construct_url(kwargs, expected):
+    """A URL is put together from what is given, and what the plugin holds."""
+    obj = Demo(
+        schema="demos", user="a@b", password="p/w", host="localhost", port=8080
+    )
+    url = obj.construct_url(params={"key": "a&b"}, **kwargs)
+    base, _, query = url.partition("?")
+    assert base == expected
+
+    # Our own options are joined by the common ones
+    assert query.startswith("key=a%26b&")
+    assert "overflow=upstream" in query
+
+
+def test_construct_url_privacy():
+    """The password is hidden, and a hidden value stays readable."""
+    obj = Demo(schema="demo", user="me", password="secret", host="localhost")
+    url = obj.construct_url(targets=["****", "a...b"], privacy=True)
+    assert url.startswith("demo://me:****@localhost/****/a...b/?")
+
+
+def test_target_privacy():
+    """Targets are only hidden if a plugin says they are secret."""
+    obj = Demo(schema="demo", host="localhost")
+    options = {"targets": ["secret", 1234], "privacy": True}
+    assert "localhost/secret/1234/?" in obj.construct_url(**options)
+
+    options["target_privacy"] = PrivacyMode.Outer
+    assert "localhost/s...t/1...4/?" in obj.construct_url(**options)
+
+    options["privacy"] = False
+    assert "localhost/secret/1234/?" in obj.construct_url(**options)
+
+
+def test_password_privacy():
+    """A plugin can choose to show part of a password."""
+    obj = Demo(schema="demo", user="me", password="secret", host="localhost")
+    url = obj.construct_url(password_privacy=PrivacyMode.Outer, privacy=True)
+    assert url.startswith("demo://me:s...t@localhost/?")
+
+    # Without a policy, there is nothing to hide
+    url = obj.construct_url(password_privacy=None, privacy=True)
+    assert url.startswith("demo://me:secret@localhost/?")
+
+
+@pytest.mark.parametrize("port", ["", ":0", ":443", ":80", ":8080"])
+def test_port_kept(port):
+    """A port is in the URL only if there was one."""
+    for schema in ("jsons", "json", "xml", "form", "gotifys"):
+        url = f"{schema}://user:pass@localhost{port}/token"
+        obj = Apprise.instantiate(url)
+        assert f"@localhost{port}/" in obj.url()
+
+    # The same goes for every other kind of URL
+    where = {"host": "localhost", "port": port[1:] or None}
+    assert f"//localhost{port}/" in URLBase(schema="http", **where).url()
+    for kind in (AttachHTTP, ConfigHTTP):
+        assert f"//localhost{port}/" in kind(**where).url()
+
+
+@pytest.mark.parametrize("login", ["user:@", "user@", "user:pass@", ""])
+def test_login_kept(login):
+    """A login is written the way it was typed."""
+    obj = Apprise.instantiate(f"json://{login}localhost/")
+    assert obj.url().startswith(f"json://{login}localhost/")
+
+
+def test_empty_password_loads_again():
+    """Nextcloud Talk needs a password, which may be empty."""
+    obj = Apprise.instantiate("nctalk://user:@localhost/room")
+    assert Apprise.instantiate(obj.url()).url() == obj.url()
+
+
+def test_bluesky_without_password():
+    """The server does not take the place of a missing password."""
+    obj = Apprise.instantiate("bluesky://user@/")
+    assert obj.url().startswith("bsky://user@/?")
+
+
+@pytest.mark.parametrize("entity", ["route", "other", "a/b", ""])
+def test_splunk_entity_kept(entity):
+    """An entity ID is kept, even one that is the same as the routing key."""
+    obj = Apprise.instantiate(f"splunk://route@abc123/{entity}")
+    assert Apprise.instantiate(obj.url()).entity_id == obj.entity_id
+
+
+def test_ntfy_filename_without_name():
+    """A filename that is only a folder is left out."""
+    results = N_MGR["ntfy"].parse_url(
+        "ntfy://localhost/topic/?attach=a%20b&filename=folder/"
+    )
+    assert results["filename"] is None
+
+
+@pytest.mark.parametrize("port", ["", ":5222", ":8080"])
+def test_xmpp_port_kept(port):
+    """XMPP keeps a port only if there was one."""
+    pytest.importorskip("slixmpp")
+    obj = Apprise.instantiate(f"xmpps://user:pass@localhost{port}/token")
+    assert f"@localhost{port}/" in obj.url()
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["irc://irc.libera.chat:6667/#a", "ircs://irc.efnet.org:6697/#a"],
+)
+def test_irc_port_keeps_security(url):
+    """A port that was typed keeps the security of the connection too."""
+    obj = Apprise.instantiate(url)
+    again = Apprise.instantiate(obj.url())
+    assert (again.port, again.secure) == (obj.port, obj.secure)
+    assert again.auth_mode == obj.auth_mode
+
+
+def test_leading_hash_read_by_plugin():
+    """A plugin reads a # in front of a target on its own as well."""
+    results = NotifyBase.parse_url("demo://localhost/#a/b")
+    assert URLBase.split_path(results["fullpath"]) == ["#a", "b"]
+
+
+@pytest.mark.parametrize("port", ["", ":8443"])
+def test_rocketchat_webhook_with_port(port):
+    """A webhook is found with or without a port after the host."""
+    obj = Apprise.instantiate(f"rockets://web/token@localhost{port}/@user/")
+    assert obj.webhook == "web/token"
+    assert Apprise.instantiate(obj.url()).url() == obj.url()
+
+
+def test_irc_channel_key():
+    """A channel key reads back the same."""
+    obj = Apprise.instantiate("irc://localhost/#chan:pa%2Fss")
+    assert obj.channels == {"chan": "pa/ss"}
+    assert Apprise.instantiate(obj.url()).channels == obj.channels
+
+
+@pytest.mark.parametrize(
+    "fullpath, expected",
+    [
+        ("/hook", "/hook"),
+        ("/hook/", "/hook/"),
+        ("hook", "/hook"),
+        ("/a,b/c", "/a,b/c"),
+        ("/a%2Fb/c d", "/a%2Fb/c%20d"),
+    ],
+)
+def test_construct_url_fullpath(fullpath, expected):
+    """A path that is still encoded is written as it is."""
+    obj = URLBase(schema="http", host="localhost")
+    url = obj.construct_url(fullpath=fullpath)
+    assert url == f"http://localhost{expected}"
+
+    # A target is always apart from the path
+    url = obj.construct_url(fullpath=fullpath, targets="t")
+    assert url == f"http://localhost{expected.rstrip('/')}/t/"
+
+
+@pytest.mark.parametrize("kind", [ConfigHTTP, AttachHTTP])
+@pytest.mark.parametrize(
+    "address",
+    ["localhost/config.yaml", "localhost/get/key/", "[::1]:8080/a", "[::1]/"],
+)
+def test_web_address_kept(kind, address):
+    """A config or attachment keeps its address, and loads again."""
+    obj = kind(**kind.parse_url(f"https://{address}"))
+    assert obj.url().split("?")[0] == f"https://{address}"
+    assert kind(**kind.parse_url(obj.url())).url() == obj.url()
+
+
+@pytest.mark.parametrize("kind", [ConfigHTTP, ConfigFile])
+def test_config_format_kept(kind):
+    """The format of a config loads again."""
+    where = {"host": "localhost"} if kind is ConfigHTTP else {"path": "/a"}
+    obj = kind(format="yaml", **where)
+    assert "format=yaml" in obj.url()
+    assert kind(**kind.parse_url(obj.url())).config_format == "yaml"
+
+
+def test_hidden_values_are_readable():
+    """What is hidden is never written as %2A%2A%2A%2A."""
+    options = "?+X-Token=abc&+X-Mode=fast"
+    obj = Apprise.instantiate(f"json://user:pass@localhost/{options}")
+    url = obj.url(privacy=True)
+    assert "user:****@" in url
+    assert "X-Token=****" in url
+
+    results = AttachHTTP.parse_url(f"https://localhost/a{options}&token=abc")
+    url = AttachHTTP(**results).url(privacy=True)
+    assert "X-Token=****" in url
+    assert "&token=****" in url
+
+
+def test_url_without_options():
+    """A question mark is only written ahead of an option."""
+    obj = URLBase(schema="http", host="localhost")
+    assert obj.construct_url() == "http://localhost/"

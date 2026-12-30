@@ -180,7 +180,7 @@ def test_plugin_wirepusher_encrypted_urls():
                     "instance": NotifyWirePusher,
                     "requests_response_text": OK,
                     "privacy_url": (
-                        "wirepusher://a...e/?type=x&password=%2A%2A%2A%2A"
+                        "wirepusher://a...e/?type=x&password=****"
                     ),
                 },
             ),
@@ -400,7 +400,7 @@ def test_plugin_wirepusher_options():
     # Invalid IDs are dropped but kept in the URL
     obj = NotifyWirePusher(targets=["abcde", "no!"])
     assert obj.targets == ["abcde"]
-    assert "/no%21/" in obj.url()
+    assert "/no!/" in obj.url()
 
 
 def test_plugin_wirepusher_click_alias():
@@ -410,7 +410,7 @@ def test_plugin_wirepusher_click_alias():
     assert obj.action == "https://a.example"
 
     # The URL is written back with WirePusher's own name
-    assert "action=https%3A%2F%2Fa.example" in obj.url()
+    assert "action=https://a.example" in obj.url()
 
     obj = Apprise.instantiate(
         "wirepusher://abcde/?click=https://a.example&action=https://b.example"

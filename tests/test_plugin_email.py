@@ -43,7 +43,7 @@ import sys
 import time
 import tracemalloc
 from unittest import mock
-from urllib.parse import parse_qsl
+from urllib.parse import parse_qsl, unquote
 
 import pytest
 import requests
@@ -993,8 +993,8 @@ def test_plugin_email_smtplib_send_multiple_recipients(mock_smtplib):
     )
 
     # Verify our added emails are still part of the URL
-    assert re.match(r".*/foo%40example.net[/?].*", obj.url()) is not None
-    assert re.match(r".*/bar%40example.com[/?].*", obj.url()) is not None
+    assert re.match(r".*/foo@example.net[/?].*", obj.url()) is not None
+    assert re.match(r".*/bar@example.com[/?].*", obj.url()) is not None
 
     assert re.match(r".*bcc=qux%40example.org.*", obj.url()) is not None
     assert re.match(r".*cc=baz%40example.org.*", obj.url()) is not None
@@ -1022,8 +1022,7 @@ def test_plugin_email_timezone(mock_smtp):
     assert isinstance(obj, email.NotifyEmail)
     assert obj.tzinfo.key == "America/Toronto"
     # Verify our URL has defined our timezone
-    # %2F = escaped '/'
-    assert "tz=America%2FToronto" in obj.url()
+    assert "tz=America/Toronto" in obj.url()
 
     # No Timezone setup/default
     results = email.NotifyEmail.parse_url(
@@ -1068,8 +1067,7 @@ def test_plugin_email_timezone(mock_smtp):
     assert isinstance(obj, email.NotifyEmail)
     assert obj.tzinfo.key == "America/Montreal"
     # Verify our URL has defined our timezone
-    # %2F = escaped '/'
-    assert "tz=America%2FMontreal" in obj.url()
+    assert "tz=America/Montreal" in obj.url()
 
     # The UTC family has no ZoneInfo key, but is still written back
     for value in ("UTC", "utc", "Z", "GMT"):
@@ -1166,9 +1164,8 @@ def test_plugin_email_url_escaping():
     assert isinstance(obj, dict)
     assert "password" in obj
 
-    # Escaping doesn't happen at this stage because we want to leave this to
-    # the plugins discretion
-    assert obj.get("password") == "%20%2520"
+    # The password is decoded once while the URL is parsed
+    assert obj.get("password") == " %20"
 
     obj = Apprise.instantiate(
         f"mailto://user:{passwd}@gmail.com?format=text",
@@ -1176,7 +1173,7 @@ def test_plugin_email_url_escaping():
     )
     assert isinstance(obj, email.NotifyEmail)
 
-    # The password is escaped only 'once'
+    # It is not decoded a second time when the object is created
     assert obj.password == " %20"
 
     # The same goes for a password given with pass= or password=
@@ -1652,7 +1649,7 @@ def test_plugin_email_named_self_recipient_kept(target, written):
         host="a.ca", user="user", password="pass", targets=[target]
     )
     url = obj.url(privacy=False)
-    assert ("user%40a.ca" in url.split("?")[0]) is written
+    assert ("user@a.ca" in url.split("?")[0]) is written
 
     again = Apprise.instantiate(url)
     assert again.targets == obj.targets
@@ -1975,7 +1972,7 @@ def test_plugin_email_url_parsing(mock_smtp, mock_smtp_ssl):
     # Our URL port was over-ridden (on template) to use 444
     # We can verify that this was correctly saved
     assert obj.url().startswith(
-        "mailtos://user:pass123@hotmail.com:444/user2%40yahoo.com"
+        "mailtos://user:pass123@hotmail.com:444/user2@yahoo.com/"
     )
     assert "mode=starttls" in obj.url()
     assert "smtp=smtp-mail.outlook.com" in obj.url()
@@ -2028,7 +2025,7 @@ def test_plugin_email_url_parsing(mock_smtp, mock_smtp_ssl):
     assert user == "user"
 
     assert obj.url().startswith(
-        "mailtos://user:pass123@hotmail.com/user2%40yahoo.com"
+        "mailtos://user:pass123@hotmail.com/user2@yahoo.com/"
     )
     # Confirm the template override.
     assert "mode=ssl" in obj.url()
@@ -5817,7 +5814,7 @@ def test_email_services_address_in_comment(service, text, expected):
         if not expected:
             # Nobody is left to notify, even by an id
             assert not result.targets
-            assert result.url().count("old%40c.ca") == 1
+            assert unquote(result.url()).count("old@c.ca") == 1
 
 
 @pytest.mark.parametrize(
@@ -6729,7 +6726,7 @@ def test_email_services_copied_recipients(service, options, first, second):
         data = data.decode("utf-8") if isinstance(data, bytes) else data
 
         # Ignore requests that only log in
-        if "c.ca" in NotifyBase.unquote(str(data)):
+        if "c.ca" in utils.parse.url_decode(str(data)):
             sent.append(copied_emails(service, data))
 
         content = {"access_token": "abcd", "expires_in": 3600, "id": "a"}

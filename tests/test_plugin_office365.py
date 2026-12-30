@@ -1588,9 +1588,9 @@ def test_plugin_office365_personal_mode(mock_post, mock_get):
 
     personal_url = obj7.url()
     assert "mode=personal" in personal_url
-    assert "cc=Carbon%20Copy%3Acc%40example.com" in personal_url
-    assert "bcc=Blind%20Copy%3Abcc%40example.com" in personal_url
-    assert "reply_to=Reply%20Person%3Areply%40example.org" in personal_url
+    assert "cc=Carbon%20Copy:cc%40example.com" in personal_url
+    assert "bcc=Blind%20Copy:bcc%40example.com" in personal_url
+    assert "reply_to=Reply%20Person:reply%40example.org" in personal_url
 
     assert bool(obj7.notify(title="title", body="body")) is True
     assert mock_post.call_count == 2

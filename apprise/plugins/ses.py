@@ -855,8 +855,8 @@ class NotifySES(NotifyBase):
     def url(self, privacy=False, *args, **kwargs):
         """Returns the URL built dynamically based on specified arguments."""
 
-        # Acquire any global URL parameters
-        params = self.url_parameters(privacy=privacy, *args, **kwargs)
+        # Define any URL parameters
+        params = {}
 
         if self.from_name is not None:
             # from_name specified; pass it back on the url
@@ -880,58 +880,40 @@ class NotifySES(NotifyBase):
             len(self.targets) == 1 and self.targets[0][1] == self.from_addr
         )
 
-        # Build the from-address URL segment; include the session token in
-        # the password position when present:
+        # Our sender is split around its @. The session token goes in the
+        # password position when present:
         # ses://sender:{token}@example.com/...
-        if self.aws_session_token:
-            # Split from_addr into local and domain parts;
-            # from_addr always contains @ (enforced by __init__ validation)
-            fa_local, fa_domain = self.from_addr.split("@", 1)
-            from_url_part = "{}:{}@{}".format(
-                NotifySES.quote(fa_local, safe=""),
-                self.pprint(self.aws_session_token, privacy, safe="+=")
-                if privacy
-                else NotifySES.quote(self.aws_session_token, safe="+="),
-                NotifySES.quote(fa_domain, safe=""),
-            )
-        else:
-            from_url_part = NotifySES.quote(self.from_addr, safe="@")
+        user, host = self.from_addr.split("@", 1)
 
-        return (
-            "{schema}://{from_addr}/{key_id}/{key_secret}/{region}/"
-            "{targets}/?{params}".format(
-                schema=self.secure_protocol,
-                from_addr=from_url_part,
-                key_id=self.pprint(self.aws_access_key_id, privacy, safe=""),
-                key_secret=self.pprint(
+        targets = []
+        if has_targets:
+            targets = [
+                *(format_email(e[1], e[0], short=True) for e in self.targets),
+                # Recipients that were dropped are written back too, so
+                # the URL still reads as having recipients rather than
+                # falling back to the sender's own address
+                *self.invalid_targets,
+            ]
+
+        # Return our constructed URL
+        return self.construct_url(
+            user=user,
+            password=self.aws_session_token,
+            password_privacy=PrivacyMode.Outer,
+            host=host,
+            targets=[
+                self.pprint(self.aws_access_key_id, privacy, quote=False),
+                self.pprint(
                     self.aws_secret_access_key,
                     privacy,
                     mode=PrivacyMode.Secret,
-                    safe="",
+                    quote=False,
                 ),
-                region=NotifySES.quote(self.aws_region_name, safe=""),
-                targets=(
-                    ""
-                    if not has_targets
-                    else "/".join(
-                        [
-                            NotifySES.quote(
-                                format_email(e[1], e[0], short=True),
-                                safe="",
-                            )
-                            for e in self.targets
-                        ]
-                        # Recipients that were dropped are written back too, so
-                        # the URL still reads as having recipients rather than
-                        # falling back to the sender's own address
-                        + [
-                            NotifySES.quote(target, safe="")
-                            for target in self.invalid_targets
-                        ]
-                    )
-                ),
-                params=NotifySES.urlencode(params),
-            )
+                self.aws_region_name,
+                *targets,
+            ],
+            params=params,
+            privacy=privacy,
         )
 
     def __len__(self):
@@ -948,7 +930,7 @@ class NotifySES(NotifyBase):
             # We're done early as we couldn't load the results
             return results
 
-        # Get our entries; split_path() looks after unquoting content for us
+        # Get our entries; split_path() decodes each one for us
         # by default
         entries = NotifySES.split_path(results["fullpath"])
 
@@ -1054,7 +1036,7 @@ class NotifySES(NotifyBase):
         # are present.
         results["session_token"] = None
         if results.get("password"):
-            results["session_token"] = NotifySES.unquote(results["password"])
+            results["session_token"] = results["password"]
 
         if "token" in results["qsd"] and len(results["qsd"]["token"]):
             results["session_token"] = results["qsd"]["token"]

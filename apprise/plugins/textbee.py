@@ -678,19 +678,12 @@ class NotifyTextbee(NotifyBase):
             # As written, not the time it last worked out to
             params["delay"] = self.delay
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        return "{schema}://{apikey}/{targets}?{params}".format(
-            schema=self.secure_protocol,
-            apikey=self.pprint(self.apikey, privacy, safe=""),
-            targets="/".join(
-                [
-                    NotifyTextbee.quote(x, safe="+")
-                    for x in self.targets + self.invalid_targets
-                ]
-            ),
-            params=NotifyTextbee.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            host=self.pprint(self.apikey, privacy, quote=False),
+            targets=[*self.targets, *self.invalid_targets],
+            params=params,
+            privacy=privacy,
         )
 
     def __len__(self) -> int:
@@ -713,7 +706,7 @@ class NotifyTextbee(NotifyBase):
         results["targets"] = NotifyTextbee.split_path(results["fullpath"])
 
         # The host as written (an API Key, a phone number or api.textbee.dev)
-        host = NotifyTextbee.unquote(results["host"] or "")
+        host = results["host"] or ""
 
         # api.textbee.dev itself may be written out as the host
         official = bool(IS_TEXTBEE_HOST.match(host))
@@ -722,9 +715,9 @@ class NotifyTextbee(NotifyBase):
             # Allow the API Key to be given as ?key= instead; the host is
             # then a phone number to notify too, unless it is
             # api.textbee.dev itself
-            results["apikey"] = NotifyTextbee.unquote(results["qsd"]["key"])
+            results["apikey"] = results["qsd"]["key"]
             results["targets"] = [
-                *NotifyTextbee.parse_phone_no("" if official else host),
+                *parse_phone_no("" if official else host),
                 *results["targets"],
             ]
 
@@ -743,26 +736,22 @@ class NotifyTextbee(NotifyBase):
         # Support the 'to' variable so that we can support targets this way too
         # The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifyTextbee.parse_phone_no(
-                results["qsd"]["to"]
-            )
+            results["targets"] += parse_phone_no(results["qsd"]["to"])
 
         # The device that sends
         if "device" in results["qsd"] and len(results["qsd"]["device"]):
-            results["device"] = NotifyTextbee.unquote(results["qsd"]["device"])
+            results["device"] = results["qsd"]["device"]
 
         # The SIM that sends
         if "sim" in results["qsd"] and len(results["qsd"]["sim"]):
-            results["sim"] = NotifyTextbee.unquote(results["qsd"]["sim"])
+            results["sim"] = results["qsd"]["sim"]
 
         # When to send; ?schedule= is another name for ?delay=
         if "delay" in results["qsd"] and len(results["qsd"]["delay"]):
-            results["delay"] = NotifyTextbee.unquote(results["qsd"]["delay"])
+            results["delay"] = results["qsd"]["delay"]
 
         elif "schedule" in results["qsd"] and len(results["qsd"]["schedule"]):
-            results["delay"] = NotifyTextbee.unquote(
-                results["qsd"]["schedule"]
-            )
+            results["delay"] = results["qsd"]["schedule"]
 
         # One request for up to 50 phone numbers, or one each; a value we
         # can not read keeps the default

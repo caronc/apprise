@@ -1075,27 +1075,17 @@ class NotifyPushover(NotifyBase):
             if not self.e2ee:
                 params["e2ee"] = "no"
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        # Assemble targets: devices (excluding sentinel), groups (%23-encoded),
-        # then any invalid entries so the URL round-trips faithfully
-        targets = "/".join(
-            [
-                NotifyPushover.quote(d, safe="")
-                for d in self.devices
-                if d != PUSHOVER_SEND_TO_ALL
-            ]
-            + [NotifyPushover.quote(f"#{g}", safe="") for g in self.groups]
-            + [NotifyPushover.quote(x, safe="") for x in self.invalid_targets]
-        )
-
-        return "{schema}://{user_key}@{token}/{targets}/?{params}".format(
-            schema=self.secure_protocol,
-            user_key=self.pprint(self.user_key, privacy, safe=""),
-            token=self.pprint(self.token, privacy, safe=""),
-            targets=targets,
-            params=NotifyPushover.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.pprint(self.user_key, privacy, quote=False),
+            host=self.pprint(self.token, privacy, quote=False),
+            targets=[
+                *(d for d in self.devices if d != PUSHOVER_SEND_TO_ALL),
+                *(f"#{g}" for g in self.groups),
+                *self.invalid_targets,
+            ],
+            params=params,
+            privacy=privacy,
         )
 
     @staticmethod
@@ -1119,29 +1109,23 @@ class NotifyPushover(NotifyBase):
 
         # Set our priority
         if "priority" in results["qsd"] and len(results["qsd"]["priority"]):
-            results["priority"] = NotifyPushover.unquote(
-                results["qsd"]["priority"]
-            )
+            results["priority"] = results["qsd"]["priority"]
 
         # Retrieve all of our targets
         results["targets"] = NotifyPushover.split_path(results["fullpath"])
 
         # User Key is retrieved from the user
-        results["user_key"] = NotifyPushover.unquote(results["user"])
+        results["user_key"] = results["user"]
 
         # Get the sound
         if "sound" in results["qsd"] and len(results["qsd"]["sound"]):
-            results["sound"] = NotifyPushover.unquote(results["qsd"]["sound"])
+            results["sound"] = results["qsd"]["sound"]
 
         # Get the supplementary url
         if "url" in results["qsd"] and len(results["qsd"]["url"]):
-            results["supplemental_url"] = NotifyPushover.unquote(
-                results["qsd"]["url"]
-            )
+            results["supplemental_url"] = results["qsd"]["url"]
         if "url_title" in results["qsd"] and len(results["qsd"]["url_title"]):
-            results["supplemental_url_title"] = NotifyPushover.unquote(
-                results["qsd"]["url_title"]
-            )
+            results["supplemental_url_title"] = results["qsd"]["url_title"]
 
         # Get expire and emergency retry interval
         if "expire" in results["qsd"] and len(results["qsd"]["expire"]):
@@ -1151,23 +1135,19 @@ class NotifyPushover(NotifyBase):
 
         # The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifyPushover.parse_list(
-                results["qsd"]["to"]
-            )
+            results["targets"] += parse_list(results["qsd"]["to"])
 
         # E2EE encryption key (64-char hex string); URL param is ?key= for
         # brevity, mapped to the encryption_key __init__ parameter
         if "key" in results["qsd"] and results["qsd"]["key"]:
-            results["encryption_key"] = NotifyPushover.unquote(
-                results["qsd"]["key"]
-            )
+            results["encryption_key"] = results["qsd"]["key"]
 
         # E2EE flag -- only parse when present; absence preserves default
         if "e2ee" in results["qsd"] and results["qsd"]["e2ee"]:
             results["e2ee"] = results["qsd"]["e2ee"]
 
         # Token
-        results["token"] = NotifyPushover.unquote(results["host"])
+        results["token"] = results["host"]
 
         return results
 

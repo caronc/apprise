@@ -213,18 +213,11 @@ class NotifyMisskey(NotifyBase):
             "visibility": self.visibility,
         }
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        host = self.host
-        if isinstance(self.port, int):
-            host += f":{self.port}"
-
-        return "{schema}://{token}@{host}/?{params}".format(
-            schema=self.secure_protocol if self.secure else self.protocol,
-            host=host,
-            token=self.pprint(self.token, privacy, safe=""),
-            params=NotifyMisskey.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.pprint(self.token, privacy, quote=False),
+            params=params,
+            privacy=privacy,
         )
 
     def send(self, body, title="", notify_type=NotifyType.INFO, **kwargs):
@@ -307,17 +300,15 @@ class NotifyMisskey(NotifyBase):
             return results
 
         if "token" in results["qsd"] and len(results["qsd"]["token"]):
-            results["token"] = NotifyMisskey.unquote(results["qsd"]["token"])
+            results["token"] = results["qsd"]["token"]
 
         elif not results["password"] and results["user"]:
-            results["token"] = NotifyMisskey.unquote(results["user"])
+            results["token"] = results["user"]
 
         # Capture visibility if specified
         if "visibility" in results["qsd"] and len(
             results["qsd"]["visibility"]
         ):
-            results["visibility"] = NotifyMisskey.unquote(
-                results["qsd"]["visibility"]
-            )
+            results["visibility"] = results["qsd"]["visibility"]
 
         return results

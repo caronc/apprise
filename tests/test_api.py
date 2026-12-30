@@ -1027,8 +1027,16 @@ def test_apprise_urlbase_object():
     base = URLBase(**results)
     assert base.request_auth == ("", "pass")
     assert base.url().startswith("http://:pass@127.0.0.1/path/")
-    assert base.url_auth() == ":pass@"
-    assert "pass" not in base.url_auth(privacy=True)
+    assert "pass" not in base.url(privacy=True)
+
+    # The older way to write a login still works
+    with pytest.warns(DeprecationWarning, match="url_auth"):
+        assert base.url_auth() == ":pass@"
+    with pytest.warns(DeprecationWarning, match="url_auth"):
+        assert "pass" not in base.url_auth(privacy=True)
+    base = URLBase(**URLBase.parse_url("http://user@localhost/"))
+    with pytest.warns(DeprecationWarning, match="url_auth"):
+        assert base.url_auth() == "user@"
 
     # redirect= defaults to True (follows redirects, matching requests default)
     results = URLBase.parse_url("https://localhost/path/?redirect=yes")

@@ -75,7 +75,7 @@ apprise_url_tests = (
             # We're using a default port and enforcing a special user
             "instance": NotifyLametric,
             # Our expected url(privacy=True) startswith() response:
-            "privacy_url": "lametric://root:8...2@192.168.0.5/",
+            "privacy_url": "lametric://root:8...2@192.168.0.5:8080/",
         },
     ),
     (
@@ -114,7 +114,7 @@ apprise_url_tests = (
             # Everything is okay; Device mode forced
             "instance": NotifyLametric,
             # Our expected url(privacy=True) startswith() response:
-            "privacy_url": "lametric://D...=@A...3/1/",
+            "privacy_url": "lametric://D...%3D@A...3/1/",
         },
     ),
     (
@@ -143,7 +143,7 @@ apprise_url_tests = (
             # We also set an application version of 2
             "instance": NotifyLametric,
             # Our expected url(privacy=True) startswith() response:
-            "privacy_url": "lametric://A...=@9...0/",
+            "privacy_url": "lametric://A...%3D@9...0/",
         },
     ),
     (
@@ -162,7 +162,7 @@ apprise_url_tests = (
             # Everything is okay; Cloud mode forced
             "instance": NotifyLametric,
             # Our expected url(privacy=True) startswith() response:
-            "privacy_url": "lametric://B...=@9...0/",
+            "privacy_url": "lametric://B...%3D@9...0/",
         },
     ),
     (
@@ -173,7 +173,7 @@ apprise_url_tests = (
             # with cloud mode so warnings are created
             "instance": NotifyLametric,
             # Our expected url(privacy=True) startswith() response:
-            "privacy_url": "lametric://C...=@a...d/",
+            "privacy_url": "lametric://C...%3D@a...d/",
         },
     ),
     (

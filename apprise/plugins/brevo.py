@@ -342,7 +342,7 @@ class NotifyBrevo(NotifyBase):
         """Returns the URL built dynamically based on specified arguments."""
 
         # Our URL parameters
-        params = self.url_parameters(privacy=privacy, *args, **kwargs)
+        params = {}
 
         if self.from_name:
             # Handle our sender display name
@@ -366,26 +366,24 @@ class NotifyBrevo(NotifyBase):
             len(self.targets) == 1 and self.targets[0] == self.from_email
         )
 
-        return "{schema}://{apikey}:{from_email}/{targets}?{params}".format(
-            schema=self.secure_protocol,
-            apikey=self.pprint(self.apikey, privacy, safe=""),
-            # Only the @ is needed as is; the rest is escaped
-            from_email=NotifyBrevo.quote(self.from_email, safe="@+'"),
+        # What is ahead of our sender's @ is read back as a password
+        sender, _, domain = self.from_email.rpartition("@")
+
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.pprint(self.apikey, privacy, quote=False),
+            # Our sender is not a secret
+            password=sender,
+            password_privacy=None,
+            host=domain,
             targets=(
-                ""
-                if not has_targets
-                else "/".join(
-                    [NotifyBrevo.quote(x, safe="") for x in self.targets]
-                    # Recipients that were dropped are written back too, so
-                    # the URL still reads as having recipients rather than
-                    # falling back to the sender's own address
-                    + [
-                        NotifyBrevo.quote(x, safe="")
-                        for x in self.invalid_targets
-                    ]
-                )
+                # Recipients that were dropped are written back too, so
+                # the URL still reads as having recipients rather than
+                # falling back to the sender's own address
+                [*self.targets, *self.invalid_targets] if has_targets else None
             ),
-            params=NotifyBrevo.urlencode(params),
+            params=params,
+            privacy=privacy,
         )
 
     def __len__(self):
@@ -663,12 +661,12 @@ class NotifyBrevo(NotifyBase):
             return None
 
         # Prepare our API Key
-        results["apikey"] = NotifyBrevo.unquote(results["user"])
+        results["apikey"] = results["user"]
 
         # Prepare our From Email Address
         results["from_email"] = "{}@{}".format(
-            NotifyBrevo.unquote(results["password"]),
-            NotifyBrevo.unquote(results["host"]),
+            results["password"] or "",
+            results["host"],
         )
 
         # Handle our sender display name

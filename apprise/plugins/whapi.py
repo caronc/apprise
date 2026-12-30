@@ -675,17 +675,12 @@ class NotifyWhapi(NotifyBase):
         if self.preview != self.template_args["preview"]["default"]:
             params["preview"] = "yes" if self.preview else "no"
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        return "{schema}://{token}/{targets}?{params}".format(
-            schema=self.secure_protocol,
-            token=self.pprint(self.token, privacy, safe=""),
-            targets="/".join(
-                NotifyWhapi.quote(x, safe="@+")
-                for x in (self.targets + self.invalid_targets)
-            ),
-            params=NotifyWhapi.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            host=self.pprint(self.token, privacy, quote=False),
+            targets=[*self.targets, *self.invalid_targets],
+            params=params,
+            privacy=privacy,
         )
 
     @staticmethod
@@ -698,14 +693,14 @@ class NotifyWhapi(NotifyBase):
             return results
 
         # The host is our Channel token
-        results["token"] = NotifyWhapi.unquote(results["host"])
+        results["token"] = results["host"]
 
         # Our chat IDs are in the path
         results["targets"] = NotifyWhapi.split_path(results["fullpath"])
 
         # Allow the token to be given as ?token= instead
         if results["qsd"].get("token"):
-            results["token"] = NotifyWhapi.unquote(results["qsd"]["token"])
+            results["token"] = results["qsd"]["token"]
 
         # Link preview toggle
         if "preview" in results["qsd"]:
@@ -713,8 +708,6 @@ class NotifyWhapi(NotifyBase):
 
         # Support ?to= for targets
         if results["qsd"].get("to"):
-            results["targets"] += NotifyWhapi.parse_phone_no(
-                results["qsd"]["to"]
-            )
+            results["targets"] += parse_phone_no(results["qsd"]["to"])
 
         return results

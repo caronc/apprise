@@ -55,7 +55,6 @@ import requests
 from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
-from ..url import PrivacyMode
 from ..utils.json import requests_json_payload
 from ..utils.parse import (
     is_phone_no,
@@ -503,22 +502,14 @@ class NotifySMSC(NotifyBase):
         if self.translit != self.template_args["translit"]["default"]:
             params["translit"] = "yes" if self.translit else "no"
 
-        # Merge standard URL parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        return "{schema}://{user}:{password}@{targets}/?{params}".format(
-            schema=self.secure_protocol,
-            user=self.pprint(self.user, privacy, safe=""),
-            password=self.pprint(
-                self.password,
-                privacy,
-                mode=PrivacyMode.Secret,
-                safe="",
-            ),
-            targets="/".join(
-                [NotifySMSC.quote(t, safe="+") for t in self.targets]
-            ),
-            params=NotifySMSC.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.pprint(self.user, privacy, quote=False),
+            password=self.password,
+            host="",
+            targets=self.targets,
+            params=params,
+            privacy=privacy,
         )
 
     @staticmethod
@@ -532,19 +523,17 @@ class NotifySMSC(NotifyBase):
 
         # The host is the first phone number target
         results["targets"] = [
-            NotifySMSC.unquote(results["host"]),
+            results["host"],
             *NotifySMSC.split_path(results["fullpath"]),
         ]
 
         # Support ?to= as an alias for targets
         if "to" in results["qsd"] and results["qsd"]["to"]:
-            results["targets"] += NotifySMSC.parse_phone_no(
-                results["qsd"]["to"]
-            )
+            results["targets"] += parse_phone_no(results["qsd"]["to"])
 
         # Optional sender ID
         if "sender" in results["qsd"] and results["qsd"]["sender"]:
-            results["sender"] = NotifySMSC.unquote(results["qsd"]["sender"])
+            results["sender"] = results["qsd"]["sender"]
 
         # Transliteration flag
         if "translit" in results["qsd"] and results["qsd"]["translit"]:

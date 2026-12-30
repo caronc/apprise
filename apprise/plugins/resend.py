@@ -308,7 +308,7 @@ class NotifyResend(NotifyBase):
         """Returns the URL built dynamically based on specified arguments."""
 
         # Our URL parameters
-        params = self.url_parameters(privacy=privacy, *args, **kwargs)
+        params = {}
 
         if self.cc:
             # Handle our Carbon Copy Addresses
@@ -332,26 +332,24 @@ class NotifyResend(NotifyBase):
             # A custom name was provided
             params["name"] = self.from_addr[0]
 
-        return "{schema}://{apikey}:{from_addr}/{targets}?{params}".format(
-            schema=self.secure_protocol,
-            apikey=self.pprint(self.apikey, privacy, safe=""),
-            # Only the @ is needed as is; the rest is escaped
-            from_addr=NotifyResend.quote(self.from_addr[1], safe="@+'"),
+        # What is ahead of our sender's @ is read back as a password
+        sender, _, domain = self.from_addr[1].rpartition("@")
+
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.pprint(self.apikey, privacy, quote=False),
+            # Our sender is not a secret
+            password=sender,
+            password_privacy=None,
+            host=domain,
             targets=(
-                ""
-                if not has_targets
-                else "/".join(
-                    [NotifyResend.quote(x, safe="@") for x in self.targets]
-                    # Recipients that were dropped are written back too, so
-                    # the URL still reads as having recipients rather than
-                    # falling back to the sender's own address
-                    + [
-                        NotifyResend.quote(x, safe="")
-                        for x in self.invalid_targets
-                    ]
-                )
+                # Recipients that were dropped are written back too, so
+                # the URL still reads as having recipients rather than
+                # falling back to the sender's own address
+                [*self.targets, *self.invalid_targets] if has_targets else None
             ),
-            params=NotifyResend.urlencode(params),
+            params=params,
+            privacy=privacy,
         )
 
     def __len__(self):
@@ -585,7 +583,7 @@ class NotifyResend(NotifyBase):
             results["apikey"] = results["qsd"]["apikey"]
 
         else:
-            results["apikey"] = NotifyResend.unquote(results["user"])
+            results["apikey"] = results["user"]
 
         # Our Targets
         results["targets"] = []
@@ -595,19 +593,13 @@ class NotifyResend(NotifyBase):
             results["from_addr"] = results["qsd"]["from"]
 
             if results.get("host"):
-                results["targets"].append(
-                    NotifyResend.unquote(results["host"])
-                )
+                results["targets"].append(results["host"])
 
         else:
             # Prepare our From Email Address
             results["from_addr"] = "{}@{}".format(
-                NotifyResend.unquote(
-                    results["password"]
-                    if results["password"]
-                    else results["user"]
-                ),
-                NotifyResend.unquote(results["host"]),
+                results["password"] or results["user"] or "",
+                results["host"],
             )
 
         if "name" in results["qsd"] and len(results["qsd"]["name"]):

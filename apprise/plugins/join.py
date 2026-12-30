@@ -391,16 +391,12 @@ class NotifyJoin(NotifyBase):
             "image": "yes" if self.include_image else "no",
         }
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        return "{schema}://{apikey}/{targets}/?{params}".format(
-            schema=self.secure_protocol,
-            apikey=self.pprint(self.apikey, privacy, safe=""),
-            targets="/".join(
-                [NotifyJoin.quote(x, safe="") for x in self.targets]
-            ),
-            params=NotifyJoin.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            host=self.pprint(self.apikey, privacy, quote=False),
+            targets=self.targets,
+            params=params,
+            privacy=privacy,
         )
 
     def __len__(self):
@@ -421,28 +417,23 @@ class NotifyJoin(NotifyBase):
             results["user"] if results["user"] else results["host"]
         )
 
-        # Unquote our API Key
-        results["apikey"] = NotifyJoin.unquote(results["apikey"])
-
         # Set our priority
         if "priority" in results["qsd"] and len(results["qsd"]["priority"]):
-            results["priority"] = NotifyJoin.unquote(
-                results["qsd"]["priority"]
-            )
+            results["priority"] = results["qsd"]["priority"]
 
         # Our Devices
         results["targets"] = []
         if results["user"]:
             # If a user was defined, then the hostname is actually a target
             # too
-            results["targets"].append(NotifyJoin.unquote(results["host"]))
+            results["targets"].append(results["host"])
 
         # Now fetch the remaining tokens
         results["targets"].extend(NotifyJoin.split_path(results["fullpath"]))
 
         # The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifyJoin.parse_list(results["qsd"]["to"])
+            results["targets"] += parse_list(results["qsd"]["to"])
 
         # Include images with our message
         results["include_image"] = parse_bool(

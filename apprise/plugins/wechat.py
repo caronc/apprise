@@ -80,6 +80,7 @@ import requests
 from ..common import NotifyFormat, NotifyType, PersistentStoreMode
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..url import PrivacyMode
 from ..utils.json import requests_json_payload
 from ..utils.parse import parse_list, validate_regex
 from .base import NotifyBase
@@ -575,53 +576,28 @@ class NotifyWeChat(NotifyBase):
         """Returns the URL built dynamically based on specified
         arguments."""
 
-        params = {}
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
         # Re-assemble the targets list, restoring each type's prefix.
-        # Department IDs use # which must be percent-encoded in paths.
-        targets = []
-        for user in self.users:
-            if user.startswith("@"):
-                # @all and any other @-prefixed broadcast keyword;
-                # emit as-is since the @ is already present
-                targets.append(NotifyWeChat.quote(user, safe="@"))
-            else:
-                # Regular user ID; always emit with @ prefix so the
-                # URL is self-describing and consistent with the
-                # target_user prefix declaration
-                targets.append("@{}".format(NotifyWeChat.quote(user, safe="")))
-        for dept in self.departments:
-            # Encode # as %23 so it is not treated as a URL fragment
-            targets.append("%23{}".format(dept))
-        for tag in self.tag_ids:
-            targets.append("+{}".format(tag))
-        # Always include invalid entries so the URL round-trips without
-        # silent data loss
-        for inv in self.invalid_targets:
-            targets.append(NotifyWeChat.quote(inv, safe=""))
+        targets = [
+            # @all and any other @-prefixed broadcast keyword is emitted as-is
+            # since the @ is already present. A regular user ID is always
+            # emitted with an @ prefix so the URL is self-describing and
+            # consistent with the target_user prefix declaration
+            *(x if x.startswith("@") else f"@{x}" for x in self.users),
+            *(f"#{x}" for x in self.departments),
+            *(f"+{x}" for x in self.tag_ids),
+            # Always include invalid entries so the URL round-trips without
+            # silent data loss
+            *self.invalid_targets,
+        ]
 
-        default_schema = self.secure_protocol
-
-        if targets:
-            return (
-                "{schema}://{corpid}:{corpsecret}@{agentid}"
-                "/{targets}/?{params}".format(
-                    schema=default_schema,
-                    corpid=NotifyWeChat.quote(self.corpid, safe=""),
-                    corpsecret=self.pprint(self.corpsecret, privacy, safe=""),
-                    agentid=self.agentid,
-                    targets="/".join(targets),
-                    params=NotifyWeChat.urlencode(params),
-                )
-            )
-
-        return "{schema}://{corpid}:{corpsecret}@{agentid}/?{params}".format(
-            schema=default_schema,
-            corpid=NotifyWeChat.quote(self.corpid, safe=""),
-            corpsecret=self.pprint(self.corpsecret, privacy, safe=""),
-            agentid=self.agentid,
-            params=NotifyWeChat.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.corpid,
+            password=self.corpsecret,
+            password_privacy=PrivacyMode.Outer,
+            host=self.agentid,
+            targets=targets,
+            privacy=privacy,
         )
 
     @staticmethod
@@ -635,20 +611,20 @@ class NotifyWeChat(NotifyBase):
             return results
 
         # Corp ID comes from the URL user field
-        results["corpid"] = NotifyWeChat.unquote(results["user"])
+        results["corpid"] = results["user"]
 
         # App Secret comes from the URL password field
-        results["corpsecret"] = NotifyWeChat.unquote(results["password"])
+        results["corpsecret"] = results["password"]
 
         # Agent ID comes from the URL host field
-        results["agentid"] = NotifyWeChat.unquote(results["host"])
+        results["agentid"] = results["host"]
 
         # Collect targets from the URL path
         results["targets"] = NotifyWeChat.split_path(results["fullpath"])
 
         # Support ?to= for additional comma-separated targets
         if "to" in results["qsd"] and results["qsd"]["to"]:
-            results["targets"] += NotifyWeChat.parse_list(results["qsd"]["to"])
+            results["targets"] += parse_list(results["qsd"]["to"])
 
         return results
 

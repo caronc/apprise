@@ -152,7 +152,7 @@ class NotifyViber(NotifyBase):
         """Rebuild the Apprise URL with secrets redacted."""
 
         # Define any URL parameters
-        params = self.url_parameters(privacy=privacy, *args, **kwargs)
+        params = {}
 
         if self.source:
             params["from"] = self.source
@@ -160,21 +160,14 @@ class NotifyViber(NotifyBase):
         if self.avatar:
             params["avatar"] = self.avatar
 
-        # Path targets
-        tgt = ""
-        if self.targets:
-            tgt = "/".join(self.quote(t, safe="") for t in self.targets)
-
-        # Token in first path element
-        token = self.pprint(
-            self.token, privacy, mode=PrivacyMode.Secret, safe=""
-        )
-
-        query = self.urlencode(params)
-        return (
-            f"{self.secure_protocol}://{token}/"
-            + tgt
-            + (f"?{query}" if query else "")
+        # Return our constructed URL
+        return self.construct_url(
+            host=self.pprint(
+                self.token, privacy, mode=PrivacyMode.Secret, quote=False
+            ),
+            targets=self.targets,
+            params=params,
+            privacy=privacy,
         )
 
     @property
@@ -328,12 +321,12 @@ class NotifyViber(NotifyBase):
 
         # Prepare a Full path to work with
         results["targets"] = [
-            NotifyViber.unquote(results["host"]),
+            results["host"],
             *NotifyViber.split_path(results["fullpath"]),
         ]
 
         if "token" in results["qsd"] and len(results["qsd"]["token"]):
-            results["token"] = NotifyViber.unquote(results["qsd"]["token"])
+            results["token"] = results["qsd"]["token"]
 
         else:
             results["token"] = results["targets"][0]
@@ -342,14 +335,14 @@ class NotifyViber(NotifyBase):
         # Support the 'to' variable so that we can support targets this way too
         # The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifyViber.parse_list(results["qsd"]["to"])
+            results["targets"] += parse_list(results["qsd"]["to"])
 
         # Map 'from' -> source
         if "from" in results["qsd"] and len(results["qsd"]["from"]):
-            results["source"] = NotifyViber.unquote(results["qsd"]["from"])
+            results["source"] = results["qsd"]["from"]
 
         # Map avatar
         if "avatar" in results["qsd"] and len(results["qsd"]["avatar"]):
-            results["avatar"] = NotifyViber.unquote(results["qsd"]["avatar"])
+            results["avatar"] = results["qsd"]["avatar"]
 
         return results

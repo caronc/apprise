@@ -581,7 +581,7 @@ def test_plugin_sns_session_token(mock_post):
     # (safe in userinfo); / is encoded since it terminates the netloc
     url = obj.url()
     assert "@" in url
-    assert NotifySNS.quote(TEST_SESSION_TOKEN, safe="+=") in url
+    assert NotifySNS.quote(TEST_SESSION_TOKEN, safe="") in url
 
     results = NotifySNS.parse_url(url)
     assert results["session_token"] == TEST_SESSION_TOKEN

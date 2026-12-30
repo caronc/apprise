@@ -86,6 +86,9 @@ class NotifyDingTalk(NotifyBase):
     # same limit.
     overflow_amalgamate_title = True
 
+    # Markdown places the title in a heading ("# " and a line break)
+    overflow_buffer = 3
+
     # Keep the title separate so send() can place it consistently in both
     # text and Markdown messages.
 
@@ -356,27 +359,15 @@ class NotifyDingTalk(NotifyBase):
     def url(self, privacy=False, *args, **kwargs):
         """Returns the URL built dynamically based on specified arguments."""
 
-        # Define any arguments set. url_parameters() knows how to
-        # serialize format= for a multi-format plugin; it is only
-        # emitted when the user asked for an explicit override.
-        args = self.url_parameters(privacy=privacy, *args, **kwargs)
-
-        return "{schema}://{secret}{token}/{targets}/?{args}".format(
-            schema=self.secure_protocol,
-            secret=(
-                ""
-                if not self.secret
-                else "{}@".format(
-                    self.pprint(
-                        self.secret, privacy, mode=PrivacyMode.Secret, safe=""
-                    )
-                )
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.secret
+            and self.pprint(
+                self.secret, privacy, mode=PrivacyMode.Secret, quote=False
             ),
-            token=self.pprint(self.token, privacy, safe=""),
-            targets="/".join(
-                [NotifyDingTalk.quote(x, safe="") for x in self.targets]
-            ),
-            args=NotifyDingTalk.urlencode(args),
+            host=self.pprint(self.token, privacy, quote=False),
+            targets=self.targets,
+            privacy=privacy,
         )
 
     @property
@@ -402,31 +393,27 @@ class NotifyDingTalk(NotifyBase):
             # We're done early as we couldn't load the results
             return results
 
-        results["token"] = NotifyDingTalk.unquote(results["host"])
+        results["token"] = results["host"]
 
         # if a user has been defined, use it's value as the secret
         if results.get("user"):
             results["secret"] = results.get("user")
 
-        # Get our entries; split_path() looks after unquoting content for us
+        # Get our entries; split_path() decodes each one for us
         # by default
         results["targets"] = NotifyDingTalk.split_path(results["fullpath"])
 
         # Support the use of the `token` keyword argument
         if "token" in results["qsd"] and len(results["qsd"]["token"]):
-            results["token"] = NotifyDingTalk.unquote(results["qsd"]["token"])
+            results["token"] = results["qsd"]["token"]
 
         # Support the use of the `secret` keyword argument
         if "secret" in results["qsd"] and len(results["qsd"]["secret"]):
-            results["secret"] = NotifyDingTalk.unquote(
-                results["qsd"]["secret"]
-            )
+            results["secret"] = results["qsd"]["secret"]
 
         # Support the 'to' variable so that we can support targets this way too
         # The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifyDingTalk.parse_list(
-                results["qsd"]["to"]
-            )
+            results["targets"] += parse_list(results["qsd"]["to"])
 
         return results

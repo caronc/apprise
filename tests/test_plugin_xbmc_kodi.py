@@ -331,16 +331,16 @@ def test_plugin_xbmc_kodi_protocol_comes_from_the_schema():
     [
         # kodi:// uses the standard web ports unless told otherwise
         ("kodi://host", "kodi://host/", "http://host/"),
-        ("kodi://host:80", "kodi://host/", "http://host/"),
+        ("kodi://host:80", "kodi://host:80/", "http://host:80/"),
         ("kodi://host:8080", "kodi://host:8080/", "http://host:8080/"),
         ("kodis://host", "kodis://host/", "https://host/"),
-        ("kodis://host:443", "kodis://host/", "https://host/"),
+        ("kodis://host:443", "kodis://host:443/", "https://host:443/"),
         ("kodis://host:8080", "kodis://host:8080/", "https://host:8080/"),
         # xbmc:// and xbmcs:// both use port 8080 unless told otherwise
-        ("xbmc://host", "xbmc://host/", "http://host:8080/"),
-        ("xbmc://host:8080", "xbmc://host/", "http://host:8080/"),
+        ("xbmc://host", "xbmc://host:8080/", "http://host:8080/"),
+        ("xbmc://host:8080", "xbmc://host:8080/", "http://host:8080/"),
         ("xbmc://host:80", "xbmc://host:80/", "http://host:80/"),
-        ("xbmcs://host", "xbmcs://host/", "https://host:8080/"),
+        ("xbmcs://host", "xbmcs://host:8080/", "https://host:8080/"),
         ("xbmcs://host:443", "xbmcs://host:443/", "https://host:443/"),
     ],
 )
@@ -364,3 +364,8 @@ def test_plugin_xbmc_kodi_url_id_port():
     default = Apprise.instantiate("kodi://host").url_id()
     assert Apprise.instantiate("kodi://host:80").url_id() == default
     assert Apprise.instantiate("kodi://host:8080").url_id() != default
+
+    # XBMC uses its own default port when built without one
+    default = Apprise.instantiate({"schema": "xbmc", "host": "host"}).url_id()
+    assert Apprise.instantiate("xbmc://host:8080").url_id() == default
+    assert Apprise.instantiate("xbmc://host:80").url_id() != default

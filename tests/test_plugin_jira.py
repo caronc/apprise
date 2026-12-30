@@ -117,7 +117,7 @@ apprise_url_tests = (
             "notify_type": NotifyType.FAILURE,
             # Our response expected server response
             "requests_response_text": JIRA_GOOD_RESPONSE,
-            "privacy_url": "jira://a...y/%40user",
+            "privacy_url": "jira://a...y/@user",
         },
     ),
     (

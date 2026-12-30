@@ -40,7 +40,6 @@
 # - https://www.home-assistant.io/integrations/notify/
 # - https://github.com/home-assistant/core
 #     - See NOTIFY_SERVICE_SCHEMA in homeassistant/components/notify/const.py
-from itertools import chain
 from json import dumps
 import math
 import re
@@ -56,6 +55,7 @@ from ..utils.parse import (
     is_domain_service_target,
     parse_bool,
     parse_domain_service_targets,
+    url_decode,
     validate_regex,
 )
 from .base import NotifyBase
@@ -355,7 +355,10 @@ class NotifyHomeAssistant(NotifyBase):
             return False
 
         base_url = url + (
-            (self.prefix or self.fullpath).rstrip("/")
+            NotifyHomeAssistant.quote(
+                (self.prefix or self.fullpath).rstrip("/"),
+                safe=URL_PATH_SAFE_CHARS,
+            )
             + "/api/services/persistent_notification/create"
         )
 
@@ -378,7 +381,9 @@ class NotifyHomeAssistant(NotifyBase):
                 # Prepare our URL
                 base_url = (
                     url
-                    + self.prefix.rstrip("/")
+                    + NotifyHomeAssistant.quote(
+                        self.prefix.rstrip("/"), safe=URL_PATH_SAFE_CHARS
+                    )
                     + f"/api/services/{domain}/{service}"
                 )
 
@@ -542,66 +547,29 @@ class NotifyHomeAssistant(NotifyBase):
         # A path holding our token is read from last to first
         step = -1 if token_in_path else 1
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        # Determine Authentication
-        auth = self.url_auth(privacy)
-
-        default_port = 443 if self.secure else self.default_insecure_port
-
-        url = (
-            "{schema}://{auth}{hostname}{port}{fullpath}"
-            "{accesstoken}{targets}?{params}"
-        )
-
-        return url.format(
-            schema=self.secure_protocol if self.secure else self.protocol,
-            auth=auth,
-            # never encode hostname since we're expecting it to be a valid one
-            hostname=self.host,
-            port=(
-                ""
-                if not self.port or self.port == default_port
-                else f":{self.port}"
-            ),
-            fullpath=(
-                "/"
-                if not self.fullpath
-                else "/{}/".format(
-                    NotifyHomeAssistant.quote(
-                        self.fullpath.strip("/"),
-                        safe=URL_PATH_SAFE_CHARS,
-                    )
+        targets = [
+            *(
+                "{}.{}{}".format(
+                    x[0],
+                    x[1],
+                    "" if not x[2] else ":" + ",".join(x[2]),
                 )
+                for x in self.targets[::step]
             ),
-            accesstoken=(
-                self.pprint(self.accesstoken, privacy, safe="") + "/"
+            *self._invalid_targets[::step],
+        ]
+
+        # Return our constructed URL
+        return self.construct_url(
+            path=self.fullpath,
+            targets=[
+                self.pprint(self.accesstoken, privacy, quote=False)
                 if token_in_path
-                else ""
-            ),
-            targets=""
-            if not has_targets
-            else "/".join(
-                chain(
-                    [
-                        NotifyHomeAssistant.quote(
-                            "{}.{}{}".format(
-                                x[0],
-                                x[1],
-                                "" if not x[2] else ":" + ",".join(x[2]),
-                            ),
-                            safe="",
-                        )
-                        for x in self.targets[::step]
-                    ],
-                    [
-                        NotifyHomeAssistant.quote(x, safe="")
-                        for x in self._invalid_targets[::step]
-                    ],
-                )
-            ),
-            params=NotifyHomeAssistant.urlencode(params),
+                else None,
+                *(targets if has_targets else []),
+            ],
+            params=params,
+            privacy=privacy,
         )
 
     def __len__(self):
@@ -644,9 +612,7 @@ class NotifyHomeAssistant(NotifyBase):
         # Get our Long-Lived Access Token — check query string first
         # (?accesstoken= or the shorthand ?token=)
         if "accesstoken" in results["qsd"] and results["qsd"]["accesstoken"]:
-            results["accesstoken"] = NotifyHomeAssistant.unquote(
-                results["qsd"]["accesstoken"]
-            )
+            results["accesstoken"] = results["qsd"]["accesstoken"]
             # Remaining path elements become targets
             results["targets"] = NotifyHomeAssistant.split_path(
                 results["fullpath"]
@@ -654,9 +620,7 @@ class NotifyHomeAssistant(NotifyBase):
             results["fullpath"] = ""
 
         elif "token" in results["qsd"] and results["qsd"]["token"]:
-            results["accesstoken"] = NotifyHomeAssistant.unquote(
-                results["qsd"]["token"]
-            )
+            results["accesstoken"] = results["qsd"]["token"]
             # Remaining path elements become targets
             results["targets"] = NotifyHomeAssistant.split_path(
                 results["fullpath"]
@@ -700,15 +664,12 @@ class NotifyHomeAssistant(NotifyBase):
             # Only a slash is split on here.  A comma may belong to the targets
             # of a service, which is sorted out when our object is created
             results["targets"] += [
-                NotifyHomeAssistant.unquote(entry)
-                for entry in results["qsd"]["to"].split("/")
+                url_decode(entry) for entry in results["qsd"]["to"].split("/")
             ]
 
         # Support ?prefix= path-prefix override
         if "prefix" in results["qsd"] and results["qsd"]["prefix"]:
-            results["prefix"] = NotifyHomeAssistant.unquote(
-                results["qsd"]["prefix"]
-            )
+            results["prefix"] = results["qsd"]["prefix"]
 
         # Get Batch Mode Flag
         results["batch"] = parse_bool(
@@ -721,6 +682,6 @@ class NotifyHomeAssistant(NotifyBase):
         # Allow the specification of a unique notification_id so that
         # it will always replace the last one sent.
         if "nid" in results["qsd"] and len(results["qsd"]["nid"]):
-            results["nid"] = NotifyHomeAssistant.unquote(results["qsd"]["nid"])
+            results["nid"] = results["qsd"]["nid"]
 
         return results

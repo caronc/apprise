@@ -351,16 +351,12 @@ class NotifySeven(NotifyBase):
         if self.label:
             params["label"] = self.label
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        return "{schema}://{apikey}/{targets}/?{params}".format(
-            schema=self.secure_protocol,
-            apikey=self.pprint(self.apikey, privacy, safe=""),
-            targets="/".join(
-                [NotifySeven.quote(x, safe="") for x in self.targets]
-            ),
-            params=NotifySeven.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            host=self.pprint(self.apikey, privacy, quote=False),
+            targets=self.targets,
+            params=params,
+            privacy=privacy,
         )
 
     def __len__(self):
@@ -378,26 +374,24 @@ class NotifySeven(NotifyBase):
             # We're done early as we couldn't load the results
             return results
 
-        # Get our entries; split_path() looks after unquoting content for us
+        # Get our entries; split_path() decodes each one for us
         # by default
         results["targets"] = NotifySeven.split_path(results["fullpath"])
 
         # The hostname is our authentication key
-        results["apikey"] = NotifySeven.unquote(results["host"])
+        results["apikey"] = results["host"]
 
         # Support the 'to' variable so that we can support targets this way too
         # The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifySeven.parse_phone_no(
-                results["qsd"]["to"]
-            )
+            results["targets"] += parse_phone_no(results["qsd"]["to"])
 
         # Support the 'from' and source variable
         if "from" in results["qsd"] and len(results["qsd"]["from"]):
-            results["source"] = NotifySeven.unquote(results["qsd"]["from"])
+            results["source"] = results["qsd"]["from"]
 
         elif "source" in results["qsd"] and len(results["qsd"]["source"]):
-            results["source"] = NotifySeven.unquote(results["qsd"]["source"])
+            results["source"] = results["qsd"]["source"]
 
         results["flash"] = parse_bool(results["qsd"].get("flash", False))
         results["label"] = results["qsd"].get("label", None)

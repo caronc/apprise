@@ -40,14 +40,20 @@ import requests
 
 from apprise import (
     LOGGER_NAME,
+    Apprise,
     AppriseAsset,
     AppriseAttachment,
     AppriseConfig,
+    NotificationManager,
     utils,
 )
 from apprise.attachment import AttachBase
 from apprise.common import ContentLocation
+from apprise.decorators import notify
 from apprise.utils.pgp import ApprisePGPController
+
+# Grant access to our Notification Manager Singleton
+N_MGR = NotificationManager()
 
 # A password that must never turn up in a log line
 SECRET = "pass123"
@@ -225,6 +231,44 @@ def test_pgp_key_credentials(logs, tmpdir, method):
 
     assert "disk error" in logs.text
     assert SECRET not in logs.text
+
+
+def test_dictionary_credentials(logs):
+    """The values of a dictionary are only logged when asked for."""
+    for service in (
+        # One that loads, one that is not supported, and one that is refused
+        {"schema": "json", "host": "localhost", "password": SECRET},
+        {"schema": "invalid", "host": "localhost", "password": SECRET},
+        {"schema": "json", "host": "h", "password": SECRET, "method": "x"},
+    ):
+        Apprise.instantiate(service)
+        assert "password" in logs.text
+        assert SECRET not in logs.text
+
+        Apprise.instantiate(service, asset=AppriseAsset(secure_logging=False))
+        assert SECRET in logs.text
+        logs.clear()
+
+
+def test_notify_decorator_credentials(logs):
+    """A @notify URL that is refused is not logged."""
+    for url in (
+        # In use already, without a schema, and one that can not be parsed
+        f"json://user:{SECRET}@localhost",
+        f"user:{SECRET}@localhost",
+        f"refused://[?pass={SECRET}",
+        [SECRET],
+    ):
+
+        @notify(on=url)
+        def my_func(*args, **kwargs):
+            """Never registered."""
+
+        assert "my_func" in logs.text
+        assert SECRET not in logs.text
+        logs.clear()
+
+    assert "refused" not in N_MGR
 
 
 def test_config_parse_failure_credentials(logs):

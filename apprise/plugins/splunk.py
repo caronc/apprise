@@ -41,7 +41,7 @@ import requests
 from ..common import NOTIFY_TYPES, NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
-from ..utils.parse import parse_choice, validate_regex
+from ..utils.parse import parse_choice, url_decode, validate_regex
 from .base import NotifyBase
 
 
@@ -418,23 +418,20 @@ class NotifySplunk(NotifyBase):
             "action": self.action,
         }
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
         # Append our assignment extra's into our parameters
         mapping = {k.value: v for k, v in self.mapping.items()}
         params.update(self.url_kwargs(":", mapping, privacy))
 
-        return "{schema}://{routing_key}@{apikey}/{entity_id}?{params}".format(
-            schema=self.secure_protocol[0],
-            routing_key=self.routing_key,
-            entity_id=(
-                ""
-                if self.entity_id == self.routing_key
-                else NotifySplunk.quote(self.entity_id, safe="/")
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.routing_key,
+            host=self.pprint(self.apikey, privacy, quote=False),
+            # Two slashes in a row would be read back as one
+            fullpath=self.quote(self.entity_id, safe="/").replace(
+                "//", "/%2F"
             ),
-            apikey=self.pprint(self.apikey, privacy, safe=""),
-            params=NotifySplunk.urlencode(params),
+            params=params,
+            privacy=privacy,
         )
 
     @staticmethod
@@ -451,44 +448,35 @@ class NotifySplunk(NotifyBase):
 
         # Entity ID
         if "entity_id" in results["qsd"] and len(results["qsd"]["entity_id"]):
-            results["entity_id"] = NotifySplunk.unquote(
-                results["qsd"]["entity_id"]
-            )
+            results["entity_id"] = results["qsd"]["entity_id"]
         else:
-            results["entity_id"] = NotifySplunk.unquote(results["fullpath"])
+            results["entity_id"] = url_decode(results["fullpath"])
 
         # API Key
         if "apikey" in results["qsd"] and len(results["qsd"]["apikey"]):
-            results["apikey"] = NotifySplunk.unquote(results["qsd"]["apikey"])
+            results["apikey"] = results["qsd"]["apikey"]
 
         else:
-            results["apikey"] = NotifySplunk.unquote(results["host"])
+            results["apikey"] = results["host"]
 
         # Routing Key
         if "routing_key" in results["qsd"] and len(
             results["qsd"]["routing_key"]
         ):
-            results["routing_key"] = NotifySplunk.unquote(
-                results["qsd"]["routing_key"]
-            )
+            results["routing_key"] = results["qsd"]["routing_key"]
 
         elif "route" in results["qsd"] and len(results["qsd"]["route"]):
-            results["routing_key"] = NotifySplunk.unquote(
-                results["qsd"]["route"]
-            )
+            results["routing_key"] = results["qsd"]["route"]
 
         else:
-            results["routing_key"] = NotifySplunk.unquote(results["user"])
+            results["routing_key"] = results["user"]
 
         # Store our action (if defined)
         if "action" in results["qsd"] and len(results["qsd"]["action"]):
-            results["action"] = NotifySplunk.unquote(results["qsd"]["action"])
+            results["action"] = results["qsd"]["action"]
 
         # store any custom mapping defined
-        results["mapping"] = {
-            NotifySplunk.unquote(x): NotifySplunk.unquote(y)
-            for x, y in results["qsd:"].items()
-        }
+        results["mapping"] = results["qsd:"]
 
         return results
 

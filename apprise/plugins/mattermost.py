@@ -66,11 +66,14 @@ import requests
 from ..common import NotifyImageSize, NotifyType, PersistentStoreMode
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..url import PrivacyMode
 from ..utils.parse import (
     URL_PATH_SAFE_CHARS,
+    URLDecodedStr,
     parse_bool,
     parse_choice,
     parse_list,
+    url_decode,
     validate_regex,
 )
 from .base import NotifyBase
@@ -353,7 +356,9 @@ class NotifyMattermost(NotifyBase):
             self.schema,
             self.host,
             port,
-            self.fullpath.rstrip("/"),
+            NotifyMattermost.quote(
+                self.fullpath.rstrip("/"), safe=URL_PATH_SAFE_CHARS
+            ),
             team,
             name,
         )
@@ -453,6 +458,11 @@ class NotifyMattermost(NotifyBase):
         # Prepare our port reference in advance
         port = "" if self.port is None else f":{self.port}"
 
+        # The path Mattermost is hosted under, if any
+        fullpath = NotifyMattermost.quote(
+            self.fullpath.rstrip("/"), safe=URL_PATH_SAFE_CHARS
+        )
+
         headers: dict[str, str] = {
             "User-Agent": self.app_id,
             "Content-Type": "application/json",
@@ -466,12 +476,12 @@ class NotifyMattermost(NotifyBase):
 
         if self.mode == MattermostMode.BOT:
             url = "{}://{}{}{}/api/v4/posts".format(
-                self.schema, self.host, port, self.fullpath.rstrip("/")
+                self.schema, self.host, port, fullpath
             )
 
             # URL used to upload file attachments before posting
             upload_url = "{}://{}{}{}/api/v4/files".format(
-                self.schema, self.host, port, self.fullpath.rstrip("/")
+                self.schema, self.host, port, fullpath
             )
 
             # Append headers
@@ -517,7 +527,7 @@ class NotifyMattermost(NotifyBase):
                 self.schema,
                 self.host,
                 port,
-                self.fullpath.rstrip("/"),
+                fullpath,
                 self.token,
             )
             expected = (requests.codes.ok,)
@@ -758,8 +768,6 @@ class NotifyMattermost(NotifyBase):
         if self.mode == MattermostMode.WEBHOOK and self.icon_url:
             params["icon_url"] = self.icon_url
 
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
         if self.targets or self._invalid_targets:
             # historically the value only accepted one channel and is
             # therefore identified as 'channel'. Channels have always been
@@ -781,41 +789,13 @@ class NotifyMattermost(NotifyBase):
                 )
             )
 
-        default_port = 443 if self.secure else 80
-        default_schema = self.secure_protocol if self.secure else self.protocol
-
-        # Determine if there is a source present
-        source = ""
-        if self.user:
-            source = "{source}@".format(
-                source=NotifyMattermost.quote(self.user, safe=""),
-            )
-
-        return (
-            "{schema}://{source}{hostname}{port}{fullpath}{token}"
-            "/?{params}".format(
-                schema=default_schema,
-                source=source,
-                # never encode hostname since we're expecting it to be a valid
-                # one
-                hostname=self.host,
-                port=(
-                    ""
-                    if self.port is None or self.port == default_port
-                    else f":{self.port}"
-                ),
-                fullpath=(
-                    "/"
-                    if not self.fullpath
-                    else "{}/".format(
-                        NotifyMattermost.quote(
-                            self.fullpath, safe=URL_PATH_SAFE_CHARS
-                        )
-                    )
-                ),
-                token=self.pprint(self.token, privacy, safe=""),
-                params=NotifyMattermost.urlencode(params),
-            )
+        # Return our constructed URL
+        return self.construct_url(
+            path=self.fullpath,
+            targets=self.token,
+            target_privacy=PrivacyMode.Outer,
+            params=params,
+            privacy=privacy,
         )
 
     @staticmethod
@@ -832,8 +812,8 @@ class NotifyMattermost(NotifyBase):
         tokens = NotifyMattermost.split_path(results["fullpath"])
 
         results["token"] = None if not tokens else tokens.pop()
-        results["fullpath"] = (
-            "" if not tokens else "/{}".format("/".join(tokens))
+        results["fullpath"] = URLDecodedStr(
+            NotifyMattermost.join_path(tokens or []).rstrip("/")
         )
 
         # Define our optional list of channels to notify
@@ -842,21 +822,18 @@ class NotifyMattermost(NotifyBase):
         # Support both 'to' (for yaml configuration) and channel(s)=
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
             # Allow the user to specify the channel to post to.  url() writes
-            # each of these encoded twice, so they are decoded again
+            # the ones it could not use encoded twice
             results["targets"].extend(
-                NotifyMattermost.parse_list(str(results["qsd"]["to"]))
+                url_decode(x, normalize=True)
+                for x in parse_list(results["qsd"]["to"])
             )
 
         if "channel" in results["qsd"] and len(results["qsd"]["channel"]):
-            results["targets"].extend(
-                NotifyMattermost.parse_list(results["qsd"]["channel"])
-            )
+            results["targets"].extend(parse_list(results["qsd"]["channel"]))
 
         if "channels" in results["qsd"] and len(results["qsd"]["channels"]):
             # Allow the user to specify the channel to post to
-            results["targets"].extend(
-                NotifyMattermost.parse_list(results["qsd"]["channels"])
-            )
+            results["targets"].extend(parse_list(results["qsd"]["channels"]))
 
         # Image manipulation
         results["include_image"] = parse_bool(
@@ -867,7 +844,7 @@ class NotifyMattermost(NotifyBase):
 
         # Our Mode
         if "mode" in results["qsd"] and results["qsd"]["mode"]:
-            results["mode"] = NotifyMattermost.unquote(results["qsd"]["mode"])
+            results["mode"] = results["qsd"]["mode"]
 
         # Team support (bot mode lookup). This maps to `user`.
         if "team" in results["qsd"] and results["qsd"]["team"]:
@@ -879,8 +856,6 @@ class NotifyMattermost(NotifyBase):
             results["user"] = results["qsd"]["botname"]
 
         if "icon_url" in results["qsd"]:
-            results["icon_url"] = NotifyMattermost.unquote(
-                results["qsd"]["icon_url"]
-            )
+            results["icon_url"] = results["qsd"]["icon_url"]
 
         return results

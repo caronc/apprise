@@ -749,9 +749,6 @@ class NotifySparkPost(NotifyBase):
         # Append our template tokens into our parameters
         params.update(self.url_kwargs(":", self.tokens, privacy))
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
         if self.from_name is not None:
             # from_name specified; pass it back on the url
             params["name"] = self.from_name
@@ -770,32 +767,29 @@ class NotifySparkPost(NotifyBase):
             len(self.targets) == 1 and self.targets[0][1] == self.from_addr
         )
 
-        return "{schema}://{user}@{host}/{apikey}/{targets}/?{params}".format(
-            schema=self.secure_protocol,
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.user,
             host=self.host,
-            user=NotifySparkPost.quote(self.user, safe=""),
-            apikey=self.pprint(self.apikey, privacy, safe=""),
-            targets=(
-                ""
-                if not has_targets
-                else "/".join(
+            # Recipients that were dropped are written back too, so the URL
+            # still reads as having recipients rather than falling back to
+            # the sender's own address
+            targets=[
+                self.pprint(self.apikey, privacy, quote=False),
+                *(
                     [
-                        NotifySparkPost.quote(
-                            format_email(e[1], e[0], short=True),
-                            safe="",
-                        )
-                        for e in self.targets
+                        *(
+                            format_email(e[1], e[0], short=True)
+                            for e in self.targets
+                        ),
+                        *self.invalid_targets,
                     ]
-                    # Recipients that were dropped are written back too, so
-                    # the URL still reads as having recipients rather than
-                    # falling back to the sender's own address
-                    + [
-                        NotifySparkPost.quote(target, safe="")
-                        for target in self.invalid_targets
-                    ]
-                )
-            ),
-            params=NotifySparkPost.urlencode(params),
+                    if has_targets
+                    else []
+                ),
+            ],
+            params=params,
+            privacy=privacy,
         )
 
     def __len__(self):
@@ -821,7 +815,7 @@ class NotifySparkPost(NotifyBase):
             # We're done early as we couldn't load the results
             return results
 
-        # Get our entries; split_path() looks after unquoting content for us
+        # Get our entries; split_path() decodes each one for us
         # by default
         results["targets"] = NotifySparkPost.split_path(results["fullpath"])
 

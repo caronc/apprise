@@ -62,7 +62,7 @@ from ..common import NotifyFormat, NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
 from ..url import PrivacyMode
-from ..utils.parse import parse_bool, parse_list, validate_regex
+from ..utils.parse import parse_bool, parse_list, url_decode, validate_regex
 from .base import NotifyBase
 
 try:
@@ -1051,7 +1051,7 @@ class NotifySimplePush(NotifyBase):
         """Returns the URL built dynamically based on specified arguments."""
 
         # Our URL parameters
-        params = self.url_parameters(privacy=privacy, *args, **kwargs)
+        params = {}
 
         if self.broadcast:
             params["broadcast"] = "yes"
@@ -1076,26 +1076,23 @@ class NotifySimplePush(NotifyBase):
                 self.topic_auth_token, privacy, safe=""
             )
 
-        auth = ""
-        if self.password:
-            auth = "{password}@".format(
-                password=self.pprint(
-                    self.password, privacy, mode=PrivacyMode.Secret, safe=""
-                ),
-            )
-
-        return "{schema}://{auth}{token}/{targets}?{params}".format(
-            schema=self.secure_protocol[0],
-            auth=auth,
-            token=self.pprint(self.token, privacy, safe=""),
-            targets="/".join(
-                [NotifySimplePush.quote(t, safe="") for t in self.topics]
-                + [
-                    "@" + NotifySimplePush.quote(m, safe="")
-                    for m in self.members
-                ]
+        # Return our constructed URL
+        return self.construct_url(
+            # Our password is where the user is
+            user=(
+                self.pprint(
+                    self.password,
+                    privacy,
+                    mode=PrivacyMode.Secret,
+                    quote=False,
+                )
+                if self.password
+                else None
             ),
-            params=NotifySimplePush.urlencode(params),
+            host=self.pprint(self.token, privacy, quote=False),
+            targets=[*self.topics, *(f"@{m}" for m in self.members)],
+            params=params,
+            privacy=privacy,
         )
 
     def __len__(self):
@@ -1112,7 +1109,7 @@ class NotifySimplePush(NotifyBase):
             return results
 
         # The API Token (or organization integration token)
-        results["token"] = NotifySimplePush.unquote(results["host"])
+        results["token"] = results["host"]
 
         # Topics and @members
         results["targets"] = NotifySimplePush.split_path(results["fullpath"])
@@ -1121,16 +1118,13 @@ class NotifySimplePush(NotifyBase):
         results["password"] = (
             results["qsd"].get("password")
             or results["qsd"].get("pass")
-            # Left encoded here since it is decoded when it is loaded
             or results["user"]
             or results["password"]
         )
         results["user"] = None
 
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifySimplePush.parse_list(
-                results["qsd"]["to"]
-            )
+            results["targets"] += parse_list(results["qsd"]["to"])
 
         for arg in (
             "priority",
@@ -1139,11 +1133,11 @@ class NotifySimplePush(NotifyBase):
             "links",
         ):
             if arg in results["qsd"] and len(results["qsd"][arg]):
-                results[arg] = NotifySimplePush.unquote(results["qsd"][arg])
+                results[arg] = results["qsd"][arg]
 
         # Our topic token; url() writes this one encoded twice
         if results["qsd"].get("topic_auth_token"):
-            results["topic_auth_token"] = NotifySimplePush.unquote(
+            results["topic_auth_token"] = url_decode(
                 results["qsd"]["topic_auth_token"], normalize=True
             )
 

@@ -593,23 +593,21 @@ class NotifyWebexTeams(NotifyBase):
         """Returns the URL built dynamically based on specified arguments."""
 
         params = {"mode": self.mode}
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
         if self.mode == WebexTeamsMode.WEBHOOK:
-            return "{schema}://{token}/?{params}".format(
-                schema=self.secure_protocol[0],
-                token=self.pprint(self.token, privacy, safe=""),
-                params=NotifyWebexTeams.urlencode(params),
+            # Return our constructed URL
+            return self.construct_url(
+                host=self.pprint(self.token, privacy, quote=False),
+                params=params,
+                privacy=privacy,
             )
 
-        # BOT mode
-        return "{schema}://{token}/{targets}/?{params}".format(
-            schema=self.secure_protocol[0],
-            token=self.pprint(self.access_token, privacy, safe=""),
-            targets="/".join(
-                [NotifyWebexTeams.quote(r, safe="") for r in self.targets]
-            ),
-            params=NotifyWebexTeams.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            # BOT mode
+            host=self.pprint(self.access_token, privacy, quote=False),
+            targets=self.targets,
+            params=params,
+            privacy=privacy,
         )
 
     def __len__(self) -> int:
@@ -627,7 +625,7 @@ class NotifyWebexTeams(NotifyBase):
 
         # Explicit mode parameter wins
         if "mode" in results["qsd"] and results["qsd"]["mode"]:
-            results["mode"] = NotifyWebexTeams.unquote(results["qsd"]["mode"])
+            results["mode"] = results["qsd"]["mode"]
 
         # Pull additional room-ID path entries (bot mode)
         entries = NotifyWebexTeams.split_path(results["fullpath"])
@@ -638,9 +636,9 @@ class NotifyWebexTeams(NotifyBase):
 
         # Support ?token= for the primary token/access_token
         if "token" in results["qsd"] and results["qsd"]["token"]:
-            host = NotifyWebexTeams.unquote(results["qsd"]["token"])
+            host = results["qsd"]["token"]
         else:
-            host = NotifyWebexTeams.unquote(results["host"])
+            host = results["host"]
 
         # Determine whether this is webhook or bot mode.
         # Path entries mean bot mode (room IDs present).

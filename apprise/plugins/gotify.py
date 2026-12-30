@@ -37,6 +37,7 @@ import requests
 from ..common import NotifyFormat, NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..url import PrivacyMode
 from ..utils.parse import URL_PATH_SAFE_CHARS, validate_regex
 from .base import NotifyBase
 
@@ -203,7 +204,8 @@ class NotifyGotify(NotifyBase):
             url += f":{self.port}"
 
         # Append our remaining path
-        url += f"{self.fullpath}message"
+        url += NotifyGotify.quote(self.fullpath, safe=URL_PATH_SAFE_CHARS)
+        url += "message"
 
         # Prepare Gotify Object
         payload = {
@@ -303,25 +305,13 @@ class NotifyGotify(NotifyBase):
             ),
         }
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        # Our default port
-        default_port = 443 if self.secure else 80
-        return "{schema}://{hostname}{port}{fullpath}{token}/?{params}".format(
-            schema=self.secure_protocol if self.secure else self.protocol,
-            # never encode hostname since we're expecting it to be a valid one
-            hostname=self.host,
-            port=(
-                ""
-                if self.port is None or self.port == default_port
-                else f":{self.port}"
-            ),
-            fullpath=NotifyGotify.quote(
-                self.fullpath, safe=URL_PATH_SAFE_CHARS
-            ),
-            token=self.pprint(self.token, privacy, safe=""),
-            params=NotifyGotify.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            path=self.fullpath,
+            targets=self.token,
+            target_privacy=PrivacyMode.Outer,
+            params=params,
+            privacy=privacy,
         )
 
     @staticmethod
@@ -346,14 +336,10 @@ class NotifyGotify(NotifyBase):
             results["token"] = None
 
         # Re-assemble our full path
-        results["fullpath"] = (
-            "/" if not entries else "/{}/".format("/".join(entries))
-        )
+        results["fullpath"] = NotifyGotify.join_path(entries)
 
         # Set our priority
         if "priority" in results["qsd"] and len(results["qsd"]["priority"]):
-            results["priority"] = NotifyGotify.unquote(
-                results["qsd"]["priority"]
-            )
+            results["priority"] = results["qsd"]["priority"]
 
         return results

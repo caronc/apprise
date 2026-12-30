@@ -309,17 +309,17 @@ class NotifyZalo(NotifyBase):
     def url(self, privacy: bool = False, *args: Any, **kwargs: Any) -> str:
         """Returns the URL built dynamically based on specified arguments."""
 
-        # Our URL parameters
-        params = self.url_parameters(privacy=privacy, *args, **kwargs)
+        # The colon in our token puts its second half where a port would be
+        host, _, port = self.pprint(
+            self.token, privacy, quote=False
+        ).partition(":")
 
-        return "{schema}://{token}/{targets}?{params}".format(
-            schema=self.secure_protocol,
-            token=self.pprint(self.token, privacy, safe=":"),
-            targets="/".join(
-                NotifyZalo.quote(x, safe="")
-                for x in (self.targets + self.invalid_targets)
-            ),
-            params=NotifyZalo.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            host=host,
+            port=port,
+            targets=[*self.targets, *self.invalid_targets],
+            privacy=privacy,
         )
 
     @staticmethod
@@ -329,9 +329,10 @@ class NotifyZalo(NotifyBase):
 
         # The colon inside the Bot Token looks like a port to a URL parser.
         # Swap it for a slash so the token is split across host and path.
+        # A digit may be encoded too (%31 is a 1).
         if isinstance(url, str):
             url = re.sub(
-                r"^(?P<schema>[a-z0-9]+://)(?P<id>[0-9]+)(:|%3A)",
+                r"^(?P<schema>[a-z0-9]+://)(?P<id>([0-9]|%3[0-9])+)(:|%3A)",
                 r"\g<schema>\g<id>/",
                 url,
                 count=1,
@@ -349,14 +350,14 @@ class NotifyZalo(NotifyBase):
         if results["qsd"].get("token"):
             # The whole Bot Token was given as ?token=, so the host and
             # path are all Chat IDs
-            results["token"] = NotifyZalo.unquote(results["qsd"]["token"])
+            results["token"] = results["qsd"]["token"]
             if results["host"]:
-                entries.insert(0, NotifyZalo.unquote(results["host"]))
+                entries.insert(0, results["host"])
 
         else:
             # Rebuild the Bot Token from the host and first path entry
             results["token"] = "{}:{}".format(
-                NotifyZalo.unquote(results["host"]),
+                results["host"],
                 entries.pop(0) if entries else "",
             )
 
@@ -364,6 +365,6 @@ class NotifyZalo(NotifyBase):
 
         # Support ?to= for targets
         if results["qsd"].get("to"):
-            results["targets"] += NotifyZalo.parse_list(results["qsd"]["to"])
+            results["targets"] += parse_list(results["qsd"]["to"])
 
         return results

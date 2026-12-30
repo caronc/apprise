@@ -26,7 +26,6 @@
 # POSSIBILITY OF SUCH DAMAGE.
 
 # API reference: https://pushy.me/docs/api/send-notifications
-from itertools import chain
 from json import dumps
 import re
 
@@ -343,24 +342,17 @@ class NotifyPushy(NotifyBase):
         if self.badge is not None:
             params["badge"] = str(self.badge)
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        return "{schema}://{apikey}/{targets}/?{params}".format(
-            schema=self.secure_protocol,
-            apikey=self.pprint(self.apikey, privacy, safe=""),
-            targets="/".join(
-                [
-                    NotifyPushy.quote(x, safe="@#")
-                    for x in chain(
-                        # Topics are prefixed with a pound/hashtag symbol
-                        [f"#{x}" for x in self.topics],
-                        # Devices
-                        [f"@{x}" for x in self.devices],
-                    )
-                ]
-            ),
-            params=NotifyPushy.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            host=self.pprint(self.apikey, privacy, quote=False),
+            # Topics are prefixed with a pound/hashtag symbol, and devices
+            # with an @ symbol
+            targets=[
+                *(f"#{x}" for x in self.topics),
+                *(f"@{x}" for x in self.devices),
+            ],
+            params=params,
+            privacy=privacy,
         )
 
     def __len__(self):
@@ -377,20 +369,18 @@ class NotifyPushy(NotifyBase):
             return results
 
         # Token
-        results["apikey"] = NotifyPushy.unquote(results["host"])
+        results["apikey"] = results["host"]
 
         # Retrieve all of our targets
         results["targets"] = NotifyPushy.split_path(results["fullpath"])
 
         # Get the sound
         if "sound" in results["qsd"] and len(results["qsd"]["sound"]):
-            results["sound"] = NotifyPushy.unquote(results["qsd"]["sound"])
+            results["sound"] = results["qsd"]["sound"]
 
         # Badge
         if "badge" in results["qsd"] and results["qsd"]["badge"]:
-            results["badge"] = NotifyPushy.unquote(
-                results["qsd"]["badge"].strip()
-            )
+            results["badge"] = results["qsd"]["badge"].strip()
 
         # Support key variable to store Secret API Key
         if "key" in results["qsd"] and len(results["qsd"]["key"]):
@@ -398,6 +388,6 @@ class NotifyPushy(NotifyBase):
 
         # The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifyPushy.parse_list(results["qsd"]["to"])
+            results["targets"] += parse_list(results["qsd"]["to"])
 
         return results

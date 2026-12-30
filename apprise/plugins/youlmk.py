@@ -456,13 +456,11 @@ class NotifyYouLMK(NotifyBase):
         if self.group:
             params["group"] = self.group
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        return "{schema}://{token}/?{params}".format(
-            schema=self.secure_protocol,
-            token=self.pprint(self.token, privacy, safe=""),
-            params=NotifyYouLMK.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            host=self.pprint(self.token, privacy, quote=False),
+            params=params,
+            privacy=privacy,
         )
 
     @staticmethod
@@ -476,37 +474,33 @@ class NotifyYouLMK(NotifyBase):
 
         # The token or key is in the host position (case is preserved
         # because verify_host=False skips hostname normalization)
-        results["token"] = NotifyYouLMK.unquote(results["host"])
+        results["token"] = results["host"]
 
         # Allow ?token= to override the host-supplied credential
         if "token" in results["qsd"] and results["qsd"]["token"]:
-            results["token"] = NotifyYouLMK.unquote(results["qsd"]["token"])
+            results["token"] = results["qsd"]["token"]
 
         # Allow the priority to be forced for every notification type
         if "priority" in results["qsd"] and results["qsd"]["priority"]:
-            results["priority"] = NotifyYouLMK.unquote(
-                results["qsd"]["priority"]
-            )
+            results["priority"] = results["qsd"]["priority"]
 
         # Allow per-notification-type priority overrides
         for key in ("info", "success", "warning", "failure"):
             if key in results["qsd"] and results["qsd"][key]:
-                results[key] = NotifyYouLMK.unquote(results["qsd"][key])
+                results[key] = results["qsd"][key]
 
         # The primary button's address; "url" in the results is the Apprise
         # URL itself, so the link is stored under its own name
         if "url" in results["qsd"] and results["qsd"]["url"]:
-            results["link"] = NotifyYouLMK.unquote(results["qsd"]["url"])
+            results["link"] = results["qsd"]["url"]
 
         # The wording on that button
         if "url_label" in results["qsd"] and results["qsd"]["url_label"]:
-            results["url_label"] = NotifyYouLMK.unquote(
-                results["qsd"]["url_label"]
-            )
+            results["url_label"] = results["qsd"]["url_label"]
 
         # The grouping key
         if "group" in results["qsd"] and results["qsd"]["group"]:
-            results["group"] = NotifyYouLMK.unquote(results["qsd"]["group"])
+            results["group"] = results["qsd"]["group"]
 
         # Whether the notification-type image is included
         results["include_image"] = parse_bool(

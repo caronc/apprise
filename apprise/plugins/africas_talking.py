@@ -522,17 +522,13 @@ class NotifyAfricasTalking(NotifyBase):
             # Set our mode
             params["mode"] = self.mode
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        return "{schema}://{appuser}@{apikey}/{targets}?{params}".format(
-            schema=self.secure_protocol,
-            appuser=NotifyAfricasTalking.quote(self.appuser, safe=""),
-            apikey=self.pprint(self.apikey, privacy, safe=""),
-            targets="/".join(
-                [NotifyAfricasTalking.quote(x, safe="+") for x in self.targets]
-            ),
-            params=NotifyAfricasTalking.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.appuser,
+            host=self.pprint(self.apikey, privacy, quote=False),
+            targets=self.targets,
+            params=params,
+            privacy=privacy,
         )
 
     def __len__(self):
@@ -559,7 +555,7 @@ class NotifyAfricasTalking(NotifyBase):
             return results
 
         # The Application User ID
-        results["appuser"] = NotifyAfricasTalking.unquote(results["user"])
+        results["appuser"] = results["user"]
 
         # Prepare our targets
         results["targets"] = []
@@ -567,18 +563,14 @@ class NotifyAfricasTalking(NotifyBase):
         # Our Application APIKey
         if "apikey" in results["qsd"] and len(results["qsd"]["apikey"]):
             # Store our apikey if specified as keyword
-            results["apikey"] = NotifyAfricasTalking.unquote(
-                results["qsd"]["apikey"]
-            )
+            results["apikey"] = results["qsd"]["apikey"]
 
             # This means our host is actually a phone number (target)
-            results["targets"].append(
-                NotifyAfricasTalking.unquote(results["host"])
-            )
+            results["targets"].append(results["host"])
 
         else:
             # First item is our apikey
-            results["apikey"] = NotifyAfricasTalking.unquote(results["host"])
+            results["apikey"] = results["host"]
 
         # Store our remaining targets found on path
         results["targets"].extend(
@@ -587,22 +579,16 @@ class NotifyAfricasTalking(NotifyBase):
 
         # The 'from' makes it easier to use yaml configuration
         if "from" in results["qsd"] and len(results["qsd"]["from"]):
-            results["sender"] = NotifyAfricasTalking.unquote(
-                results["qsd"]["from"]
-            )
+            results["sender"] = results["qsd"]["from"]
 
         # Support the 'to' variable so that we can support targets this way too
         # The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifyAfricasTalking.parse_phone_no(
-                results["qsd"]["to"]
-            )
+            results["targets"] += parse_phone_no(results["qsd"]["to"])
 
         # Get our Mode
         if "mode" in results["qsd"] and len(results["qsd"]["mode"]):
-            results["mode"] = NotifyAfricasTalking.unquote(
-                results["qsd"]["mode"]
-            )
+            results["mode"] = results["qsd"]["mode"]
 
         # Get Batch Mode Flag
         results["batch"] = parse_bool(

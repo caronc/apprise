@@ -59,6 +59,7 @@ import requests
 from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..url import PrivacyMode
 from ..utils.parse import (
     is_phone_no,
     parse_phone_no,
@@ -597,26 +598,20 @@ class NotifyWhatsApp(NotifyBase):
             # Add language to our URL
             params["language"] = self.language
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
         # Payload body extras prefixed with a ':' sign
         # Append our payload extras into our parameters
         params.update(self.url_kwargs(":", self.template_mapping, privacy))
 
-        return "{schema}://{template}{token}@{from_id}/{targets}/?{params}".format(
-            schema=self.secure_protocol,
-            from_id=self.pprint(self.from_phone_id, privacy, safe=""),
-            token=self.pprint(self.token, privacy, safe=""),
-            template=(
-                ""
-                if not self.template
-                else "{}:".format(NotifyWhatsApp.quote(self.template, safe=""))
-            ),
-            targets="/".join(
-                [NotifyWhatsApp.quote(x, safe="") for x in self.targets]
-            ),
-            params=NotifyWhatsApp.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.template
+            or self.pprint(self.token, privacy, quote=False),
+            password=self.token if self.template else None,
+            password_privacy=PrivacyMode.Outer,
+            host=self.pprint(self.from_phone_id, privacy, quote=False),
+            targets=self.targets,
+            params=params,
+            privacy=privacy,
         )
 
     def __len__(self):
@@ -634,31 +629,31 @@ class NotifyWhatsApp(NotifyBase):
             # We're done early as we couldn't load the results
             return results
 
-        # Get our entries; split_path() looks after unquoting content for us
+        # Get our entries; split_path() decodes each one for us
         # by default
         results["targets"] = NotifyWhatsApp.split_path(results["fullpath"])
 
         # The hostname is our From Phone ID
-        results["from_phone_id"] = NotifyWhatsApp.unquote(results["host"])
+        results["from_phone_id"] = results["host"]
 
         # Determine if we have a Template, otherwise load our token
         if results["password"]:
             #
             # Template Mode
             #
-            results["template"] = NotifyWhatsApp.unquote(results["user"])
-            results["token"] = NotifyWhatsApp.unquote(results["password"])
+            results["template"] = results["user"]
+            results["token"] = results["password"]
 
         else:
             #
             # Message Mode
             #
-            results["token"] = NotifyWhatsApp.unquote(results["user"])
+            results["token"] = results["user"]
 
         # Access token
         if "token" in results["qsd"] and len(results["qsd"]["token"]):
             # Extract the account sid from an argument
-            results["token"] = NotifyWhatsApp.unquote(results["qsd"]["token"])
+            results["token"] = results["qsd"]["token"]
 
         # Template
         if "template" in results["qsd"] and len(results["qsd"]["template"]):
@@ -675,25 +670,16 @@ class NotifyWhatsApp(NotifyBase):
         # targets this way too.
         # The 'from' makes it easier to use yaml configuration
         if "from" in results["qsd"] and len(results["qsd"]["from"]):
-            results["from_phone_id"] = NotifyWhatsApp.unquote(
-                results["qsd"]["from"]
-            )
+            results["from_phone_id"] = results["qsd"]["from"]
         if "source" in results["qsd"] and len(results["qsd"]["source"]):
-            results["from_phone_id"] = NotifyWhatsApp.unquote(
-                results["qsd"]["source"]
-            )
+            results["from_phone_id"] = results["qsd"]["source"]
 
         # Support the 'to' variable so that we can support targets this way too
         # The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifyWhatsApp.parse_phone_no(
-                results["qsd"]["to"]
-            )
+            results["targets"] += parse_phone_no(results["qsd"]["to"])
 
         # store any additional payload extra's defined
-        results["template_mapping"] = {
-            NotifyWhatsApp.unquote(x): NotifyWhatsApp.unquote(y)
-            for x, y in results["qsd:"].items()
-        }
+        results["template_mapping"] = results["qsd:"]
 
         return results

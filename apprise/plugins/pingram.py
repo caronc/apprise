@@ -43,7 +43,6 @@
 
 from __future__ import annotations
 
-from itertools import chain
 from json import dumps, loads
 import re
 
@@ -554,9 +553,6 @@ class NotifyPingram(NotifyBase):
             "mode": self.mode,
         }
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
         if len(self.cc) > 0:
             # Handle our Carbon Copy Addresses
             params["cc"] = format_emails(self.cc, self.names)
@@ -600,20 +596,15 @@ class NotifyPingram(NotifyBase):
                 for key, value in target.items()
             )
 
-        mtype = (
-            f"{self.message_type}@"
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.message_type
             if self.message_type != self.default_message_type
-            else ""
-        )
-        return "{schema}://{mtype}{apikey}/{targets}?{params}".format(
-            schema=self.secure_protocol,
-            mtype=mtype,
-            apikey=self.pprint(self.apikey, privacy, safe=""),
-            targets="/".join(
-                NotifyPingram.quote(x, safe="")
-                for x in chain(targets, self._invalid_targets)
-            ),
-            params=NotifyPingram.urlencode(params),
+            else None,
+            host=self.pprint(self.apikey, privacy, quote=False),
+            targets=[*targets, *self._invalid_targets],
+            params=params,
+            privacy=privacy,
         )
 
     def __len__(self):
@@ -1014,7 +1005,7 @@ class NotifyPingram(NotifyBase):
         # Prepare our targets (starting with our host)
         results["targets"] = []
         if results["host"]:
-            results["targets"].append(NotifyPingram.unquote(results["host"]))
+            results["targets"].append(results["host"])
 
         # For tracking email sources
         results["from_addr"] = None
@@ -1051,7 +1042,7 @@ class NotifyPingram(NotifyBase):
 
         elif results["user"]:
             # Pull from user
-            results["message_type"] = NotifyPingram.unquote(results["user"])
+            results["message_type"] = results["user"]
 
         # The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):

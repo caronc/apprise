@@ -120,7 +120,7 @@ apprise_url_tests = (
             "instance": NotifyGupshup,
             "requests_response_text": OK_RESPONSE,
             "privacy_url": f"gupshup://{APP}:a...9@{SOURCE}/15551234567/"
-            f"15551234568?template={TEMPLATE}",
+            f"15551234568/?template={TEMPLATE}",
         },
     ),
     (

@@ -159,7 +159,7 @@ apprise_url_tests = (
             "instance": NotifySFR,
             # Our expected url(privacy=True) startswith() response:
             "privacy_url": (
-                "sfr://service_id:****@0...0/0000000000?"
+                "sfr://service_id:****@0...0/0000000000/?"
                 "from=MyApp&timeout=30&voice=claire08s&"
                 "lang=fr_FR&media=SMSUnicode"
             ),
@@ -176,7 +176,7 @@ apprise_url_tests = (
             "instance": NotifySFR,
             # Our expected url(privacy=True) startswith() response:
             "privacy_url": (
-                "sfr://service_id:****@0...0/0000000000?"
+                "sfr://service_id:****@0...0/0000000000/?"
                 "from=&timeout=2880&voice=laura8k&"
                 "lang=en_US&media=SMSUnicode"
             ),
@@ -193,7 +193,7 @@ apprise_url_tests = (
             "instance": NotifySFR,
             # Our expected url(privacy=True) startswith() response:
             "privacy_url": (
-                "sfr://service_id:****@0...0/0000000000?"
+                "sfr://service_id:****@0...0/0000000000/?"
                 "from=&timeout=2880&voice=claire08s&"
                 "lang=fr_FR&media=SMS"
             ),
@@ -208,7 +208,7 @@ apprise_url_tests = (
             "instance": NotifySFR,
             # Our expected url(privacy=True) startswith() response:
             "privacy_url": (
-                "sfr://service_id:****@0...0/0000000000?"
+                "sfr://service_id:****@0...0/0000000000/?"
                 "from=&timeout=2880&voice=claire08s&"
                 "lang=fr_FR&media=SMSUnicode"
             ),

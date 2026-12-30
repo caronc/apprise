@@ -513,8 +513,7 @@ class NotifyDot(NotifyBase):
     def url(self, privacy=False, *args, **kwargs):
         """Returns the URL built dynamically based on specified arguments."""
 
-        params = {}
-        params["refresh"] = "yes" if self.refresh_now else "no"
+        params = {"refresh": "yes" if self.refresh_now else "no"}
 
         # Include mode only when non-default
         if self.mode != DOT_MODES[0]:
@@ -537,15 +536,14 @@ class NotifyDot(NotifyBase):
         if self.task_key:
             params["task_key"] = self.task_key
 
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        return "{schema}://{apikey}@{device_id}/?{params}".format(
-            schema=self.secure_protocol,
-            apikey=self.pprint(
-                self.apikey, privacy, mode=PrivacyMode.Secret, safe=""
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.pprint(
+                self.apikey, privacy, mode=PrivacyMode.Secret, quote=False
             ),
-            device_id=NotifyDot.quote(self.device_id, safe=""),
-            params=NotifyDot.urlencode(params),
+            host=self.device_id,
+            params=params,
+            privacy=privacy,
         )
 
     def __len__(self):
@@ -590,11 +588,11 @@ class NotifyDot(NotifyBase):
 
         # Extract API key from user
         if results.get("user"):
-            results["apikey"] = NotifyDot.unquote(results["user"])
+            results["apikey"] = results["user"]
 
         # Extract device ID from hostname
         if results.get("host"):
-            results["device_id"] = NotifyDot.unquote(results["host"])
+            results["device_id"] = results["host"]
 
         # Refresh Now
         refresh_value = results["qsd"].get("refresh")
@@ -603,46 +601,34 @@ class NotifyDot(NotifyBase):
 
         # Signature
         if results["qsd"].get("signature"):
-            results["signature"] = NotifyDot.unquote(
-                results["qsd"]["signature"].strip()
-            )
+            results["signature"] = results["qsd"]["signature"].strip()
 
         # Icon
         if results["qsd"].get("icon"):
-            results["icon"] = NotifyDot.unquote(results["qsd"]["icon"].strip())
+            results["icon"] = results["qsd"]["icon"].strip()
 
         # Link
         if results["qsd"].get("link"):
-            results["link"] = NotifyDot.unquote(results["qsd"]["link"].strip())
+            results["link"] = results["qsd"]["link"].strip()
 
         # Border
         if results["qsd"].get("border"):
-            results["border"] = NotifyDot.unquote(
-                results["qsd"]["border"].strip()
-            )
+            results["border"] = results["qsd"]["border"].strip()
 
         # Dither Type
         if results["qsd"].get("dither_type"):
-            results["dither_type"] = NotifyDot.unquote(
-                results["qsd"]["dither_type"].strip()
-            )
+            results["dither_type"] = results["qsd"]["dither_type"].strip()
 
         # Dither Kernel
         if results["qsd"].get("dither_kernel"):
-            results["dither_kernel"] = NotifyDot.unquote(
-                results["qsd"]["dither_kernel"].strip()
-            )
+            results["dither_kernel"] = results["qsd"]["dither_kernel"].strip()
 
         # Image (Image API)
         if results["qsd"].get("image"):
-            results["image_data"] = NotifyDot.unquote(
-                results["qsd"]["image"].strip()
-            )
+            results["image_data"] = results["qsd"]["image"].strip()
 
         # Task Key
         if results["qsd"].get("task_key"):
-            results["task_key"] = NotifyDot.unquote(
-                results["qsd"]["task_key"].strip()
-            )
+            results["task_key"] = results["qsd"]["task_key"].strip()
 
         return results

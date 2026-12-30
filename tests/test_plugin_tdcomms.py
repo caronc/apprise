@@ -113,7 +113,7 @@ apprise_url_tests = (
             "instance": NotifyTodoistComms,
             "requests_response_text": OK_REPLY,
             # Our expected url(privacy=True) startswith() response:
-            "privacy_url": f"tdcomms://0...7/%23{CHANNEL}/",
+            "privacy_url": f"tdcomms://0...7/#{CHANNEL}/",
         },
     ),
     (
@@ -122,7 +122,7 @@ apprise_url_tests = (
         {
             "instance": NotifyTodoistComms,
             "requests_response_text": OK_REPLY,
-            "privacy_url": f"tdcomms://0...7/%23{CHANNEL}/%2B{THREAD}/",
+            "privacy_url": f"tdcomms://0...7/#{CHANNEL}/+{THREAD}/",
         },
     ),
     (
@@ -131,7 +131,7 @@ apprise_url_tests = (
         {
             "instance": NotifyTodoistComms,
             "requests_response_text": OK_REPLY,
-            "privacy_url": f"tdcomms://0...7/%23{CHANNEL}/",
+            "privacy_url": f"tdcomms://0...7/#{CHANNEL}/",
         },
     ),
     (
@@ -140,7 +140,7 @@ apprise_url_tests = (
         {
             "instance": NotifyTodoistComms,
             "requests_response_text": OK_REPLY,
-            "privacy_url": f"tdcomms://0...7/%23{CHANNEL}/%2B{THREAD}/",
+            "privacy_url": f"tdcomms://0...7/#{CHANNEL}/+{THREAD}/",
         },
     ),
     (
