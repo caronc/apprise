@@ -428,11 +428,7 @@ class NotifySplunk(NotifyBase):
         return "{schema}://{routing_key}@{apikey}/{entity_id}?{params}".format(
             schema=self.secure_protocol[0],
             routing_key=self.routing_key,
-            entity_id=(
-                ""
-                if self.entity_id == self.routing_key
-                else NotifySplunk.quote(self.entity_id, safe="/")
-            ),
+            entity_id=NotifySplunk.quote(self.entity_id, safe="/"),
             apikey=self.pprint(self.apikey, privacy, safe=""),
             params=NotifySplunk.urlencode(params),
         )

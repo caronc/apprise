@@ -26,9 +26,12 @@
 # POSSIBILITY OF SUCH DAMAGE.
 
 # Disable logging for a cleaner testing output
+from json import loads
 import logging
+from unittest import mock
 
 from helpers import AppriseURLTester
+import pytest
 import requests
 
 from apprise.exception import AppriseImproperlyConfigured
@@ -101,6 +104,14 @@ apprise_url_tests = (
             # Our privacy url confirms the entity_id was quoted (not
             # dropped) when the url() was re-assembled
             "privacy_url": "splunk://route@a...3/a%3Fb%23c%25d/e",
+        },
+    ),
+    (
+        # An entity_id that equals the routing key is kept too
+        "splunk://db@abc123/db",
+        {
+            "instance": NotifySplunk,
+            "privacy_url": "splunk://db@a...3/db?",
         },
     ),
     # Support legacy URL
@@ -308,3 +319,29 @@ def test_plugin_splunk_action_case():
     obj2 = NotifySplunk(**NotifySplunk.parse_url(obj.url()))
     assert obj2.action == "map"
     assert obj2.mapping == obj.mapping
+
+
+@pytest.mark.parametrize(
+    ("url", "entity_id"),
+    [
+        ("splunk://db@abc123/db", "db"),
+        ("splunk://db@abc123/disk/db01", "disk/db01"),
+        # The default is used when there is none
+        ("splunk://db@abc123", "Apprise/db"),
+    ],
+)
+@mock.patch("requests.post")
+def test_plugin_splunk_entity_id_round_trip(mock_post, url, entity_id):
+    """A URL rebuilt with url() notifies the same entity_id."""
+    mock_post.return_value = mock.Mock(
+        status_code=requests.codes.ok, content=b""
+    )
+
+    obj = NotifySplunk(**NotifySplunk.parse_url(url))
+    rebuilt = NotifySplunk(**NotifySplunk.parse_url(obj.url()))
+    assert rebuilt.url_id() == obj.url_id()
+
+    for service in (obj, rebuilt):
+        assert service.notify(body="body")
+        payload = loads(mock_post.call_args[1]["data"])
+        assert payload["entity_id"] == entity_id
