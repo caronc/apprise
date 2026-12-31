@@ -270,9 +270,18 @@ class NotifySignalgrid(NotifyBase):
             # {"code": "400", "text": "Parameter error: client_key is ..."}
             # Only a clear refusal is a failure.  Any other reply still
             # counts as sent.
-            code = str(requests_json_payload(response).get("code"))
-            if code.startswith(("4", "5")):
-                self.logger.warning("Signalgrid refused the notification.")
+            try:
+                # Only a number is shown in our warning
+                error = int(requests_json_payload(response).get("code"))
+
+            except (OverflowError, TypeError, ValueError):
+                # No code we can read
+                error = None
+
+            if error is not None and 400 <= error < 600:
+                self.logger.warning(
+                    "Signalgrid refused the notification: error=%s.", error
+                )
                 self.logger.debug(
                     "Response Details:\r\n%r",
                     (response.content or b"")[:2000],

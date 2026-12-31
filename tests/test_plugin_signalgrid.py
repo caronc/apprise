@@ -317,6 +317,7 @@ def test_plugin_signalgrid_refused_message(mock_request):
     # An accepted message, or a reply we can't read, still counts as sent
     for content in (
         b'{"text": "OK", "code": "200"}',
+        b'{"text": "OK", "code": "unknown"}',
         b"",
         b"unknown",
         b"[]",
@@ -324,3 +325,32 @@ def test_plugin_signalgrid_refused_message(mock_request):
     ):
         response.content = content
         assert instance.send(body="body") is True
+
+
+@mock.patch("requests.post")
+def test_plugin_signalgrid_refused_warning(mock_post, caplog):
+    """NotifySignalgrid() only shows a number in its warning."""
+
+    response = mock.Mock()
+    response.status_code = requests.codes.ok
+    mock_post.return_value = response
+
+    instance = apprise.Apprise.instantiate(
+        "signalgrid://{}/{}".format("a" * 32, "b" * 20)
+    )
+
+    # Our other tests run with logging turned off
+    logging.disable(logging.NOTSET)
+    try:
+        with caplog.at_level(logging.WARNING, logger="apprise"):
+            for content in (b'{"text": "SECRET", "code": "400"}',):
+                response.content = content
+                assert instance.send(body="body") is False
+
+    finally:
+        logging.disable(logging.CRITICAL)
+
+    assert "refused the notification: error=400." in caplog.text
+
+    # The reply itself is not repeated
+    assert "SECRET" not in caplog.text

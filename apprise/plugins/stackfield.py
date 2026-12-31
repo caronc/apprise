@@ -188,10 +188,26 @@ class NotifyStackfield(NotifyBase):
 
             # A refused message is answered with HTTP 200 too, e.g.
             # {"Result": "4034", "ErrorText": "Invalid request."}
+            # The documented errors are 4030 to 4084, and 200 is a success.
             # Only a clear refusal is a failure.  Any other reply still
             # counts as sent.
-            if requests_json_payload(r).get("ErrorText"):
-                self.logger.warning("Stackfield refused the notification.")
+            content = requests_json_payload(r)
+            try:
+                # Only a number is shown in our warning
+                error = int(content.get("Result"))
+
+            except (OverflowError, TypeError, ValueError):
+                # No code we can read
+                error = None
+
+            if (
+                content.get("ErrorText")
+                and error is not None
+                and 4000 <= error < 5000
+            ):
+                self.logger.warning(
+                    "Stackfield refused the notification: error=%s.", error
+                )
                 self.logger.debug(
                     "Response Details:\r\n%r", (r.content or b"")[:2000]
                 )

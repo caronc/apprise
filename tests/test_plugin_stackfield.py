@@ -306,6 +306,7 @@ def test_plugin_stackfield_refused_message(mock_request):
     # An accepted message, or a reply we can't read, still counts as sent
     for content in (
         b'{"Result": {}, "ErrorText": ""}',
+        b'{"Result": "200", "ErrorText": "Successful request and response."}',
         b"",
         b"unknown",
         b"[]",
@@ -313,3 +314,32 @@ def test_plugin_stackfield_refused_message(mock_request):
     ):
         response.content = content
         assert instance.send(body="body") is True
+
+
+@mock.patch("requests.post")
+def test_plugin_stackfield_refused_warning(mock_post, caplog):
+    """NotifyStackfield() only shows a number in its warning."""
+
+    response = mock.Mock()
+    response.status_code = requests.codes.ok
+    mock_post.return_value = response
+
+    instance = Apprise.instantiate(
+        "stackfield://e5a1cfbd-970e-45a1-b81c-3e004f9bdab5"
+    )
+
+    # Our other tests run with logging turned off
+    logging.disable(logging.NOTSET)
+    try:
+        with caplog.at_level(logging.WARNING, logger="apprise"):
+            for content in (b'{"Result": "4034", "ErrorText": "SECRET"}',):
+                response.content = content
+                assert instance.send(body="body") is False
+
+    finally:
+        logging.disable(logging.CRITICAL)
+
+    assert "refused the notification: error=4034." in caplog.text
+
+    # The reply itself is not repeated
+    assert "SECRET" not in caplog.text

@@ -130,3 +130,34 @@ def test_plugin_qq_refused_message(mock_request):
     ):
         response.content = content
         assert instance.send(body="body") is True
+
+
+@mock.patch("requests.post")
+def test_plugin_qq_refused_warning(mock_post, caplog):
+    """NotifyQQ() only shows a number in its warning."""
+
+    response = mock.Mock()
+    response.status_code = requests.codes.ok
+    mock_post.return_value = response
+
+    instance = Apprise.instantiate("qq://{}".format("a" * 32))
+
+    # Our other tests run with logging turned off
+    logging.disable(logging.NOTSET)
+    try:
+        with caplog.at_level(logging.WARNING, logger="apprise"):
+            for content in (
+                b'{"success": false, "code": 500, "reason": "SECRET"}',
+                b'{"success": false, "code": "SECRET"}',
+            ):
+                response.content = content
+                assert instance.send(body="body") is False
+
+    finally:
+        logging.disable(logging.CRITICAL)
+
+    assert "refused the notification: error=500." in caplog.text
+    assert "refused the notification: error=None." in caplog.text
+
+    # The reply itself is not repeated
+    assert "SECRET" not in caplog.text

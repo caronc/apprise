@@ -139,8 +139,19 @@ class NotifyQQ(NotifyBase):
             # {"success": false, "code": 500, "reason": "..."}
             # Only a clear refusal is a failure.  Any other reply still
             # counts as sent.
-            if requests_json_payload(response).get("success") is False:
-                self.logger.warning("QQ Push refused the notification.")
+            content = requests_json_payload(response)
+            if content.get("success") is False:
+                try:
+                    # Only a number is shown in our warning
+                    error = int(content.get("code"))
+
+                except (OverflowError, TypeError, ValueError):
+                    # Not a number; the debug output holds the reply
+                    error = None
+
+                self.logger.warning(
+                    "QQ Push refused the notification: error=%s.", error
+                )
                 self.logger.debug(
                     "Response Details:\r\n%r",
                     (response.content or b"")[:2000],

@@ -67,10 +67,12 @@ SMS_MANAGER_GATEWAYS = (
 )
 
 
-# A refused message is answered with HTTP 200 too, e.g.
+# The reply has a line per recipient, and HTTP 200 for a refused message too:
+#   OK|<message id>|<phone no>
 #   ERROR|103|The username or password you entered is incorrect
-# An accepted one has a line per recipient: OK|<message id>|<phone no>
-SMS_MANAGER_REFUSED = re.compile(r"^ERROR\|", re.MULTILINE)
+SMS_MANAGER_REPLY = re.compile(
+    r"^(?:OK\|[^|]*\|\+?(?P<phone>[0-9]+)|ERROR\|(?P<error>[0-9]*)(?:\|.*)?)$"
+)
 
 
 class NotifySMSManager(NotifyBase):
@@ -246,27 +248,19 @@ class NotifySMSManager(NotifyBase):
             "User-Agent": self.app_id,
         }
 
-        # Prepare our targets
-        targets = (
-            list(self.targets)
-            if batch_size == 1
-            else [
-                self.targets[index : index + batch_size]
-                for index in range(0, len(self.targets), batch_size)
-            ]
-        )
-
-        while len(targets):
-            # Get our target to notify
-            target = targets.pop(0)
-
-            # Skip a target that already accepted this message so
+        for index in range(0, len(self.targets), batch_size):
+            # Filter out targets that already accepted this message so
             # a retry does not deliver it twice.
-            if self.is_delivered(target):
+            batch = [
+                target
+                for target in self.targets[index : index + batch_size]
+                if not self.is_delivered(target)
+            ]
+            if not batch:
                 continue
 
             # Prepare our payload
-            # Note: Payload is assembled inside of our while-loop due to
+            # Note: Payload is assembled inside of our loop due to
             #       mock testing issues (payload singleton isn't persistent
             #       when performing follow up checks on the params object.
             payload = {
@@ -282,16 +276,10 @@ class NotifySMSManager(NotifyBase):
                 payload["sender"] = self.sender
 
             # Printable target details
-            if isinstance(target, list):
-                p_target = f"{len(target)} targets"
+            p_target = f"{len(batch)} targets" if self.batch else batch[0]
 
-                # Prepare our target numbers
-                payload["number"] = ";".join(target)
-
-            else:
-                p_target = target
-                # Prepare our target numbers
-                payload["number"] = target
+            # Prepare our target numbers
+            payload["number"] = ";".join(batch)
 
             # Some Debug Logging
             self.logger.debug(
@@ -339,25 +327,6 @@ class NotifySMSManager(NotifyBase):
                     has_error = True
                     continue
 
-                # Only a clear refusal is a failure.  Any other reply still
-                # counts as sent.
-                if SMS_MANAGER_REFUSED.search(r.text or ""):
-                    self.logger.warning(
-                        f"SMS Manager refused the notification to {p_target}."
-                    )
-
-                    self.logger.debug(
-                        "Response Details:\r\n%r", (r.content or b"")[:2000]
-                    )
-
-                    # Mark our failure
-                    has_error = True
-                    continue
-
-                self.logger.info(
-                    f"Sent SMS Manager notification to {p_target}."
-                )
-
             except requests.RequestException as e:
                 self.logger.warning(
                     "A Connection error occurred sending SMS Manager: to %s ",
@@ -369,10 +338,77 @@ class NotifySMSManager(NotifyBase):
                 has_error = True
                 continue
 
-            # Delivered; a retry can safely skip this target.
-            self.mark_delivered(target)
+            # A message can be refused even though the request was not
+            refused = self.refused_targets(r, batch)
+            if refused:
+                # Mark our failure; a retry sends to these numbers again
+                has_error = True
+
+            for target in batch:
+                if target not in refused:
+                    # Delivered; a retry can safely skip this target.
+                    self.mark_delivered(target)
+
+            if len(refused) < len(batch):
+                self.logger.info(
+                    f"Sent SMS Manager notification to {p_target}."
+                    if not refused
+                    else "Sent SMS Manager notification to "
+                    f"{len(batch) - len(refused)} of {p_target}."
+                )
 
         return not has_error
+
+    def refused_targets(self, response, batch):
+        """Return the numbers in ``batch`` that SMS Manager refused."""
+
+        lines = [
+            SMS_MANAGER_REPLY.match(line.strip())
+            for line in (response.text or "").splitlines()
+            if line.strip()
+        ]
+
+        # Only a clear refusal is a failure.  Any other reply still counts as
+        # sent.
+        errors = [m["error"] for m in lines if m and m["error"] is not None]
+        if not errors:
+            return set()
+
+        # Only a number is shown in our warning
+        self.logger.warning(
+            "SMS Manager refused the notification to %s: error=%s.",
+            batch[0]
+            if len(batch) == 1
+            else f"{len(errors)} of {len(batch)} targets"
+            if len(errors) < len(lines)
+            else f"{len(batch)} targets",
+            errors[0] or None,
+        )
+        self.logger.debug(
+            "Response Details:\r\n%r", (response.content or b"")[:2000]
+        )
+
+        if len(errors) == len(lines):
+            # Nothing was accepted
+            return set(batch)
+
+        # Some numbers were accepted.  A number of 9 digits is supplemented
+        # by "420".
+        def full(phone):
+            phone = phone.lstrip("+")
+            return f"420{phone}" if len(phone) == 9 else phone
+
+        accepted = {full(m["phone"]) for m in lines if m and m["phone"]}
+        if (
+            None in lines
+            or len(lines) != len(batch)
+            or not accepted <= {full(target) for target in batch}
+        ):
+            # We can not tell which numbers were accepted.  Sending again
+            # could deliver the message twice.
+            return set()
+
+        return {target for target in batch if full(target) not in accepted}
 
     @property
     def url_identifier(self):
