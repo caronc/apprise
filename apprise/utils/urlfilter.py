@@ -88,6 +88,13 @@ WILDCARD_CHARS = re.compile(r"[*?]")
 # A host pattern written like an IPv4 address, such as 127.0.* or 10.?.0.1
 IPV4_PATTERN = re.compile(r"^[0-9*?]+(\.[0-9*?]+)*$")
 
+# A host pattern that can only name IPv4 addresses: its first number is
+# written in full, such as 192.168.* but not * or 1*
+ADDRESS_PATTERN = re.compile(r"^[0-9]+\.[0-9*?.]+$")
+
+# The ports a web address leaves out
+DEFAULT_PORTS = {"http": 80, "https": 443}
+
 # Finds a number part written with a leading zero, such as the 00 in 127.00.*
 LEADING_ZERO_PART = re.compile(r"(^|\.)0[0-9]")
 
@@ -405,6 +412,23 @@ class URLCandidate:
         return join_authority(self.host, self.port)
 
 
+def names_address(host: str) -> bool:
+    """Return whether a rule's host is an IP address or a pattern of them."""
+    # A pattern such as 192.168.*
+    if WILDCARD_CHARS.search(host):
+        return bool(ADDRESS_PATTERN.match(host))
+
+    try:
+        # One address; IPv6 is kept in brackets
+        ipaddress.ip_address(host.strip("[]"))
+
+    except ValueError:
+        # A hostname
+        return False
+
+    return True
+
+
 class HostRule:
     """A host glob such as ``example.com`` or ``*.example.com:8080``."""
 
@@ -530,6 +554,13 @@ class AppriseURLFilter:
       - A plain hostname or IP
       - The special token "internal" (see INTERNAL_TOKEN below)
 
+    "internal" in the deny list refuses every local network address, except
+    those the allow list names, such as 192.168.1.5 or 192.168.*:
+      - Only an address makes an exception. "*", a hostname, or a rule with
+        a scheme or path does not.
+      - The address a hostname leads to is what counts, not its name.
+      - Any other deny rule still wins.
+
     Wildcards:
       - '*' will match any sequence of characters.
       - '?' will match a single alphanumeric/dash/underscore character.
@@ -557,6 +588,13 @@ class AppriseURLFilter:
             kind == URLRuleKind.INTERNAL for _pattern, kind in self.deny_rules
         )
 
+        # The local addresses "internal" lets through
+        self.local_rules = tuple(
+            pattern
+            for pattern, kind in self.allow_rules
+            if kind == URLRuleKind.HOST and names_address(pattern.host)
+        )
+
         # Download rules for HTTPPolicySession: the URL and every address it
         # resolves to are checked against these same lists.  The URL check
         # skips the "internal" lookup, since the address check applies it to
@@ -565,6 +603,7 @@ class AppriseURLFilter:
         self.policy = HTTPPolicy(
             url_filter=partial(self.is_allowed, resolve=False),
             address_filter=self.is_address_allowed,
+            exception_filter=self.is_local_exception,
         )
 
     def parse_rules(
@@ -624,11 +663,51 @@ class AppriseURLFilter:
         # A tuple can't be changed by accident once it is shared
         return tuple(rules)
 
-    def is_internal(self, host: str) -> bool:
+    def is_local_exception(self, host: str, port: int, address: str) -> bool:
+        """Return True when the allow list names this local address.
+
+        - ``address`` is where ``host`` leads to; only it is compared.
+        - A deny rule that covers the address wins.
+        """
+        address = normalize_host(str(address))
+
+        # Rules without a port cover the default ones
+        names = [f"{address}:{port}"]
+        if port in DEFAULT_PORTS.values():
+            names.append(address)
+
+        if not any(
+            glob_match(rule.pattern, name, host=True)
+            for rule in self.local_rules
+            for name in names
+        ):
+            return False
+
+        # A URL holding the address itself was already compared with every
+        # URL rule. A hostname leading to it was not, so any such rule for
+        # this address refuses it.
+        literal = normalize_host(host) == address
+        for rule, kind in self.deny_rules:
+            if kind == URLRuleKind.INTERNAL or (
+                literal and kind == URLRuleKind.URL
+            ):
+                continue
+
+            if glob_match(rule.host, address, host=True) and (
+                rule.port is None
+                or glob_match(rule.port, str(port), host=True)
+            ):
+                logger.debug("URL refused: it matches the reject list")
+                return False
+
+        return True
+
+    def is_internal(self, host: str, port: int) -> bool:
         """Return True when a host is on the local network or has no address.
 
-        A host with no address can't be shown to be public, so it counts as
-        internal to be safe.
+        - A host with no address can't be shown to be public, so it counts
+          as internal to be safe.
+        - A local address the allow list names does not count.
         """
         # Look up every address the host has
         addresses = resolve_addresses(host)
@@ -639,7 +718,11 @@ class AppriseURLFilter:
             return True
 
         # One private address is enough to refuse the host
-        if not all(is_public_ip_address(addr) for addr in addresses):
+        if not all(
+            is_public_ip_address(addr)
+            or self.is_local_exception(host, port, addr)
+            for addr in addresses
+        ):
             logger.debug("URL refused: its host is on the local network")
             return True
 
@@ -733,7 +816,9 @@ class AppriseURLFilter:
         for pattern, kind in self.deny_rules:
             if kind == URLRuleKind.INTERNAL:
                 # Only looked up when asked, as it needs a DNS lookup.
-                if resolve and self.is_internal(host):
+                if resolve and self.is_internal(
+                    host, port or DEFAULT_PORTS.get(raw_url.scheme, 80)
+                ):
                     return False
 
             elif pattern.match(candidate):

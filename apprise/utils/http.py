@@ -356,6 +356,9 @@ class HTTPPolicy:
 
     ``url_filter`` and ``address_filter`` return true for allowed values.
     They are optional so applications can enforce only the rules they need.
+
+    ``exception_filter`` is given the host, port and address of anything
+    ``address_filter`` refused, and returns true to allow it after all.
     """
 
     def __init__(
@@ -363,9 +366,11 @@ class HTTPPolicy:
         url_filter=None,
         address_filter=None,
         resolve_timeout=5.0,
+        exception_filter=None,
     ):
         self.url_filter = url_filter
         self.address_filter = address_filter
+        self.exception_filter = exception_filter
         self.resolve_timeout = resolve_timeout
 
     def validate_url(self, url):
@@ -441,7 +446,10 @@ class HTTPPolicy:
 
             if self.address_filter:
                 try:
-                    if not self.address_filter(address):
+                    if not self.address_filter(address) and not (
+                        self.exception_filter
+                        and self.exception_filter(host, port, address)
+                    ):
                         continue
                 except Exception as exc:
                     # A broken policy callback must fail closed.

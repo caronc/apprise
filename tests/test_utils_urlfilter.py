@@ -25,17 +25,21 @@
 # ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 # POSSIBILITY OF SUCH DAMAGE.
 
+from http.server import BaseHTTPRequestHandler, HTTPServer
 import logging
 import pickle
 import socket
+import threading
 import time
 from unittest import mock
 
 import pytest
+import requests
 
 from apprise import AppriseAsset
 from apprise.exception import AppriseImproperlyConfigured
 from apprise.logger import LogCapture
+from apprise.utils.http import HTTPPolicySession
 from apprise.utils.urlfilter import (
     MAX_HOST_LENGTH,
     MAX_URL_LENGTH,
@@ -923,3 +927,144 @@ def test_url_filter_can_be_pickled():
     af = pickle.loads(pickle.dumps(AppriseURLFilter("*", "evil.com")))
     assert not af.policy.url_filter("https://evil.com/")
     assert af.policy.url_filter("https://example.com/")
+
+
+def _leads_to(*addresses):
+    """Make every host lead to these addresses."""
+    return mock.patch(
+        "socket.getaddrinfo",
+        return_value=[
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", (address, 0))
+            for address in addresses
+        ],
+    )
+
+
+@pytest.mark.parametrize(
+    ("allow", "url", "allowed"),
+    [
+        # The address, or a pattern covering it, is named
+        ("* 192.168.1.5", "http://192.168.1.5/x", True),
+        ("* 192.168.*", "https://192.168.1.5/x", True),
+        ("192.168.*", "http://192.168.1.5/x", True),
+        ("* 127.0.0.1", "http://2130706433/x", True),
+        ("* 192.168.1.5", "http://[::ffff:192.168.1.5]/x", True),
+        ("* [fd00::1]", "http://[fd00::1]/x", True),
+        # Another address is not
+        ("* 192.168.1.5", "http://192.168.1.6/x", False),
+        ("* 192.168.*", "http://10.0.0.5/x", False),
+        ("* 192.168.*", "http://169.254.169.254/x", False),
+        # A port is compared as written; a trailing star covers every port
+        ("* 192.168.1.5", "http://192.168.1.5:8080/x", False),
+        ("* 192.168.1.5:8080", "http://192.168.1.5:8080/x", True),
+        ("* 192.168.1.5:8080", "http://192.168.1.5/x", False),
+        ("* 192.168.*", "http://192.168.1.5:8080/x", True),
+        # Only an address makes an exception
+        ("*", "http://192.168.1.5/x", False),
+        ("*.*", "http://192.168.1.5/x", False),
+        ("1*", "http://192.168.1.5/x", False),
+        ("* http://192.168.1.5/x", "http://192.168.1.5/x", False),
+        ("* 192.168.1.5/x", "http://192.168.1.5/x", False),
+        # Public addresses still need to be on the allow list
+        ("* 192.168.*", "http://8.8.8.8/x", True),
+        ("192.168.*", "http://8.8.8.8/x", False),
+    ],
+)
+def test_allow_list_names_local_addresses(allow, url, allowed):
+    """A local address named in the allow list passes "internal"."""
+    assert AppriseURLFilter(allow, "internal").is_allowed(url) is allowed
+
+
+def test_local_exceptions_follow_the_real_address():
+    """A hostname is judged by where it leads, never by its name."""
+    af = AppriseURLFilter("* 192.168.*", "internal")
+    with _leads_to("192.168.1.5"):
+        assert af.is_allowed("http://camera.lan/x")
+
+    # A name that only looks like a local address
+    with _leads_to("10.0.0.5"):
+        assert not af.is_allowed("http://192.168.evil.com/x")
+
+    # Every address must be public or named
+    with _leads_to("192.168.1.5", "10.0.0.5"):
+        assert not af.is_allowed("http://camera.lan/x")
+
+    # Allowing a hostname does not let it lead to the local network
+    named = AppriseURLFilter("camera.lan", "internal")
+    with _leads_to("192.168.1.5"):
+        assert not named.is_allowed("http://camera.lan/x")
+
+
+@pytest.mark.parametrize(
+    ("deny", "url", "allowed"),
+    [
+        ("192.168.1.1", "http://192.168.1.1/x", False),
+        ("192.168.1.1", "http://192.168.1.1:8080/x", False),
+        ("192.168.1.1", "http://router.lan/x", False),
+        ("192.168.1.1:80", "http://router.lan/x", False),
+        ("192.168.1.1:80", "http://router.lan:8080/x", True),
+        ("192.168.1.1:80*", "http://router.lan:8080/x", False),
+        # A rule with a path refuses that path, and any name for the address
+        ("192.168.1.1/admin", "http://192.168.1.1/admin", False),
+        ("192.168.1.1/admin", "http://192.168.1.1/x", True),
+        ("192.168.1.1/admin", "http://router.lan/admin", False),
+        # Rules for other hosts change nothing
+        ("192.168.1.2 example.com", "http://router.lan/x", True),
+    ],
+)
+def test_deny_rules_win_over_local_exceptions(deny, url, allowed):
+    """A deny rule still refuses a local address the allow list names."""
+    af = AppriseURLFilter("* 192.168.*", f"internal {deny}")
+    with _leads_to("192.168.1.1"):
+        assert af.is_allowed(url) is allowed
+
+
+def test_local_exceptions_apply_to_downloads():
+    """A download connects only to the local addresses that are named."""
+
+    class Page(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Length", "2")
+            self.end_headers()
+            self.wfile.write(b"ok")
+
+        def log_message(self, *args):
+            """Keep the test output quiet."""
+
+    server = HTTPServer(("127.0.0.1", 0), Page)
+    port = server.server_port
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        for allow, url, allowed in (
+            (f"* 127.0.0.1:{port}", f"http://127.0.0.1:{port}/", True),
+            (f"* 127.0.0.1:{port}", f"http://camera.lan:{port}/", True),
+            ("*", f"http://127.0.0.1:{port}/", False),
+            ("* 127.0.0.1:1", f"http://127.0.0.1:{port}/", False),
+        ):
+            af = pickle.loads(
+                pickle.dumps(AppriseURLFilter(allow, "internal"))
+            )
+            local = [
+                (
+                    socket.AF_INET,
+                    socket.SOCK_STREAM,
+                    6,
+                    "",
+                    ("127.0.0.1", port),
+                )
+            ]
+            with (
+                HTTPPolicySession(af.policy) as session,
+                mock.patch("socket.getaddrinfo", return_value=local),
+            ):
+                if allowed:
+                    assert session.get(url, timeout=5).text == "ok"
+                else:
+                    with pytest.raises(requests.exceptions.RequestException):
+                        session.get(url, timeout=5)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
