@@ -30,6 +30,7 @@
 # Notifications: https://github.com/MediaBrowser/Emby/wiki/Remote-control
 import hashlib
 from json import dumps, loads
+from typing import Any
 
 import requests
 
@@ -117,7 +118,7 @@ class NotifyEmby(NotifyBase):
         },
     )
 
-    def __init__(self, modal=False, **kwargs):
+    def __init__(self, modal: bool = False, **kwargs: Any) -> None:
         """Initialize Emby Object."""
         # Our access token does not get created until we first
         # authenticate with our Emby server. The same goes for the
@@ -283,7 +284,9 @@ class NotifyEmby(NotifyBase):
         # No user was found matching the specified
         return self.is_authenticated
 
-    def sessions(self, user_controlled=True):
+    def sessions(
+        self, user_controlled: bool = True
+    ) -> dict[str, dict[str, Any]]:
         """Acquire our Session Identifiers and store them in a dictionary
         indexed by the session id itself."""
         # A single session might look like this:
@@ -347,7 +350,7 @@ class NotifyEmby(NotifyBase):
         # are stored inside.
         sessions = {}
 
-        # Cleared below once the list was read
+        # Assume a failure until the list has been read
         self.sessions_failed = True
 
         if not self.is_authenticated and not self.login():
@@ -405,6 +408,12 @@ class NotifyEmby(NotifyBase):
 
                 self.logger.debug(f"Response Details:\r\n{r.content}")
 
+                if r.status_code == requests.codes.unauthorized:
+                    # Our login is not accepted; forget it so the next
+                    # attempt logs in again
+                    self.access_token = None
+                    self.user_id = None
+
                 # Return; we're done
                 return sessions
 
@@ -431,11 +440,16 @@ class NotifyEmby(NotifyBase):
             # We need to abort at this point
             return sessions
 
+        if not isinstance(results, list):
+            # Valid JSON, but not a list of sessions
+            return sessions
+
         for entry in results:
             session = entry.get("Id")
             if session:
                 sessions[session] = entry
 
+        # The list was read, even if it holds nobody to notify
         self.sessions_failed = False
         return sessions
 
@@ -515,7 +529,13 @@ class NotifyEmby(NotifyBase):
         self.user_id = None
         return True
 
-    def send(self, body, title="", notify_type=NotifyType.INFO, **kwargs):
+    def send(
+        self,
+        body: str,
+        title: str = "",
+        notify_type: NotifyType = NotifyType.INFO,
+        **kwargs: Any,
+    ) -> bool:
         """Perform Emby Notification."""
         if not self.is_authenticated and not self.login():
             # Authenticate if we aren't already
