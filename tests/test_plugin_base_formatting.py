@@ -5116,7 +5116,7 @@ def test_message_that_fits_is_left_alone(overflow, title, letter, size):
         ("feishu://" + "a" * 36, "text"),
         ("lark://" + "a" * 36, "text"),
         ("nctalk://user:pass@localhost/room", "message"),
-        # Mentions are added to the end of each message
+        # Mentions are added to the end of the first message
         ("discord://" + "0" * 24 + "/" + "B" * 64 + "?ping=@here", "content"),
         ("fluxer://" + "0" * 24 + "/" + "B" * 64 + "?ping=<@12>", "content"),
     ],
@@ -5136,7 +5136,7 @@ def test_title_and_body_within_limit(
     limit = type(obj).body_maxlen
     assert obj.notify(title="t" * title_len, body="b" * (limit + 50))
 
-    for call in mock_post.call_args_list:
+    for index, call in enumerate(mock_post.call_args_list):
         payload = call.kwargs.get("data") or call.kwargs.get("json")
         if isinstance(payload, (str, bytes)):
             payload = json.loads(payload)
@@ -5147,7 +5147,7 @@ def test_title_and_body_within_limit(
             else payload
         )
         assert len(text[field]) <= limit
-        assert ("👉" in text[field]) is ("ping=" in url)
+        assert ("👉" in text[field]) is ("ping=" in url and index == 0)
 
 
 def test_split_keeps_text_without_counter_room():
@@ -5163,3 +5163,92 @@ def test_split_keeps_text_without_counter_room():
     )
     assert [piece["body"] for piece in pieces] == ["ab", "cd"]
     assert {piece["title"] for piece in pieces} == {"title"}
+
+
+@pytest.mark.parametrize("schema", ["discord", "fluxer"])
+@pytest.mark.parametrize("title", ["", "title", "t" * 250])
+@pytest.mark.parametrize("extra", ["", "&emojis=no"])
+@pytest.mark.parametrize("body_format", [None, NotifyFormat.MARKDOWN])
+@pytest.mark.parametrize("pings", [1, 50, 88, 90])
+@mock.patch("requests.post")
+def test_mentions_only_use_room_in_first_message(
+    mock_post, pings, body_format, extra, title, schema
+):
+    """A long ping= list does not shorten the messages after the first."""
+    mock_post.return_value = mock.Mock(
+        status_code=200, content=b"", headers={}
+    )
+    mentions = [f"<@{10**17 + i}>" for i in range(pings)]
+    obj = Apprise.instantiate(
+        f"{schema}://{'0' * 24}/{'B' * 64}/"
+        f"?overflow=split&ping={','.join(mentions)}{extra}"
+    )
+    words = [f"w{i:04d}" for i in range(1000)]
+    with mock.patch.object(obj, "throttle"):
+        assert obj.notify(
+            title=title, body=" ".join(words), body_format=body_format
+        )
+
+    sent = [
+        json.loads(call.kwargs["data"])["content"]
+        for call in mock_post.call_args_list
+    ]
+    assert all(len(text) <= 2000 for text in sent)
+
+    # Every mention is in the first message, and in no other
+    assert all(mention in sent[0] for mention in mentions)
+    assert not any("<@" in text for text in sent[1:])
+
+    # All of the text arrives, without needing extra messages for it
+    assert re.findall(r"w[0-9]{4}", " ".join(sent)) == words
+    assert len(sent) <= 5
+
+
+@pytest.mark.parametrize("schema", ["discord", "fluxer"])
+@pytest.mark.parametrize("title", ["", "title"])
+@pytest.mark.parametrize("overflow", ["split", "truncate"])
+@mock.patch("requests.post")
+def test_mentions_over_the_limit(mock_post, overflow, title, schema):
+    """A ping= list too long to send does not affect the other messages."""
+    mock_post.return_value = mock.Mock(
+        status_code=200, content=b"", headers={}
+    )
+    mentions = [f"<@{10**17 + i}>" for i in range(120)]
+    obj = Apprise.instantiate(
+        f"{schema}://{'0' * 24}/{'B' * 64}/"
+        f"?overflow={overflow}&ping={','.join(mentions)}"
+    )
+    with mock.patch.object(obj, "throttle"):
+        obj.notify(title=title, body="word " * 1200)
+
+    sent = [
+        json.loads(call.kwargs["data"])["content"]
+        for call in mock_post.call_args_list
+    ]
+
+    # The mentions are still sent, so the service can report the problem
+    assert all(mention in sent[0] for mention in mentions)
+    assert all(len(text) <= 2000 for text in sent[1:])
+    assert len(sent) <= (1 if overflow == "truncate" else 5)
+
+
+@pytest.mark.parametrize("schema", ["discord", "fluxer"])
+@pytest.mark.parametrize("overflow", ["truncate", "attach"])
+@mock.patch("requests.post")
+def test_mentions_leave_room_in_single_message(mock_post, overflow, schema):
+    """Mentions count towards the limit when only one message is sent."""
+    mock_post.return_value = mock.Mock(
+        status_code=200, content=b"", headers={}
+    )
+    mentions = [f"<@{10**17 + i}>" for i in range(80)]
+    obj = Apprise.instantiate(
+        f"{schema}://{'0' * 24}/{'B' * 64}/"
+        f"?overflow={overflow}&ping={','.join(mentions)}"
+    )
+    with mock.patch.object(obj, "throttle"):
+        assert obj.notify(title="title", body="b" * 500)
+
+    text = json.loads(mock_post.call_args_list[0].kwargs["data"])["content"]
+    assert len(text) <= 2000
+    assert mentions[-1] in text
+    assert mock_post.call_count == (1 if overflow == "truncate" else 2)

@@ -1086,6 +1086,10 @@ msgstr "Indicateurs Discord"
 msgid "Ping Users/Roles"
 msgstr "Mentionner les utilisateurs ou les rôles"
 
+#: apprise/plugins/discord.py:256 apprise/plugins/fluxer.py:302
+msgid "Parse Mentions"
+msgstr "Analyser les mentions"
+
 #: apprise/plugins/discord.py:254 apprise/plugins/slack.py:366
 #: apprise/plugins/workflows.py:202
 msgid "Template Path"

@@ -1086,6 +1086,10 @@ msgstr "Discord 플래그"
 msgid "Ping Users/Roles"
 msgstr "사용자 또는 역할 멘션"
 
+#: apprise/plugins/discord.py:256 apprise/plugins/fluxer.py:302
+msgid "Parse Mentions"
+msgstr "멘션 분석"
+
 #: apprise/plugins/discord.py:254 apprise/plugins/slack.py:366
 #: apprise/plugins/workflows.py:202
 msgid "Template Path"

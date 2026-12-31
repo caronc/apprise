@@ -1086,6 +1086,10 @@ msgstr "Cờ của Discord"
 msgid "Ping Users/Roles"
 msgstr "Nhắc người dùng hoặc vai trò"
 
+#: apprise/plugins/discord.py:256 apprise/plugins/fluxer.py:302
+msgid "Parse Mentions"
+msgstr "Phân tích lượt nhắc"
+
 #: apprise/plugins/discord.py:254 apprise/plugins/slack.py:366
 #: apprise/plugins/workflows.py:202
 msgid "Template Path"
