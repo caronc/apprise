@@ -1821,8 +1821,41 @@ def test_persistent_storage_expired_entry(tmpdir):
         path=str(tmpdir), namespace="abc", mode=PersistentStoreMode.MEMORY
     )
     store.set("key", "old", datetime.now(tz=timezone.utc) - timedelta(1))
-    assert "key" not in store.keys()
+    assert list(store.keys()) == []
 
     store["key"] = "new"
     assert store["key"] == "new"
-    assert "key" in store.keys()
+    assert list(store.keys()) == ["key"]
+
+
+def test_persistent_storage_expired_memory_only(tmpdir):
+    """A memory-only entry stays off the disk when assigned after expiring."""
+    expired = datetime.now(tz=timezone.utc) - timedelta(1)
+    args = {
+        "path": str(tmpdir),
+        "namespace": "abc",
+        "mode": PersistentStoreMode.FLUSH,
+    }
+    store = PersistentStore(**args)
+    store.set("saved", "old", expired)
+    store.set("temp", "old", expired, persistent=False)
+
+    store["saved"] = "new"
+    store["temp"] = "secret"
+    assert store["saved"] == "new"
+    assert store["temp"] == "secret"
+
+    # Another store only finds what was written to disk
+    other = PersistentStore(**args)
+    assert other.get("saved") == "new"
+    assert "temp" not in other
+
+
+def test_persistent_storage_keys_order():
+    """Keys are listed in the order they were added."""
+    store = PersistentStore(mode=PersistentStoreMode.MEMORY)
+    names = [f"key{i}" for i in range(20, 0, -1)]
+    for name in names:
+        store.set(name, "value")
+
+    assert list(store.keys()) == names
