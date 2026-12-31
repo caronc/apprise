@@ -263,7 +263,7 @@ def test_saved_template_address(url, tmpdir):
     path.write("{}")
     address = f"file://{quote(str(path))}"
 
-    # As it is written now, and as earlier versions wrote it
+    # Encoded once, and encoded twice
     once = quote(address, safe="")
     for value in (once, quote(once, safe="")):
         obj = Apprise.instantiate(f"{url}?template={value}")
@@ -426,7 +426,7 @@ def test_url_fields_plain_text(url):
         assert yaml.safe_load(yaml.safe_dump(fields)) == fields
 
 
-# The options url() writes encoded twice:
+# The options that may be encoded twice in a URL:
 #  - the schema, the option, and the name parse_url() stores it under
 #  - the characters url() does not quote
 SAVED_OPTIONS = [
@@ -596,7 +596,7 @@ def test_template_address_masked(url):
 
 
 # The options that may be decoded again:
-#  - url() encodes them twice, or did in an older release
+#  - They may be encoded twice in a URL
 #  - Home Assistant splits ?to= on a slash, so a slash that belongs to a
 #    target is encoded twice
 DECODED_AGAIN = {

@@ -876,11 +876,10 @@ def url_decode(
     URLBase.split_path() decodes the path, so this is only needed for text
     that was read from a URL some other way.
 
-    Set normalize only for an option that url() encodes twice (such as
-    ?secret=), or did in an older release (such as ?keyfile=). Both of these
-    then give a+b:
+    Set normalize only for an option that may be encoded twice in a URL (such
+    as ?secret= and ?keyfile=). Both of these then give a+b:
 
-        a%2Bb   was written by url(); it is decoded again
+        a%2Bb   was encoded twice; it is decoded again
         a+b     was typed by hand; it is kept
 
     Args:

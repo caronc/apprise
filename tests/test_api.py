@@ -3445,11 +3445,11 @@ def test_apprise_pickle_with_url_lists():
 
 
 def test_apprise_old_pickle_location():
-    """A location saved by an older release is kept when unpickled."""
+    """A location saved beside the asset is kept when unpickled."""
     a = Apprise()
     state = a.__getstate__()
 
-    # Older releases stored the location beside the asset
+    # The location sits beside the asset
     state["location"] = "hosted"
     restored = Apprise.__new__(Apprise)
     restored.__setstate__(state)
@@ -3473,7 +3473,7 @@ def test_apprise_location_setter():
     shared = AppriseAsset()
     a = Apprise(asset=shared)
 
-    # Nothing restricted reads as None, as older releases reported it
+    # Nothing restricted reads as None
     assert a.location is None
 
     a.location = ContentLocation.LOCAL

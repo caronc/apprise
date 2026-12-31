@@ -5377,8 +5377,8 @@ def test_plugin_matrix_e2ee_olm_account():
     assert restored.identity_key == acct.identity_key
     assert restored.signing_key == acct.signing_key
 
-    # Accounts saved by earlier releases may carry an "otks" entry; it is
-    # ignored on load and no longer written back.
+    # A saved account may carry an "otks" entry; it is ignored on load and
+    # never written back.
     legacy = dict(d, otks={"KID": d["ik"]})
     restored = MatrixOlmAccount.from_dict(legacy)
     assert restored.identity_key == acct.identity_key
