@@ -331,13 +331,15 @@ def test_plugin_github_new_issue(mock_post):
 
 @mock.patch("requests.post")
 def test_plugin_github_labels_with_spaces(mock_post):
-    """Test that a label holding spaces is kept whole."""
+    """Test that a label holding spaces or brackets is kept whole."""
     mock_post.return_value = _mk_resp({"number": 1}, requests.codes.created)
 
-    labels = ["bug", "good first issue", "help wanted"]
+    # Blank and repeated labels are dropped
+    labels = ["[Type] Bug", "bug", "good first issue", "help wanted"]
     obj = Apprise.instantiate(
         f"github://{TOKEN}@caronc/apprise"
-        "?labels=help%20wanted,%20bug,good%20first%20issue"
+        "?labels=help%20wanted,%20bug,,bug,good%20first%20issue"
+        ",%5BType%5D%20Bug"
     )
     assert obj.notify(title="title", body="body")
     payload = loads(mock_post.call_args[1]["data"])

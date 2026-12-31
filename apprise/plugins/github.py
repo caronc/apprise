@@ -69,7 +69,7 @@ from ..common import NotifyFormat, NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
 from ..utils.json import requests_json_payload
-from ..utils.parse import parse_list, validate_regex
+from ..utils.parse import flatten_values, parse_list, validate_regex
 from .base import NotifyBase
 
 # GitHub-specific HTTP errors
@@ -322,8 +322,19 @@ class NotifyGitHub(NotifyBase):
             raise AppriseImproperlyConfigured(msg)
 
         # Labels and assignees only apply when opening a new issue
-        # A label may hold spaces, such as "good first issue"
-        self.labels = parse_list(labels, allow_whitespace=False)
+        # Split on commas only, since a label may hold spaces or brackets,
+        # such as "good first issue" or "[Type] Bug"
+        self.labels = sorted(
+            {
+                label.strip()
+                for entry in flatten_values(labels)
+                if isinstance(entry, str)
+                for label in entry.split(",")
+                if label.strip()
+            }
+        )
+
+        # GitHub user names have no spaces
         self.assignees = parse_list(assignees)
 
         # Category for new discussions
