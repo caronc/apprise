@@ -32,10 +32,12 @@ import logging
 import re
 from string import punctuation
 from typing import Any, Optional
+from urllib.parse import quote
 
 import requests
 
 from .. import exception
+from ..attachment.base import AttachBase
 from ..common import NotifyType
 from ..conversion import (
     commonmark_can_close_emphasis,
@@ -63,6 +65,10 @@ from .base import NotifyBase, NotifyFormat
 GROUP_REGEX = re.compile(
     r"^\s*((\@|\%40)?(group\.)|\@|\%40)(?P<group>[a-z0-9_=-]+)", re.I
 )
+
+# What a MIME type and an unquoted MIME parameter may hold (RFC 2045)
+MIME_TYPE_RE = re.compile(r"[\w!#$&^.+-]+/[\w!#$&^.+-]+", re.ASCII)
+MIME_TOKEN_RE = re.compile(r"[\w!#$%&'*+.^`{|}~-]+", re.ASCII)
 
 # Signal markup characters that require escaping when used literally:
 #   https://github.com/bbernhard/signal-cli-rest-api/blob/master/\
@@ -576,7 +582,7 @@ class NotifySignalAPI(NotifyBase):
                     return False
 
                 try:
-                    attachments.append(attachment.base64())
+                    attachments.append(self._attachment_data(attachment))
 
                 except exception.AppriseException:
                     # We could not access the attachment
@@ -755,6 +761,33 @@ class NotifySignalAPI(NotifyBase):
             self.mark_delivered(index)
 
         return not has_error
+
+    @staticmethod
+    def _attachment_data(attachment: AttachBase) -> str:
+        """Return an attachment as data: text that also holds its filename.
+
+        The server makes up a random filename when it is not given one.
+        """
+
+        mimetype = (attachment.mimetype or "").split(";")[0].strip()
+        if not MIME_TYPE_RE.fullmatch(mimetype):
+            mimetype = attachment.unknown_mimetype
+
+        # The server refuses a name that holds a path
+        name = re.sub(r"[/\\\0]", "_", attachment.name or "")
+        if name in ("", ".", ".."):
+            filename = ""
+
+        elif MIME_TOKEN_RE.fullmatch(name):
+            filename = f";filename={name}"
+
+        else:
+            # Servers older than v0.102 do not know filename* and skip it
+            filename = ";filename*=utf-8''" + quote(
+                name, safe="", errors="replace"
+            )
+
+        return f"data:{mimetype}{filename};base64,{attachment.base64()}"
 
     @property
     def url_identifier(self):
