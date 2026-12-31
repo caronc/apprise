@@ -55,6 +55,7 @@ from ..utils.parse import (
     is_valid_text,
     parse_bool,
     parse_list,
+    parse_paths,
     parse_urls,
 )
 from ..utils.template import (
@@ -81,6 +82,13 @@ from ..utils.yaml import (
 
 # Test whether token is valid or not
 VALID_TOKEN = re.compile(r"(?P<token>[a-z0-9][a-z0-9_]+)", re.I)
+
+# The space after a configuration file, which ends its path when several are
+# written in one include (such as "a.yml b.yml")
+INCLUDE_FILE_END_RE = re.compile(
+    r"(?:(?<=\.cfg)|(?<=\.txt)|(?<=\.yml)|(?<=\.conf)|(?<=\.yaml))\s",
+    re.I,
+)
 
 # Grant access to our Notification Manager Singleton
 N_MGR = NotificationManager()
@@ -1327,7 +1335,7 @@ class ConfigBase(URLBase):
         if isinstance(includes, str):
             # Support a single inline string or multiple ones separated by a
             # comma and/or space
-            includes = parse_urls(includes)
+            includes = ConfigBase._parse_include(includes)
 
         elif not isinstance(includes, (list, tuple)):
             # Not a problem; we simply have no includes
@@ -1338,7 +1346,7 @@ class ConfigBase(URLBase):
             if isinstance(url, str):
                 # Support a single inline string or multiple ones separated by
                 # a comma and/or space
-                configs.extend(parse_urls(url))
+                configs.extend(ConfigBase._parse_include(url))
 
             elif isinstance(url, dict):
                 # Store the url and ignore arguments associated
@@ -2065,6 +2073,23 @@ class ConfigBase(URLBase):
             total += services * text
 
         return total
+
+    @staticmethod
+    def _parse_include(text: str) -> list[str]:
+        """Return the URLs or file paths written in one YAML include.
+
+        Folder and file names may hold spaces, so a space only ends a path
+        when another one starts right after it, or when it follows a
+        configuration file such as ``a.yml``.
+        """
+        if "://" in text:
+            return parse_urls(text)
+
+        return [
+            path
+            for paths in parse_paths(text)
+            for path in parse_paths(INCLUDE_FILE_END_RE.split(paths))
+        ]
 
     @staticmethod
     def _special_token_handler(
