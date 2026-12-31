@@ -638,6 +638,33 @@ class SizedResponse:
         return
 
 
+@pytest.mark.parametrize(
+    ("header", "mimetype", "name"),
+    [
+        ("text/csv; charset=utf-8", "text/csv", "apprise-attachment.csv"),
+        ("Image/PNG;foo=bar", "image/png", "apprise-attachment.png"),
+        ("image/gif", "image/gif", "apprise-attachment.gif"),
+        ("", "application/octet-stream", "apprise-attachment.bin"),
+        ("; charset=utf-8", "application/octet-stream", None),
+        (None, "application/octet-stream", None),
+    ],
+)
+@mock.patch("requests.Session.get")
+def test_attach_http_content_type(mock_get, header, mimetype, name):
+    """AttachHTTP drops the parameters of the type a server sends."""
+
+    mock_get.return_value = SizedResponse()
+    mock_get.return_value.headers = (
+        {} if header is None else {"Content-Type": header}
+    )
+
+    # Neither the URL nor the response gives this file a name
+    attachment = AttachHTTP(**AttachHTTP.parse_url("http://localhost/?id=1"))
+    assert attachment
+    assert attachment.mimetype == mimetype
+    assert attachment.name == (name or "apprise-attachment.bin")
+
+
 @mock.patch("requests.Session.get")
 def test_attach_http_download_dir(mock_get, tmpdir):
     """AttachHTTP writes downloads into the requested directory."""

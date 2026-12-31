@@ -244,7 +244,11 @@ class AttachHTTP(AttachBase):
 
                     # Detect config format based on mime if the format isn't
                     # already enforced
-                    self.detected_mimetype = r.headers.get("Content-Type")
+                    # A type such as "text/csv; charset=utf-8" also describes
+                    # the content; only the type itself is of use here
+                    self.detected_mimetype = (
+                        r.headers.get("Content-Type") or ""
+                    ).split(";")[0].strip().lower() or None
 
                     # Parse the header the standard way so a quoted name
                     # may hold an apostrophe and trailing parameters
