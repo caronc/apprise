@@ -645,8 +645,12 @@ class SizedResponse:
         ("Image/PNG;foo=bar", "image/png", "apprise-attachment.png"),
         ("image/gif", "image/gif", "apprise-attachment.gif"),
         ("", "application/octet-stream", "apprise-attachment.bin"),
-        ("; charset=utf-8", "application/octet-stream", None),
-        (None, "application/octet-stream", None),
+        (
+            "; charset=utf-8",
+            "application/octet-stream",
+            "apprise-attachment.bin",
+        ),
+        (None, "application/octet-stream", "apprise-attachment.bin"),
     ],
 )
 @mock.patch("requests.Session.get")
@@ -662,7 +666,7 @@ def test_attach_http_content_type(mock_get, header, mimetype, name):
     attachment = AttachHTTP(**AttachHTTP.parse_url("http://localhost/?id=1"))
     assert attachment
     assert attachment.mimetype == mimetype
-    assert attachment.name == (name or "apprise-attachment.bin")
+    assert attachment.name == name
 
 
 @mock.patch("requests.Session.get")
