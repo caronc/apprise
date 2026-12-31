@@ -322,7 +322,8 @@ class NotifyGitHub(NotifyBase):
             raise AppriseImproperlyConfigured(msg)
 
         # Labels and assignees only apply when opening a new issue
-        self.labels = parse_list(labels)
+        # A label may hold spaces, such as "good first issue"
+        self.labels = parse_list(labels, allow_whitespace=False)
         self.assignees = parse_list(assignees)
 
         # Category for new discussions

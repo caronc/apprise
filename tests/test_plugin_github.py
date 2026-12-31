@@ -330,6 +330,30 @@ def test_plugin_github_new_issue(mock_post):
 
 
 @mock.patch("requests.post")
+def test_plugin_github_labels_with_spaces(mock_post):
+    """Test that a label holding spaces is kept whole."""
+    mock_post.return_value = _mk_resp({"number": 1}, requests.codes.created)
+
+    labels = ["bug", "good first issue", "help wanted"]
+    obj = Apprise.instantiate(
+        f"github://{TOKEN}@caronc/apprise"
+        "?labels=help%20wanted,%20bug,good%20first%20issue"
+    )
+    assert obj.notify(title="title", body="body")
+    payload = loads(mock_post.call_args[1]["data"])
+    assert payload["labels"] == labels
+
+    # The URL round trips
+    assert Apprise.instantiate(obj.url()).labels == labels
+
+    # Labels can be given as a list too
+    obj = NotifyGitHub(
+        token=TOKEN, owner="caronc", repo="apprise", labels=labels
+    )
+    assert obj.labels == labels
+
+
+@mock.patch("requests.post")
 def test_plugin_github_comment(mock_post):
     """Test issue and pull request comments."""
     mock_post.return_value = _mk_resp({"id": 1}, requests.codes.created)
