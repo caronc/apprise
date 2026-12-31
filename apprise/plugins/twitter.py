@@ -928,35 +928,24 @@ class NotifyTwitter(NotifyBase):
             "cache": "yes" if self.cache else "no",
         }
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        return (
-            "{schema}://{ckey}/{csecret}/{akey}/{asecret}"
-            "/{targets}?{params}".format(
-                schema=self.secure_protocol[0],
-                ckey=self.pprint(self.ckey, privacy, safe=""),
-                csecret=self.pprint(
-                    self.csecret, privacy, mode=PrivacyMode.Secret, safe=""
+        # Return our constructed URL
+        return self.construct_url(
+            host=self.pprint(self.ckey, privacy, quote=False),
+            # Dropped entries are written back so they are dropped again on
+            # reload instead of falling back to ourselves
+            targets=[
+                self.pprint(
+                    self.csecret, privacy, mode=PrivacyMode.Secret, quote=False
                 ),
-                akey=self.pprint(self.akey, privacy, safe=""),
-                asecret=self.pprint(
-                    self.asecret, privacy, mode=PrivacyMode.Secret, safe=""
+                self.pprint(self.akey, privacy, quote=False),
+                self.pprint(
+                    self.asecret, privacy, mode=PrivacyMode.Secret, quote=False
                 ),
-                # Invalid users follow the valid ones so they are refused
-                # again on reload instead of falling back to ourselves
-                targets="/".join(
-                    [
-                        NotifyTwitter.quote(f"@{target}", safe="@")
-                        for target in self.targets
-                    ]
-                    + [
-                        NotifyTwitter.quote(target, safe="@")
-                        for target in self.invalid_targets
-                    ]
-                ),
-                params=NotifyTwitter.urlencode(params),
-            )
+                *(f"@{target}" for target in self.targets),
+                *self.invalid_targets,
+            ],
+            params=params,
+            privacy=privacy,
         )
 
     def __len__(self):
@@ -977,7 +966,7 @@ class NotifyTwitter(NotifyBase):
         tokens = NotifyTwitter.split_path(results["fullpath"])
 
         # The consumer token is stored in the hostname
-        results["ckey"] = NotifyTwitter.unquote(results["host"])
+        results["ckey"] = results["host"]
 
         #
         # Now fetch the remaining tokens
@@ -992,7 +981,7 @@ class NotifyTwitter(NotifyBase):
 
         # The defined twitter mode
         if "mode" in results["qsd"] and len(results["qsd"]["mode"]):
-            results["mode"] = NotifyTwitter.unquote(results["qsd"]["mode"])
+            results["mode"] = results["qsd"]["mode"]
 
         elif results["schema"].startswith("tweet"):
             results["mode"] = TwitterMessageMode.TWEET
@@ -1019,8 +1008,6 @@ class NotifyTwitter(NotifyBase):
 
         # The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifyTwitter.parse_list(
-                results["qsd"]["to"]
-            )
+            results["targets"] += parse_list(results["qsd"]["to"])
 
         return results

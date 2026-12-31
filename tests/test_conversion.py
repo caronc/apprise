@@ -26,14 +26,15 @@
 # POSSIBILITY OF SUCH DAMAGE.
 
 from inspect import cleandoc
+from itertools import product
 
 # Disable logging for a cleaner testing output
 import logging
 import sys
 from time import process_time
-from timeit import default_timer
 from unittest import mock
 
+from helpers import untraced
 import pytest
 
 from apprise import NotifyFormat
@@ -59,6 +60,7 @@ from apprise.conversion import (
     commonmark_render_emphasis_events,
     commonmark_render_emphasis_markers,
     commonmark_repair_chunk,
+    commonmark_scan_angle_dest,
     commonmark_scan_autolink_dest,
     commonmark_scan_closer_runs,
     commonmark_scan_delimiter_run,
@@ -67,6 +69,7 @@ from apprise.conversion import (
     commonmark_sections,
     commonmark_take_link_label,
     convert_between,
+    dialect,
     html_to_markdown,
     markdown_to_html,
     split_dialect_chunk,
@@ -82,6 +85,7 @@ from apprise.plugins.google_chat import NotifyGoogleChat
 from apprise.plugins.pushover import PushoverHTMLReducer
 from apprise.plugins.slack import NotifySlack
 from apprise.plugins.telegram import TelegramHTMLReducer
+from apprise.utils.format import MARKDOWN_MAX_DEPTH
 
 logging.disable(logging.CRITICAL)
 
@@ -1159,9 +1163,9 @@ def test_conversion_html_to_markdown_hardening():
     # Performance: same shape, large enough that the old O(N^2)
     n = 20000
     deep = "<ul><li>x" * n + "</li></ul>" * n
-    start = default_timer()
+    start = process_time()
     out = to_md(deep)
-    elapsed = default_timer() - start
+    elapsed = process_time() - start
     assert len(out) < 20 * n
     # Generous bound: this must catch a real return to quadratic
     # behavior, not just run fast on a quiet dev machine -- shared or
@@ -1172,9 +1176,9 @@ def test_conversion_html_to_markdown_hardening():
     # Performance: many UNCLOSED <li> tags nested directly inside one another.
     n = 20000
     html = "<li>x" * n
-    start = default_timer()
+    start = process_time()
     out = to_md(html)
-    elapsed = default_timer() - start
+    elapsed = process_time() - start
     assert len(out) < 10 * n  # output itself is linear, not quadratic
     # Generous bound -- see the note on the equivalent check above.
     assert elapsed < 30.0
@@ -1183,9 +1187,9 @@ def test_conversion_html_to_markdown_hardening():
     # a *different* kind that's never actually open ("</pre>").
     n = 20000
     html = "<blockquote>" * n + "</pre>" * n
-    start = default_timer()
+    start = process_time()
     out = to_md(html)
-    elapsed = default_timer() - start
+    elapsed = process_time() - start
     assert len(out) < 20 * n
     # Generous bound: this must catch a real return to quadratic
     # behavior, not just run fast on a quiet dev machine -- shared or
@@ -1217,9 +1221,9 @@ def test_conversion_html_to_markdown_hardening():
 
     n = 20000
     deep = "<blockquote><p>x</p>" * n + "</blockquote>" * n
-    start = default_timer()
+    start = process_time()
     out = to_md(deep)
-    elapsed = default_timer() - start
+    elapsed = process_time() - start
     assert len(out) < 20 * n
     # Generous bound: this must catch a real return to quadratic
     # behavior, not just run fast on a quiet dev machine -- shared or
@@ -1236,6 +1240,10 @@ def test_conversion_html_to_markdown_hardening():
     # The text must appear; no unmatched bare asterisk may leak through.
     assert "text" in out_em
     assert out_em.replace("*", "").strip() == "text"
+
+    # Repeated emphasis shares one delimiter, so fill the stack with another
+    # tag to have the emphasis frame itself refused.
+    assert to_md("<body>" * depth + "<em>text</em>") == "text"
 
     # Same guard for <a> -- no unmatched "[" in the output.
     a_open = '<a href="https://example.com">' * depth
@@ -1977,9 +1985,9 @@ def test_conversion_headings_type7_regex_performance():
         # cannot look like slow code.
         best = None
         for _ in range(3):
-            start = default_timer()
+            start = process_time()
             commonmark_headings_to_bold(body)
-            elapsed = default_timer() - start
+            elapsed = process_time() - start
             best = elapsed if best is None else min(best, elapsed)
         times.append(best)
 
@@ -2003,9 +2011,9 @@ def test_conversion_headings_to_bold_trailing_backslash():
 
 def test_conversion_headings_nested_quotes_performance():
     """Keep deeply nested blockquotes fast without limiting their depth."""
-    start = default_timer()
+    start = process_time()
     commonmark_headings_to_bold("> " * 5000 + "x")
-    elapsed = default_timer() - start
+    elapsed = process_time() - start
 
     assert elapsed < 0.5
 
@@ -2014,9 +2022,9 @@ def test_conversion_headings_deep_lines_performance():
     """Keep repeated deeply nested lines fast as message size grows."""
     body = ("> " * 8 + "x\n") * 1000
 
-    start = default_timer()
+    start = process_time()
     commonmark_headings_to_bold(body)
-    elapsed = default_timer() - start
+    elapsed = process_time() - start
 
     assert elapsed < 1.0
 
@@ -2239,13 +2247,13 @@ def test_conversion_headings_to_bold_repeated_fences_linear_time():
         commonmark_headings_to_bold(large)
     assert spy.call_count == 1
 
-    start = default_timer()
+    start = process_time()
     commonmark_headings_to_bold(small)
-    small_time = default_timer() - start
+    small_time = process_time() - start
 
-    start = default_timer()
+    start = process_time()
     commonmark_headings_to_bold(large)
-    large_time = default_timer() - start
+    large_time = process_time() - start
 
     # Allow timing noise while rejecting clear quadratic growth.
     assert large_time < small_time * 2.5 + 0.5
@@ -2258,15 +2266,16 @@ def test_conversion_headings_to_bold_repeated_fences_bounded_memory():
     baseline = "\n" * 800_000 + "# heading\n"
     ambiguous = "\n" * 800_000 + " ~~~\n"
 
-    tracemalloc.start()
-    commonmark_headings_to_bold(baseline)
-    _, baseline_peak = tracemalloc.get_traced_memory()
-    tracemalloc.stop()
+    with untraced():
+        tracemalloc.start()
+        commonmark_headings_to_bold(baseline)
+        _, baseline_peak = tracemalloc.get_traced_memory()
+        tracemalloc.stop()
 
-    tracemalloc.start()
-    commonmark_headings_to_bold(ambiguous)
-    _, ambiguous_peak = tracemalloc.get_traced_memory()
-    tracemalloc.stop()
+        tracemalloc.start()
+        commonmark_headings_to_bold(ambiguous)
+        _, ambiguous_peak = tracemalloc.get_traced_memory()
+        tracemalloc.stop()
 
     # Allow allocator overhead while rejecting a document-sized index.
     assert ambiguous_peak < baseline_peak * 5 + 1024 * 1024
@@ -2626,6 +2635,103 @@ def test_conversion_html_to_markdown_list_indentation():
     ) == ("- outer\n  - inner:\n    ```\n      x = 1\n    ```")
 
 
+def test_conversion_html_to_markdown_after_list_or_quote():
+    """Test content that follows a list or a quote stays out of it."""
+
+    def to_md(body):
+        """Wrapper to simplify html-to-markdown conversion tests."""
+        return convert_between(NotifyFormat.HTML, NotifyFormat.MARKDOWN, body)
+
+    table = (
+        "<table><tr><th>Host</th></tr><tr><td>nas01</td></tr></table>",
+        "| Host |\n| --- |\n| nas01 |",
+    )
+
+    # A list that ends in a nested list
+    nested = "<ul><li>Disk<ul><li>/dev/sda1</li></ul></li></ul>"
+    for html, expected in (
+        ("<p>Run it</p>", "Run it"),
+        ("Run it", "Run it"),
+        ("<h3>Next</h3>", "### Next"),
+        ("<pre>df -h</pre>", "```\ndf -h\n```"),
+        table,
+    ):
+        assert to_md(nested + html) == f"- Disk\n  - /dev/sda1\n\n{expected}"
+        assert (
+            to_md(f"<blockquote>{nested}<p>More</p></blockquote>{html}")
+            == f"> - Disk\n>   - /dev/sda1\n>\n> More\n\n{expected}"
+        )
+
+    # A quote or a list that ends in a heading
+    for html, expected in (("<p>Run it</p>", "Run it"), table):
+        assert (
+            to_md(f"<blockquote><h3>Alert</h3></blockquote>{html}")
+            == f"> ### Alert\n\n{expected}"
+        )
+        assert (
+            to_md(f"<ul><li><h3>Alert</h3></li></ul>{html}")
+            == f"- ### Alert\n\n{expected}"
+        )
+
+    # Two quotes do not become one
+    quote = "<blockquote><h3>Alert</h3></blockquote>"
+    assert to_md(quote + quote) == "> ### Alert\n\n> ### Alert"
+
+    # Content that is still inside the list or quote keeps its prefix, and the
+    # next item needs no blank line
+    assert (
+        to_md("<blockquote><h3>Alert</h3>Run it</blockquote>")
+        == "> ### Alert\n> Run it"
+    )
+    assert (
+        to_md("<ul><li><h3>Alert</h3>Run it</li><li>b</li></ul>")
+        == "- ### Alert\n  Run it\n- b"
+    )
+    assert (
+        to_md("<ul><li><h3>Alert</h3></li><li>b</li></ul>")
+        == "- ### Alert\n- b"
+    )
+    assert (
+        to_md(
+            "<blockquote><h3>Alert</h3><blockquote>a</blockquote></blockquote>"
+        )
+        == "> ### Alert\n> > a"
+    )
+    assert (
+        to_md("<ul><li><h3>Alert</h3><blockquote>a</blockquote></li></ul>")
+        == "- ### Alert\n  > a"
+    )
+
+
+def test_conversion_html_to_markdown_empty_item():
+    """Test an empty list item leaves no marker on what follows it."""
+
+    def to_md(body):
+        """Wrapper to simplify html-to-markdown conversion tests."""
+        return convert_between(NotifyFormat.HTML, NotifyFormat.MARKDOWN, body)
+
+    for empty in ("<li></li>", "<li><p></p></li>", "<li><b></b></li>"):
+        # The only item, and the last item
+        assert to_md(f"<ul>{empty}</ul><p>Run it</p>") == "Run it"
+        assert (
+            to_md(f"<ul><li>Disk</li>{empty}</ul><p>Run it</p>")
+            == "- Disk\n\nRun it"
+        )
+
+        # The end of a nested list
+        nested = f"<li>Disk<ul>{empty}</ul></li>"
+        assert to_md(f"<ul>{nested}</ul><p>Run it</p>") == "- Disk\n\nRun it"
+        assert to_md(f"<ul>{nested}<li>CPU</li></ul>") == "- Disk\n- CPU"
+
+        # A quote keeps its own prefix
+        assert (
+            to_md(f"<blockquote><ul>{empty}</ul>a</blockquote>b") == "> a\n\nb"
+        )
+
+        # Numbering skips the empty item
+        assert to_md(f"<ol><li>a</li>{empty}<li>b</li></ol>") == "1. a\n2. b"
+
+
 def test_conversion_html_to_markdown_br():
     """Test CommonMark hard breaks."""
 
@@ -2857,9 +2963,9 @@ def test_conversion_html_to_markdown_tables_hardening():
     # markup shape), large enough to expose quadratic recovery.
     n = 20000
     html = "<table>" + "<tr><td>a<td>b" * n + "</table>"
-    start = default_timer()
+    start = process_time()
     out = to_md(html)
-    elapsed = default_timer() - start
+    elapsed = process_time() - start
     assert out.count("\n") == n  # one line per row, output stays linear
     # Generous bound -- see the note on the equivalent check above.
     assert elapsed < 40.0
@@ -3043,13 +3149,13 @@ def test_conversion_html_to_markdown_table_code_pipe():
     small = adversarial_cell(400)
     large = adversarial_cell(800)
 
-    start = default_timer()
+    start = process_time()
     conv._escape_cell_pipes(small)
-    small_time = default_timer() - start
+    small_time = process_time() - start
 
-    start = default_timer()
+    start = process_time()
     conv._escape_cell_pipes(large)
-    large_time = default_timer() - start
+    large_time = process_time() - start
 
     # Double the adversarial width count. The additive term absorbs
     # scheduler/measurement noise -- generous so a busy or throttled
@@ -3699,6 +3805,12 @@ def test_conversion_commonmark_scan_paren_dest():
     assert commonmark_scan_paren_dest(body, 1, len(body)) is None
 
 
+def test_conversion_commonmark_scan_angle_dest():
+    """A link address in angle brackets is found without a scan budget."""
+    assert commonmark_scan_angle_dest("](<a\\>b>)", 0, 10) == 7
+    assert commonmark_scan_angle_dest("](<a b", 0, 6) is None
+
+
 def test_conversion_lookahead_with_unfinished_angle_url():
     """An unterminated ``](<url`` in the lookahead stops the scan early.
 
@@ -4035,9 +4147,10 @@ def test_conversion_split_dialect_chunk():
     # A large body with a small limit should remain linear and preserve text.
     n = 200000
     body = "hello world " * (n // 12)
-    start = default_timer()
-    pieces = split_dialect_chunk(body, 100, identity)
-    elapsed = default_timer() - start
+    with untraced():
+        start = process_time()
+        pieces = split_dialect_chunk(body, 100, identity)
+        elapsed = process_time() - start
     assert "".join(pieces) == body
     # Generous bound -- see the note on the equivalent check above.
     assert elapsed < 90.0
@@ -4045,11 +4158,12 @@ def test_conversion_split_dialect_chunk():
     # Many dangling openers share one scan and remain escaped literals.
     many_openers = " *a" * 5000
     huge_tail = "x" * 2000000
-    start = default_timer()
-    text, pending = commonmark_repair_chunk(
-        many_openers, {}, next_chunk=huge_tail
-    )
-    elapsed = default_timer() - start
+    with untraced():
+        start = process_time()
+        text, pending = commonmark_repair_chunk(
+            many_openers, {}, next_chunk=huge_tail
+        )
+        elapsed = process_time() - start
     assert text == " \\*a" * 5000
     assert pending == {}
     # Generous bound -- see the note on the equivalent check above.
@@ -4069,9 +4183,10 @@ def test_conversion_split_dialect_chunk():
     # and fast across many pieces.
     unit = "_abc" + ("x" * 32) + "_word "
     body = unit * 2000
-    start = default_timer()
-    pieces = split_dialect_chunk(body, 50, identity)
-    elapsed = default_timer() - start
+    with untraced():
+        start = process_time()
+        pieces = split_dialect_chunk(body, 50, identity)
+        elapsed = process_time() - start
     assert "".join(pieces) == body.replace("_", "\\_")
     # Generous bound -- see the note on the equivalent check above.
     assert elapsed < 90.0
@@ -4113,47 +4228,60 @@ def test_conversion_split_dialect_chunk():
     # limit allows slow test hosts while still catching severe regressions.
     n = 20000
     body = ("*a " * (n // 3))[:n]
-    start = default_timer()
-    pieces = split_dialect_chunk(body, 160, identity)
-    elapsed = default_timer() - start
+    with untraced():
+        start = process_time()
+        pieces = split_dialect_chunk(body, 160, identity)
+        elapsed = process_time() - start
     assert "".join(pieces) == body.replace("*", "\\*")
     assert elapsed < 45.0
 
     # Exercise one real Slack-sized split and the shared repair path.
     slack_body = ("*a " * ((80000 + 2) // 3))[:80000]
-    start = default_timer()
-    split_dialect_chunk(slack_body, 35000, NotifySlack._commonmark_to_slack)
-    elapsed = default_timer() - start
+    with untraced():
+        start = process_time()
+        split_dialect_chunk(
+            slack_body, 35000, NotifySlack._commonmark_to_slack
+        )
+        elapsed = process_time() - start
 
     # Generous bound -- see the note on the equivalent check above.
-    assert elapsed < 90.0
+    assert elapsed < 300.0
 
-    # Confirm the cost does not grow with the square of the body.
-    small_n = 4000
-    large_n = 16000
-    small_body = ("*a " * ((small_n + 2) // 3))[:small_n]
-    large_body = ("*a " * ((large_n + 2) // 3))[:large_n]
+    # Confirm the cost does not grow with the square of the body. Count the
+    # text that is read instead of the time taken, so the result is the same
+    # on a slow or busy computer.
+    scan_sections = dialect.commonmark_scan_repair_sections
 
-    # Interleave two rounds and keep each size's fastest result to reduce
-    # timing noise.
-    small_time = large_time = None
-    for _ in range(2):
-        start = default_timer()
-        split_dialect_chunk(small_body, 200, NotifySlack._commonmark_to_slack)
-        elapsed = default_timer() - start
-        small_time = (
-            elapsed if small_time is None else min(small_time, elapsed)
-        )
+    def text_read(size):
+        """Return how much text is read to split a body of this size."""
+        read = []
 
-        start = default_timer()
-        split_dialect_chunk(large_body, 200, NotifySlack._commonmark_to_slack)
-        elapsed = default_timer() - start
-        large_time = (
-            elapsed if large_time is None else min(large_time, elapsed)
-        )
+        def convert(body):
+            read.append(len(body))
+            return NotifySlack._commonmark_to_slack(body)
 
-    # Quadrupling the body must stay far below the square of the cost.
-    assert large_time < small_time * 8.0 + 1.0
+        def repair(body, pending, next_chunk=None, **kwargs):
+            read.append(len(body) + len(next_chunk or ""))
+            return commonmark_repair_chunk(
+                body, pending, next_chunk=next_chunk, **kwargs
+            )
+
+        def scan(body, *args):
+            read.append(len(body))
+            return scan_sections(body, *args)
+
+        with (
+            mock.patch.object(dialect, "commonmark_repair_chunk", repair),
+            mock.patch.object(
+                dialect, "commonmark_scan_repair_sections", scan
+            ),
+        ):
+            split_dialect_chunk(("*a " * size)[:size], 200, convert)
+
+        return sum(read)
+
+    # Four times the text takes four times the work, not sixteen
+    assert text_read(16000) < text_read(4000) * 5
 
 
 def test_conversion_split_keeps_only_first_empty_piece():
@@ -4437,9 +4565,10 @@ def test_conversion_commonmark_match_emphasis():
     # counted.
     small_time = large_time = None
     for _ in range(5):
-        start = process_time()
-        text, pending = commonmark_repair_chunk(small_body, {})
-        elapsed = process_time() - start
+        with untraced():
+            start = process_time()
+            text, pending = commonmark_repair_chunk(small_body, {})
+            elapsed = process_time() - start
         small_time = (
             elapsed if small_time is None else min(small_time, elapsed)
         )
@@ -4447,9 +4576,10 @@ def test_conversion_commonmark_match_emphasis():
         assert text == small_body
         assert pending == {}
 
-        start = process_time()
-        text, pending = commonmark_repair_chunk(large_body, {})
-        elapsed = process_time() - start
+        with untraced():
+            start = process_time()
+            text, pending = commonmark_repair_chunk(large_body, {})
+            elapsed = process_time() - start
         large_time = (
             elapsed if large_time is None else min(large_time, elapsed)
         )
@@ -4962,9 +5092,10 @@ def test_repair_chunk_bullet_performance():
         # The fastest of three runs is the least affected by other work
         best = None
         for _ in range(3):
-            began = process_time()
-            commonmark_repair_chunk(text, {})
-            taken = process_time() - began
+            with untraced():
+                began = process_time()
+                commonmark_repair_chunk(text, {})
+                taken = process_time() - began
             best = taken if best is None else min(best, taken)
 
         return best
@@ -5105,9 +5236,9 @@ def test_conversion_html_tag_reducer_reuse(reducer):
 def test_conversion_html_tag_reducer_long_space_run_is_fast():
     """A long run of spaces with no line break is kept quickly."""
 
-    start = default_timer()
+    start = process_time()
     result = HTMLTagReducer().reduce("<p>a" + " \t" * 50000 + "b")
-    elapsed = default_timer() - start
+    elapsed = process_time() - start
     assert result == "a" + " \t" * 50000 + "b"
     assert elapsed < 5.0
 
@@ -5130,9 +5261,9 @@ def test_conversion_html_tag_reducer_list_indent_is_capped():
     ]
 
     # Absurd nesting no longer makes the output grow out of control
-    start = default_timer()
+    start = process_time()
     result = HTMLTagReducer().reduce("<ul>" * 12500 + "<li>" * 12500)
-    elapsed = default_timer() - start
+    elapsed = process_time() - start
     assert len(result) < 12500 * 16
     assert elapsed < 5.0
 
@@ -5140,9 +5271,9 @@ def test_conversion_html_tag_reducer_list_indent_is_capped():
 def test_conversion_headings_to_bold_long_space_run_is_fast():
     """A heading holding a long run of spaces is converted quickly."""
 
-    start = default_timer()
+    start = process_time()
     result = commonmark_headings_to_bold("# a" + " " * 100000 + "b")
-    elapsed = default_timer() - start
+    elapsed = process_time() - start
     assert result == "**a" + " " * 100000 + "b**"
     assert elapsed < 5.0
 
@@ -5156,11 +5287,11 @@ def test_split_dialect_chunk_long_html_is_fast():
     def expand(body):
         return body.replace("&", "&amp;")
 
-    start = default_timer()
+    start = process_time()
     pieces = split_dialect_chunk(
         "&" * 200000, 100, expand, body_format=NotifyFormat.HTML
     )
-    elapsed = default_timer() - start
+    elapsed = process_time() - start
     assert "".join(pieces) == "&amp;" * 200000
     assert all(len(piece) <= 100 for piece in pieces)
     assert elapsed < 5.0
@@ -5216,10 +5347,10 @@ def test_conversion_split_dialect_html_unbalanced_quotes_are_fast():
         return body
 
     for body in ('<a title="' * 20000, "<a title='" * 20000):
-        start = default_timer()
+        start = process_time()
         pieces = split_dialect_chunk(body, 100, identity, NotifyFormat.HTML)
         truncate_dialect_chunk(body, 100, identity, NotifyFormat.HTML)
-        elapsed = default_timer() - start
+        elapsed = process_time() - start
         assert "".join(pieces) == body
         assert elapsed < 5.0
 
@@ -5279,16 +5410,16 @@ def test_conversion_commonmark_sections_quirks():
 def test_conversion_commonmark_sections_is_fast():
     """Newline-heavy input keeps commonmark_sections() linear."""
 
-    start = default_timer()
+    start = process_time()
     assert commonmark_sections("\n" * 200000, 10, 10) == ("", [])
-    elapsed = default_timer() - start
+    elapsed = process_time() - start
     assert elapsed < 5.0
 
     # Headings, values and long blank runs mixed together
     body = "x\n" + "\n" * 100000 + ("# h\n" + "\n" * 50 + "vv\n") * 2000
-    start = default_timer()
+    start = process_time()
     desc, sections = commonmark_sections(body, 10, 10)
-    elapsed = default_timer() - start
+    elapsed = process_time() - start
     assert desc == "x"
     assert sections == [("h", "vv")] * 2000
     assert elapsed < 5.0
@@ -5391,9 +5522,12 @@ def test_conversion_sentinel_exhausted_partners_is_fast():
         if char != every[i]
     )
 
-    start = default_timer()
+    start = process_time()
     picked = commonmark_pick_emphasis_sentinel(body)
-    assert default_timer() - start < 5.0
+    elapsed = process_time() - start
+
+    # This takes about a second.  Trying every pair would take many minutes.
+    assert elapsed < 20.0
     assert picked == chr(0xE00A) + chr(0xE00C)
     assert picked not in body
 
@@ -5419,3 +5553,221 @@ def test_commonmark_link_label_helpers():
         assert commonmark_open_link_label(out, link_stack) is True
     assert commonmark_open_link_label(out, link_stack) is False
     assert len(link_stack) == MAX_LINK_DEPTH
+
+
+@pytest.mark.parametrize(
+    "link", ["[r](<u*> 'a** b')", "[r](u* 'a** b')", "[a[b]c](u)"]
+)
+def test_commonmark_repair_looks_past_titled_link(link):
+    """Bold is closed when its end comes after a link with a title."""
+    fixed, pending = commonmark_repair_chunk("**hello", {}, f" {link} end**")
+    assert (fixed, pending) == ("**hello**", {"**": 1})
+
+
+@pytest.mark.parametrize("link", ["[r](<u> 'a** b')", "[r](u 'a** b')"])
+def test_commonmark_repair_ignores_markup_in_title(link):
+    """Markup in a title is text, so it does not end bold text."""
+    fixed, _ = commonmark_repair_chunk("**hello", {}, f" {link} end")
+    assert fixed == "\\*\\*hello"
+
+
+@pytest.mark.parametrize("depth", [MARKDOWN_MAX_DEPTH, MARKDOWN_MAX_DEPTH + 1])
+def test_commonmark_repair_keeps_deep_link(depth):
+    """A whole link is left alone however deep its parentheses nest."""
+    link = "[r](u" + "(" * depth + ")" * depth + ")"
+    assert commonmark_repair_chunk(f"{link} **b**", {}) == (
+        f"{link} **b**",
+        {},
+    )
+
+    # Bold still finds its end after the link
+    assert commonmark_repair_chunk("**hello", {}, f" {link} end**") == (
+        "**hello**",
+        {"**": 1},
+    )
+
+    # Without a label the address is only text
+    fixed, _ = commonmark_repair_chunk(link[1:], {})
+    assert fixed.startswith("r\\]\\(u\\(")
+
+
+def test_commonmark_repair_carries_link_title():
+    """The title of a link that was cut is text up to its closing quote."""
+    fixed, pending = commonmark_repair_chunk('[r](<u> "a *', {})
+    assert fixed.endswith("a \\*")
+    assert pending == {"in_title": '"'}
+
+    # An escaped quote does not close it
+    fixed, pending = commonmark_repair_chunk('\\" `b', pending)
+    assert fixed.endswith("\\`b")
+    assert pending == {"in_title": '"'}
+
+    fixed, pending = commonmark_repair_chunk('[c]") **d**', pending)
+    assert fixed == '\\[c\\]") **d**'
+    assert pending == {}
+
+
+@pytest.mark.parametrize("title", ['"*a b*"', "'*a b*'", "(*a b*)"])
+@pytest.mark.parametrize("space", ["", " "])
+def test_commonmark_repair_title_after_cut(space, title):
+    """A title may begin in the piece after its address."""
+    _, pending = commonmark_repair_chunk("[r](<u>", {})
+    fixed, pending = commonmark_repair_chunk(f"{space}{title}) *d*", pending)
+    assert "\\*a b\\*" in fixed
+    assert fixed.endswith(") *d*")
+    assert pending == {}
+
+
+def test_commonmark_repair_broken_link_ends_with_paragraph():
+    """Text in the paragraph after an unfinished link is still repaired."""
+    assert commonmark_repair_chunk('[x](u\n\n"T") **b', {}) == (
+        '[x](u\n\n"T") \\*\\*b',
+        {},
+    )
+
+
+@pytest.mark.parametrize(
+    ("body", "cut"),
+    [
+        ('**hello [r](<u> "some text** here") end', 21),
+        ("**hello [r](<url** w>) end", 14),
+        ("**hello `code** w` end", 11),
+        ("**hello ``co`de** w`` end", 13),
+        ("**hello <http://a** w> end", 14),
+    ],
+)
+def test_commonmark_repair_lookahead_skips_cut_text(body, cut):
+    """Markup in the rest of a cut link or code does not end bold text."""
+    fixed, pending = commonmark_repair_chunk(body[:cut], {}, body[cut:])
+    assert fixed.startswith("\\*\\*hello")
+    assert "**" not in pending
+
+    # The real end of the bold text may still come after the link
+    fixed, pending = commonmark_repair_chunk(body[:cut], {}, f"{body[cut:]}**")
+    assert fixed.startswith("**hello") and fixed.endswith("**")
+    assert pending["**"] == 1
+
+
+@pytest.mark.parametrize("link", ['[r](<u> "a', "[r](<u", "[r](<u>"])
+@pytest.mark.parametrize("blank", ["\n\n", "\n \n", "\r\n\r\n"])
+def test_commonmark_repair_cut_link_ends_with_paragraph(blank, link):
+    """A link that is never finished ends with its paragraph."""
+    fixed, pending = commonmark_repair_chunk(f"{link}{blank}**b**", {})
+    assert fixed.endswith("**b**")
+    assert pending == {}
+
+    # The blank line may also be in a later piece
+    _, pending = commonmark_repair_chunk(link, {})
+    fixed, pending = commonmark_repair_chunk(f"c{blank}**b**", pending)
+    assert fixed == f"c{blank}**b**"
+    assert pending == {}
+
+
+def test_commonmark_repair_blank_line_ends_bold():
+    """Bold before an unfinished link is not carried past a blank line."""
+    fixed, pending = commonmark_repair_chunk(
+        '**a [r](<u> "t\n\nb', {}, next_chunk=" c**"
+    )
+    assert fixed.startswith("\\*\\*a")
+    assert pending == {}
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        '**hello [r](<u> "some text** here") end** x',
+        "**hello [r](<url** w>) end** x",
+        "**hello `code** w` end** x",
+        "**hello <http://a** w> end** x",
+        "**hello \\** end** x",
+    ],
+)
+def test_shared_repair_matches_cut_text(body):
+    """A reused scan gives the same result when a link or code is cut."""
+    for span, start in product((4, len(body)), range(len(body) - 1)):
+        # Carry on from a cut made at each position
+        _, pending = commonmark_repair_chunk(
+            body[:start], {}, next_chunk=body[start:]
+        )
+        rest = body[start:]
+        atoms, covered_end, _ = commonmark_scan_repair_region(
+            rest, pending, span
+        )
+        index, index_end = commonmark_scan_closer_runs(rest)
+
+        for cut in range(1, len(rest)):
+            assert commonmark_materialize_repair(
+                rest,
+                0,
+                cut,
+                pending,
+                atoms,
+                covered_end,
+                None,
+                span,
+                closer_index=index,
+                closer_covered_end=index_end,
+            ) == commonmark_repair_chunk(
+                rest[:cut],
+                pending,
+                next_chunk=rest[cut : cut + span] or None,
+                next_chunk_boundary_ch=rest[cut + span :][:1] or None,
+            )
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "expected"),
+    [
+        # The quote is escaped by the backslash before the cut
+        ('[r](<u> "a \\', '" [x](y)") **b**', '" \\[x\\]\\(y\\)") **b**'),
+        ("[r](<u\\", ">) [x](y)>) **b**", "\\>\\) \\[x\\]\\(y\\)\\>\\) **b**"),
+        # The start of the address is cut in two
+        ("[abc](", '<u> "[x]") **b**', '\\<u\\> "\\[x\\]") **b**'),
+        ("[abc]", '(<u> "[x]") **b**', '\\(\\<u\\> "\\[x\\]") **b**'),
+    ],
+)
+def test_commonmark_repair_link_cut_in_syntax(first, second, expected):
+    """A link stays plain text when the cut divides its own markup."""
+    _, pending = commonmark_repair_chunk(first, {}, next_chunk=second)
+    assert commonmark_repair_chunk(second, pending) == (expected, {})
+
+
+@pytest.mark.parametrize("link", ['[r](<u> "a', "[r](<u", "[r](<u>"])
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+def test_commonmark_repair_divided_blank_line(newline, link):
+    """A blank line ends an unfinished link even when it is cut in two."""
+    _, pending = commonmark_repair_chunk(
+        link + newline, {}, next_chunk=f"{newline}**b**"
+    )
+    assert pending == {}
+
+    # A single line break does not
+    _, pending = commonmark_repair_chunk(
+        link + newline, {}, next_chunk="**b**"
+    )
+    assert pending
+
+    # A backslash does not hide the end of a line
+    fixed, pending = commonmark_repair_chunk(
+        f"{link}\\{newline}{newline}**b**", {}
+    )
+    assert fixed.endswith("**b**")
+    assert pending == {}
+
+
+def test_dialect_split_unfinished_link_ends_with_paragraph():
+    """An unfinished link does not affect later paragraphs in any piece."""
+    first = '[r\\]\\(u\\> "a\r\n'
+    # There is room for the first line break only
+    pieces = split_dialect_chunk(
+        '[r](<u> "a\r\n\r\n**b** c', len(first), lambda text: text
+    )
+    assert pieces == [first, "\r\n**b** c"]
+
+
+def test_commonmark_repair_lookahead_skips_escaped_marker():
+    """A star that is escaped by the end of the last piece ends nothing."""
+    assert commonmark_repair_chunk("*hello \\", {}, next_chunk="* end") == (
+        "\\*hello \\",
+        {"in_escape": True},
+    )

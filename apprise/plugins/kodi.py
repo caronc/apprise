@@ -386,12 +386,6 @@ class NotifyXBMC(NotifyBase):
             "duration": str(self.duration),
         }
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        # Determine Authentication
-        auth = self.url_auth(privacy)
-
         default_schema = (
             self.xbmc_protocol
             if (self.protocol <= self.xbmc_remote_protocol)
@@ -401,17 +395,11 @@ class NotifyXBMC(NotifyBase):
             # Append 's' to schema
             default_schema += "s"
 
-        return "{schema}://{auth}{hostname}{port}/?{params}".format(
+        # Return our constructed URL
+        return self.construct_url(
             schema=default_schema,
-            auth=auth,
-            # never encode hostname since we're expecting it to be a valid one
-            hostname=self.host,
-            port=(
-                ""
-                if not self.port or self.port == self.default_port
-                else f":{self.port}"
-            ),
-            params=NotifyXBMC.urlencode(params),
+            params=params,
+            privacy=privacy,
         )
 
     @staticmethod

@@ -37,6 +37,7 @@ from .environment import environ
 from .ipp import IPP_NOT_FOUND, IPP_OK, ipp_decode
 from .module import reload_plugin
 from .rest import AppriseURLTester
+from .tracing import untraced
 
 __all__ = [
     "ATTACHMENT",
@@ -51,4 +52,5 @@ __all__ = [
     "ipp_decode",
     "ok_response",
     "reload_plugin",
+    "untraced",
 ]

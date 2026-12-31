@@ -26,8 +26,11 @@
 # POSSIBILITY OF SUCH DAMAGE.
 
 # Disable logging for a cleaner testing output
+from array import array
 import logging
 import re
+import sys
+import tracemalloc
 import urllib
 
 import pytest
@@ -113,6 +116,99 @@ def test_attach_memory_parse_url():
     assert mem.mimetype == "application/octet-stream"
     # Our filename is automatically generated (with .dat)
     assert re.match(r"^[a-z0-9-]+\.dat$", mem.name, re.I)
+
+
+def test_attach_memory_bytes_like():
+    """A bytearray or memoryview is copied into the attachment."""
+    buffer = bytearray(b"binary-data")
+    from_bytearray = AttachMemory(content=buffer, name="raw.dat")
+    from_view = AttachMemory(content=memoryview(buffer))
+
+    # Changing the original data does not change the attachments
+    buffer[:] = b"edited-data"
+    for mem in (from_bytearray, from_view):
+        assert mem.mimetype == "application/octet-stream"
+        with mem.open() as fp:
+            assert fp.read() == b"binary-data"
+
+    # The name given is kept, otherwise one is generated (with .dat)
+    assert from_bytearray.name == "raw.dat"
+    assert re.match(r"^[a-z0-9-]+\.dat$", from_view.name, re.I)
+
+    # A view that skips over some of the data is supported too
+    mem = AttachMemory(content=memoryview(b"abcdef")[::2])
+    assert mem.base64(encoding=None) == b"YWNl"
+
+    # No data behaves the same as empty bytes
+    assert not AttachMemory(content=bytearray())
+    assert not AttachMemory(content=memoryview(b""))
+
+
+def test_attach_memory_bytes_like_size(monkeypatch):
+    """A bytearray or memoryview over the size limit is refused."""
+    monkeypatch.setattr(AttachMemory, "max_file_size", 4)
+
+    # Exactly at the limit is fine
+    assert len(AttachMemory(content=bytearray(4))) == 4
+    assert len(AttachMemory(content=memoryview(bytes(4)))) == 4
+
+    # The last one has 2 entries, but they take up more than 4 bytes
+    large = bytearray(5)
+    for content in (large, memoryview(large), memoryview(array("q", [1, 2]))):
+        with pytest.raises(AppriseImproperlyConfigured):
+            AttachMemory(content=content)
+
+    # Zero turns the limit off
+    monkeypatch.setattr(AttachMemory, "max_file_size", 0)
+    assert len(AttachMemory(content=large)) == 5
+
+
+def test_attach_memory_refused_cleanup():
+    """Refused content is cleaned up without an error."""
+    # A memoryview can no longer be read once it is released
+    released = memoryview(b"content")
+    released.release()
+
+    for content in (3, released):
+        # Keep hold of the object so its cleanup can be called directly
+        mem = AttachMemory.__new__(AttachMemory)
+        with pytest.raises(AppriseImproperlyConfigured):
+            mem.__init__(content=content)
+
+        mem.invalidate()
+
+
+@pytest.mark.skipif(
+    sys.implementation.name != "cpython",
+    reason="Other Python versions manage their memory differently",
+)
+def test_attach_memory_single_copy():
+    """Content is held in memory once, however many handles are open."""
+    size = 4 * 1024 * 1024
+    content = bytearray(size)
+
+    # Memory may already be traced, so only count what is added from here
+    was_tracing = tracemalloc.is_tracing()
+    tracemalloc.start()
+    try:
+        tracemalloc.reset_peak()
+        before, _ = tracemalloc.get_traced_memory()
+        mem = AttachMemory(content=content)
+
+        # Checking the size between reads must not copy the content
+        handles = []
+        for _ in range(3):
+            handles.append(mem.open())
+            assert len(mem) == size
+
+        _, peak = tracemalloc.get_traced_memory()
+
+    finally:
+        if not was_tracing:
+            tracemalloc.stop()
+
+    # One copy, with plenty of room for anything else that was created
+    assert peak - before < size * 1.5
 
 
 def test_attach_memory():

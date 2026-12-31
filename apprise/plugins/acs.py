@@ -64,7 +64,15 @@ from .. import exception
 from ..common import NotifyFormat, NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
-from ..utils.parse import is_email, parse_emails, validate_regex
+from ..utils.parse import (
+    format_email,
+    format_emails,
+    is_email,
+    parse_emails,
+    parse_sender,
+    url_decode,
+    validate_regex,
+)
 from ..utils.sanitize import sanitize_payload
 from .base import NotifyBase
 
@@ -200,14 +208,15 @@ class NotifyACS(NotifyBase):
         """Initialize Azure Communication Services Email Object."""
         super().__init__(**kwargs)
 
-        result = is_email(from_email)
-        if not result:
-            msg = f"An invalid ACS From email ({from_email}) was specified."
+        # The sender is one address, which may have a name
+        sender = parse_sender(from_email)
+        if not (sender and sender[1]):
+            msg = f"An invalid ACS From email ({from_email!r}) was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 
         # ACS takes the display name from the domain, not the request
-        self.from_email = result["full_email"]
+        self.from_email = sender[1]
 
         self.access_key = validate_regex(
             access_key, *self.template_tokens["access_key"]["regex"]
@@ -249,7 +258,7 @@ class NotifyACS(NotifyBase):
                 continue
 
             self.logger.warning(
-                "Dropped invalid ACS email (%s) specified.", recipient
+                "Dropped invalid ACS email (%r) specified.", recipient
             )
             self.invalid_targets.append(recipient)
 
@@ -272,7 +281,7 @@ class NotifyACS(NotifyBase):
                 continue
 
             self.logger.warning(
-                "Dropped invalid ACS %s email (%s) specified.",
+                "Dropped invalid ACS %s email (%r) specified.",
                 label,
                 recipient,
             )
@@ -286,20 +295,6 @@ class NotifyACS(NotifyBase):
             {"address": email, "displayName": name}
             if name
             else {"address": email}
-        )
-
-    def _url_address(self, email: str) -> str:
-        """Return ``email`` with its display name (if any) for url()."""
-        name = self.names.get(email)
-        if not name:
-            return email
-
-        # Quote a name holding a list delimiter (or @) so it is not split
-        # apart when the URL is parsed again
-        return (
-            f'"{name}" <{email}>'
-            if any(c in name for c in ",;@")
-            else f"{name} <{email}>"
         )
 
     def _sign(self, body: bytes) -> dict[str, str]:
@@ -344,7 +339,7 @@ class NotifyACS(NotifyBase):
         """Returns the URL built dynamically based on specified arguments."""
 
         # Our URL parameters
-        params = self.url_parameters(privacy=privacy, *args, **kwargs)
+        params = {}
 
         for key, emails in (
             ("cc", self.cc),
@@ -352,41 +347,38 @@ class NotifyACS(NotifyBase):
             ("reply", self.reply_to),
         ):
             if emails:
-                params[key] = ",".join(
-                    self._url_address(e) if key != "bcc" else e
-                    for e in sorted(emails)
+                params[key] = format_emails(
+                    sorted(emails), self.names if key != "bcc" else {}
                 )
 
         has_targets = self.invalid_targets or not (
             len(self.targets) == 1 and self.targets[0] == self.from_email
         )
 
-        return (
-            "{schema}://{from_email}/{key}/{endpoint}/{targets}?{params}"
-        ).format(
-            schema=self.secure_protocol,
-            # never encode email since it plays a huge role in our hostname
-            from_email=self.from_email,
-            key=self.pprint(self.access_key, privacy, safe=""),
-            endpoint=self.endpoint,
-            targets=(
-                "/".join(
-                    [
-                        NotifyACS.quote(self._url_address(x), safe="@")
-                        for x in self.targets
-                    ]
-                    # Recipients that were dropped are written back too, so
-                    # the URL still reads as having recipients rather than
-                    # falling back to the sender's own address
-                    + [
-                        NotifyACS.quote(x, safe="")
-                        for x in self.invalid_targets
-                    ]
-                )
-                if has_targets
-                else ""
-            ),
-            params=NotifyACS.urlencode(params),
+        # Our sender's address is where the user and host are
+        sender, _, domain = self.from_email.rpartition("@")
+
+        targets = [
+            self.pprint(self.access_key, privacy, quote=False),
+            self.endpoint,
+        ]
+        if has_targets:
+            targets += [
+                format_email(x, self.names.get(x)) for x in self.targets
+            ]
+
+            # Recipients that were dropped are written back too, so the URL
+            # still reads as having recipients rather than falling back to
+            # the sender's own address
+            targets += self.invalid_targets
+
+        # Return our constructed URL
+        return self.construct_url(
+            user=sender,
+            host=domain,
+            targets=targets,
+            params=params,
+            privacy=privacy,
         )
 
     def __len__(self) -> int:
@@ -572,28 +564,21 @@ class NotifyACS(NotifyBase):
         results["from_email"] = None
 
         if "from" in qsd and len(qsd["from"]):
-            results["from_email"] = NotifyACS.unquote(qsd["from"])
+            results["from_email"] = qsd["from"]
 
         elif results.get("user") and results.get("host"):
-            results["from_email"] = "{}@{}".format(
-                NotifyACS.unquote(results["user"]),
-                NotifyACS.unquote(results["host"]),
-            )
+            results["from_email"] = f"{results['user']}@{results['host']}"
 
-        access_key = (
-            NotifyACS.unquote(qsd["key"])
-            if "key" in qsd and len(qsd["key"])
-            else None
-        )
+        access_key = qsd["key"] if "key" in qsd and len(qsd["key"]) else None
         endpoint = (
-            NotifyACS.unquote(qsd["endpoint"])
+            qsd["endpoint"]
             if "endpoint" in qsd and len(qsd["endpoint"])
             else None
         )
 
         # Split on "/" only; a base64 key may hold "//" or a trailing "/"
         entries = [
-            NotifyACS.unquote(x)
+            url_decode(x)
             for x in (results["fullpath"] or "").lstrip("/").split("/")
         ]
 

@@ -97,7 +97,7 @@ apprise_url_tests = (
             # simple message
             "instance": NotifyWhatsApp,
             # Our expected url(privacy=True) startswith() response:
-            "privacy_url": "whatsapp://e...e@1...5/%2B44444444444/",
+            "privacy_url": "whatsapp://e...e@1...5/+44444444444/",
         },
     ),
     (
@@ -106,7 +106,7 @@ apprise_url_tests = (
             # template
             "instance": NotifyWhatsApp,
             # Our expected url(privacy=True) startswith() response:
-            "privacy_url": "whatsapp://template:e...e@1...5/%2B44444444444/",
+            "privacy_url": "whatsapp://template:e...e@1...5/+44444444444/",
         },
     ),
     (
@@ -117,7 +117,7 @@ apprise_url_tests = (
             # template with language over-ride
             "instance": NotifyWhatsApp,
             # Our expected url(privacy=True) startswith() response:
-            "privacy_url": "whatsapp://template:e...e@1...5/%2B44444444444/",
+            "privacy_url": "whatsapp://template:e...e@1...5/+44444444444/",
         },
     ),
     (
@@ -128,7 +128,7 @@ apprise_url_tests = (
             # template specified as kwarg with language over-ride
             "instance": NotifyWhatsApp,
             # Our expected url(privacy=True) startswith() response:
-            "privacy_url": "whatsapp://template:e...e@1...5/%2B44444444444/",
+            "privacy_url": "whatsapp://template:e...e@1...5/+44444444444/",
         },
     ),
     (
@@ -149,7 +149,7 @@ apprise_url_tests = (
             # {{3}} assigned Apprise Message body (special keyword)
             "instance": NotifyWhatsApp,
             # Our expected url(privacy=True) startswith() response:
-            "privacy_url": "whatsapp://template:e...e@1...5/%2B44444444444/",
+            "privacy_url": "whatsapp://template:e...e@1...5/+44444444444/",
         },
     ),
     (
@@ -231,7 +231,7 @@ apprise_url_tests = (
         "whatsapp://{}@12345/%23120363043968066561".format("e" * 32),
         {
             "instance": NotifyWhatsApp,
-            "privacy_url": "whatsapp://e...e@1...5/%23120363043968066561/",
+            "privacy_url": "whatsapp://e...e@1...5/#120363043968066561/",
         },
     ),
     (

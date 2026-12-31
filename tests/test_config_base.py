@@ -727,7 +727,7 @@ def test_config_base_config_parse_text_with_url():
     assert len(result[0].tags) == 0
 
     # Verify our URL is correctly captured
-    assert "%2Barg=http%3A%2F%2Fexample.com%3Farg2%3D1" in result[0].url()
+    assert "%2Barg=http://example.com%3Farg2%3D1" in result[0].url()
     assert "json://user:pass@localhost/" in result[0].url()
 
     # There were no include entries defined
@@ -740,7 +740,7 @@ def test_config_base_config_parse_text_with_url():
     assert isinstance(result, list)
     assert len(result) == 1
     assert len(result[0].tags) == 0
-    assert "%2Barg=http%3A%2F%2Fexample.com%3Farg2%3D1" in result[0].url()
+    assert "%2Barg=http://example.com%3Farg2%3D1" in result[0].url()
     assert "json://user:pass@localhost/" in result[0].url()
 
     assert len(config) == 0
@@ -3795,7 +3795,7 @@ def test_config_yaml_numeric_payload_name(secure):
         asset=AppriseAsset(secure_logging=secure),
     )
     assert len(services) == 1
-    assert "%3A123=ordinary" in services[0].url(privacy=True)
+    assert ":123=ordinary" in services[0].url(privacy=True)
 
 
 @pytest.mark.parametrize(

@@ -132,6 +132,8 @@ apprise_url_tests = (
         {
             # use get args to acomplish the same thing
             "instance": NotifyBulkSMS,
+            # A _ is not a group, so there is nobody to notify
+            "notify_response": False,
         },
     ),
     (

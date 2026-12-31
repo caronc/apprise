@@ -60,6 +60,7 @@ import requests
 from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..url import PrivacyMode
 from ..utils.parse import validate_regex
 from .base import NotifyBase
 
@@ -264,14 +265,12 @@ class NotifyPingaling(NotifyBase):
     def url(self, privacy: bool = False, *args: Any, **kwargs: Any) -> str:
         """Returns the URL built dynamically based on specified arguments."""
 
-        params = self.url_parameters(privacy=privacy, *args, **kwargs)
-
-        return "{schema}://{host}{port}/{token}/?{params}".format(
-            schema=self.secure_protocol,
-            host=self.host,
-            port="" if not self.port else ":{}".format(self.port),
-            token=self.pprint(self.token, privacy, safe=""),
-            params=NotifyPingaling.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            user="",
+            targets=self.token,
+            target_privacy=PrivacyMode.Outer,
+            privacy=privacy,
         )
 
     @staticmethod
@@ -285,7 +284,7 @@ class NotifyPingaling(NotifyBase):
 
         # Support ?token= so it can be set in yaml
         if "token" in results["qsd"] and results["qsd"]["token"]:
-            results["token"] = NotifyPingaling.unquote(results["qsd"]["token"])
+            results["token"] = results["qsd"]["token"]
             return results
 
         # Either /{token} or, straight from the app's link, /in/{token}

@@ -25,14 +25,16 @@
 # ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 # POSSIBILITY OF SUCH DAMAGE.
 
+from collections.abc import Iterable
 from datetime import date, datetime
 import hashlib
 import re
 import sys
 import threading
 import time
-from typing import Any, Optional
-from urllib.parse import quote as _quote, unquote as _unquote
+from typing import Any, Optional, Union
+from urllib.parse import quote as _quote
+import warnings
 from xml.sax.saxutils import escape as sax_escape
 
 from .asset import AppriseAsset
@@ -41,14 +43,21 @@ from .logger import logger
 from .tag import AppriseTag
 from .utils.cwe312 import cwe312_word, is_secret_option
 from .utils.parse import (
+    URL_ENCODED_PATH_SAFE_CHARS,
     URL_PATH_SAFE_CHARS,
     URLDecodedStr,
+    is_ipaddr,
     parse_bool,
     parse_list,
     parse_phone_no,
     parse_url,
+    url_decode,
     urlencode,
 )
+
+# The symbols a target may hold as they are, such as the @ of a user or the +
+# of a phone number. Those that separate options (& and =) are left out.
+URL_TARGET_SAFE_CHARS = "@:+*!'()"
 
 # Used to break a path list into parts
 PATHSPLIT_LIST_DELIM = re.compile(r"[ \t\r\n,\\/]+")
@@ -266,7 +275,7 @@ class URLBase:
             # Attempt to detect
             self.secure = self.schema[-1:] == "s"
 
-        self.host = URLBase.unquote(kwargs.get("host"))
+        self.host = url_decode(kwargs.get("host"))
         self.port = kwargs.get("port")
         if self.port:
             try:
@@ -281,15 +290,15 @@ class URLBase:
         self.user = kwargs.get("user")
         if self.user:
             # Always unquote user if it exists
-            self.user = URLBase.unquote(self.user)
+            self.user = url_decode(self.user)
 
         self.password = kwargs.get("password")
         if self.password:
             # Always unquote the password if it exists
-            self.password = URLBase.unquote(self.password)
+            self.password = url_decode(self.password)
 
         # Store our full path consistently ensuring it ends with a `/'
-        self.fullpath = URLBase.unquote(kwargs.get("fullpath"))
+        self.fullpath = url_decode(kwargs.get("fullpath"))
         if not isinstance(self.fullpath, str) or not self.fullpath:
             self.fullpath = "/"
 
@@ -388,29 +397,11 @@ class URLBase:
         """Assembles the URL associated with the notification based on the
         arguments provied."""
 
-        # Our default parameters
-        params = self.url_parameters(privacy=privacy, *args, **kwargs)
-
-        # Determine Authentication
-        auth = self.url_auth(privacy)
-
-        default_port = 443 if self.secure else 80
-        return "{schema}://{auth}{hostname}{port}{fullpath}{params}".format(
+        # Return our constructed URL
+        return self.construct_url(
             schema="https" if self.secure else "http",
-            auth=auth,
-            # never encode hostname since we're expecting it to be a valid one
-            hostname=self.host,
-            port=(
-                ""
-                if self.port is None or self.port == default_port
-                else f":{self.port}"
-            ),
-            fullpath=(
-                URLBase.quote(self.fullpath, safe=URL_PATH_SAFE_CHARS)
-                if self.fullpath
-                else "/"
-            ),
-            params=("?" + URLBase.urlencode(params) if params else ""),
+            fullpath=self.quote(self.fullpath, safe=URL_PATH_SAFE_CHARS),
+            privacy=privacy,
         )
 
     def url_id(self, lazy=True, hash_engine=hashlib.sha256):
@@ -606,53 +597,25 @@ class URLBase:
         normalize: bool = False,
         safe: str = "",
     ) -> str:
-        """Replace %xx escapes by their single-character equivalent. The
-        optional encoding and errors parameters specify how to decode percent-
-        encoded sequences.
+        """Deprecated; parse_url() and split_path() decode a URL for you.
 
-        Wrapper to Python's `unquote` while remaining compatible with both
-        Python 2 & 3 since the reference to this function changed between
-        versions.
-
-        Note: errors set to 'replace' means that invalid sequences are
-              replaced by a placeholder character.
-
-        A value that was already decoded, such as one from results["qsd"], is
-        returned as it is. Set normalize only for an option that url() encodes
-        twice (such as ?secret=), or did in an older release (such as
-        ?keyfile=). Both of these then give a+b:
-
-            a%2Bb   was written by url(); it is decoded again
-            a+b     was typed by hand; it is kept
-
-        Args:
-            content (str): The quoted URI string you wish to unquote
-            encoding (:obj:`str`, optional): encoding type
-            errors (:obj:`str`, errors): how to handle invalid character found
-                in encoded string (defined by encoding)
-            normalize (bool, optional): Decode the content again if it looks
-                like url() encoded it twice.
-            safe (str, optional): Only used with normalize. The characters
-                url() does not quote for the same option.
-
-        Returns:
-            str: The unquoted URI string
+        Use url_decode() from apprise.utils.parse for text that was read from
+        a URL some other way. Calling this on text that was already decoded
+        is harmless.
         """
-        if not content:
-            return ""
-
-        if normalize:
-            # Decode it, then quote it again. If that gives back what we
-            # started with, then url() wrote it. Otherwise it was typed by
-            # hand.
-            text = _unquote(content, encoding=encoding, errors=errors)
-            return text if _quote(text, safe=safe) == content else str(content)
-
-        # Decoding this again would change a value such as 5%20off
-        if isinstance(content, URLDecodedStr):
-            return str(content)
-
-        return _unquote(content, encoding=encoding, errors=errors)
+        warnings.warn(
+            "URLBase.unquote() is deprecated; use"
+            " apprise.utils.parse.url_decode() if it is still needed.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        return url_decode(
+            content,
+            encoding=encoding,
+            errors=errors,
+            normalize=normalize,
+            safe=safe,
+        )
 
     @staticmethod
     def quote(content, safe="/", encoding=None, errors=None):
@@ -680,6 +643,125 @@ class URLBase:
             return ""
 
         return _quote(content, safe=safe, encoding=encoding, errors=errors)
+
+    def construct_url(
+        self,
+        schema: Optional[str] = None,
+        user: Optional[Union[str, int]] = None,
+        password: Optional[Union[str, int]] = None,
+        host: Optional[Union[str, int]] = None,
+        port: Optional[Union[str, int]] = None,
+        path: Optional[str] = None,
+        fullpath: Optional[str] = None,
+        targets: Optional[Union[str, int, Iterable[Union[str, int]]]] = None,
+        params: Optional[dict[str, Any]] = None,
+        privacy: bool = False,
+        password_privacy: Optional[PrivacyMode] = PrivacyMode.Secret,
+        target_privacy: Optional[PrivacyMode] = None,
+    ) -> str:
+        """Create the URL that url() returns.
+
+        Pass every value as plain text or a number; each is encoded here.
+
+        - schema: the plugin's secure or insecure protocol if not set
+        - host: the plugin's own host, login and port are used if not set. A
+          token can be in its place, and "" lets the first target be
+        - user, password: privacy hides the password
+        - port: always written when there is one
+        - path: a path on the server, which keeps its slashes
+        - fullpath: the same, but for one that is still encoded. It is written
+          as it is, so /hook and /hook/ stay apart
+        - targets: one, or a list; symbols such as @, + and a leading # stay
+          as they are, and a slash inside of one is encoded
+        - params: the plugin's own options; the common ones are added
+        - password_privacy: how much of the password privacy hides; all of it
+          unless set, and None keeps it visible
+        - target_privacy: how much of every target privacy hides, for targets
+          that are secret; they stay visible if not set
+        """
+        if schema is None:
+            # Use what the plugin supports; the first of many is its main one
+            schema = (
+                self.secure_protocol if self.secure else self.protocol
+            ) or (self.protocol or self.secure_protocol or self.schema)
+            if not isinstance(schema, str):
+                schema = schema[0]
+
+        if host is None:
+            # Our login and port belong to our own host, and no other
+            host = self.host
+            port = self.port if port is None else port
+            if user is None:
+                user = self.user
+                password = self.password if password is None else password
+
+        # Prepare our targets
+        entries = [targets] if isinstance(targets, (str, int)) else targets
+        entries = [
+            str(entry) for entry in entries or () if entry not in (None, "")
+        ]
+        if target_privacy:
+            # Our targets are secret
+            entries = [
+                self.pprint(entry, privacy, mode=target_privacy, quote=False)
+                for entry in entries
+            ]
+
+        host = "" if host is None else str(host)
+        if not host:
+            # The first target takes the place of our host
+            host = entries.pop(0) if entries else ""
+
+        # Prepare our login
+        login = "" if user is None else self.quote(str(user), safe="*")
+        if password or (login and password is not None):
+            # An empty password keeps its colon, the way it was typed
+            login += ":" + self.pprint(
+                str(password),
+                privacy and password_privacy is not None,
+                mode=password_privacy,
+                safe="",
+            )
+
+        login += "@" if login else ""
+
+        # Prepare our host; an IPv6 address keeps its brackets and colons
+        is_ipv6 = ":" in host and is_ipaddr(host, ipv4=False)
+        location = self.quote(host, safe="[]:" if is_ipv6 else "+*")
+
+        # Prepare our port; it is not always a number, and 0 is a real one
+        if port not in (None, ""):
+            location += f":{self.quote(str(port), safe='')}"
+
+        # Place the path ahead of our targets; join_path() never writes //
+        path = (
+            self.quote(self.join_path([path]), URL_PATH_SAFE_CHARS)
+            if path
+            else "/"
+            if login or location
+            else ""
+        )
+        if fullpath:
+            # Written as it is; only targets need a slash ahead of them
+            path = self.quote(fullpath, f"{URL_ENCODED_PATH_SAFE_CHARS},")
+            path = path if path.startswith("/") else f"/{path}"
+            path += "/" if entries and not path.endswith("/") else ""
+
+        for entry in entries:
+            # A # is only safe at the start; one further in would end the URL
+            kind = "#" if entry[0] == "#" else ""
+            name = self.quote(entry[len(kind) :], URL_TARGET_SAFE_CHARS)
+            path += f"{kind}{name}/"
+
+        # The common options are added to our own; a web address and what is
+        # hidden (****) stay readable
+        query = self.urlencode(
+            {**(params or {}), **self.url_parameters(privacy=privacy)},
+            safe="*/:",
+        )
+        return f"{schema}://{login}{location}{path}" + (
+            f"?{query}" if query else ""
+        )
 
     @staticmethod
     def pprint(
@@ -782,7 +864,7 @@ class URLBase:
             paths = PATHSPLIT_LIST_DELIM.split(path.lstrip("/"))
             if unquote:
                 paths = [
-                    x if decoded else URLBase.unquote(x)
+                    URLDecodedStr(x) if decoded else url_decode(x)
                     for x in filter(bool, paths)
                 ]
 
@@ -794,66 +876,65 @@ class URLBase:
         return paths
 
     @staticmethod
+    def join_path(entries: Iterable[str]) -> str:
+        """Join the entries split_path() returned back into a path.
+
+        - The result starts and ends with a slash (/a/b/), or is / if empty
+        - A slash inside of an entry divides it like any other
+        """
+        path = "/".join(x for entry in entries for x in entry.split("/") if x)
+
+        # The entries were decoded, so do not decode them again
+        return URLDecodedStr(f"/{path}/" if path else "/")
+
+    @staticmethod
     def parse_list(
         content: Any,
         allow_whitespace: bool = True,
         unquote: bool = True,
     ) -> list[str]:
-        """A wrapper to utils.parse_list() with unquoting support.
+        """Deprecated; use parse_list() from apprise.utils.parse instead.
 
-        Parses a specified set of data and breaks it into a list.
-
-        Args:
-            content (str): The text to split up into a list. If a list is
-                 provided, then it's individual entries are processed.
-
-            allow_whitespace (:obj:`bool`, optional): whitespace is to be
-                 treated as a delimiter
-
-            unquote (:obj:`bool`, optional): decode each element added to the
-                 returned list. Text that was already decoded, such as a
-                 value from results["qsd"], is never decoded again.
-
-        Returns:
-            list: A sorted list of each unique element found in the text
+        This one also decodes each entry, unless the text was already decoded
+        or unquote is False.
         """
-
-        # The entries of a decoded string are decoded too
-        decoded = isinstance(content, URLDecodedStr)
+        warnings.warn(
+            "URLBase.parse_list() is deprecated; use"
+            " apprise.utils.parse.parse_list() if it is still needed.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
 
         content = parse_list(content, allow_whitespace=allow_whitespace)
-        if unquote and not decoded:
-            content = [URLBase.unquote(x) for x in filter(bool, content)]
 
-        return content
+        # Entries that were already decoded are left alone
+        return [url_decode(x) for x in content] if unquote else content
 
     @staticmethod
-    def parse_phone_no(content, unquote=True, prefix=False):
-        """A wrapper to utils.parse_phone_no() with unquoting support.
+    def parse_phone_no(
+        content: Any, unquote: bool = True, prefix: bool = False
+    ) -> list[str]:
+        """Deprecated; use parse_phone_no() from apprise.utils.parse instead.
 
-        Parses a specified set of data and breaks it into a list.
-
-        Args:
-            content (str): The path to split up into a list. If a list is
-                 provided, then it's individual entries are processed.
-
-            unquote (:obj:`bool`, optional): call unquote on each element
-                 added to the returned list.
-
-        Returns:
-            list: A unique list containing all of the elements in the path
+        This one also decodes the text first, unless it was already decoded or
+        unquote is False.
         """
+        warnings.warn(
+            "URLBase.parse_phone_no() is deprecated; use"
+            " apprise.utils.parse.parse_phone_no() if it is still needed.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
 
         if unquote:
             try:
-                content = URLBase.unquote(content)
+                content = url_decode(content)
+
             except TypeError:
                 # Nothing further to do
                 return []
 
-        content = parse_phone_no(content, prefix=prefix)
-
-        return content
+        return parse_phone_no(content, prefix=prefix)
 
     @property
     def app_id(self):
@@ -886,7 +967,16 @@ class URLBase:
         return (self.user or "", self.password or "")
 
     def url_auth(self, privacy: bool = False) -> str:
-        """Return the ``user:password@`` part of a URL, or ``""``."""
+        """Deprecated; construct_url() writes the user and password itself.
+
+        Returns the ``user:password@`` part of a URL, or ``""``.
+        """
+        warnings.warn(
+            "URLBase.url_auth() is deprecated; construct_url() writes the"
+            " user and password itself.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
         if self.password:
             # A password keeps its colon so an empty user reads back
             return "{user}:{password}@".format(
@@ -1055,6 +1145,7 @@ class URLBase:
                     results[canonical] = results["qsd"][alias]
 
             # User overrides
+            url_user = results.get("user")
             if "user" in results["qsd"]:
                 results["user"] = results["qsd"]["user"]
 
@@ -1069,10 +1160,7 @@ class URLBase:
                 #    mailtos://PASSWORD@hostname?user=admin@mail-domain.com
                 # - in the above, the PASSWORD gets lost in the parse url()
                 #   since a user= over-ride is specified.
-                presults = parse_url(results["url"])
-                if presults:
-                    # Store our Password
-                    results["password"] = presults["user"]
+                results["password"] = url_user
 
             # Store our socket read timeout if specified
             if "rto" in results["qsd"]:
@@ -1099,14 +1187,22 @@ class URLBase:
 
         This is very specific and customized for Apprise.
 
+        What is returned is already decoded, except for the path:
+          - host, user, password and all of the qsd values can be used as
+            they are. Do not decode them again.
+          - fullpath, path, query and url are still encoded. Use split_path()
+            to get the decoded entries of a path.
+          - Each decoded value is a URLDecodedStr, which is never decoded
+            twice. Changing one, such as with join() or lower(), returns a
+            normal string. If that becomes the host, user, password or
+            fullpath, wrap it in URLDecodedStr() again.
 
         Args:
             url (str): The URL you want to fully parse.
-            verify_host (:obj:`bool`, optional): a flag kept with the parsed
-                 URL which some child classes will later use to verify SSL
-                 keys (if SSL transactions take place).  Unless under very
-                 specific circumstances, it is strongly recommended that
-                 you leave this default value set to True.
+            verify_host (:obj:`bool`, optional): refuse a URL if its host is
+                 not a valid hostname or IP address. Set this to False when
+                 the host holds something else, such as a token. This has
+                 nothing to do with SSL; see ?verify= for that.
 
         Returns:
             A dictionary is returned containing the URL fully parsed if
@@ -1120,6 +1216,7 @@ class URLBase:
             plus_to_space=plus_to_space,
             strict_port=strict_port,
             sanitize=sanitize,
+            decode=True,
         )
 
         if not results:

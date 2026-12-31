@@ -842,7 +842,7 @@ class NotifyPushSafer(NotifyBase):
         """Returns the URL built dynamically based on specified arguments."""
 
         # Our URL parameters
-        params = self.url_parameters(privacy=privacy, *args, **kwargs)
+        params = {}
 
         if self.priority is not None:
             # Store our priority; but only if it was specified
@@ -870,17 +870,19 @@ class NotifyPushSafer(NotifyBase):
             # Store our vibration; but only if it was specified
             params["vibration"] = str(self.vibration)
 
-        targets = "/".join([NotifyPushSafer.quote(x) for x in self.targets])
-        if targets == PUSHSAFER_SEND_TO_ALL:
-            # keyword is reserved for internal usage only; it's safe to remove
-            # it from the recipients list
-            targets = ""
+        # Writing no targets is the same as sending to everything
+        targets = (
+            []
+            if tuple(self.targets) == (PUSHSAFER_SEND_TO_ALL,)
+            else self.targets
+        )
 
-        return "{schema}://{privatekey}/{targets}?{params}".format(
-            schema=self.secure_protocol if self.secure else self.protocol,
-            privatekey=self.pprint(self.privatekey, privacy, safe=""),
+        # Return our constructed URL
+        return self.construct_url(
+            host=self.pprint(self.privatekey, privacy, quote=False),
             targets=targets,
-            params=NotifyPushSafer.urlencode(params),
+            params=params,
+            privacy=privacy,
         )
 
     def __len__(self):
@@ -901,25 +903,19 @@ class NotifyPushSafer(NotifyBase):
 
         # The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifyPushSafer.parse_list(
-                results["qsd"]["to"]
-            )
+            results["targets"] += parse_list(results["qsd"]["to"])
 
         # Setup the token; we store it in Private Key for global
         # plugin consistency with naming conventions
-        results["privatekey"] = NotifyPushSafer.unquote(results["host"])
+        results["privatekey"] = results["host"]
 
         if "priority" in results["qsd"] and len(results["qsd"]["priority"]):
-            results["priority"] = NotifyPushSafer.unquote(
-                results["qsd"]["priority"]
-            )
+            results["priority"] = results["qsd"]["priority"]
 
         if "sound" in results["qsd"] and len(results["qsd"]["sound"]):
-            results["sound"] = NotifyPushSafer.unquote(results["qsd"]["sound"])
+            results["sound"] = results["qsd"]["sound"]
 
         if "vibration" in results["qsd"] and len(results["qsd"]["vibration"]):
-            results["vibration"] = NotifyPushSafer.unquote(
-                results["qsd"]["vibration"]
-            )
+            results["vibration"] = results["qsd"]["vibration"]
 
         return results

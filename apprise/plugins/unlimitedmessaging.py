@@ -117,6 +117,9 @@ class NotifyUnlimitedMessaging(NotifyBase):
     # counts against body_maxlen
     overflow_amalgamate_title = True
 
+    # A line break joins the title and body
+    overflow_buffer = 2
+
     # Define object templates
     templates = (
         "{schema}://{token}/{targets}",
@@ -601,31 +604,17 @@ class NotifyUnlimitedMessaging(NotifyBase):
     def url(self, privacy: bool = False, *args: Any, **kwargs: Any) -> str:
         """Returns the URL built dynamically based on specified arguments."""
 
-        # Prepare our parameters
-        params = self.url_parameters(privacy=privacy, *args, **kwargs)
-
-        # Refused targets are written back after the valid ones so that
-        # loading this URL again still has nobody to notify
-        targets = [
-            NotifyUnlimitedMessaging.quote(value, safe="+@")
-            for _, value in self.targets
-        ] + [
-            NotifyUnlimitedMessaging.quote(value, safe="+@")
-            for value in self.invalid_targets
-        ]
-
-        return "{schema}://{account}{token}/{targets}?{params}".format(
-            schema=self.secure_protocol[0],
-            account=(
-                "{}@".format(
-                    NotifyUnlimitedMessaging.quote(self.account, safe="")
-                )
-                if self.account
-                else ""
-            ),
-            token=self.pprint(self.token, privacy, safe=""),
-            targets="/".join(targets),
-            params=NotifyUnlimitedMessaging.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.account,
+            host=self.pprint(self.token, privacy, quote=False),
+            # Dropped entries are written back too, so loading this URL again
+            # still has nobody to notify
+            targets=[
+                *(value for _, value in self.targets),
+                *self.invalid_targets,
+            ],
+            privacy=privacy,
         )
 
     def __len__(self) -> int:
@@ -645,13 +634,11 @@ class NotifyUnlimitedMessaging(NotifyBase):
             return results
 
         # The token is the host
-        results["token"] = NotifyUnlimitedMessaging.unquote(results["host"])
+        results["token"] = results["host"]
 
         # The optional account is the user
         if results.get("user"):
-            results["account"] = NotifyUnlimitedMessaging.unquote(
-                results["user"]
-            )
+            results["account"] = results["user"]
 
         # Targets are the path
         results["targets"] = NotifyUnlimitedMessaging.split_path(
@@ -661,18 +648,12 @@ class NotifyUnlimitedMessaging(NotifyBase):
         # Support the 'to' variable so that we can support targets this way too
         # The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifyUnlimitedMessaging.parse_list(
-                results["qsd"]["to"]
-            )
+            results["targets"] += parse_list(results["qsd"]["to"])
 
         if "token" in results["qsd"] and len(results["qsd"]["token"]):
-            results["token"] = NotifyUnlimitedMessaging.unquote(
-                results["qsd"]["token"]
-            )
+            results["token"] = results["qsd"]["token"]
 
         if "account" in results["qsd"] and len(results["qsd"]["account"]):
-            results["account"] = NotifyUnlimitedMessaging.unquote(
-                results["qsd"]["account"]
-            )
+            results["account"] = results["qsd"]["account"]
 
         return results

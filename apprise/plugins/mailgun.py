@@ -54,10 +54,15 @@ from ..common import NotifyFormat, NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
 from ..utils.parse import (
+    format_email,
+    format_emails,
+    format_sender,
     formataddr,
     is_email,
     parse_bool,
     parse_emails,
+    parse_sender,
+    rename_sender,
     validate_regex,
 )
 from .base import NotifyBase
@@ -281,22 +286,30 @@ class NotifyMailgun(NotifyBase):
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 
-        # Get our From username (if specified)
-        self.from_addr = [self.app_id, f"{self.user}@{self.host}"]
+        # Get our From username (if specified). The domain is in lowercase, as
+        # is_email() returns it, so the same address always matches
+        self.from_addr = [self.app_id, f"{self.user}@{self.host.lower()}"]
 
         if from_addr:
-            result = is_email(from_addr)
-            if result:
-                self.from_addr = (
-                    result["name"] if result["name"] else False,
-                    result["full_email"],
-                )
-            else:
-                self.from_addr[0] = from_addr
+            # The sender is one name, one address, or both
+            sender = parse_sender(from_addr)
+            if not sender:
+                # Refused, so mail is never quietly sent from our own address
+                msg = f"Invalid ~From~ email specified: {from_addr!r}"
+                self.logger.warning(msg)
+                raise AppriseImproperlyConfigured(msg)
+
+            sender_name, sender_addr = sender
+            if sender_addr:
+                self.from_addr = (sender_name or False, sender_addr)
+
+            elif sender_name:
+                # Only update the name; our address stays the same
+                self.from_addr[0] = sender_name
 
         if not is_email(self.from_addr[1]):
             # Parse Source domain based on from_addr
-            msg = f"Invalid ~From~ email format: {self.from_addr}"
+            msg = f"Invalid ~From~ email format: {self.from_addr!r}"
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 
@@ -318,7 +331,7 @@ class NotifyMailgun(NotifyBase):
                     continue
 
                 self.logger.warning(
-                    "Dropped invalid To email (%s) specified.", recipient
+                    "Dropped invalid To email (%r) specified.", recipient
                 )
                 self.invalid_targets.append(recipient)
 
@@ -339,7 +352,8 @@ class NotifyMailgun(NotifyBase):
                 continue
 
             self.logger.warning(
-                f"Dropped invalid Carbon Copy email ({recipient}) specified.",
+                "Dropped invalid Carbon Copy email (%r) specified.",
+                recipient,
             )
 
         # Validate recipients (bcc:) and drop bad ones:
@@ -356,7 +370,7 @@ class NotifyMailgun(NotifyBase):
 
             self.logger.warning(
                 "Dropped invalid Blind Carbon Copy email "
-                f"({recipient}) specified.",
+                f"({recipient!r}) specified.",
             )
 
     def send(
@@ -479,6 +493,11 @@ class NotifyMailgun(NotifyBase):
 
             # Initialize our to list
             to = []
+
+            # Clear the lists of the last delivery, as this one may not
+            # have any
+            payload.pop("cc", None)
+            payload.pop("bcc", None)
 
             # Ensure we're pointed to the head of the attachment; this doesn't
             # do much for the first iteration through this loop as we're
@@ -665,32 +684,19 @@ class NotifyMailgun(NotifyBase):
         # Append our template tokens into our parameters
         params.update(self.url_kwargs(":", self.tokens, privacy))
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        if self.from_addr[1] != f"{self.user}@{self.host}":
-            # A from_addr address was specified; pass it back on the url
-            params["from"] = (
-                formataddr(self.from_addr, charset="utf-8")
-                if self.from_addr[0]
-                else self.from_addr[1]
-            )
-
-        elif self.from_addr[0]:
-            # from_addr name specified; pass it back on the url
-            params["name"] = self.from_addr[0]
+        # Pass our sender back on the url, which can be a name, an address or
+        # both
+        from_name, from_addr = self.from_addr
+        sender = format_sender(
+            from_addr, from_name, f"{self.user}@{self.host.lower()}"
+        )
+        if sender:
+            # A name on its own has an option for it
+            params["name" if sender == from_name else "from"] = sender
 
         if self.cc:
             # Handle our Carbon Copy Addresses
-            params["cc"] = ",".join(
-                [
-                    "{}{}".format(
-                        "" if not self.names.get(e) else f"{self.names[e]}:",
-                        e,
-                    )
-                    for e in self.cc
-                ]
-            )
+            params["cc"] = format_emails(self.cc, self.names, short=True)
 
         if self.bcc:
             # Handle our Blind Carbon Copy Addresses
@@ -703,34 +709,29 @@ class NotifyMailgun(NotifyBase):
             and self.targets[0] == (False, self.from_addr[1])
         )
 
-        return "{schema}://{user}@{host}/{apikey}/{targets}/?{params}".format(
-            schema=self.secure_protocol,
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.user,
             host=self.host,
-            user=NotifyMailgun.quote(self.user, safe=""),
-            apikey=self.pprint(self.apikey, privacy, safe=""),
-            targets=(
-                ""
-                if not has_targets
-                else "/".join(
+            # Recipients that were dropped are written back too, so the URL
+            # still reads as having recipients rather than falling back to
+            # the sender's own address
+            targets=[
+                self.pprint(self.apikey, privacy, quote=False),
+                *(
                     [
-                        NotifyMailgun.quote(
-                            "{}{}".format(
-                                "" if not e[0] else f"{e[0]}:", e[1]
-                            ),
-                            safe="",
-                        )
-                        for e in self.targets
+                        *(
+                            format_email(e[1], e[0], short=True)
+                            for e in self.targets
+                        ),
+                        *self.invalid_targets,
                     ]
-                    # Recipients that were dropped are written back too, so
-                    # the URL still reads as having recipients rather than
-                    # falling back to the sender's own address
-                    + [
-                        NotifyMailgun.quote(x, safe="")
-                        for x in self.invalid_targets
-                    ]
-                )
-            ),
-            params=NotifyMailgun.urlencode(params),
+                    if has_targets
+                    else []
+                ),
+            ],
+            params=params,
+            privacy=privacy,
         )
 
     def __len__(self):
@@ -755,7 +756,7 @@ class NotifyMailgun(NotifyBase):
             # We're done early as we couldn't load the results
             return results
 
-        # Get our entries; split_path() looks after unquoting content for us
+        # Get our entries; split_path() decodes each one for us
         # by default
         results["targets"] = NotifyMailgun.split_path(results["fullpath"])
 
@@ -769,31 +770,23 @@ class NotifyMailgun(NotifyBase):
 
         # Attempt to detect 'from' email address
         if "from" in results["qsd"] and len(results["qsd"]["from"]):
-            results["from_addr"] = NotifyMailgun.unquote(
-                results["qsd"]["from"]
-            )
+            results["from_addr"] = results["qsd"]["from"]
 
             if "name" in results["qsd"] and len(results["qsd"]["name"]):
-                # Use name= as the display name for the from= address.
-                results["from_addr"] = formataddr(
-                    (
-                        NotifyMailgun.unquote(results["qsd"]["name"]),
-                        results["from_addr"],
-                    ),
-                    charset="utf-8",
+                # Use name= as the display name for the from= address. It
+                # replaces a name that from= already has.
+                results["from_addr"] = rename_sender(
+                    results["from_addr"],
+                    results["qsd"]["name"],
                 )
 
         elif "name" in results["qsd"] and len(results["qsd"]["name"]):
             # Extract from name to associate with from address
-            results["from_addr"] = NotifyMailgun.unquote(
-                results["qsd"]["name"]
-            )
+            results["from_addr"] = results["qsd"]["name"]
 
         if "region" in results["qsd"] and len(results["qsd"]["region"]):
             # Acquire region if defined
-            results["region_name"] = NotifyMailgun.unquote(
-                results["qsd"]["region"]
-            )
+            results["region_name"] = results["qsd"]["region"]
 
         # Handle 'to' email address
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
@@ -809,16 +802,10 @@ class NotifyMailgun(NotifyBase):
 
         # Add our Meta Headers that the user can provide with their outbound
         # emails
-        results["headers"] = {
-            NotifyBase.unquote(x): NotifyBase.unquote(y)
-            for x, y in results["qsd+"].items()
-        }
+        results["headers"] = results["qsd+"]
 
         # Add our template tokens (if defined)
-        results["tokens"] = {
-            NotifyBase.unquote(x): NotifyBase.unquote(y)
-            for x, y in results["qsd:"].items()
-        }
+        results["tokens"] = results["qsd:"]
 
         # Get Batch Mode Flag
         results["batch"] = parse_bool(

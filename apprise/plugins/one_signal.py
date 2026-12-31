@@ -32,7 +32,6 @@
 #  - https://documentation.onesignal.com/docs/accounts-and-keys
 #  - https://documentation.onesignal.com/reference/create-notification
 
-from itertools import chain
 from json import dumps
 from typing import Any
 
@@ -584,9 +583,6 @@ class NotifyOneSignal(NotifyBase):
             "batch": "yes" if self.batch_size > 1 else "no",
         }
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
         custom_data, needs_decoding = encode_b64_dict(self.custom_data)
         # custom_data, needs_decoding = self.custom_data, False
         # Save our template data
@@ -614,40 +610,29 @@ class NotifyOneSignal(NotifyBase):
             # Only present our language if it differs from the default
             params["language"] = self.language
 
-        return "{schema}://{tp_id}{app}@{apikey}/{targets}?{params}".format(
-            schema=self.secure_protocol,
-            tp_id=(
-                "{}:".format(self.pprint(self.template_id, privacy, safe=""))
-                if self.template_id
-                else ""
-            ),
-            app=self.pprint(self.app, privacy, safe=""),
-            apikey=self.pprint(self.apikey, privacy, safe=""),
-            targets="/".join(
-                chain(
-                    [
-                        NotifyOneSignal.quote(x)
-                        for x in self.targets[OneSignalCategory.PLAYER]
-                    ],
-                    [
-                        NotifyOneSignal.quote(x)
-                        for x in self.targets[OneSignalCategory.EMAIL]
-                    ],
-                    # User and segment entries already retain their leading
-                    # @ / # prefix from when they were parsed, so emit them
-                    # as-is; re-adding the prefix here would compound it on
-                    # every url() reload (e.g. @user -> @@user -> @@@user).
-                    [
-                        NotifyOneSignal.quote(x, safe="")
-                        for x in self.targets[OneSignalCategory.USER]
-                    ],
-                    [
-                        NotifyOneSignal.quote(x, safe="")
-                        for x in self.targets[OneSignalCategory.SEGMENT]
-                    ],
-                )
-            ),
-            params=NotifyOneSignal.urlencode(params),
+        # Our template (if there is one) is ahead of our app
+        app = self.pprint(self.app, privacy, quote=False)
+        template_id = self.pprint(self.template_id, privacy, quote=False)
+
+        # Return our constructed URL
+        return self.construct_url(
+            user=template_id if self.template_id else app,
+            password=app if self.template_id else None,
+            # Our app was already hidden above
+            password_privacy=None,
+            host=self.pprint(self.apikey, privacy, quote=False),
+            targets=[
+                *self.targets[OneSignalCategory.PLAYER],
+                *self.targets[OneSignalCategory.EMAIL],
+                # User and segment entries already retain their leading
+                # @ / # prefix from when they were parsed, so emit them
+                # as-is; re-adding the prefix here would compound it on
+                # every url() reload (e.g. @user -> @@user -> @@@user).
+                *self.targets[OneSignalCategory.USER],
+                *self.targets[OneSignalCategory.SEGMENT],
+            ],
+            params=params,
+            privacy=privacy,
         )
 
     def __len__(self):
@@ -680,13 +665,13 @@ class NotifyOneSignal(NotifyBase):
 
         if not results.get("password"):
             # The APP ID identifier associated with the account
-            results["app"] = NotifyOneSignal.unquote(results["user"])
+            results["app"] = results["user"]
 
         else:
             # The APP ID identifier associated with the account
-            results["app"] = NotifyOneSignal.unquote(results["password"])
+            results["app"] = results["password"]
             # The Template ID
-            results["template"] = NotifyOneSignal.unquote(results["user"])
+            results["template"] = results["user"]
 
         # Get Image Boolean (if set)
         results["include_image"] = parse_bool(
@@ -718,46 +703,34 @@ class NotifyOneSignal(NotifyBase):
         )
 
         # The API Key is stored in the hostname
-        results["apikey"] = NotifyOneSignal.unquote(results["host"])
+        results["apikey"] = results["host"]
 
         # Get our Targets
         results["targets"] = NotifyOneSignal.split_path(results["fullpath"])
 
         # The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifyOneSignal.parse_list(
-                results["qsd"]["to"]
-            )
+            results["targets"] += parse_list(results["qsd"]["to"])
 
         if "app" in results["qsd"] and len(results["qsd"]["app"]):
-            results["app"] = NotifyOneSignal.unquote(results["qsd"]["app"])
+            results["app"] = results["qsd"]["app"]
 
         if "apikey" in results["qsd"] and len(results["qsd"]["apikey"]):
-            results["apikey"] = NotifyOneSignal.unquote(
-                results["qsd"]["apikey"]
-            )
+            results["apikey"] = results["qsd"]["apikey"]
 
         if "template" in results["qsd"] and len(results["qsd"]["template"]):
-            results["template"] = NotifyOneSignal.unquote(
-                results["qsd"]["template"]
-            )
+            results["template"] = results["qsd"]["template"]
 
         if "subtitle" in results["qsd"] and len(results["qsd"]["subtitle"]):
-            results["subtitle"] = NotifyOneSignal.unquote(
-                results["qsd"]["subtitle"]
-            )
+            results["subtitle"] = results["qsd"]["subtitle"]
 
         # language= is the argument declared in template_args (and the one
         # documented); lang= is kept as an alias for backwards compatibility.
         if "language" in results["qsd"] and len(results["qsd"]["language"]):
-            results["language"] = NotifyOneSignal.unquote(
-                results["qsd"]["language"]
-            )
+            results["language"] = results["qsd"]["language"]
 
         elif "lang" in results["qsd"] and len(results["qsd"]["lang"]):
-            results["language"] = NotifyOneSignal.unquote(
-                results["qsd"]["lang"]
-            )
+            results["language"] = results["qsd"]["lang"]
 
         # Store our custom data
         results["custom"] = results["qsd:"]

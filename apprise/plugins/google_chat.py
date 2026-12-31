@@ -563,20 +563,19 @@ class NotifyGoogleChat(NotifyBase):
     def url(self, privacy=False, *args, **kwargs):
         """Returns the URL built dynamically based on specified arguments."""
 
-        # Set our parameters
-        params = self.url_parameters(privacy=privacy, *args, **kwargs)
-
-        return "{schema}://{workspace}/{key}/{token}/{thread}?{params}".format(
-            schema=self.secure_protocol,
-            workspace=self.pprint(self.workspace, privacy, safe=""),
-            key=self.pprint(self.webhook_key, privacy, safe=""),
-            token=self.pprint(self.webhook_token, privacy, safe=""),
-            thread=(
-                ""
-                if not self.thread_key
-                else self.pprint(self.thread_key, privacy, safe="")
-            ),
-            params=NotifyGoogleChat.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            host=self.pprint(self.workspace, privacy, quote=False),
+            targets=[
+                self.pprint(self.webhook_key, privacy, quote=False),
+                self.pprint(self.webhook_token, privacy, quote=False),
+                *(
+                    []
+                    if not self.thread_key
+                    else [self.pprint(self.thread_key, privacy, quote=False)]
+                ),
+            ],
+            privacy=privacy,
         )
 
     @staticmethod
@@ -594,7 +593,7 @@ class NotifyGoogleChat(NotifyBase):
             return results
 
         # Store our Workspace
-        results["workspace"] = NotifyGoogleChat.unquote(results["host"])
+        results["workspace"] = results["host"]
 
         # Acquire our tokens
         tokens = NotifyGoogleChat.split_path(results["fullpath"])
@@ -610,32 +609,22 @@ class NotifyGoogleChat(NotifyBase):
 
         # Support arguments as overrides (if specified)
         if "workspace" in results["qsd"]:
-            results["workspace"] = NotifyGoogleChat.unquote(
-                results["qsd"]["workspace"]
-            )
+            results["workspace"] = results["qsd"]["workspace"]
 
         if "key" in results["qsd"]:
-            results["webhook_key"] = NotifyGoogleChat.unquote(
-                results["qsd"]["key"]
-            )
+            results["webhook_key"] = results["qsd"]["key"]
 
         if "token" in results["qsd"]:
-            results["webhook_token"] = NotifyGoogleChat.unquote(
-                results["qsd"]["token"]
-            )
+            results["webhook_token"] = results["qsd"]["token"]
 
         if "thread" in results["qsd"]:
-            results["thread_key"] = NotifyGoogleChat.unquote(
-                results["qsd"]["thread"]
-            )
+            results["thread_key"] = results["qsd"]["thread"]
 
         elif "threadkey" in results["qsd"]:
             # Support Google Chat's Thread Key (if set)
             # keys are always made lowercase; so check above is attually
             # testing threadKey successfully as well
-            results["thread_key"] = NotifyGoogleChat.unquote(
-                results["qsd"]["threadkey"]
-            )
+            results["thread_key"] = results["qsd"]["threadkey"]
 
         return results
 

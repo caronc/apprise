@@ -25,7 +25,6 @@
 # ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 # POSSIBILITY OF SUCH DAMAGE.
 
-from itertools import chain
 from json import dumps
 import re
 
@@ -234,24 +233,17 @@ class NotifyNotifiarr(NotifyBase):
         if self.event:
             params["event"] = self.event
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        return "{schema}://{apikey}/{targets}?{params}".format(
-            schema=self.secure_protocol,
-            apikey=self.pprint(self.apikey, privacy, safe=""),
-            targets="/".join(
-                [
-                    NotifyNotifiarr.quote(x, safe="+#@")
-                    for x in chain(
-                        # Channels
-                        [f"#{x}" for x in self.targets["channels"]],
-                        # Pass along the same invalid entries as were provided
-                        self.targets["invalid"],
-                    )
-                ]
-            ),
-            params=NotifyNotifiarr.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            host=self.pprint(self.apikey, privacy, quote=False),
+            targets=[
+                # Channels
+                *(f"#{x}" for x in self.targets["channels"]),
+                # Pass along the same invalid entries as were provided
+                *self.targets["invalid"],
+            ],
+            params=params,
+            privacy=privacy,
         )
 
     def send(self, body, title="", notify_type=NotifyType.INFO, **kwargs):
@@ -434,7 +426,7 @@ class NotifyNotifiarr(NotifyBase):
         results["targets"] = NotifyNotifiarr.split_path(results["fullpath"])
 
         if "event" in results["qsd"] and len(results["qsd"]["event"]):
-            results["event"] = NotifyNotifiarr.unquote(results["qsd"]["event"])
+            results["event"] = results["qsd"]["event"]
 
         # Include images with our message
         results["include_image"] = parse_bool(
@@ -445,32 +437,28 @@ class NotifyNotifiarr(NotifyBase):
         host_is_potential_target = False
 
         if "source" in results["qsd"] and len(results["qsd"]["source"]):
-            results["source"] = NotifyNotifiarr.unquote(
-                results["qsd"]["source"]
-            )
+            results["source"] = results["qsd"]["source"]
 
         elif "from" in results["qsd"] and len(results["qsd"]["from"]):
-            results["source"] = NotifyNotifiarr.unquote(results["qsd"]["from"])
+            results["source"] = results["qsd"]["from"]
 
         # Set our apikey if found as an argument
         if "apikey" in results["qsd"] and len(results["qsd"]["apikey"]):
-            results["apikey"] = NotifyNotifiarr.unquote(
-                results["qsd"]["apikey"]
-            )
+            results["apikey"] = results["qsd"]["apikey"]
 
             host_is_potential_target = True
 
         elif "key" in results["qsd"] and len(results["qsd"]["key"]):
-            results["apikey"] = NotifyNotifiarr.unquote(results["qsd"]["key"])
+            results["apikey"] = results["qsd"]["key"]
 
             host_is_potential_target = True
 
         else:
             # Pop the first element (this is the api key)
-            results["apikey"] = NotifyNotifiarr.unquote(results["host"])
+            results["apikey"] = results["host"]
 
         if host_is_potential_target is True and results["host"]:
-            results["targets"].append(NotifyNotifiarr.unquote(results["host"]))
+            results["targets"].append(results["host"])
 
         # Support the 'to' variable so that we can support rooms this way too
         # The 'to' makes it easier to use yaml configuration
@@ -478,9 +466,7 @@ class NotifyNotifiarr(NotifyBase):
             results["targets"] += list(
                 filter(
                     bool,
-                    CHANNEL_LIST_DELIM.split(
-                        NotifyNotifiarr.unquote(results["qsd"]["to"])
-                    ),
+                    CHANNEL_LIST_DELIM.split(results["qsd"]["to"]),
                 )
             )
 

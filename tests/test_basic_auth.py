@@ -129,9 +129,8 @@ def test_basic_auth_attach_http(auth, credentials):
     obj = AttachHTTP(**AttachHTTP.parse_url(f"http://{auth}localhost/a.txt"))
     assert _sent(obj.download) == {_basic(credentials)}
 
-    # The URL Apprise writes back keeps the same credentials, where an
-    # empty password is simply left out
-    prefix = "http://" + auth.replace(":@", "@") + "localhost/"
+    # The URL Apprise writes back keeps the same credentials
+    prefix = f"http://{auth}localhost/"
     assert obj.url().startswith(prefix)
 
 
@@ -184,7 +183,7 @@ def test_webhook_settings_masked(schema):
         f"{schema}://localhost?-key=hunter2&:token=hunter3"
     )
     private = obj.url(privacy=True)
-    assert "-key=" in private and "%3Atoken=" in private
+    assert "-key=" in private and ":token=" in private
     assert "hunter" not in private
 
     # Nothing is lost from the real URL

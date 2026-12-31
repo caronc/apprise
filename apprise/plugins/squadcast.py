@@ -422,16 +422,14 @@ class NotifySquadcast(NotifyBase):
         if self.priority:
             params["priority"] = self.priority
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
         # Our tags are passed along as +key=value entries
         params.update(self.url_kwargs("+", self.tags_map, privacy))
 
-        return "{schema}://{key}/?{params}".format(
-            schema=self.secure_protocol,
-            key=self.pprint(self.key, privacy, safe=""),
-            params=NotifySquadcast.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            host=self.pprint(self.key, privacy, quote=False),
+            params=params,
+            privacy=privacy,
         )
 
     @staticmethod
@@ -444,35 +442,26 @@ class NotifySquadcast(NotifyBase):
             return results
 
         # Our webhook key is kept in the host
-        results["key"] = NotifySquadcast.unquote(results["host"])
+        results["key"] = results["host"]
 
         # Support ?key= for an easier yaml configuration
         if "key" in results["qsd"] and results["qsd"]["key"]:
-            results["key"] = NotifySquadcast.unquote(results["qsd"]["key"])
+            results["key"] = results["qsd"]["key"]
 
         if "region" in results["qsd"] and results["qsd"]["region"]:
-            results["region_name"] = NotifySquadcast.unquote(
-                results["qsd"]["region"]
-            )
+            results["region_name"] = results["qsd"]["region"]
 
         if "action" in results["qsd"] and results["qsd"]["action"]:
-            results["action"] = NotifySquadcast.unquote(
-                results["qsd"]["action"]
-            )
+            results["action"] = results["qsd"]["action"]
 
         if "dedup" in results["qsd"] and results["qsd"]["dedup"]:
-            results["dedup"] = NotifySquadcast.unquote(results["qsd"]["dedup"])
+            results["dedup"] = results["qsd"]["dedup"]
 
         if "priority" in results["qsd"] and results["qsd"]["priority"]:
-            results["priority"] = NotifySquadcast.unquote(
-                results["qsd"]["priority"]
-            )
+            results["priority"] = results["qsd"]["priority"]
 
         # Store our +key=value tag entries
-        results["tags"] = {
-            NotifySquadcast.unquote(x): NotifySquadcast.unquote(y)
-            for x, y in results["qsd+"].items()
-        }
+        results["tags"] = results["qsd+"]
 
         return results
 

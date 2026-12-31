@@ -50,6 +50,7 @@ from ..utils.parse import (
     is_hostname,
     parse_bool,
     parse_list,
+    url_decode,
     validate_regex,
 )
 from ..utils.urlfilter import INVALID_PERCENT_ESCAPE
@@ -74,6 +75,15 @@ NTFY_MODES = (
 # A Simple regular expression used to auto detect Auth mode if it isn't
 # otherwise specified:
 NTFY_AUTH_DETECT_RE = re.compile(r"tk_[^ \t]+", re.IGNORECASE)
+
+# Finds text already encoded for a header, such as =?UTF-8?B?w6k=?=
+# See https://www.rfc-editor.org/rfc/rfc2047#section-2
+#
+# Only the character sets ntfy can read are listed. It gives up on the whole
+# header when it finds another one, so those are treated as plain text.
+NTFY_ENCODED_RE = re.compile(
+    r"(=\?(?:utf-8|iso-8859-1|us-ascii)\?[BQ]\?[!->@-~]*\?=)", re.IGNORECASE
+)
 
 
 class NtfyAuth:
@@ -646,7 +656,10 @@ class NotifyNtfy(NotifyBase):
                 return False, None
 
         if image_url:
-            headers["X-Icon"] = image_url
+            # The address may hold letters from any language
+            headers["X-Icon"] = self.http_header_encode(
+                image_url, keep_encoded=True
+            )
 
         if title and attach is None:
             virt_payload["title"] = title
@@ -671,7 +684,10 @@ class NotifyNtfy(NotifyBase):
             headers["X-Priority"] = self.priority
 
         if self.delay is not None:
-            headers["X-Delay"] = self.delay
+            # The delay may be written in any language
+            headers["X-Delay"] = self.http_header_encode(
+                self.delay, keep_encoded=True
+            )
 
         if self.click is not None:
             # Support Internationalized URLs
@@ -683,13 +699,22 @@ class NotifyNtfy(NotifyBase):
             )
 
         if self.email is not None:
-            headers["X-Email"] = self.email
+            # The address may hold letters from any language
+            headers["X-Email"] = self.http_header_encode(
+                self.email, keep_encoded=True
+            )
 
         if self.__tags:
-            headers["X-Tags"] = ",".join(self.__tags)
+            # Tags may be written in any language
+            headers["X-Tags"] = self.http_header_encode(
+                ",".join(self.__tags), keep_encoded=True
+            )
 
         if self.__actions:
-            headers["X-Actions"] = self.__actions
+            # Button labels and links may be written in any language
+            headers["X-Actions"] = self.http_header_encode(
+                self.__actions, keep_encoded=True
+            )
 
         self.logger.debug(
             "ntfy POST URL:"
@@ -791,18 +816,39 @@ class NotifyNtfy(NotifyBase):
         return False, response
 
     @staticmethod
-    def http_header_encode(text: str) -> str:
+    def http_header_encode(text: str, keep_encoded: bool = False) -> str:
         """Return text in a form that is safe to send as a header.
 
         Plain English text is left as it is. Anything else is encoded in a
         way ntfy can read: https://docs.ntfy.sh/publish/
-        """
-        text = text.strip()
-        if text.isascii() and text.isprintable() and "=?" not in text:
-            return text
 
-        encoded = b64encode(text.encode("utf-8", "replace")).decode("ascii")
-        return f"=?UTF-8?B?{encoded}?="
+        Set ``keep_encoded`` to leave text that is already encoded alone.
+        """
+        # YAML can give a number or a yes/no value in place of text
+        text = str(text).strip()
+
+        # Separate what is already encoded from the plain text around it
+        parts = NTFY_ENCODED_RE.split(text) if keep_encoded else [text]
+
+        result = ""
+        for index, part in enumerate(parts):
+            # Every second part is one that was already encoded
+            if index % 2 or (
+                part.isascii()
+                and part.isprintable()
+                # ntfy takes =? as the start of encoded text, so plain text
+                # with it is encoded to be shown exactly as it was typed
+                and "=?" not in part
+            ):
+                result += part
+                continue
+
+            # Spaces are encoded with the text, since ntfy drops those found
+            # between two encoded parts
+            encoded = b64encode(part.encode("utf-8", "replace"))
+            result += "=?UTF-8?B?{}?=".format(encoded.decode("ascii"))
+
+        return result
 
     @property
     def request_rate_per_sec(self) -> float:
@@ -850,8 +896,6 @@ class NotifyNtfy(NotifyBase):
     def url(self, privacy=False, *args, **kwargs):
         """Returns the URL built dynamically based on specified arguments."""
 
-        default_port = 443 if self.secure else 80
-
         params = {
             "priority": self.priority,
             "mode": self.mode,
@@ -884,43 +928,27 @@ class NotifyNtfy(NotifyBase):
         if self.__actions:
             params["actions"] = self.__actions
 
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
         # Determine Authentication
-        auth = ""
+        user, password = "", None
         if self.auth == NtfyAuth.BASIC:
-            auth = self.url_auth(privacy)
+            user, password = self.user or "", self.password
 
         elif self.token:  # NtfyAuth.TOKEN also
-            auth = "{token}@".format(
-                token=self.pprint(self.token, privacy, safe=""),
-            )
+            user = self.pprint(self.token, privacy, quote=False)
 
-        if self.mode == NtfyMode.PRIVATE:
-            return "{schema}://{auth}{host}{port}/{targets}?{params}".format(
-                schema=self.secure_protocol if self.secure else self.protocol,
-                auth=auth,
-                host=self.host,
-                port=(
-                    ""
-                    if self.port is None or self.port == default_port
-                    else f":{self.port}"
-                ),
-                targets="/".join(
-                    [NotifyNtfy.quote(x, safe="") for x in self.topics]
-                ),
-                params=NotifyNtfy.urlencode(params),
-            )
+        private = self.mode == NtfyMode.PRIVATE
 
-        else:  # Cloud mode
-            return "{schema}://{auth}{targets}?{params}".format(
-                schema=self.secure_protocol,
-                auth=auth,
-                targets="/".join(
-                    [NotifyNtfy.quote(x, safe="") for x in self.topics]
-                ),
-                params=NotifyNtfy.urlencode(params),
-            )
+        # Return our constructed URL
+        return self.construct_url(
+            schema=None if private else self.secure_protocol,
+            user=user,
+            password=password,
+            # The first topic takes the place of the host in cloud mode
+            host=None if private else "",
+            targets=self.topics,
+            params=params,
+            privacy=privacy,
+        )
 
     def __len__(self):
         """Returns the number of targets associated with this notification."""
@@ -937,36 +965,36 @@ class NotifyNtfy(NotifyBase):
 
         # Set our priority
         if "priority" in results["qsd"] and len(results["qsd"]["priority"]):
-            results["priority"] = NotifyNtfy.unquote(
-                results["qsd"]["priority"]
-            )
+            results["priority"] = results["qsd"]["priority"]
 
         if "attach" in results["qsd"] and len(results["qsd"]["attach"]):
-            results["attach"] = NotifyNtfy.unquote(results["qsd"]["attach"])
+            results["attach"] = results["qsd"]["attach"]
             results_ = NotifyBase.parse_url(results["attach"])
             if results_:
                 # Use the last element of the attachment path as our
                 # filename.  The path is percent-encoded, so decode it
                 # to get the name a person would recognize.
                 results["filename"] = (
-                    basename(NotifyNtfy.unquote(results_["fullpath"])) or None
+                    basename(url_decode(results_["fullpath"])) or None
                 )
 
             if "filename" in results["qsd"] and len(
                 results["qsd"]["filename"]
             ):
-                results["filename"] = basename(
-                    NotifyNtfy.unquote(results["qsd"]["filename"])
+                results["filename"] = (
+                    basename(results["qsd"]["filename"])
+                    # Not set when the attachment is not a web address
+                    or results.get("filename")
                 )
 
         if "click" in results["qsd"] and len(results["qsd"]["click"]):
-            results["click"] = NotifyNtfy.unquote(results["qsd"]["click"])
+            results["click"] = results["qsd"]["click"]
 
         if "delay" in results["qsd"] and len(results["qsd"]["delay"]):
-            results["delay"] = NotifyNtfy.unquote(results["qsd"]["delay"])
+            results["delay"] = results["qsd"]["delay"]
 
         if "email" in results["qsd"] and len(results["qsd"]["email"]):
-            results["email"] = NotifyNtfy.unquote(results["qsd"]["email"])
+            results["email"] = results["qsd"]["email"]
 
         # Support both 'xtags' (canonical) and legacy 'tags'.
         # Storing as 'xtags' prevents the config/base parser from
@@ -981,10 +1009,10 @@ class NotifyNtfy(NotifyBase):
             results["qsd"].get("xtags") or results["qsd"].get("tags") or ""
         )
         if raw_xtags:
-            results["xtags"] = parse_list(NotifyNtfy.unquote(raw_xtags))
+            results["xtags"] = parse_list(raw_xtags)
 
         if "actions" in results["qsd"] and len(results["qsd"]["actions"]):
-            results["actions"] = NotifyNtfy.unquote(results["qsd"]["actions"])
+            results["actions"] = results["qsd"]["actions"]
 
         # Boolean to include an image or not
         results["include_image"] = parse_bool(
@@ -995,9 +1023,7 @@ class NotifyNtfy(NotifyBase):
 
         # Extract avatar url if it was specified
         if "avatar_url" in results["qsd"]:
-            results["avatar_url"] = NotifyNtfy.unquote(
-                results["qsd"]["avatar_url"]
-            )
+            results["avatar_url"] = results["qsd"]["avatar_url"]
 
         # Acquire our targets/topics
         results["targets"] = NotifyNtfy.split_path(results["fullpath"])
@@ -1011,19 +1037,17 @@ class NotifyNtfy(NotifyBase):
 
         # The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifyNtfy.parse_list(results["qsd"]["to"])
+            results["targets"] += parse_list(results["qsd"]["to"])
 
         # Token Specified
         if "token" in results["qsd"] and len(results["qsd"]["token"]):
             # Token presumed to be the one in use
             results["auth"] = NtfyAuth.TOKEN
-            results["token"] = NotifyNtfy.unquote(results["qsd"]["token"])
+            results["token"] = results["qsd"]["token"]
 
         # Auth override
         if "auth" in results["qsd"] and results["qsd"]["auth"]:
-            results["auth"] = (
-                NotifyNtfy.unquote(results["qsd"]["auth"]).strip().lower()
-            )
+            results["auth"] = results["qsd"]["auth"].strip().lower()
 
         if (
             not results.get("auth")
@@ -1046,19 +1070,17 @@ class NotifyNtfy(NotifyBase):
             # written as is not kept as well (it would read twice)
             if results["user"] and not results["password"]:
                 # Make sure we properly set our token
-                results["token"] = NotifyNtfy.unquote(results["user"])
+                results["token"] = results["user"]
                 results["user"] = None
 
             elif results["password"]:
                 # Make sure we properly set our token
-                results["token"] = NotifyNtfy.unquote(results["password"])
+                results["token"] = results["password"]
                 results["password"] = None
 
         # Mode override
         if "mode" in results["qsd"] and results["qsd"]["mode"]:
-            results["mode"] = (
-                NotifyNtfy.unquote(results["qsd"]["mode"]).strip().lower()
-            )
+            results["mode"] = results["qsd"]["mode"].strip().lower()
 
         else:
             # We can try to detect the mode based on the validity of the

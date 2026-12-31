@@ -323,9 +323,6 @@ class NotifyTelnyx(NotifyBase):
         if self.profile:
             params["profile"] = self.profile
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
         # A nice way of cleaning up the URL length a bit
         # Refused phone numbers are written back after the valid ones
         # so that loading this URL again still has nobody to notify
@@ -335,14 +332,13 @@ class NotifyTelnyx(NotifyBase):
             else self.targets + self.invalid_targets
         )
 
-        return "{schema}://{apikey}@{source}/{targets}?{params}".format(
-            schema=self.secure_protocol,
-            source=self.source,
-            apikey=self.pprint(self.apikey, privacy, safe=""),
-            targets="/".join(
-                [NotifyTelnyx.quote(f"{x}", safe="+") for x in targets]
-            ),
-            params=NotifyTelnyx.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.pprint(self.apikey, privacy, quote=False),
+            host=self.source,
+            targets=targets,
+            params=params,
+            privacy=privacy,
         )
 
     def __len__(self) -> int:
@@ -361,23 +357,23 @@ class NotifyTelnyx(NotifyBase):
             return results
 
         # Get our API Key
-        results["apikey"] = NotifyTelnyx.unquote(results["user"])
+        results["apikey"] = results["user"]
 
         # Support the 'from'  and 'source' variable so that we can support
         # targets this way too.
         # The 'from' makes it easier to use yaml configuration
         if "from" in results["qsd"] and len(results["qsd"]["from"]):
-            results["source"] = NotifyTelnyx.unquote(results["qsd"]["from"])
+            results["source"] = results["qsd"]["from"]
 
             # hostname will also be a target in this case
             results["targets"] = [
-                *NotifyTelnyx.parse_phone_no(results["host"]),
+                *parse_phone_no(results["host"]),
                 *NotifyTelnyx.split_path(results["fullpath"]),
             ]
 
         else:
             # store our source
-            results["source"] = NotifyTelnyx.unquote(results["host"])
+            results["source"] = results["host"]
 
             # store targets
             results["targets"] = NotifyTelnyx.split_path(results["fullpath"])
@@ -385,17 +381,13 @@ class NotifyTelnyx(NotifyBase):
         # Support the 'to' variable so that we can support targets this way too
         # The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifyTelnyx.parse_phone_no(
-                results["qsd"]["to"]
-            )
+            results["targets"] += parse_phone_no(results["qsd"]["to"])
 
         if "key" in results["qsd"] and len(results["qsd"]["key"]):
-            results["apikey"] = NotifyTelnyx.unquote(results["qsd"]["key"])
+            results["apikey"] = results["qsd"]["key"]
 
         # Messaging Profile ID
         if "profile" in results["qsd"] and len(results["qsd"]["profile"]):
-            results["profile"] = NotifyTelnyx.unquote(
-                results["qsd"]["profile"]
-            )
+            results["profile"] = results["qsd"]["profile"]
 
         return results

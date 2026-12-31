@@ -239,13 +239,10 @@ class NotifySelfPing(NotifyBase):
     def url(self, privacy: bool = False, *args: Any, **kwargs: Any) -> str:
         """Returns the URL built dynamically based on specified arguments."""
 
-        # Our URL parameters
-        params = self.url_parameters(privacy=privacy, *args, **kwargs)
-
-        return "{schema}://{apikey}/?{params}".format(
-            schema=self.secure_protocol,
-            apikey=self.pprint(self.apikey, privacy, safe=""),
-            params=NotifySelfPing.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            host=self.pprint(self.apikey, privacy, quote=False),
+            privacy=privacy,
         )
 
     @staticmethod
@@ -259,14 +256,12 @@ class NotifySelfPing(NotifyBase):
 
         # Support ?key= and ?apikey= so the key can be set in yaml
         if "key" in results["qsd"] and results["qsd"]["key"]:
-            results["apikey"] = NotifySelfPing.unquote(results["qsd"]["key"])
+            results["apikey"] = results["qsd"]["key"]
 
         elif "apikey" in results["qsd"] and results["qsd"]["apikey"]:
-            results["apikey"] = NotifySelfPing.unquote(
-                results["qsd"]["apikey"]
-            )
+            results["apikey"] = results["qsd"]["apikey"]
 
         else:
-            results["apikey"] = NotifySelfPing.unquote(results["host"])
+            results["apikey"] = results["host"]
 
         return results

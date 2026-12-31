@@ -40,16 +40,21 @@ from ...conversion import convert_between
 from ...exception import AppriseImproperlyConfigured
 from ...locale import gettext_lazy as _
 from ...logger import logger
-from ...url import PrivacyMode
 from ...utils import pgp as _pgp, wkd as _wkd
 from ...utils.parse import (
-    formataddr,
+    EMAIL_DELIMITERS,
+    format_email,
+    format_emails,
+    format_sender,
     is_email,
     is_hostname,
     is_ipaddr,
     parse_bool,
     parse_choice,
     parse_emails,
+    parse_sender,
+    rename_sender,
+    url_decode,
 )
 from ..base import NotifyBase
 from . import templates
@@ -100,10 +105,6 @@ PGP_MODES = (
 
 # The mode used when ?pgp= is absent or empty
 PGP_MODE_DEFAULT = PGPMode.NONE
-
-# Trimmed from either end of a sender. A comma there is treated like a
-# space, so "Chris <a@b.ca>," is still one sender
-SENDER_TRIM = " ,\t\r\n\x0b\x0c"
 
 
 class NotifyEmail(NotifyBase):
@@ -376,7 +377,7 @@ class NotifyEmail(NotifyBase):
                 continue
 
             self.logger.warning(
-                "Dropped invalid Carbon Copy email ({}) specified.".format(
+                "Dropped invalid Carbon Copy email ({!r}) specified.".format(
                     recipient
                 ),
             )
@@ -395,7 +396,7 @@ class NotifyEmail(NotifyBase):
 
             self.logger.warning(
                 "Dropped invalid Blind Carbon Copy email "
-                "({}) specified.".format(recipient),
+                "({!r}) specified.".format(recipient),
             )
 
         # Validate recipients (reply-to:) and drop bad ones:
@@ -411,7 +412,7 @@ class NotifyEmail(NotifyBase):
                 continue
 
             self.logger.warning(
-                "Dropped invalid Reply To email ({}) specified.".format(
+                "Dropped invalid Reply To email ({!r}) specified.".format(
                     recipient
                 ),
             )
@@ -421,12 +422,13 @@ class NotifyEmail(NotifyBase):
 
         if self.user:
             if self.host:
-                # Prepare the bases of our email
+                # Prepare the bases of our email. The domain is lowercase, as
+                # is_email() returns it, so the same address always matches
                 self.from_addr = [
                     self.app_id,
                     "{}@{}".format(
                         re.split(r"[\s@]+", self.user)[0],
-                        self.host,
+                        self.host.lower(),
                     ),
                 ]
 
@@ -435,45 +437,35 @@ class NotifyEmail(NotifyBase):
                 if result:
                     # Prepare the bases of our email and include domain
                     self.host = result["domain"]
-                    self.from_addr = [self.app_id, self.user]
+                    self.from_addr = [self.app_id, result["full_email"]]
 
         if name:
             # A YAML file can still set the deprecated name; the sender
             # comes back already trimmed
             from_addr = NotifyEmail.named_sender(from_addr, name)
 
-        elif isinstance(from_addr, str):
-            # The sender is one name, one address, or both. A comma
-            # followed by a second address is refused further below
-            from_addr = from_addr.strip(SENDER_TRIM)
-
         if from_addr:
-            result = is_email(from_addr)
-            if result:
-                # A comma between the name and the address only separates
-                # them ("Chris Caron, a@b.ca"), so it is not kept in the name
-                sender = result["name"].rstrip(" ,")
-                self.from_addr = (
-                    sender if sender else False,
-                    result["full_email"],
-                )
-
-            elif parse_emails(from_addr, store_unparseable=False):
-                # Text shaped like an address (rather than a display name
-                # such as "Ops @ Home") that can't be used is refused, so
-                # mail is never quietly sent from the login's own address
-                msg = f"Invalid ~From~ email specified: {from_addr}"
+            # The sender is one name, one address, or both
+            sender = parse_sender(from_addr)
+            if not sender:
+                # Refused, so mail is never quietly sent from the login's own
+                # address
+                msg = f"Invalid ~From~ email specified: {from_addr!r}"
                 self.logger.warning(msg)
                 raise AppriseImproperlyConfigured(msg)
 
-            else:
+            sender_name, sender_addr = sender
+            if sender_addr:
+                self.from_addr = (sender_name or False, sender_addr)
+
+            elif sender_name:
                 # Only update the string but use the already detected info
-                self.from_addr[0] = from_addr
+                self.from_addr[0] = sender_name
 
         result = is_email(self.from_addr[1])
         if not result:
             # Parse Source domain based on from_addr
-            msg = "Invalid ~From~ email specified: {}".format(
+            msg = "Invalid ~From~ email specified: {!r}".format(
                 "{} <{}>".format(self.from_addr[0], self.from_addr[1])
                 if self.from_addr[0]
                 else "{}".format(self.from_addr[1])
@@ -501,7 +493,7 @@ class NotifyEmail(NotifyBase):
                     continue
 
                 self.logger.warning(
-                    "Dropped invalid To email ({}) specified.".format(
+                    "Dropped invalid To email ({!r}) specified.".format(
                         recipient
                     ),
                 )
@@ -661,8 +653,9 @@ class NotifyEmail(NotifyBase):
                     if is_email(self.user):
                         if WebBaseLogin.EMAIL not in login_type:
                             # Email specified but login type
-                            # not supported; switch it to user id
-                            self.user = match.group("id")
+                            # not supported; switch it to user id, which is
+                            # everything ahead of the @ (ops+alerts)
+                            self.user = self.user.split("@")[0]
 
                         else:
                             # Enforce our host information
@@ -679,7 +672,8 @@ class NotifyEmail(NotifyBase):
                 ):
                     # Update our from address if defined
                     self.from_addr[1] = "{}@{}".format(
-                        templates.EMAIL_TEMPLATES[i][2]["from_user"], self.host
+                        templates.EMAIL_TEMPLATES[i][2]["from_user"],
+                        self.host.lower(),
                     )
 
                 break
@@ -792,26 +786,6 @@ class NotifyEmail(NotifyBase):
 
         return not has_error
 
-    def _url_address(self, email: str, name: Optional[str] = None) -> str:
-        """Return ``email`` with its display name (if any) for url().
-
-        - ``name`` is looked up when not given.
-        """
-        if name is None:
-            name = self.names.get(email)
-
-        if not name:
-            return email
-
-        # Quote a name holding a list delimiter (or @) so it is not split
-        # apart.  Apprise parses the name back as is, so no RFC 2047
-        # encoding or escaping is wanted here.
-        return (
-            f'"{name}" <{email}>'
-            if any(c in name for c in ",;@")
-            else f"{name} <{email}>"
-        )
-
     def url(self, privacy=False, *args, **kwargs):
         """
         Returns the URL built dynamically based on specified arguments.
@@ -857,16 +831,25 @@ class NotifyEmail(NotifyBase):
         # Append our headers into our parameters
         params.update(self.url_kwargs("+", self.headers, privacy))
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
+        # The address we get from user@host when this URL is loaded again
+        default_addr = (
+            "{}@{}".format(
+                re.split(r"[\s@]+", self.user)[0], self.host.lower()
+            )
+            if self.user
+            else None
+        )
 
-        from_addr = None
-        if not self.user or self.from_addr[1] != "{}@{}".format(
-            re.split(r"[\s@]+", self.user)[0], self.host
-        ):
-            # A custom email was provided.  Write it out unless the next
-            # parse would rebuild the same address from user@host.
-            from_addr = self.from_addr[1]
+        # The sender can be a name, an address or both. Our own name is used
+        # when there isn't one, so it is left out
+        from_name, from_addr = self.from_addr
+        sender = format_sender(
+            from_addr,
+            from_name if from_name != self.app_id else None,
+            default_addr,
+        )
+        if sender:
+            params["from"] = sender
 
         if self.smtp_host != self.host:
             # Apply our SMTP Host only if it differs from the provided hostname
@@ -876,50 +859,29 @@ class NotifyEmail(NotifyBase):
             # Mode is only required if we're dealing with a secure connection
             params["mode"] = self.secure_mode
 
-        if self.from_addr[0] and self.from_addr[0] != self.app_id:
-            # A custom name was provided
-            params["from"] = (
-                self.from_addr[0]
-                if not from_addr
-                else formataddr(
-                    (self.from_addr[0], from_addr), charset="utf-8"
-                )
-            )
-
-        elif from_addr:
-            params["from"] = formataddr((False, from_addr), charset="utf-8")
-
         if self.cc:
             # Handle our Carbon Copy Addresses
-            params["cc"] = ",".join([self._url_address(e) for e in self.cc])
+            params["cc"] = format_emails(self.cc, self.names)
 
         if self.bcc:
             # Handle our Blind Carbon Copy Addresses
-            params["bcc"] = ",".join([self._url_address(e) for e in self.bcc])
+            params["bcc"] = format_emails(self.bcc, self.names)
 
         if self.reply_to:
             # Handle our Reply-To Addresses
-            params["reply"] = ",".join(
-                [self._url_address(e) for e in self.reply_to]
-            )
+            params["reply"] = format_emails(self.reply_to, self.names)
 
-        # pull email suffix from username (if present)
-        user = None if not self.user else self.user.split("@")[0]
-
-        # Determine Authentication
-        auth = ""
+        # Determine Authentication. The whole login is written when there is no
+        # password, since what is ahead of the host is read as the password
+        # when ?user= is also set
+        user = self.user or ""
         if self.user and self.password:
-            auth = "{user}:{password}@".format(
-                user=NotifyEmail.quote(user, safe=""),
-                password=self.pprint(
-                    self.password, privacy, mode=PrivacyMode.Secret, safe=""
-                ),
-            )
-        elif user:
-            # user url
-            auth = "{user}@".format(
-                user=NotifyEmail.quote(user, safe=""),
-            )
+            # pull email suffix from username (if present)
+            user = self.user.split("@")[0]
+            if user != self.user:
+                # The login is a full email address. Keep all of it, since
+                # the mail server may not accept only the first part
+                params["user"] = self.user
 
         # Default Port setup
         default_port = SECURE_MODES[self.secure_mode]["default_port"]
@@ -934,45 +896,29 @@ class NotifyEmail(NotifyBase):
             and not self.targets[0][0]
         )
 
-        return "{schema}://{auth}{hostname}{port}/{targets}?{params}".format(
-            schema=self.secure_protocol if self.secure else self.protocol,
-            auth=auth,
-            # never encode hostname since we're expecting it to be a valid one
-            hostname=self.host,
-            port=(
-                ""
-                if self.port is None or self.port == default_port
-                else ":{}".format(self.port)
-            ),
+        # Return our constructed URL
+        return self.construct_url(
+            user=user,
+            password=self.password if self.user else None,
+            host=self.host,
+            # Our default port was filled in for us, so it is left out
+            port=None if self.port == default_port else self.port,
             targets=(
-                ""
-                if not has_targets
-                else "/".join(
-                    [
-                        NotifyEmail.quote(
-                            # A name holding a list delimiter (or @) is
-                            # quoted, so "Doe, Jane" isn't split apart when
-                            # the URL is read back; other names keep the
-                            # shorter Name:address form
-                            self._url_address(e[1], e[0])
-                            if e[0] and any(c in e[0] for c in ",;@")
-                            else "{}{}".format(
-                                "" if not e[0] else "{}:".format(e[0]), e[1]
-                            ),
-                            safe="",
-                        )
+                [
+                    *(
+                        format_email(e[1], e[0], short=True)
                         for e in self.targets
-                    ]
+                    ),
                     # Recipients that were dropped are written back too, so
                     # the URL still reads as having recipients rather than
                     # falling back to the sender's own address
-                    + [
-                        NotifyEmail.quote(target, safe="")
-                        for target in self.invalid_targets
-                    ]
-                )
+                    *self.invalid_targets,
+                ]
+                if has_targets
+                else None
             ),
-            params=NotifyEmail.urlencode(params, safe="*"),
+            params=params,
+            privacy=privacy,
         )
 
     @property
@@ -1018,9 +964,11 @@ class NotifyEmail(NotifyBase):
         # Commas and spaces at either end are ignored, the same as for
         # from=. YAML may hand us a number or similar; treat it as text
         from_addr = (
-            from_addr.strip(SENDER_TRIM) if isinstance(from_addr, str) else ""
+            from_addr.strip(EMAIL_DELIMITERS)
+            if isinstance(from_addr, str)
+            else ""
         )
-        name = str(name).strip(SENDER_TRIM)
+        name = str(name).strip(EMAIL_DELIMITERS)
 
         named = is_email(name)
         if not from_addr or (named and named["name"]):
@@ -1030,11 +978,7 @@ class NotifyEmail(NotifyBase):
 
         # name gives the sender's name. When from= holds a name of its
         # own, only its address is kept
-        sender = is_email(from_addr)
-        return formataddr(
-            (name, sender["full_email"] if sender else from_addr),
-            charset="utf-8",
-        )
+        return rename_sender(from_addr, name)
 
     @staticmethod
     def parse_url(url):
@@ -1058,9 +1002,9 @@ class NotifyEmail(NotifyBase):
         elif not is_hostname(
             results["host"], ipv4=False, ipv6=False, underscore=False
         ):
-            if is_email(NotifyEmail.unquote(results["host"])):
+            if is_email(results["host"]):
                 # Don't lose defined email addresses
-                results["targets"].append(NotifyEmail.unquote(results["host"]))
+                results["targets"].append(results["host"])
 
             # Clear invalid hosts so a later step can infer one.
             results["host"] = ""
@@ -1083,13 +1027,13 @@ class NotifyEmail(NotifyBase):
 
         # Get PGP Public Key Override (canonical name: pgppub=)
         if "pgppub" in results["qsd"] and results["qsd"]["pgppub"]:
-            results["pgp_key"] = NotifyEmail.unquote(
+            results["pgp_key"] = url_decode(
                 results["qsd"]["pgppub"], safe=":\\/", normalize=True
             )
 
         # Get PGP Private Key Override (canonical name: pgpprv=)
         if "pgpprv" in results["qsd"] and results["qsd"]["pgpprv"]:
-            results["pgp_privkey"] = NotifyEmail.unquote(
+            results["pgp_privkey"] = url_decode(
                 results["qsd"]["pgpprv"], safe=":\\/", normalize=True
             )
 
@@ -1118,19 +1062,19 @@ class NotifyEmail(NotifyBase):
 
         # Attempt to detect 'from' email address
         if "from" in results["qsd"] and len(results["qsd"]["from"]):
-            from_addr = NotifyEmail.unquote(results["qsd"]["from"])
+            from_addr = results["qsd"]["from"]
 
         if "name" in results["qsd"] and len(results["qsd"]["name"]):
             # The deprecated name= is folded into the sender here, so the
             # parsed results already hold it
             from_addr = NotifyEmail.named_sender(
-                from_addr, NotifyEmail.unquote(results["qsd"]["name"])
+                from_addr, results["qsd"]["name"]
             )
 
         # Store SMTP Host if specified
         if "smtp" in results["qsd"] and len(results["qsd"]["smtp"]):
             # Extract the smtp server
-            smtp_host = NotifyEmail.unquote(results["qsd"]["smtp"])
+            smtp_host = results["qsd"]["smtp"]
 
         if "mode" in results["qsd"] and len(results["qsd"]["mode"]):
             # Extract the security mode override.
@@ -1153,10 +1097,7 @@ class NotifyEmail(NotifyBase):
 
         # Add our Meta Headers that the user can provide with their outbound
         # emails
-        results["headers"] = {
-            NotifyBase.unquote(x): NotifyBase.unquote(y)
-            for x, y in results["qsd+"].items()
-        }
+        results["headers"] = results["qsd+"]
 
         return results
 

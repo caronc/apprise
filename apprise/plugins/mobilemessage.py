@@ -55,7 +55,6 @@ import requests
 from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
-from ..url import PrivacyMode
 from ..utils.json import requests_json_payload
 from ..utils.parse import (
     is_phone_no,
@@ -529,22 +528,14 @@ class NotifyMobileMessage(NotifyBase):
         if self.ref:
             params["ref"] = self.ref
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        return (
-            "{schema}://{user}:{password}@{source}/{targets}?{params}".format(
-                schema=self.secure_protocol[0],
-                user=NotifyMobileMessage.quote(self.user, safe=""),
-                password=self.pprint(
-                    self.password, privacy, mode=PrivacyMode.Secret, safe=""
-                ),
-                source=NotifyMobileMessage.quote(self.source, safe=""),
-                targets="/".join(
-                    NotifyMobileMessage.quote(x, safe="") for x in self.targets
-                ),
-                params=NotifyMobileMessage.urlencode(params),
-            )
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.user,
+            password=self.password,
+            host=self.source,
+            targets=self.targets,
+            params=params,
+            privacy=privacy,
         )
 
     @property
@@ -582,19 +573,17 @@ class NotifyMobileMessage(NotifyBase):
 
         # 'from' keeps the Sender ID separate in YAML configurations
         if "from" in results["qsd"] and len(results["qsd"]["from"]):
-            results["source"] = NotifyMobileMessage.unquote(
-                results["qsd"]["from"]
-            )
+            results["source"] = results["qsd"]["from"]
 
             # The hostname is a target in this case
             results["targets"] = [
-                *NotifyMobileMessage.parse_phone_no(results["host"]),
+                *parse_phone_no(results["host"]),
                 *NotifyMobileMessage.split_path(results["fullpath"]),
             ]
 
         else:
             # The hostname is our Sender ID
-            results["source"] = NotifyMobileMessage.unquote(results["host"])
+            results["source"] = results["host"]
 
             # Everything left in the path is a target
             results["targets"] = NotifyMobileMessage.split_path(
@@ -603,9 +592,7 @@ class NotifyMobileMessage(NotifyBase):
 
         # 'to' adds recipients from a query or YAML configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifyMobileMessage.parse_phone_no(
-                results["qsd"]["to"]
-            )
+            results["targets"] += parse_phone_no(results["qsd"]["to"])
 
         # Get Unicode Flag
         if "unicode" in results["qsd"] and len(results["qsd"]["unicode"]):
@@ -617,12 +604,10 @@ class NotifyMobileMessage(NotifyBase):
 
         # Get our maximum message part count
         if "max_parts" in results["qsd"] and len(results["qsd"]["max_parts"]):
-            results["max_parts"] = NotifyMobileMessage.unquote(
-                results["qsd"]["max_parts"]
-            )
+            results["max_parts"] = results["qsd"]["max_parts"]
 
         # Get our custom reference
         if "ref" in results["qsd"] and len(results["qsd"]["ref"]):
-            results["ref"] = NotifyMobileMessage.unquote(results["qsd"]["ref"])
+            results["ref"] = results["qsd"]["ref"]
 
         return results

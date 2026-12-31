@@ -1,4 +1,3 @@
-#
 # BSD 2-Clause License
 #
 # Apprise - Push Notification Library.
@@ -65,7 +64,7 @@ from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
 from ..url import PrivacyMode
 from ..utils.json import requests_json_payload
-from ..utils.parse import parse_list, validate_regex
+from ..utils.parse import parse_list, url_decode, validate_regex
 from .base import NotifyBase
 
 
@@ -461,30 +460,15 @@ class NotifyWPush(NotifyBase):
         if self.click_url:
             params["url"] = self.click_url
 
-        # Add standard Apprise options such as verify and format
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        # Mask the API Key when privacy mode is active
-        apikey_str = self.pprint(
-            self.apikey, privacy, mode=PrivacyMode.Secret, safe=""
-        )
-
-        if self.topics:
-            # One or more topics: include them in the URL path
-            return "{schema}://{apikey}/{targets}/?{params}".format(
-                schema=self.secure_protocol,
-                apikey=apikey_str,
-                targets="/".join(
-                    NotifyWPush.quote(t, safe="") for t in self.topics
-                ),
-                params=NotifyWPush.urlencode(params),
-            )
-
-        # No topics produce a simple personal notification URL
-        return "{schema}://{apikey}/?{params}".format(
-            schema=self.secure_protocol,
-            apikey=apikey_str,
-            params=NotifyWPush.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            host=self.pprint(
+                self.apikey, privacy, mode=PrivacyMode.Secret, quote=False
+            ),
+            # No topics produce a simple personal notification URL
+            targets=self.topics,
+            params=params,
+            privacy=privacy,
         )
 
     @staticmethod
@@ -497,42 +481,38 @@ class NotifyWPush(NotifyBase):
 
         # Prefer ?apikey= query parameter over the URL host field
         if "apikey" in results["qsd"] and results["qsd"]["apikey"]:
-            results["apikey"] = NotifyWPush.unquote(results["qsd"]["apikey"])
+            results["apikey"] = results["qsd"]["apikey"]
         else:
-            results["apikey"] = NotifyWPush.unquote(results["host"])
+            results["apikey"] = results["host"]
 
         # Collect topic codes from the URL path
         results["targets"] = NotifyWPush.split_path(results["fullpath"])
 
         # ?to= adds comma- or space-separated topics
         if "to" in results["qsd"] and results["qsd"]["to"]:
-            results["targets"] += NotifyWPush.parse_list(results["qsd"]["to"])
+            results["targets"] += parse_list(results["qsd"]["to"])
 
         # ?topic_code= mirrors WPUSH's own API field name
         if "topic_code" in results["qsd"] and results["qsd"]["topic_code"]:
-            results["targets"] += NotifyWPush.parse_list(
-                results["qsd"]["topic_code"]
-            )
+            results["targets"] += parse_list(results["qsd"]["topic_code"])
 
         # ?topic= is another alias for topic targets
         if "topic" in results["qsd"] and results["qsd"]["topic"]:
-            results["targets"] += NotifyWPush.parse_list(
-                results["qsd"]["topic"]
-            )
+            results["targets"] += parse_list(results["qsd"]["topic"])
 
         # Pass channels to __init__ for splitting and validation
         if "channel" in results["qsd"] and results["qsd"]["channel"]:
-            results["channel"] = NotifyWPush.unquote(results["qsd"]["channel"])
+            results["channel"] = results["qsd"]["channel"]
 
         # Accept ?option=, but prefer ?group= when both are set
         if "option" in results["qsd"] and results["qsd"]["option"]:
-            results["group"] = NotifyWPush.unquote(results["qsd"]["option"])
+            results["group"] = results["qsd"]["option"]
         if "group" in results["qsd"] and results["qsd"]["group"]:
-            results["group"] = NotifyWPush.unquote(results["qsd"]["group"])
+            results["group"] = results["qsd"]["group"]
 
         # Extract the optional click-through link from ?url=
         if "url" in results["qsd"] and results["qsd"]["url"]:
-            results["click_url"] = NotifyWPush.unquote(results["qsd"]["url"])
+            results["click_url"] = results["qsd"]["url"]
 
         return results
 
@@ -558,7 +538,7 @@ class NotifyWPush(NotifyBase):
                 return NotifyWPush.parse_url(
                     "{schema}://{apikey}/?{params}".format(
                         schema=NotifyWPush.secure_protocol,
-                        apikey=NotifyWPush.unquote(key.group("apikey")),
+                        apikey=url_decode(key.group("apikey")),
                         params=params,
                     )
                 )

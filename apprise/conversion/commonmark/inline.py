@@ -33,6 +33,8 @@ from functools import lru_cache
 import re
 import unicodedata
 
+from ...utils.format import MARKDOWN_BLANK_LINE_RE
+
 # Keep related constants together and define dependent patterns afterward.
 
 # CommonMark ASCII punctuation; Unicode categories cover other characters.
@@ -56,6 +58,27 @@ MIN_SCAN_ALLOWANCE = 256
 # A CommonMark autolink scheme: a letter followed by 1-31 more letters,
 # digits, "+", "-", or "." -- 2 to 32 characters before the ":".
 _AUTOLINK_SCHEME_RE = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]{1,31}:")
+
+# What may follow the ">" of an address, on the same line or the next one: the
+# end of the link, the start of a title, or nothing yet
+_AFTER_ADDRESS_RE = re.compile(
+    r"[ \t]*(?:(?:\r\n?|\n)[ \t]*)?(?:([)\"'(])|\Z)"
+)
+
+# An escaped character, or a backslash that the next chunk may complete. A
+# backslash does not hide the end of a line.
+_ESCAPED_PATTERN = r"\\(?:[^\r\n]|\Z)"
+
+# An escaped character, a ">" that ends an address, or a blank line
+_ADDRESS_END_RE = re.compile(
+    rf"{_ESCAPED_PATTERN}|>{_AFTER_ADDRESS_RE.pattern}"
+    rf"|{MARKDOWN_BLANK_LINE_RE.pattern}"
+)
+
+# An escaped character, one that may end a title, or a blank line
+_TITLE_END_RE = re.compile(
+    rf"{_ESCAPED_PATTERN}|[\"')]|{MARKDOWN_BLANK_LINE_RE.pattern}"
+)
 
 # Escape these CommonMark characters when they must remain literal.
 _COMMONMARK_LITERAL_CHARS = "\\`*_[]()<>"
@@ -372,22 +395,77 @@ def _commonmark_escape_literal(text):
     )
 
 
-def _scan_angle_terminator(text, start, n):
-    """Find ``>)`` or report a trailing ``>`` split from the next chunk."""
-    k = start
-    while k < n:
-        if text[k] == "\\" and k + 1 < n:
-            # Skip escape sequences -- they cannot be the terminator.
-            k += 2
-            continue
-        if text[k] == ">":
-            if k + 1 < n and text[k + 1] == ")":
-                return k, False
-            if k + 1 == n:
-                # Unescaped ">" is the last character of this chunk.
-                return None, True
-        k += 1
-    return None, False
+def _commonmark_link_rest(text, i, pending):
+    """Return where a ``<address>`` link that was cut in two ends.
+
+    - ``pending`` says which part of the link comes first, and is updated
+      when the link is still not finished at the end of ``text``:
+
+      - ``in_link_dest``: the address, up to its ``>``.
+      - ``dest_gt``: set as well when only the ``>`` was seen so far.
+      - ``in_title``: the title, up to this closing character.
+      - ``in_escape``: set as well when the first character is escaped.
+
+    - A ``>`` ends the address only if a ``)`` or a title comes next. Spaces
+      and one line break may come between them.
+    - A blank line ends the paragraph, so the link was never finished.
+    - The ``)`` after a title is left for the caller, as it is plain text.
+    """
+    if i >= len(text):
+        # There is nothing to read yet
+        return i
+
+    if pending.pop("in_escape", False) and text[i] not in "\r\n":
+        # The backslash before this character was in the last chunk
+        i += 1
+
+    closer = pending.pop("in_title", None)
+    if closer is None:
+        match = None
+        del pending["in_link_dest"]
+        if pending.pop("dest_gt", False):
+            # The ">" was the last thing seen, so look at what follows it
+            match = _AFTER_ADDRESS_RE.match(text, i)
+
+        if not match:
+            # Find the end of the address, stepping over escaped characters
+            for found in _ADDRESS_END_RE.finditer(text, i):
+                if found[0][0] == ">":
+                    match = found
+                    break
+
+                if found[0][0] != "\\":
+                    # A blank line
+                    return found.end()
+
+                if found[0] == "\\":
+                    pending["in_escape"] = True
+
+        if not match or not match[1]:
+            # The link goes on in the next chunk
+            pending["in_link_dest"] = True
+            if match:
+                pending["dest_gt"] = True
+
+            return len(text)
+
+        i = match.end()
+        if match[1] == ")":
+            # There is no title
+            return i
+
+        closer = ")" if match[1] == "(" else match[1]
+
+    # Find the end of the title
+    for found in _TITLE_END_RE.finditer(text, i):
+        if found[0] == closer or found[0][0] in "\r\n":
+            return found.end()
+
+        if found[0] == "\\":
+            pending["in_escape"] = True
+
+    pending["in_title"] = closer
+    return len(text)
 
 
 # These checks depend only on their arguments, so their results are safe to

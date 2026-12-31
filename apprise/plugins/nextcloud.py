@@ -25,7 +25,6 @@
 # ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 # POSSIBILITY OF SUCH DAMAGE.
 
-from itertools import chain
 import re
 from typing import Any, Optional
 
@@ -34,7 +33,6 @@ import requests
 from ..common import NotifyType, PersistentStoreMode
 from ..exception import AppriseImproperlyConfigured, ApprisePluginException
 from ..locale import gettext_lazy as _
-from ..url import PrivacyMode
 from ..utils.json import requests_json_payload
 from ..utils.parse import parse_list
 from .base import NotifyBase
@@ -580,50 +578,18 @@ class NotifyNextcloud(NotifyBase):
         if self.url_prefix.rstrip("/"):
             params["url_prefix"] = self.url_prefix
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        # Determine Authentication
-        auth = ""
-        if self.user and self.password:
-            auth = "{user}:{password}@".format(
-                user=NotifyNextcloud.quote(self.user, safe=""),
-                password=self.pprint(
-                    self.password, privacy, mode=PrivacyMode.Secret, safe=""
-                ),
-            )
-        elif self.user:
-            auth = "{user}@".format(
-                user=NotifyNextcloud.quote(self.user, safe=""),
-            )
-
         group_prefix = self.template_tokens["target_group"]["prefix"]
         user_prefix = self.template_tokens["target_user"]["prefix"]
 
-        default_port = 443 if self.secure else 80
-        return "{schema}://{auth}{hostname}{port}/{targets}?{params}".format(
-            schema=self.secure_protocol if self.secure else self.protocol,
-            auth=auth,
-            # never encode hostname since we're expecting it to be a
-            # valid one
-            hostname=self.host,
-            port=(
-                ""
-                if self.port is None or self.port == default_port
-                else f":{self.port}"
-            ),
-            targets="/".join(
-                [
-                    NotifyNextcloud.quote(x, safe=(group_prefix + user_prefix))
-                    for x in chain(
-                        # Groups are prefixed with a pound/hashtag symbol
-                        [f"{group_prefix}{x}" for x in self.groups],
-                        # Users
-                        [f"{user_prefix}{x}" for x in self.targets],
-                    )
-                ]
-            ),
-            params=NotifyNextcloud.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            # Groups are prefixed with a pound/hashtag symbol
+            targets=[
+                *(f"{group_prefix}{x}" for x in self.groups),
+                *(f"{user_prefix}{x}" for x in self.targets),
+            ],
+            params=params,
+            privacy=privacy,
         )
 
     def __len__(self):
@@ -646,29 +612,20 @@ class NotifyNextcloud(NotifyBase):
 
         # The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifyNextcloud.parse_list(
-                results["qsd"]["to"]
-            )
+            results["targets"] += parse_list(results["qsd"]["to"])
 
         # Allow users to over-ride the Nextcloud version being used
         if "version" in results["qsd"] and len(results["qsd"]["version"]):
-            results["version"] = NotifyNextcloud.unquote(
-                results["qsd"]["version"]
-            )
+            results["version"] = results["qsd"]["version"]
 
         # Support URL Prefixes
         if "url_prefix" in results["qsd"] and len(
             results["qsd"]["url_prefix"]
         ):
-            results["url_prefix"] = NotifyNextcloud.unquote(
-                results["qsd"]["url_prefix"]
-            )
+            results["url_prefix"] = results["qsd"]["url_prefix"]
 
         # Add our headers that the user can potentially over-ride if they wish
-        # to to our returned result set and tidy entries by unquoting them
-        results["headers"] = {
-            NotifyNextcloud.unquote(x): NotifyNextcloud.unquote(y)
-            for x, y in results["qsd+"].items()
-        }
+        # to our returned result set
+        results["headers"] = results["qsd+"]
 
         return results

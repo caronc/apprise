@@ -104,7 +104,7 @@ def test_attach_http_encoded_path():
     assert attach.fullpath == "/api/v4/projects/my%2Frepo/files/a%2Fb.txt"
 
     # url() does not encode the path a second time
-    assert attach.url().startswith(url + "?")
+    assert attach.url().split("?")[0] == url
 
 
 def test_attach_http_query_string_dictionary():

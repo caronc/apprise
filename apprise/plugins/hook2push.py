@@ -318,22 +318,15 @@ class NotifyHook2Push(NotifyBase):
         if self.click:
             params["click"] = self.click
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        secret = ""
-        if self.secret:
-            secret = "{}@".format(
-                self.pprint(
-                    self.secret, privacy, mode=PrivacyMode.Secret, safe=""
-                )
-            )
-
-        return "{schema}://{secret}{token}/?{params}".format(
-            schema=self.secure_protocol,
-            secret=secret,
-            token=self.pprint(self.token, privacy, safe=""),
-            params=NotifyHook2Push.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.secret
+            and self.pprint(
+                self.secret, privacy, mode=PrivacyMode.Secret, quote=False
+            ),
+            host=self.pprint(self.token, privacy, quote=False),
+            params=params,
+            privacy=privacy,
         )
 
     @staticmethod
@@ -347,21 +340,19 @@ class NotifyHook2Push(NotifyBase):
 
         # Support ?token= and ?secret= so they can be set in yaml
         if "token" in results["qsd"] and results["qsd"]["token"]:
-            results["token"] = NotifyHook2Push.unquote(results["qsd"]["token"])
+            results["token"] = results["qsd"]["token"]
 
         else:
-            results["token"] = NotifyHook2Push.unquote(results["host"])
+            results["token"] = results["host"]
 
         if "secret" in results["qsd"] and results["qsd"]["secret"]:
-            results["secret"] = NotifyHook2Push.unquote(
-                results["qsd"]["secret"]
-            )
+            results["secret"] = results["qsd"]["secret"]
 
         elif results.get("user"):
-            results["secret"] = NotifyHook2Push.unquote(results["user"])
+            results["secret"] = results["user"]
 
         if "click" in results["qsd"] and results["qsd"]["click"]:
-            results["click"] = NotifyHook2Push.unquote(results["qsd"]["click"])
+            results["click"] = results["qsd"]["click"]
 
         if "urgent" in results["qsd"] and results["qsd"]["urgent"]:
             results["urgent"] = parse_bool(results["qsd"]["urgent"])

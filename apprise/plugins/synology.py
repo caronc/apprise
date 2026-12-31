@@ -35,7 +35,6 @@ from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
 from ..utils.json import requests_json_payload
 from ..utils.parse import (
-    URL_ENCODED_PATH_SAFE_CHARS,
     URL_SEGMENT_SAFE_CHARS,
 )
 from .base import NotifyBase
@@ -200,40 +199,17 @@ class NotifySynology(NotifyBase):
         if self.file_url:
             params["file_url"] = self.file_url
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
         # Append our headers into our parameters
         params.update(self.url_kwargs("+", self.headers, privacy))
 
-        # Determine Authentication
-        auth = self.url_auth(privacy)
+        # Our token is ahead of the path, which is still encoded
+        token = self.pprint(self.token, privacy, safe="")
 
-        default_port = 443 if self.secure else 80
-
-        return (
-            "{schema}://{auth}{hostname}{port}/{token}"
-            "{fullpath}?{params}".format(
-                schema=self.secure_protocol if self.secure else self.protocol,
-                auth=auth,
-                # never encode hostname since we're expecting it to be a valid
-                # one
-                hostname=self.host,
-                port=(
-                    ""
-                    if self.port is None or self.port == default_port
-                    else f":{self.port}"
-                ),
-                token=self.pprint(self.token, privacy, safe=""),
-                fullpath=(
-                    NotifySynology.quote(
-                        self.fullpath, safe=URL_ENCODED_PATH_SAFE_CHARS
-                    )
-                    if self.fullpath
-                    else "/"
-                ),
-                params=NotifySynology.urlencode(params),
-            )
+        # Return our constructed URL
+        return self.construct_url(
+            fullpath=f"/{token}{self.fullpath or '/'}",
+            params=params,
+            privacy=privacy,
         )
 
     def send(
@@ -380,18 +356,15 @@ class NotifySynology(NotifyBase):
             return results
 
         # Add our headers that the user can potentially over-ride if they wish
-        # to to our returned result set and tidy entries by unquoting them
-        results["headers"] = {
-            NotifySynology.unquote(x): NotifySynology.unquote(y)
-            for x, y in results["qsd+"].items()
-        }
+        # to our returned result set
+        results["headers"] = results["qsd+"]
 
         # Set our token if found as an argument
         if "token" in results["qsd"] and len(results["qsd"]["token"]):
-            results["token"] = NotifySynology.unquote(results["qsd"]["token"])
+            results["token"] = results["qsd"]["token"]
 
         else:
-            # Get unquoted entries
+            # Get our path entries
             entries = NotifySynology.split_path(results["fullpath"])
             if entries:
                 # Pop the first element
@@ -412,8 +385,6 @@ class NotifySynology(NotifyBase):
 
         # Set upload/file_url if not otherwise set
         if "file_url" in results["qsd"] and len(results["qsd"]["file_url"]):
-            results["file_url"] = NotifySynology.unquote(
-                results["qsd"]["file_url"]
-            )
+            results["file_url"] = results["qsd"]["file_url"]
 
         return results

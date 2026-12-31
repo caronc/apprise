@@ -669,6 +669,47 @@ def test_plugin_ses_long_headers(mock_post):
     assert "Cc" not in message
 
 
+@pytest.mark.parametrize(
+    "sender, reply, reply_name",
+    (
+        # The reply address keeps its own name
+        ("O'Brien <ops+alerts@b.ca>", "Support <help@c.ca>", "Support"),
+        ("Zoë <ops@b.ca>", "Hélène <help@c.ca>", "Hélène"),
+        # The sender's name is used when the reply address has none
+        ("Ops <ops@b.ca>", "help@c.ca", "Ops"),
+    ),
+)
+@mock.patch("requests.post")
+def test_plugin_ses_sender_and_reply(mock_post, sender, reply, reply_name):
+    """The sender and reply address reach Amazon as they were given."""
+    mock_post.return_value = mock.Mock(
+        content=AWS_SES_GOOD_RESPONSE, status_code=requests.codes.ok
+    )
+    obj = NotifySES(
+        access_key_id=TEST_ACCESS_KEY_ID,
+        secret_access_key=TEST_ACCESS_KEY_SECRET,
+        region_name=TEST_REGION,
+        from_addr=sender,
+        reply_to=reply,
+        targets=["recipient@example.com"],
+    )
+    assert obj.send(body="test") is True
+
+    def read(value):
+        """Returns the name and address held in a header."""
+        name, address = parseaddr(value)
+        return str(make_header(decode_header(name))), address
+
+    payload = parse_qs(mock_post.call_args[1]["data"])
+    message = message_from_bytes(
+        base64.b64decode(payload["RawMessage.Data"][0])
+    )
+    expected = parseaddr(sender)
+    assert read(payload["Source"][0]) == expected
+    assert read(message["From"]) == expected
+    assert read(message["Reply-To"]) == (reply_name, "help@c.ca")
+
+
 @mock.patch("requests.post")
 def test_plugin_ses_broken_characters(mock_post):
     """Half of an emoji is replaced instead of losing the email."""
@@ -688,7 +729,7 @@ def test_plugin_ses_broken_characters(mock_post):
     assert obj.send(title="Title \ud83d", body="Body \ud83d") is True
 
     payload = parse_qs(mock_post.call_args[1]["data"])
-    assert payload["Source"] == ["Joe %3F <sender@example.com>"]
+    assert payload["Source"] == ["Joe ? <sender@example.com>"]
 
     message = message_from_bytes(
         base64.b64decode(payload["RawMessage.Data"][0])
@@ -901,7 +942,7 @@ def test_plugin_ses_cc_names():
     assert obj.names["plain@example.com"] is False
 
     url = obj.url()
-    assert "Chris%3Al2g%40nuxref.com" in url
+    assert "Chris:l2g%40nuxref.com" in url
 
     # The names survive a round trip through url()
     obj2 = Apprise.instantiate(url)

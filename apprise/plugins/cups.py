@@ -268,33 +268,23 @@ class NotifyCUPS(NotifyIPP):
         # The mode is always written so a reload never has to guess it
         params = {"mode": self.mode}
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        # Each printer is its own path entry
-        targets = "".join(
-            NotifyCUPS.quote(x, safe="") + "/" for x in self.targets
-        )
-
         if self.mode == CUPSMode.LOCAL:
-            return "{schema}://{targets}?{params}".format(
+            # Return our constructed URL
+            return self.construct_url(
+                # There is no server; the first printer takes the host's place
                 schema=self.protocol,
-                targets=targets,
-                params=NotifyCUPS.urlencode(params),
+                user="",
+                host="",
+                targets=self.targets,
+                params=params,
+                privacy=privacy,
             )
 
-        return "{schema}://{auth}{hostname}{port}/{targets}?{params}".format(
-            schema=self.secure_protocol if self.secure else self.protocol,
-            auth=self.url_auth(privacy),
-            # never encode hostname since we're expecting it to be a valid one
-            hostname=self.host,
-            port=(
-                ""
-                if self.port is None or self.port == self.default_port
-                else f":{self.port}"
-            ),
-            targets=targets,
-            params=NotifyCUPS.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            targets=self.targets,
+            params=params,
+            privacy=privacy,
         )
 
     def __len__(self) -> int:
@@ -397,7 +387,7 @@ class NotifyCUPS(NotifyIPP):
         host = results["host"] or ""
         if "mode" in results["qsd"] and results["qsd"]["mode"]:
             # An explicit mode wins
-            mode = NotifyCUPS.unquote(results["qsd"]["mode"]).lower()
+            mode = results["qsd"]["mode"].lower()
 
         else:
             # A dot, an IP address or localhost means the host is a server
@@ -419,7 +409,7 @@ class NotifyCUPS(NotifyIPP):
         if CUPSMode.LOCAL.startswith(mode):
             # The host is the first printer on this computer.  The socket
             # needs no port or login, so none is kept.
-            targets = ([NotifyCUPS.unquote(host)] if host else []) + targets
+            targets = ([host] if host else []) + targets
             results["host"] = None
             results["port"] = None
             results["user"] = None

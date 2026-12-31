@@ -242,10 +242,8 @@ class NotifyGnome(NotifyBase):
             ),
         }
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        return f"{self.protocol}://?{NotifyGnome.urlencode(params)}"
+        # Return our constructed URL
+        return self.construct_url(host="", params=params, privacy=privacy)
 
     @staticmethod
     def parse_url(url):
@@ -269,11 +267,9 @@ class NotifyGnome(NotifyBase):
         # so that it is consistent with some of the other plugins
         if "priority" in results["qsd"] and len(results["qsd"]["priority"]):
             # We intentionally store the priority in the urgency section
-            results["urgency"] = NotifyGnome.unquote(
-                results["qsd"]["priority"]
-            )
+            results["urgency"] = results["qsd"]["priority"]
 
         if "urgency" in results["qsd"] and len(results["qsd"]["urgency"]):
-            results["urgency"] = NotifyGnome.unquote(results["qsd"]["urgency"])
+            results["urgency"] = results["qsd"]["urgency"]
 
         return results

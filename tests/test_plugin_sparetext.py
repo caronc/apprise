@@ -161,7 +161,7 @@ apprise_url_tests = (
             # Choose the phone that sends
             "instance": NotifySparetext,
             "privacy_url": (
-                f"sparetext://s...a/+12025550123?batch=yes&device={DEVICE}"
+                f"sparetext://s...a/+12025550123/?batch=yes&device={DEVICE}"
             ),
             "requests_response_code": requests.codes.accepted,
             "requests_response_text": OK,
@@ -180,7 +180,7 @@ apprise_url_tests = (
             # One request per phone number
             "instance": NotifySparetext,
             "privacy_url": (
-                "sparetext://s...a/+12025550123/+12025550124?batch=no"
+                "sparetext://s...a/+12025550123/+12025550124/?batch=no"
             ),
             "requests_response_code": requests.codes.accepted,
             "requests_response_text": OK,
@@ -292,7 +292,7 @@ apprise_url_tests = (
             # A private server; the API Key leads the path
             "instance": NotifySparetext,
             "privacy_url": (
-                "sparetext://localhost/s...a/+12025550123?batch=yes"
+                "sparetext://localhost/s...a/+12025550123/?batch=yes"
                 "&mode=private"
             ),
             "requests_response_code": requests.codes.accepted,
@@ -428,7 +428,7 @@ def test_plugin_sparetext_edge_cases(mock_post):
 
     # Verify our URL looks good
     assert obj.url().startswith(
-        f"sparetext://{APIKEY}/+12025550123/12025550124/12"
+        f"sparetext://{APIKEY}/+12025550123/12025550124/12/"
         f"?batch=yes&device={DEVICE}"
     )
 

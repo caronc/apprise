@@ -781,14 +781,6 @@ class NotifySignalAPI(NotifyBase):
             "status": "yes" if self.status else "no",
         }
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        # Determine Authentication
-        auth = self.url_auth(privacy)
-
-        default_port = 443 if self.secure else 80
-
         # So we can strip out our own phone (if present); create a copy of our
         # targets
         if len(self.targets) == 1 and self.source in self.targets:
@@ -803,21 +795,11 @@ class NotifySignalAPI(NotifyBase):
             # Remove group. prefix as well
             targets = [f"@{x[6:]}" if x[0] != "+" else x for x in self.targets]
 
-        return "{schema}://{auth}{hostname}{port}/{src}/{dst}?{params}".format(
-            schema=self.secure_protocol if self.secure else self.protocol,
-            auth=auth,
-            # never encode hostname since we're expecting it to be a valid one
-            hostname=self.host,
-            port=(
-                ""
-                if self.port is None or self.port == default_port
-                else f":{self.port}"
-            ),
-            src=self.source,
-            dst="/".join(
-                [NotifySignalAPI.quote(x, safe="@+") for x in targets]
-            ),
-            params=NotifySignalAPI.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            targets=[self.source, *targets],
+            params=params,
+            privacy=privacy,
         )
 
     def __len__(self):
@@ -844,15 +826,15 @@ class NotifySignalAPI(NotifyBase):
             # We're done early as we couldn't load the results
             return results
 
-        # Get our entries; split_path() looks after unquoting content for us
+        # Get our entries; split_path() decodes each one for us
         # by default
         results["targets"] = NotifySignalAPI.split_path(results["fullpath"])
 
         # The hostname is our authentication key
-        results["apikey"] = NotifySignalAPI.unquote(results["host"])
+        results["apikey"] = results["host"]
 
         if "from" in results["qsd"] and len(results["qsd"]["from"]):
-            results["source"] = NotifySignalAPI.unquote(results["qsd"]["from"])
+            results["source"] = results["qsd"]["from"]
 
         elif results["targets"]:
             # The from phone no is the first entry in the list otherwise
@@ -861,9 +843,7 @@ class NotifySignalAPI(NotifyBase):
         # Support the 'to' variable so that we can support targets this way too
         # The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifySignalAPI.parse_phone_no(
-                results["qsd"]["to"]
-            )
+            results["targets"] += parse_phone_no(results["qsd"]["to"])
 
         # Get Batch Mode Flag
         results["batch"] = parse_bool(results["qsd"].get("batch", False))

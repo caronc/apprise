@@ -320,14 +320,12 @@ class NotifyAmonit(NotifyBase):
         if self.alias:
             params["alias"] = self.alias
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        return "{schema}://{token}@{instance}/?{params}".format(
-            schema=self.secure_protocol,
-            token=self.pprint(self.token, privacy, safe=""),
-            instance=self.instance,
-            params=NotifyAmonit.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.pprint(self.token, privacy, quote=False),
+            host=self.instance,
+            params=params,
+            privacy=privacy,
         )
 
     @staticmethod
@@ -340,25 +338,21 @@ class NotifyAmonit(NotifyBase):
             return results
 
         # Our token is kept in front of the instance
-        results["token"] = NotifyAmonit.unquote(results["user"])
-        results["instance"] = NotifyAmonit.unquote(results["host"])
+        results["token"] = results["user"]
+        results["instance"] = results["host"]
 
         # Support ?token= and ?instance= for an easier yaml configuration
         if "token" in results["qsd"] and results["qsd"]["token"]:
-            results["token"] = NotifyAmonit.unquote(results["qsd"]["token"])
+            results["token"] = results["qsd"]["token"]
 
         if "instance" in results["qsd"] and results["qsd"]["instance"]:
-            results["instance"] = NotifyAmonit.unquote(
-                results["qsd"]["instance"]
-            )
+            results["instance"] = results["qsd"]["instance"]
 
         if "priority" in results["qsd"] and results["qsd"]["priority"]:
-            results["priority"] = NotifyAmonit.unquote(
-                results["qsd"]["priority"]
-            )
+            results["priority"] = results["qsd"]["priority"]
 
         if "alias" in results["qsd"] and results["qsd"]["alias"]:
-            results["alias"] = NotifyAmonit.unquote(results["qsd"]["alias"])
+            results["alias"] = results["qsd"]["alias"]
 
         return results
 

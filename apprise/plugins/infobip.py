@@ -383,18 +383,13 @@ class NotifyInfobip(NotifyBase):
         if self.source:
             params["from"] = self.source
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        return "{schema}://{apikey}@{host}/{targets}?{params}".format(
-            schema=self.secure_protocol,
-            apikey=self.pprint(self.apikey, privacy, safe=""),
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.pprint(self.apikey, privacy, quote=False),
             host=self.host,
-            targets="/".join(
-                NotifyInfobip.quote(x, safe="+")
-                for x in (self.targets + self.invalid_targets)
-            ),
-            params=NotifyInfobip.urlencode(params),
+            targets=self.targets + self.invalid_targets,
+            params=params,
+            privacy=privacy,
         )
 
     @staticmethod
@@ -407,23 +402,21 @@ class NotifyInfobip(NotifyBase):
             return results
 
         # Our API Key sits before the Base URL
-        results["apikey"] = NotifyInfobip.unquote(results["user"])
+        results["apikey"] = results["user"]
 
         # Allow the API Key to be given as ?key= instead
         if results["qsd"].get("key"):
-            results["apikey"] = NotifyInfobip.unquote(results["qsd"]["key"])
+            results["apikey"] = results["qsd"]["key"]
 
         # Our phone numbers are in the path
         results["targets"] = NotifyInfobip.split_path(results["fullpath"])
 
         # Support ?to= for targets
         if results["qsd"].get("to"):
-            results["targets"] += NotifyInfobip.parse_phone_no(
-                results["qsd"]["to"]
-            )
+            results["targets"] += parse_phone_no(results["qsd"]["to"])
 
         # Support ?from= for the sender
         if results["qsd"].get("from"):
-            results["source"] = NotifyInfobip.unquote(results["qsd"]["from"])
+            results["source"] = results["qsd"]["from"]
 
         return results

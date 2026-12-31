@@ -364,16 +364,13 @@ class NotifyD7Networks(NotifyBase):
         if self.source:
             params["source"] = self.source
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        return "{schema}://{token}@{targets}/?{params}".format(
-            schema=self.secure_protocol,
-            token=self.pprint(self.token, privacy, safe=""),
-            targets="/".join(
-                [NotifyD7Networks.quote(x, safe="") for x in self.targets]
-            ),
-            params=NotifyD7Networks.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.pprint(self.token, privacy, quote=False),
+            host="",
+            targets=self.targets,
+            params=params,
+            privacy=privacy,
         )
 
     @property
@@ -402,32 +399,26 @@ class NotifyD7Networks(NotifyBase):
             return results
 
         if "token" in results["qsd"] and len(results["qsd"]["token"]):
-            results["token"] = NotifyD7Networks.unquote(
-                results["qsd"]["token"]
-            )
+            results["token"] = results["qsd"]["token"]
 
         elif results["user"]:
-            results["token"] = NotifyD7Networks.unquote(results["user"])
+            results["token"] = results["user"]
 
             if results["password"]:
                 # Support token containing a colon (:)
-                results["token"] += ":" + NotifyD7Networks.unquote(
-                    results["password"]
-                )
+                results["token"] += ":" + results["password"]
 
         elif results["password"]:
             # Support token starting with a colon (:)
-            results["token"] = ":" + NotifyD7Networks.unquote(
-                results["password"]
-            )
+            results["token"] = ":" + results["password"]
 
         # Initialize our targets
         results["targets"] = []
 
         # The store our first target stored in the hostname
-        results["targets"].append(NotifyD7Networks.unquote(results["host"]))
+        results["targets"].append(results["host"])
 
-        # Get our entries; split_path() looks after unquoting content for us
+        # Get our entries; split_path() decodes each one for us
         # by default
         results["targets"].extend(
             NotifyD7Networks.split_path(results["fullpath"])
@@ -442,19 +433,13 @@ class NotifyD7Networks(NotifyBase):
         # Support the 'to' variable so that we can support targets this way too
         # The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifyD7Networks.parse_phone_no(
-                results["qsd"]["to"]
-            )
+            results["targets"] += parse_phone_no(results["qsd"]["to"])
 
         # Support the 'from' and source variable
         if "from" in results["qsd"] and len(results["qsd"]["from"]):
-            results["source"] = NotifyD7Networks.unquote(
-                results["qsd"]["from"]
-            )
+            results["source"] = results["qsd"]["from"]
 
         elif "source" in results["qsd"] and len(results["qsd"]["source"]):
-            results["source"] = NotifyD7Networks.unquote(
-                results["qsd"]["source"]
-            )
+            results["source"] = results["qsd"]["source"]
 
         return results
