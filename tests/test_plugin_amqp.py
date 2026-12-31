@@ -577,6 +577,19 @@ def test_plugin_amqp_send(amqp_stub):
     assert publish.call_args.args[1].headers is None
 
 
+def test_plugin_amqp_plain_headers(amqp_stub):
+    """Headers are normal strings; proton refuses any other string type."""
+    _, publish, _ = amqp_stub[AMQPVersion.V10]
+    obj = Apprise.instantiate("amqp://localhost/q?version=1.0&+team=my%20ops")
+    assert obj.notify(body="Body") is True
+
+    headers = publish.call_args.args[1].headers
+    assert headers == {"team": "my ops"}
+
+    # Check the exact type of each name and value
+    assert all(type(k) is str and type(v) is str for k, v in headers.items())
+
+
 def test_plugin_amqp_config(amqp_stub):
     """NotifyAMQP() hands the adapter everything it needs to connect."""
     configs = []
