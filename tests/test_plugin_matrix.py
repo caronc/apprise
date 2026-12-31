@@ -7684,15 +7684,27 @@ def test_plugin_matrix_e2ee_send_attachment_errors(
             def __len__(self):
                 return 4
 
-        with mock.patch(
-            "requests.post",
-            return_value=_mk_resp({"content_uri": "mxc://h/x"}),
+        with (
+            mock.patch(
+                "requests.post",
+                return_value=_mk_resp({"content_uri": "mxc://h/x"}),
+            ) as mock_upload,
+            mock.patch.object(
+                obj_noauth, "_e2ee_encrypt", wraps=obj_noauth._e2ee_encrypt
+            ) as mock_encrypt,
         ):
             mock_put.return_value = _mk_resp({})
             result = obj_noauth._e2ee_send_attachment(
                 _ImageAttach(), "!r:h", sess_noauth
             )
         assert result is True
+
+        # The filename is only found inside the encrypted event
+        assert mock_upload.call_count == 1
+        assert "photo.png" not in str(mock_upload.call_args)
+        assert "photo.png" not in str(mock_put.call_args)
+        content = mock_encrypt.call_args[0][2]["content"]
+        assert content["body"] == "photo.png"
 
     finally:
         os.unlink(tmp_path)

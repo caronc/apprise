@@ -3232,6 +3232,8 @@ class NotifyMatrix(NotifyBase):
         # Upload the ciphertext to the media server.
         # The encrypted bytes are posted directly rather than from a file
         # path, so we call requests.post() directly instead of _fetch().
+        # The server is not told the filename, which is private too; it is
+        # only written in the encrypted event.
         headers = {
             "User-Agent": self.app_id,
             "Content-Type": "application/octet-stream",
@@ -3267,7 +3269,6 @@ class NotifyMatrix(NotifyBase):
             r = requests.post(
                 upload_url,
                 data=ciphertext,
-                params={"filename": attachment.name or "file"},
                 headers=headers,
                 verify=self.verify_certificate,
                 timeout=self.request_timeout,
