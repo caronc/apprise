@@ -31,6 +31,7 @@ from concurrent.futures import (
     TimeoutError as FutureTimeoutError,
 )
 import contextlib
+from email import message_from_string
 import errno
 import gc
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -651,6 +652,40 @@ class SizedResponse:
             "apprise-attachment.bin",
         ),
         (None, "application/octet-stream", "apprise-attachment.bin"),
+        ("garbage", "application/octet-stream", "apprise-attachment.bin"),
+        (
+            "text/csv, text/html",
+            "application/octet-stream",
+            "apprise-attachment.bin",
+        ),
+        ("a/b/c", "application/octet-stream", "apprise-attachment.bin"),
+        # Spaces around the type are dropped
+        ("  image/png  ; foo=bar", "image/png", "apprise-attachment.png"),
+        # Vendor types may hold punctuation and a suffix
+        (
+            "application/vnd.apprise-a_b+json",
+            "application/vnd.apprise-a_b+json",
+            "apprise-attachment.obj",
+        ),
+        # Each half must start with a letter or number
+        ("+a/b", "application/octet-stream", "apprise-attachment.bin"),
+        ("a/.b", "application/octet-stream", "apprise-attachment.bin"),
+        # Each half may hold up to 127 characters
+        (
+            f"{'a' * 127}/{'b' * 127}",
+            f"{'a' * 127}/{'b' * 127}",
+            "apprise-attachment.obj",
+        ),
+        (
+            f"{'a' * 128}/b",
+            "application/octet-stream",
+            "apprise-attachment.bin",
+        ),
+        (
+            f"a/{'b' * 128}",
+            "application/octet-stream",
+            "apprise-attachment.bin",
+        ),
     ],
 )
 @mock.patch("requests.Session.get")
@@ -667,6 +702,56 @@ def test_attach_http_content_type(mock_get, header, mimetype, name):
     assert attachment
     assert attachment.mimetype == mimetype
     assert attachment.name == name
+
+
+@pytest.mark.parametrize(
+    ("filename", "mimetype"),
+    [
+        ("//[x/a.png", "image/png"),
+        ("http://[bad", "application/octet-stream"),
+        ("data:a/b/c,x", "application/octet-stream"),
+        ("data:text/html,x.png", "image/png"),
+    ],
+)
+@mock.patch("requests.Session.get")
+def test_attach_http_url_like_filename(mock_get, filename, mimetype):
+    """AttachHTTP reads a filename that looks like a URL as a filename."""
+
+    mock_get.return_value = SizedResponse()
+    mock_get.return_value.headers = {
+        "Content-Type": "garbage",
+        "Content-Disposition": f'attachment; filename="{filename}"',
+    }
+
+    attachment = AttachHTTP(**AttachHTTP.parse_url("http://localhost/get"))
+    assert attachment
+    assert attachment.name == filename
+    assert attachment.mimetype == mimetype
+
+
+@pytest.mark.parametrize("header", ["garbage", "text/csv, text/html", ";"])
+@mock.patch("smtplib.SMTP")
+@mock.patch("requests.Session.get")
+def test_attach_http_malformed_type_email(mock_get, mock_smtp, header):
+    """An email is sent when a server gives its file a malformed type."""
+
+    mock_get.return_value = SizedResponse()
+    mock_get.return_value.headers = {"Content-Type": header}
+
+    # No recipient is refused
+    mock_sendmail = mock_smtp.return_value.sendmail
+    mock_sendmail.return_value = {}
+
+    aobj = Apprise()
+    assert aobj.add("mailto://user:pass@localhost?to=user@example.com")
+    assert aobj.notify(body="test", attach="http://localhost/report.png")
+    assert mock_sendmail.call_count == 1
+
+    # The type is worked out from the filename instead
+    message = message_from_string(mock_sendmail.call_args[0][2])
+    attachment = next(p for p in message.walk() if p.get_filename())
+    assert attachment.get_filename() == "report.png"
+    assert attachment.get_content_type() == "image/png"
 
 
 @mock.patch("requests.Session.get")
