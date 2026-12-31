@@ -45,7 +45,7 @@ from apprise import Apprise, NotifyFormat
 from apprise.attachment.memory import AttachMemory
 from apprise.exception import AppriseImproperlyConfigured
 from apprise.fields import fields_to_url, parse_fields
-from apprise.plugins.ntfy import NotifyNtfy, NtfyPriority
+from apprise.plugins.ntfy import NTFY_ENCODED_RE, NotifyNtfy, NtfyPriority
 
 logging.disable(logging.CRITICAL)
 
@@ -1202,6 +1202,135 @@ def test_plugin_ntfy_file_message_stays_out_of_url(mock_post, body):
     assert request.body == b"file contents"
     header = request.headers["X-Message"]
     assert str(make_header(decode_header(header))) == body
+
+
+@pytest.mark.parametrize(
+    "option,header,value",
+    [
+        ("actions", "X-Actions", "view, Open, https://localhost"),
+        ("actions", "X-Actions", "view, 打开, https://localhost/通知"),
+        ("xtags", "X-Tags", "warning"),
+        ("xtags", "X-Tags", "警告"),
+        ("email", "X-Email", "user@localhost"),
+        ("email", "X-Email", "通知@localhost"),
+        ("avatar_url", "X-Icon", "https://localhost/icon.png"),
+        ("avatar_url", "X-Icon", "https://localhost/图标.png"),
+        ("delay", "X-Delay", "tomorrow, 10am"),
+        ("delay", "X-Delay", "明天"),
+    ],
+)
+@mock.patch("requests.post")
+def test_plugin_ntfy_header_languages(mock_post, option, header, value):
+    """Options sent as headers may be written in any language."""
+    mock_post.return_value = mock.Mock(content=b"", status_code=200)
+    obj = NotifyNtfy(host="localhost", targets=["topic"], **{option: value})
+
+    for entry in (obj, Apprise.instantiate(obj.url())):
+        assert entry.notify(body="body") is True
+
+        # Headers can only carry plain English letters
+        sent = mock_post.call_args.kwargs["headers"][header]
+        assert sent.isascii()
+
+        # Plain values are left as they are
+        assert sent == value or not value.isascii()
+
+        # ntfy reads back the same value
+        assert str(make_header(decode_header(sent))) == value
+
+
+@pytest.mark.parametrize(
+    "option,header,value,decoded",
+    [
+        (
+            "actions",
+            "X-Actions",
+            "=?UTF-8?B?dmlldywg5omT5byALCBodHRwczovL2xvY2FsaG9zdA==?=",
+            "view, 打开, https://localhost",
+        ),
+        ("xtags", "X-Tags", "=?UTF-8?B?6K2m5ZGK?=", "警告"),
+        ("email", "X-Email", "=?UTF-8?B?w6lAbG9jYWxob3N0?=", "é@localhost"),
+        (
+            "avatar_url",
+            "X-Icon",
+            "=?UTF-8?B?aHR0cHM6Ly9sb2NhbGhvc3Qvw6k=?=",
+            "https://localhost/é",
+        ),
+        ("delay", "X-Delay", "=?UTF-8?B?MTBt?=", "10m"),
+    ],
+)
+@mock.patch("requests.post")
+def test_plugin_ntfy_header_pre_encoded(
+    mock_post, option, header, value, decoded
+):
+    """An option that is already encoded is not encoded again."""
+    mock_post.return_value = mock.Mock(content=b"", status_code=200)
+    obj = NotifyNtfy(host="localhost", targets=["topic"], **{option: value})
+
+    for entry in (obj, Apprise.instantiate(obj.url())):
+        assert entry.notify(body="body") is True
+        sent = mock_post.call_args.kwargs["headers"][header]
+        assert sent == value
+
+        # ntfy decodes the header once
+        assert str(make_header(decode_header(sent))) == decoded
+
+
+@pytest.mark.parametrize(
+    "option,header,value,decoded",
+    [
+        # Only the second label is encoded already
+        (
+            "actions",
+            "X-Actions",
+            "view, 打开 =?UTF-8?B?6K2m5ZGK?= é, https://localhost",
+            "view, 打开 警告 é, https://localhost",
+        ),
+        # Only the first tag is encoded already
+        ("xtags", "X-Tags", "=?UTF-8?B?6K2m5ZGK?=,é", "警告,é"),
+        # Text that only looks encoded is sent as it was typed
+        ("avatar_url", "X-Icon", "https://localhost/é?a=?b", None),
+        # A link holding =? does not affect the encoded text after it
+        (
+            "actions",
+            "X-Actions",
+            "view, A, https://localhost/?a=?b; view, =?UTF-8?B?6K2m5ZGK?=",
+            "view, A, https://localhost/?a=?b; view, 警告",
+        ),
+        # ntfy can not read windows-1252, so it is sent as it was typed
+        (
+            "actions",
+            "X-Actions",
+            "view, =?windows-1252?Q?caf=E9?= =?UTF-8?B?6K2m5ZGK?=",
+            "view, =?windows-1252?Q?caf=E9?= 警告",
+        ),
+        ("actions", "X-Actions", "view, =?windows-1252?Q?caf=E9?= é", None),
+    ],
+)
+@mock.patch("requests.post")
+def test_plugin_ntfy_header_mixed(mock_post, option, header, value, decoded):
+    """Plain text beside text that is already encoded is encoded once."""
+    mock_post.return_value = mock.Mock(content=b"", status_code=200)
+    obj = NotifyNtfy(host="localhost", targets=["topic"], **{option: value})
+
+    for entry in (obj, Apprise.instantiate(obj.url())):
+        assert entry.notify(body="body") is True
+        sent = mock_post.call_args.kwargs["headers"][header]
+        assert sent.isascii()
+        assert str(make_header(decode_header(sent))) == (decoded or value)
+
+        # ntfy stops decoding at a =? that does not start encoded text, while
+        # Python carries on, so make sure none is left
+        assert "=?" not in NTFY_ENCODED_RE.sub("", sent)
+
+
+@mock.patch("requests.post")
+def test_plugin_ntfy_header_yaml_types(mock_post):
+    """A yes/no value from a YAML file is sent as text."""
+    mock_post.return_value = mock.Mock(content=b"", status_code=200)
+    obj = NotifyNtfy(host="localhost", targets=["topic"], email=True)
+    assert obj.notify(body="body") is True
+    assert mock_post.call_args.kwargs["headers"]["X-Email"] == "True"
 
 
 def test_plugin_ntfy_xtags_no_apprise_tag_collision():

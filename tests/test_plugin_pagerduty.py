@@ -104,7 +104,7 @@ apprise_url_tests = (
             # minimum requirements met
             "instance": NotifyPagerDuty,
             # Our expected url(privacy=True) startswith() response:
-            "privacy_url": "pagerduty://****@****/A...e/N...n?",
+            "privacy_url": "pagerduty://****@****/A...e/N...n/?",
         },
     ),
     (
@@ -149,7 +149,7 @@ apprise_url_tests = (
             # a valid url
             "instance": NotifyPagerDuty,
             # Our expected url(privacy=True) startswith() response:
-            "privacy_url": "pagerduty://****@****/m...e/m...t?",
+            "privacy_url": "pagerduty://****@****/m...e/m...t/?",
         },
     ),
     (

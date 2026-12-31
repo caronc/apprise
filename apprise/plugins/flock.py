@@ -335,16 +335,12 @@ class NotifyFlock(NotifyBase):
             "image": "yes" if self.include_image else "no",
         }
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        return "{schema}://{token}/{targets}?{params}".format(
-            schema=self.secure_protocol,
-            token=self.pprint(self.token, privacy, safe=""),
-            targets="/".join(
-                [NotifyFlock.quote(target, safe="") for target in self.targets]
-            ),
-            params=NotifyFlock.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            host=self.pprint(self.token, privacy, quote=False),
+            targets=self.targets,
+            params=params,
+            privacy=privacy,
         )
 
     def __len__(self):
@@ -361,16 +357,16 @@ class NotifyFlock(NotifyBase):
             # We're done early as we couldn't load the results
             return results
 
-        # Get our entries; split_path() looks after unquoting content for us
+        # Get our entries; split_path() decodes each one for us
         # by default
         results["targets"] = NotifyFlock.split_path(results["fullpath"])
 
         # The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifyFlock.parse_list(results["qsd"]["to"])
+            results["targets"] += parse_list(results["qsd"]["to"])
 
         # The first token is stored in the hostname
-        results["token"] = NotifyFlock.unquote(results["host"])
+        results["token"] = results["host"]
 
         # Include images with our message
         results["include_image"] = parse_bool(

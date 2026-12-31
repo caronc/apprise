@@ -331,13 +331,11 @@ class NotifyAnypush(NotifyBase):
         if self.click:
             params["url"] = self.click
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        return "{schema}://{token}/?{params}".format(
-            schema=self.secure_protocol,
-            token=self.pprint(self.token, privacy, safe=""),
-            params=NotifyAnypush.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            host=self.pprint(self.token, privacy, quote=False),
+            params=params,
+            privacy=privacy,
         )
 
     @staticmethod
@@ -351,20 +349,17 @@ class NotifyAnypush(NotifyBase):
 
         # The 'token' makes it easier to use yaml configuration
         if "token" in results["qsd"] and results["qsd"]["token"]:
-            results["token"] = NotifyAnypush.unquote(results["qsd"]["token"])
+            results["token"] = results["qsd"]["token"]
 
         else:
             # Our token is the host
-            results["token"] = NotifyAnypush.unquote(results["host"])
+            results["token"] = results["host"]
 
         # Our priority
         if "priority" in results["qsd"] and results["qsd"]["priority"]:
-            results["priority"] = NotifyAnypush.unquote(
-                results["qsd"]["priority"]
-            )
+            results["priority"] = results["qsd"]["priority"]
 
-        # The address opened when the notification is tapped; it is already
-        # unquoted, and a second pass would change any %-escapes it holds
+        # The address opened when the notification is tapped
         if "url" in results["qsd"] and results["qsd"]["url"]:
             results["click"] = results["qsd"]["url"]
 

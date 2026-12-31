@@ -128,7 +128,7 @@ def test_plugin_rsyslog_by_url(mock_getpid, mock_socket):
     # resolves any ambiguity
     obj = apprise.Apprise.instantiate("rsyslog://localhost:514/d")
     assert isinstance(obj, NotifyRSyslog)
-    assert obj.url().startswith("rsyslog://localhost/daemon") is True
+    assert obj.url().startswith("rsyslog://localhost:514/daemon") is True
     assert r"logpid=yes" in obj.url()
     mock_connection.sendto.return_value = 17  # daemon is one more byte in size
     assert bool(obj.notify(body=payload)) is True

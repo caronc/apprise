@@ -104,7 +104,7 @@ apprise_url_tests = (
         {
             "instance": NotifyNextMsg,
             "notify_response": False,
-            "privacy_url": "nextmsg://n...f/bad%21chan",
+            "privacy_url": "nextmsg://n...f/bad!chan",
         },
     ),
     (

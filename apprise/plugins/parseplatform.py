@@ -33,8 +33,8 @@ import requests
 from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..url import PrivacyMode
 from ..utils.parse import (
-    URL_ENCODED_PATH_SAFE_CHARS,
     parse_choice,
     validate_regex,
 )
@@ -296,28 +296,15 @@ class NotifyParsePlatform(NotifyBase):
             "device": self.device,
         }
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        default_port = 443 if self.secure else 80
-
-        return (
-            "{schema}://{app_id}:{master_key}@"
-            "{hostname}{port}{fullpath}/?{params}".format(
-                schema=self.secure_protocol if self.secure else self.protocol,
-                app_id=self.pprint(self.application_id, privacy, safe=""),
-                master_key=self.pprint(self.master_key, privacy, safe=""),
-                hostname=NotifyParsePlatform.quote(self.host, safe=""),
-                port=(
-                    ""
-                    if self.port is None or self.port == default_port
-                    else f":{self.port}"
-                ),
-                fullpath=NotifyParsePlatform.quote(
-                    self.fullpath, safe=URL_ENCODED_PATH_SAFE_CHARS
-                ),
-                params=NotifyParsePlatform.urlencode(params),
-            )
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.pprint(self.application_id, privacy, quote=False),
+            password=self.master_key,
+            password_privacy=PrivacyMode.Outer,
+            # The path is still encoded
+            fullpath=f"{(self.fullpath or '').rstrip('/')}/",
+            params=params,
+            privacy=privacy,
         )
 
     @staticmethod
@@ -331,12 +318,10 @@ class NotifyParsePlatform(NotifyBase):
             return results
 
         # App ID is retrieved from the user
-        results["app_id"] = NotifyParsePlatform.unquote(results["user"])
+        results["app_id"] = results["user"]
 
         # Master Key is retrieved from the password
-        results["master_key"] = NotifyParsePlatform.unquote(
-            results["password"]
-        )
+        results["master_key"] = results["password"]
 
         # Device support override
         if "device" in results["qsd"] and len(results["qsd"]["device"]):

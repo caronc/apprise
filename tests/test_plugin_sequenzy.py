@@ -301,7 +301,7 @@ def test_plugin_sequenzy_text_format_and_api_rejection(mock_post):
     assert posted["body"] == "<pre>Hello &lt;world&gt; &amp; team</pre>"
     assert posted["subject"] == "Alert"
     assert posted["to"] == "to@example.com"
-    assert posted["from"] == "sender@example.com"
+    assert posted["from"] == "Apprise <sender@example.com>"
 
     # 200 response with {"success": false} should fail delivery
     request.content = dumps(
@@ -429,6 +429,43 @@ def test_plugin_sequenzy_cc_names_with_spaces(mock_post, caplog):
     assert payload["bcc"] == ["bcc@example.com"]
     assert payload["replyTo"] == ['"Support, Team" <reply@example.com>']
     assert not any("Dropped invalid" in message for message in caplog.messages)
+
+
+@pytest.mark.parametrize(
+    "url, sender",
+    [
+        # No name given, so our application name is used
+        (
+            "sequenzy://sq_live_123:user@example.com",
+            "Apprise <user@example.com>",
+        ),
+        # A name was given
+        (
+            "sequenzy://sq_live_123:user@example.com?name=Jessica",
+            "Jessica <user@example.com>",
+        ),
+    ],
+)
+@mock.patch("requests.post")
+def test_plugin_sequenzy_from_name(mock_post, url, sender):
+    """The application name is the sender when no name is given."""
+
+    # Prepare Mock
+    mock_post.return_value = requests.Response()
+    mock_post.return_value.status_code = requests.codes.ok
+    mock_post.return_value._content = dumps({"success": True}).encode()
+
+    obj = Apprise.instantiate(url)
+    assert isinstance(obj, NotifySequenzy)
+
+    # Only a name that was given is written to our URL
+    assert ("name=" in obj.url()) is ("name=" in url)
+
+    # Check our URL as it was typed, then as it is written back
+    for entry in (obj, Apprise.instantiate(obj.url())):
+        assert bool(entry.notify(body="body")) is True
+        payload = loads(mock_post.call_args[1]["data"])
+        assert payload["from"] == sender
 
 
 def test_plugin_sequenzy_invalid_recipients_kept():

@@ -265,17 +265,15 @@ class NotifySyslog(NotifyBase):
             "logpid": "yes" if self.log_pid else "no",
         }
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        return "{schema}://{facility}/?{params}".format(
-            facility=(
+        # Return our constructed URL
+        return self.construct_url(
+            host=(
                 self.template_tokens["facility"]["default"]
                 if self.facility not in SYSLOG_FACILITY_RMAP
                 else SYSLOG_FACILITY_RMAP[self.facility]
             ),
-            schema=self.protocol,
-            params=NotifySyslog.urlencode(params),
+            params=params,
+            privacy=privacy,
         )
 
     @staticmethod
@@ -289,7 +287,7 @@ class NotifySyslog(NotifyBase):
 
         tokens = []
         if results["host"]:
-            tokens.append(NotifySyslog.unquote(results["host"]))
+            tokens.append(results["host"])
 
         # Get our path values
         tokens.extend(NotifySyslog.split_path(results["fullpath"]))

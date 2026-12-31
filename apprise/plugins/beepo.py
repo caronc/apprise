@@ -438,13 +438,11 @@ class NotifyBeepo(NotifyBase):
         if self.topic:
             params["topic"] = self.topic
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        return "{schema}://{key}/?{params}".format(
-            schema=self.secure_protocol,
-            key=self.pprint(self.key, privacy, safe=""),
-            params=NotifyBeepo.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            host=self.pprint(self.key, privacy, quote=False),
+            params=params,
+            privacy=privacy,
         )
 
     @staticmethod
@@ -458,16 +456,16 @@ class NotifyBeepo(NotifyBase):
 
         # Support ?key= so the key can be set in yaml
         if "key" in results["qsd"] and results["qsd"]["key"]:
-            results["key"] = NotifyBeepo.unquote(results["qsd"]["key"])
+            results["key"] = results["qsd"]["key"]
 
         else:
             # The key is where a hostname would normally be
-            results["key"] = NotifyBeepo.unquote(results["host"])
+            results["key"] = results["host"]
 
         # Read the options of our card
         for option in ("priority", "click", "group", "topic"):
             if option in results["qsd"] and results["qsd"][option]:
-                results[option] = NotifyBeepo.unquote(results["qsd"][option])
+                results[option] = results["qsd"][option]
 
         return results
 

@@ -80,7 +80,7 @@ def test_plugin_aprs_urls(mock_create_connection):
     instance = apprise.Apprise.instantiate("aprs://DF1JSL-15:12345@DF1ABC")
     assert isinstance(instance, NotifyAprs)
     assert instance.url(privacy=True).startswith(
-        "aprs://DF1JSL-15:****@D...C?"
+        "aprs://DF1JSL-15:****@D...C/?"
     )
     assert bool(instance.notify("test")) is True
 
@@ -114,7 +114,7 @@ def test_plugin_aprs_urls(mock_create_connection):
     )
     assert isinstance(instance, NotifyAprs)
     assert instance.url(privacy=True).startswith(
-        "aprs://DF1JSL-15:****@D...C/D...F?"
+        "aprs://DF1JSL-15:****@D...C/D...F/?"
     )
     assert bool(instance.notify("test")) is True
 
@@ -123,7 +123,7 @@ def test_plugin_aprs_urls(mock_create_connection):
     )
     assert isinstance(instance, NotifyAprs)
     assert instance.url(privacy=True).startswith(
-        "aprs://DF1JSL-15:****@D...1/D...C/D...5?"
+        "aprs://DF1JSL-15:****@D...1/D...C/D...5/?"
     )
     assert bool(instance.notify("test")) is True
 
@@ -132,7 +132,7 @@ def test_plugin_aprs_urls(mock_create_connection):
     )
     assert isinstance(instance, NotifyAprs)
     assert instance.url(privacy=True).startswith(
-        "aprs://DF1JSL-15:****@D...C/D...F?"
+        "aprs://DF1JSL-15:****@D...C/D...F/?"
     )
     assert bool(instance.notify("test")) is True
 
@@ -142,7 +142,7 @@ def test_plugin_aprs_urls(mock_create_connection):
     )
     assert isinstance(instance, NotifyAprs)
     assert instance.url(privacy=True).startswith(
-        "aprs://DF1JSL-15:****@D...C?"
+        "aprs://DF1JSL-15:****@D...C/?"
     )
     # we used the default locale, so no setting
     assert "locale=" not in instance.url(privacy=True)
@@ -153,7 +153,7 @@ def test_plugin_aprs_urls(mock_create_connection):
     )
     assert isinstance(instance, NotifyAprs)
     assert instance.url(privacy=True).startswith(
-        "aprs://DF1JSL-15:****@D...C?"
+        "aprs://DF1JSL-15:****@D...C/?"
     )
     # locale is set in URL
     assert "locale=NOAM" in instance.url(privacy=True)
@@ -177,7 +177,7 @@ def test_plugin_aprs_urls(mock_create_connection):
 
     # We still load our bad entries
     assert instance.url(privacy=True).startswith(
-        "aprs://DF1JSL-15:****@A...I/A...A?"
+        "aprs://DF1JSL-15:****@A...I/A...A/?"
     )
 
     # But with only bad entries, we have nothing to notify

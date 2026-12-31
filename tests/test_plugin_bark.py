@@ -641,7 +641,7 @@ def test_plugin_bark_encryption_url_roundtrip_and_privacy():
     private_url = instance.url(privacy=True)
     assert device_key not in private_url
     assert encryption_key not in private_url
-    assert private_url.startswith("barks://localhost/****?")
+    assert private_url.startswith("barks://localhost/****/?")
     assert "key=" in private_url
 
     parsed = NotifyBark.parse_url(generated_url)

@@ -162,7 +162,7 @@ apprise_url_tests = (
         {
             "instance": NotifyTextbee,
             # Our expected url(privacy=True) startswith() response:
-            "privacy_url": "textbee://t...2/+15555550123?batch=yes",
+            "privacy_url": "textbee://t...2/+15555550123/?batch=yes",
             "requests_response_text": ACCEPTED,
         },
     ),
@@ -208,7 +208,7 @@ apprise_url_tests = (
         {
             # api.textbee.dev with ?key=; it is not a phone number to notify
             "instance": NotifyTextbee,
-            "privacy_url": "textbee://t...2/+15555550123?",
+            "privacy_url": "textbee://t...2/+15555550123/?",
             "requests_response_text": ACCEPTED,
         },
     ),
@@ -225,7 +225,7 @@ apprise_url_tests = (
             # Choose the device that sends
             "instance": NotifyTextbee,
             "privacy_url": (
-                f"textbee://t...2/+15555550123?batch=yes&device={DEVICE}"
+                f"textbee://t...2/+15555550123/?batch=yes&device={DEVICE}"
             ),
             "requests_response_text": ACCEPTED,
         },
@@ -249,7 +249,7 @@ apprise_url_tests = (
         {
             # Send from the second SIM
             "instance": NotifyTextbee,
-            "privacy_url": "textbee://t...2/+15555550123?batch=yes&sim=2",
+            "privacy_url": "textbee://t...2/+15555550123/?batch=yes&sim=2",
             "requests_response_text": ACCEPTED,
         },
     ),
@@ -279,7 +279,7 @@ apprise_url_tests = (
         {
             # Send in 30 minutes
             "instance": NotifyTextbee,
-            "privacy_url": "textbee://t...2/+15555550123?batch=yes&delay=30m",
+            "privacy_url": "textbee://t...2/+15555550123/?batch=yes&delay=30m",
             "requests_response_text": ACCEPTED,
         },
     ),
@@ -289,7 +289,7 @@ apprise_url_tests = (
             # ?schedule= is another name for ?delay=
             "instance": NotifyTextbee,
             "privacy_url": (
-                "textbee://t...2/+15555550123?batch=yes&delay=1h30m"
+                "textbee://t...2/+15555550123/?batch=yes&delay=1h30m"
             ),
             "requests_response_text": ACCEPTED,
         },
@@ -322,7 +322,7 @@ apprise_url_tests = (
             # One request per phone number
             "instance": NotifyTextbee,
             "privacy_url": (
-                "textbee://t...2/+15555550123/+15555550124?batch=no"
+                "textbee://t...2/+15555550123/+15555550124/?batch=no"
             ),
             "requests_response_text": ACCEPTED,
         },
@@ -516,7 +516,7 @@ def test_plugin_textbee_edge_cases(mock_post):
 
     # Verify our URL looks good
     assert obj.url().startswith(
-        f"textbee://{APIKEY}/+15555550123/15555550124/900/12"
+        f"textbee://{APIKEY}/+15555550123/15555550124/900/12/"
         f"?batch=yes&device={DEVICE}&sim=2"
     )
 

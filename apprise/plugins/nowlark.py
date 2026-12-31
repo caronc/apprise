@@ -344,16 +344,14 @@ class NotifyNowlark(NotifyBase):
         if self.click:
             params["url"] = self.click
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        return "{schema}://{apikey}/{source}?{params}".format(
-            schema=self.secure_protocol,
-            apikey=self.pprint(
-                self.apikey, privacy, mode=PrivacyMode.Secret, safe=""
+        # Return our constructed URL
+        return self.construct_url(
+            host=self.pprint(
+                self.apikey, privacy, mode=PrivacyMode.Secret, quote=False
             ),
-            source=NotifyNowlark.quote(self.source, safe=""),
-            params=NotifyNowlark.urlencode(params),
+            targets=self.source,
+            params=params,
+            privacy=privacy,
         )
 
     @staticmethod
@@ -367,27 +365,21 @@ class NotifyNowlark(NotifyBase):
             return results
 
         # The key is the host, or ?key= for yaml configuration
-        results["apikey"] = NotifyNowlark.unquote(
-            results["qsd"]["key"]
-            if "key" in results["qsd"] and len(results["qsd"]["key"])
-            else results["host"]
-        )
+        results["apikey"] = results["qsd"].get("key") or results["host"]
 
         # The source is the first path entry, or ?source=
         entries = NotifyNowlark.split_path(results["fullpath"])
         if "source" in results["qsd"] and len(results["qsd"]["source"]):
-            results["source"] = NotifyNowlark.unquote(results["qsd"]["source"])
+            results["source"] = results["qsd"]["source"]
         elif entries:
             results["source"] = entries[0]
 
         # Set our priority
         if "priority" in results["qsd"] and len(results["qsd"]["priority"]):
-            results["priority"] = NotifyNowlark.unquote(
-                results["qsd"]["priority"]
-            )
+            results["priority"] = results["qsd"]["priority"]
 
         # The link the notification opens
         if "url" in results["qsd"] and len(results["qsd"]["url"]):
-            results["click"] = NotifyNowlark.unquote(results["qsd"]["url"])
+            results["click"] = results["qsd"]["url"]
 
         return results

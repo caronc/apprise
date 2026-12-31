@@ -282,7 +282,7 @@ Each command builds inside a container and places the result in `dist/rpm/`:
 tox -e clean            # start fresh
 tox -e build-el9-rpm    # Red Hat, Rocky and Alma Linux 9
 tox -e build-el10-rpm   # Red Hat, Rocky and Alma Linux 10
-tox -e build-f44-rpm    # Fedora 44
+tox -e build-f45-rpm    # Fedora 45
 tox -e build-rawhide-rpm
 ```
 

@@ -138,35 +138,12 @@ class NotifyPushjet(NotifyBase):
     def url(self, privacy=False, *args, **kwargs):
         """Returns the URL built dynamically based on specified arguments."""
 
-        # Our URL parameters
-        params = self.url_parameters(privacy=privacy, *args, **kwargs)
-
-        default_port = 443 if self.secure else 80
-
-        # Determine Authentication
-        auth = ""
-        if self.user and self.password:
-            auth = "{user}:{password}@".format(
-                user=NotifyPushjet.quote(self.user, safe=""),
-                password=self.pprint(
-                    self.password, privacy, mode=PrivacyMode.Secret, safe=""
-                ),
-            )
-
-        return "{schema}://{auth}{hostname}{port}/{secret}/?{params}".format(
-            schema=self.secure_protocol if self.secure else self.protocol,
-            auth=auth,
-            # never encode hostname since we're expecting it to be a valid one
-            hostname=self.host,
-            port=(
-                ""
-                if self.port is None or self.port == default_port
-                else f":{self.port}"
+        # Return our constructed URL
+        return self.construct_url(
+            targets=self.pprint(
+                self.secret_key, privacy, mode=PrivacyMode.Secret, quote=False
             ),
-            secret=self.pprint(
-                self.secret_key, privacy, mode=PrivacyMode.Secret, safe=""
-            ),
-            params=NotifyPushjet.urlencode(params),
+            privacy=privacy,
         )
 
     def send(self, body, title="", notify_type=NotifyType.INFO, **kwargs):
@@ -288,8 +265,6 @@ class NotifyPushjet(NotifyBase):
         # this allows people who have http-auth infront to login
         # through it in addition to supporting the secret key
         if "secret" in results["qsd"] and len(results["qsd"]["secret"]):
-            results["secret_key"] = NotifyPushjet.unquote(
-                results["qsd"]["secret"]
-            )
+            results["secret_key"] = results["qsd"]["secret"]
 
         return results

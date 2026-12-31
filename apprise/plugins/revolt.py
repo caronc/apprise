@@ -59,7 +59,12 @@ from ..common import NotifyFormat, NotifyImageSize, NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
 from ..utils.json import requests_json_payload
-from ..utils.parse import is_hostname, parse_list, validate_regex
+from ..utils.parse import (
+    URL_PATH_SAFE_CHARS,
+    is_hostname,
+    parse_list,
+    validate_regex,
+)
 from .base import NotifyBase
 
 
@@ -386,7 +391,9 @@ class NotifyRevolt(NotifyBase):
                 schema="https" if self.secure else "http",
                 host=self.host,
                 port=f":{self.port}" if isinstance(self.port, int) else "",
-                path=self.fullpath,
+                path=NotifyRevolt.quote(
+                    self.fullpath, safe=URL_PATH_SAFE_CHARS
+                ),
             )
 
         notify_url = f"{api_url}channels/{channel_id}/messages"
@@ -560,34 +567,28 @@ class NotifyRevolt(NotifyBase):
             # Only a path other than the /api/ default is written back
             params["path"] = self.fullpath
 
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        # Our self-hosted server (if one is set) goes in front of the token
-        server = ""
+        # Always write the Stoat name, whichever one was given
+        targets = [
+            self.pprint(x, privacy, quote=False)
+            for x in (self.bot_token, *self.targets)
+        ]
         if self.mode == RevoltMode.PRIVATE:
-            default_port = 443 if self.secure else 80
-            server = "{host}{port}/".format(
-                host=self.host,
-                port=(
-                    ""
-                    if self.port is None or self.port == default_port
-                    else f":{self.port}"
-                ),
+            # Return our constructed URL
+            return self.construct_url(
+                user="",
+                targets=targets,
+                params=params,
+                privacy=privacy,
             )
 
-        return "{schema}://{server}{bot_token}/{targets}/?{params}".format(
-            # Always write the Stoat name, whichever one was given
-            schema=(
-                self.secure_protocol[0]
-                if self.mode == RevoltMode.PRIVATE and self.secure
-                else self.protocol[0]
-            ),
-            server=server,
-            bot_token=self.pprint(self.bot_token, privacy, safe=""),
-            targets="/".join(
-                [self.pprint(x, privacy, safe="") for x in self.targets]
-            ),
-            params=NotifyRevolt.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            # The official server is not written
+            schema=self.protocol[0],
+            host="",
+            targets=targets,
+            params=params,
+            privacy=privacy,
         )
 
     def __len__(self):
@@ -608,9 +609,7 @@ class NotifyRevolt(NotifyBase):
 
         # Mode override
         if "mode" in results["qsd"] and results["qsd"]["mode"]:
-            results["mode"] = (
-                NotifyRevolt.unquote(results["qsd"]["mode"]).strip().lower()
-            )
+            results["mode"] = results["qsd"]["mode"].strip().lower()
 
         else:
             # A host followed by a bot token and a channel is a self-hosted
@@ -628,7 +627,7 @@ class NotifyRevolt(NotifyBase):
 
         else:
             # Store our bot token
-            results["bot_token"] = NotifyRevolt.unquote(results["host"])
+            results["bot_token"] = results["host"]
 
             # Cloud mode always posts to the official Revolt API, so there
             # is no host of our own; reporting one would read the token twice
@@ -645,27 +644,21 @@ class NotifyRevolt(NotifyBase):
         # Support the 'to' variable so that we can support rooms this way too
         # The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifyRevolt.parse_list(results["qsd"]["to"])
+            results["targets"] += parse_list(results["qsd"]["to"])
 
         # Support channel id on the URL string (if specified)
         if "channel" in results["qsd"]:
-            results["targets"] += NotifyRevolt.parse_list(
-                results["qsd"]["channel"]
-            )
+            results["targets"] += parse_list(results["qsd"]["channel"])
 
         # Support bot token on the URL string (if specified)
         if "bot_token" in results["qsd"]:
-            results["bot_token"] = NotifyRevolt.unquote(
-                results["qsd"]["bot_token"]
-            )
+            results["bot_token"] = results["qsd"]["bot_token"]
 
         if "icon_url" in results["qsd"]:
-            results["icon_url"] = NotifyRevolt.unquote(
-                results["qsd"]["icon_url"]
-            )
+            results["icon_url"] = results["qsd"]["icon_url"]
 
         if "url" in results["qsd"]:
-            results["link"] = NotifyRevolt.unquote(results["qsd"]["url"])
+            results["link"] = results["qsd"]["url"]
 
         if "format" not in results["qsd"] and (
             "url" in results or "icon_url" in results

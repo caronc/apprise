@@ -42,6 +42,7 @@ import requests
 from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..url import PrivacyMode
 from ..utils.parse import validate_regex
 from .base import NotifyBase
 
@@ -212,14 +213,12 @@ class NotifyKumulos(NotifyBase):
     def url(self, privacy=False, *args, **kwargs):
         """Returns the URL built dynamically based on specified arguments."""
 
-        # Our URL parameters
-        params = self.url_parameters(privacy=privacy, *args, **kwargs)
-
-        return "{schema}://{apikey}/{serverkey}/?{params}".format(
-            schema=self.secure_protocol,
-            apikey=self.pprint(self.apikey, privacy, safe=""),
-            serverkey=self.pprint(self.serverkey, privacy, safe=""),
-            params=NotifyKumulos.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            host=self.pprint(self.apikey, privacy, quote=False),
+            targets=self.serverkey,
+            target_privacy=PrivacyMode.Outer,
+            privacy=privacy,
         )
 
     @staticmethod
@@ -232,7 +231,7 @@ class NotifyKumulos(NotifyBase):
             return results
 
         # The first token is stored in the hostname
-        results["apikey"] = NotifyKumulos.unquote(results["host"])
+        results["apikey"] = results["host"]
 
         # Now fetch the remaining tokens
         try:

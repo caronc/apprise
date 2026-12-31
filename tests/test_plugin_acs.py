@@ -150,7 +150,7 @@ apprise_url_tests = (
             # Everything passed as query arguments
             "instance": NotifyACS,
             "privacy_url": (
-                f"acs://user@example.com/a...//{EP}/target@example.com"
+                f"acs://user@example.com/a...%2F/{EP}/target@example.com"
             ),
         },
     ),

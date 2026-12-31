@@ -85,7 +85,7 @@ apprise_url_tests = (
             "instance": NotifyIPP,
             "requests_response_text": IPP_OK,
             # The default port is left out
-            "privacy_url": "ipp://printer/ipp/print",
+            "privacy_url": "ipp://printer:631/ipp/print",
         },
     ),
     (

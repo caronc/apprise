@@ -431,17 +431,12 @@ class NotifyInstagram(NotifyBase):
 
     def url(self, privacy: bool = False, *args: Any, **kwargs: Any) -> str:
         """Returns the URL built dynamically based on specified arguments."""
-        # Include shared notification URL parameters
-        params = self.url_parameters(privacy=privacy, *args, **kwargs)
 
-        return "{schema}://{token}/{targets}/?{params}".format(
-            schema=self.secure_protocol,
-            token=self.pprint(self.token, privacy, safe=""),
-            targets="/".join(
-                NotifyInstagram.quote(t, safe="")
-                for t in self.targets + self.invalid_targets
-            ),
-            params=NotifyInstagram.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            host=self.pprint(self.token, privacy, quote=False),
+            targets=[*self.targets, *self.invalid_targets],
+            privacy=privacy,
         )
 
     @staticmethod
@@ -454,25 +449,21 @@ class NotifyInstagram(NotifyBase):
             return results
 
         # The access token is stored in the hostname
-        results["token"] = NotifyInstagram.unquote(results["host"])
+        results["token"] = results["host"]
 
         # Every path entry is a person to message
         results["targets"] = NotifyInstagram.split_path(results["fullpath"])
 
         # Support the ?token= argument
         if results["qsd"].get("token"):
-            results["token"] = NotifyInstagram.unquote(results["qsd"]["token"])
+            results["token"] = results["qsd"]["token"]
 
             # With ?token= in use, the hostname is a target instead
             if results["host"]:
-                results["targets"].insert(
-                    0, NotifyInstagram.unquote(results["host"])
-                )
+                results["targets"].insert(0, results["host"])
 
         # Support the ?to= argument
         if results["qsd"].get("to"):
-            results["targets"] += NotifyInstagram.parse_list(
-                results["qsd"]["to"]
-            )
+            results["targets"] += parse_list(results["qsd"]["to"])
 
         return results

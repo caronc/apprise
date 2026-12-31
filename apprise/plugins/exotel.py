@@ -25,7 +25,6 @@
 # ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 # POSSIBILITY OF SUCH DAMAGE.
 
-from itertools import chain
 import re
 
 import requests
@@ -39,6 +38,7 @@ from ..utils.parse import (
     parse_bool,
     parse_choice,
     parse_phone_no,
+    url_decode,
     validate_regex,
 )
 from .base import NotifyBase
@@ -553,23 +553,17 @@ class NotifyExotel(NotifyBase):
         if self.apikey != self.sid:
             params["apikey"] = self.pprint(self.apikey, privacy, safe="")
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        return "{schema}://{sid}:{token}@{source}/{targets}/?{params}".format(
-            schema=self.secure_protocol,
-            sid=self.pprint(
-                self.sid, privacy, mode=PrivacyMode.Secret, safe=""
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.pprint(
+                self.sid, privacy, mode=PrivacyMode.Secret, quote=False
             ),
-            token=self.pprint(self.token, privacy, safe=""),
-            source=NotifyExotel.quote(self.source, safe=""),
-            targets="/".join(
-                [
-                    NotifyExotel.quote(x, safe="")
-                    for x in chain(self.targets, self.invalid_targets)
-                ]
-            ),
-            params=NotifyExotel.urlencode(params),
+            password=self.token,
+            password_privacy=PrivacyMode.Outer,
+            host=self.source,
+            targets=[*self.targets, *self.invalid_targets],
+            params=params,
+            privacy=privacy,
         )
 
     def __len__(self):
@@ -598,43 +592,41 @@ class NotifyExotel(NotifyBase):
             # We're done early as we couldn't load the results
             return results
 
-        # Get our entries; split_path() looks after unquoting content for us
+        # Get our entries; split_path() decodes each one for us
         # by default
         results["targets"] = NotifyExotel.split_path(results["fullpath"])
 
         # The hostname is our source number
-        results["source"] = NotifyExotel.unquote(results["host"])
+        results["source"] = results["host"]
 
         # Get our account_sid and token from the user/pass config
-        results["sid"] = NotifyExotel.unquote(results["user"])
-        results["token"] = NotifyExotel.unquote(results["password"])
+        results["sid"] = results["user"]
+        results["token"] = results["password"]
 
         # Get region
         if "region" in results["qsd"] and len(results["qsd"]["region"]):
-            results["region_name"] = NotifyExotel.unquote(
-                results["qsd"]["region"]
-            )
+            results["region_name"] = results["qsd"]["region"]
 
         # API Token
         if "token" in results["qsd"] and len(results["qsd"]["token"]):
             # Extract the Token from an argument
-            results["token"] = NotifyExotel.unquote(results["qsd"]["token"])
+            results["token"] = results["qsd"]["token"]
 
         # API SID
         if "sid" in results["qsd"] and len(results["qsd"]["sid"]):
             # Extract the API SID from an argument
-            results["sid"] = NotifyExotel.unquote(results["qsd"]["sid"])
+            results["sid"] = results["qsd"]["sid"]
 
         # API Key
         if "apikey" in results["qsd"] and len(results["qsd"]["apikey"]):
             # Extract the API Key from an argument
-            results["apikey"] = NotifyExotel.unquote(
+            results["apikey"] = url_decode(
                 results["qsd"]["apikey"], normalize=True
             )
 
         elif "key" in results["qsd"] and len(results["qsd"]["key"]):
             # Extract the API Key from an argument
-            results["apikey"] = NotifyExotel.unquote(
+            results["apikey"] = url_decode(
                 results["qsd"]["key"], normalize=True
             )
 
@@ -642,22 +634,18 @@ class NotifyExotel(NotifyBase):
         # targets this way too.
         # The 'from' makes it easier to use yaml configuration
         if "from" in results["qsd"] and len(results["qsd"]["from"]):
-            results["source"] = NotifyExotel.unquote(results["qsd"]["from"])
+            results["source"] = results["qsd"]["from"]
         if "source" in results["qsd"] and len(results["qsd"]["source"]):
-            results["source"] = NotifyExotel.unquote(results["qsd"]["source"])
+            results["source"] = results["qsd"]["source"]
 
         # Support the 'to' variable so that we can support rooms this way too
         # The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifyExotel.parse_phone_no(
-                results["qsd"]["to"]
-            )
+            results["targets"] += parse_phone_no(results["qsd"]["to"])
 
         # Get priority
         if "priority" in results["qsd"] and len(results["qsd"]["priority"]):
-            results["priority"] = NotifyExotel.unquote(
-                results["qsd"]["priority"]
-            )
+            results["priority"] = results["qsd"]["priority"]
 
         # Get Batch Mode Flag
         results["batch"] = parse_bool(

@@ -30,8 +30,9 @@ import json
 # Disable logging for a cleaner testing output
 import logging
 from random import choice
+import re
 from string import ascii_uppercase as str_alpha, digits as str_num
-from timeit import default_timer
+from time import process_time
 from unittest import mock
 
 import pytest
@@ -3935,14 +3936,14 @@ def test_notify_markdown_general():
     # Truncating a large body must use bounded lookahead.
     obj.body_maxlen = 100
     huge_body = "hello world " * 200000
-    start = default_timer()
+    start = process_time()
     chunks = obj._apply_overflow(
         body=huge_body,
         title="",
         overflow=OverflowMode.TRUNCATE,
         body_format=NotifyFormat.MARKDOWN,
     )
-    elapsed = default_timer() - start
+    elapsed = process_time() - start
     assert len(chunks) == 1
     assert len(chunks[0].get("body")) <= 100
     assert elapsed < 10.0
@@ -4330,6 +4331,190 @@ def test_markdown_overflow_preserves_literal_stars(overflow, separator):
     if overflow == OverflowMode.SPLIT:
         expected.append(r"\*.h")
     assert [s["body"] for s in obj.sent] == expected
+
+
+@pytest.mark.parametrize(
+    "link",
+    [
+        "[Release(v3)](https://example.com/docs)",
+        "[wiki](https://example.com/ACME_(tool))",
+        "![report](https://example.com/build_(v2)/summary.png)",
+        r"[guide](https://example.com/a\)b)",
+        # A lone parenthesis in a title or an <address> is not counted
+        '[a](https://example.com/x "see (")',
+        "[a](https://example.com/x 'see (')",
+        "[a](<https://example.com/a(b>)",
+        "[a](<https://example.com/a)b>)",
+        # An escaped bracket, or one inside code, does not end the label
+        r"[a\](b](https://example.com/x)",
+        "[`a](b`](https://example.com/x)",
+        # Brackets inside the label are part of it
+        "[a[b]c](https://example.com/x_(v))",
+        # An <address> may have a title too
+        '[a](<https://example.com/a(b)> "Report")',
+    ],
+)
+def test_markdown_split_keeps_parentheses_in_links(link):
+    """A closing parenthesis inside a label or URL does not end the link."""
+    body = "Build:" + link
+    obj = _format_recorder(
+        NotifyFormat.MARKDOWN,
+        body_maxlen=len(body) - 1,
+        overflow=OverflowMode.SPLIT,
+    )
+    assert obj.notify(body=body, body_format=NotifyFormat.MARKDOWN)
+    assert [part["body"] for part in obj.sent] == ["Build:", link]
+
+
+@pytest.mark.parametrize(
+    "link",
+    [
+        "[a[b]c](https://example.com/x)",
+        '[a](https://example.com/x "Title")',
+        '[a](<https://example.com/x> "Title")',
+    ],
+)
+def test_markdown_split_formats_text_after_link(link):
+    """Text after a link keeps its style, even when a cut divides it."""
+    obj = _format_recorder(
+        NotifyFormat.MARKDOWN, body_maxlen=50, overflow=OverflowMode.SPLIT
+    )
+    body = f"{link}\n\n**one** two\n\n" + "**" + "word " * 12 + "end**"
+    assert obj.notify(body=body, body_format=NotifyFormat.MARKDOWN)
+
+    sent = [part["body"] for part in obj.sent]
+    assert sent[0] == f"{link}\n\n**one** two"
+    # Bold text that is cut in two is closed, and nothing is escaped
+    assert sent[1].startswith("**word") and sent[1].endswith("word**")
+    assert not any("\\" in body for body in sent)
+
+
+@pytest.mark.parametrize(
+    "title", ["", ' "Report"', " 'Report'", " (Report)", ' "' + "note " * 15]
+)
+def test_markdown_split_formats_text_after_long_link(title):
+    """Text keeps its style after a link too long for one message."""
+    obj = _format_recorder(
+        NotifyFormat.MARKDOWN, body_maxlen=50, overflow=OverflowMode.SPLIT
+    )
+    end = '")' if title.endswith("note ") else ")"
+
+    # Each size cuts the link in a different place
+    for size in range(60, 116):
+        obj.sent.clear()
+        link = "[a](<" + "x" * size + ">" + title + end
+        body = f"{link}\n\n**one** two\n\n" + "word " * 12 + "\n\n**end**"
+        assert obj.notify(body=body, body_format=NotifyFormat.MARKDOWN)
+
+        sent = [part["body"] for part in obj.sent]
+        assert all(len(part) <= 50 for part in sent)
+        assert "**one** two" in "\n".join(sent)
+        assert sent[-1].endswith("**end**")
+
+        # Nothing is lost but the "<" of the address, which is no longer a
+        # link, and the spaces and line breaks at each cut
+        plain = "".join("".join(sent).replace("\\", "").split())
+        assert plain == "".join(body.replace("<", "").split())
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        '"see [details](https://example.com) now"',
+        '"it`s **new** and *"',
+        "'say \"hi\" [x](y)'",
+        "(see [x] and `y)",
+    ],
+)
+def test_markdown_split_long_link_title_is_text(title):
+    """Markup in the title of a link that was cut stays plain text."""
+    obj = _format_recorder(
+        NotifyFormat.MARKDOWN, body_maxlen=50, overflow=OverflowMode.SPLIT
+    )
+    for size in range(60, 116):
+        obj.sent.clear()
+        link = "[a](<" + "x" * size + "> " + title + ")"
+        assert obj.notify(
+            body=f"{link}\n\n**one** two", body_format=NotifyFormat.MARKDOWN
+        )
+        joined = "\n".join(part["body"] for part in obj.sent)
+
+        # Only the text after the link still has markup
+        before, found, _ = joined.partition("**one** two")
+        assert found
+        assert not re.search(r"(?<!\\)[`*\[]", before[1:])
+
+        # The title is all there
+        plain = "".join(before.replace("\\", "").split())
+        assert plain.endswith("".join(f"{title})".split()))
+
+
+def test_markdown_split_long_label_title_is_text():
+    """A cut anywhere in the start of a long link leaves its title as text."""
+    obj = _format_recorder(
+        NotifyFormat.MARKDOWN, body_maxlen=50, overflow=OverflowMode.SPLIT
+    )
+    for size in range(40, 60):
+        obj.sent.clear()
+        link = "[" + "x" * size + '](<url> "see [d](y) `now")'
+        assert obj.notify(
+            body=f"{link}\n\n**one** two", body_format=NotifyFormat.MARKDOWN
+        )
+        joined = "\n".join(part["body"] for part in obj.sent)
+        before, found, _ = joined.partition("**one** two")
+        assert found
+
+        # Only the "[" of the label may be left as it was
+        assert not re.search(r"(?<!^)(?<!\\)[`\[]", before)
+
+
+def test_markdown_split_code_does_not_end_bold():
+    """Stars in code that was cut do not end the bold text before it."""
+    obj = _format_recorder(
+        NotifyFormat.MARKDOWN, body_maxlen=16, overflow=OverflowMode.SPLIT
+    )
+    # The first piece ends after "aa", inside the code
+    body = "**not bold `aa bb** y` end\n\n**one** two"
+    assert obj.notify(body=body, body_format=NotifyFormat.MARKDOWN)
+
+    sent = [part["body"] for part in obj.sent]
+    assert sent[0] == "\\*\\*not bold aa"
+    assert sent[-1] == "**one** two"
+
+
+@pytest.mark.parametrize("link", ['[r](<u> "never', "[r](<never", "[r](<u>"])
+@pytest.mark.parametrize("fill", range(8, 13))
+def test_markdown_split_unfinished_link_ends_with_paragraph(fill, link):
+    """A link that is never finished does not affect later paragraphs."""
+    obj = _format_recorder(
+        NotifyFormat.MARKDOWN, body_maxlen=50, overflow=OverflowMode.SPLIT
+    )
+    words = "word " * fill
+    body = f"{link}\n\n{words}\n\n**one** two\n\n{words}\n\n**end**"
+    assert obj.notify(body=body, body_format=NotifyFormat.MARKDOWN)
+
+    joined = "\n".join(part["body"] for part in obj.sent)
+    assert "**one** two" in joined
+    assert joined.endswith("**end**")
+
+
+@pytest.mark.parametrize("body_format", [NotifyFormat.MARKDOWN, None])
+def test_markdown_split_link_after_title(body_format):
+    """A link too long to share a message with the title moves to the next."""
+    obj = _format_recorder(
+        NotifyFormat.MARKDOWN,
+        title_maxlen=4,
+        body_maxlen=14,
+        overflow=OverflowMode.SPLIT,
+    )
+    obj.overflow_amalgamate_title = True
+
+    # The title leaves room for 10 characters in the first message
+    assert obj.notify(
+        title="abcd", body="Hi:[x](abc_(v))", body_format=body_format
+    )
+    assert [part["body"] for part in obj.sent] == ["Hi:", "[x](abc_(v))"]
+    assert [part["title"] for part in obj.sent] == ["abcd", ""]
 
 
 def test_markdown_split_closes_emphasis_across_space():
@@ -4878,3 +5063,103 @@ def test_dialect_signal_code_ends_in_backslash():
         )
         == "`C:\\Temp\\\u200b` **x**"
     )
+
+
+@pytest.mark.parametrize("letter, size", [("a", 1), ("\u4e2d", 3)])
+@pytest.mark.parametrize("title", ["", "Home"])
+@pytest.mark.parametrize(
+    "overflow",
+    [OverflowMode.TRUNCATE, OverflowMode.SPLIT, OverflowMode.ATTACH],
+)
+def test_message_that_fits_is_left_alone(overflow, title, letter, size):
+    """A title and body that fill the limit exactly are not changed."""
+
+    class Shared(NotifyBase):
+        title_maxlen = 250
+        body_maxlen = 1024
+        overflow_amalgamate_title = True
+        overflow_buffer = 2
+        maxlen_in_bytes = True
+
+        def send(self, body, title="", **kwargs):
+            sent.append((title, body))
+            return True
+
+    # What is left for the body, filled to the last byte
+    room = 1024 - (len(title) + 2 if title else 0)
+    body = letter * (room // size) + "b" * (room % size)
+
+    sent = []
+    obj = Shared(overflow=overflow)
+    assert obj.notify(title=title, body=body)
+    assert sent == [(title, body)]
+
+    # One more does not fit
+    sent.clear()
+    assert obj.notify(title=title, body=f"{body}b") is (
+        overflow != OverflowMode.ATTACH
+    )
+    assert (title, f"{body}b") not in sent
+
+    if overflow == OverflowMode.TRUNCATE:
+        # Only what does not fit is cut
+        assert sent == [(title, body)]
+
+
+@pytest.mark.parametrize("overflow", ["split", "truncate"])
+@pytest.mark.parametrize("title_len", [4, 240, 250])
+@pytest.mark.parametrize(
+    "url, field",
+    [
+        ("discord://" + "0" * 24 + "/" + "B" * 64, "content"),
+        ("fluxer://" + "0" * 24 + "/" + "B" * 64, "content"),
+        ("feishu://" + "a" * 36, "text"),
+        ("lark://" + "a" * 36, "text"),
+        ("nctalk://user:pass@localhost/room", "message"),
+        # Mentions are added to the end of each message
+        ("discord://" + "0" * 24 + "/" + "B" * 64 + "?ping=@here", "content"),
+        ("fluxer://" + "0" * 24 + "/" + "B" * 64 + "?ping=<@12>", "content"),
+    ],
+)
+@mock.patch("time.sleep")
+@mock.patch("requests.post")
+def test_title_and_body_within_limit(
+    mock_post, mock_sleep, url, field, title_len, overflow
+):
+    """What is added to a body never puts a message over its limit."""
+    mock_post.return_value = mock.Mock(
+        status_code=200, content=b'{"code": 0}', headers={}
+    )
+    obj = Apprise.instantiate(
+        f"{url}{'&' if '?' in url else '?'}overflow={overflow}"
+    )
+    limit = type(obj).body_maxlen
+    assert obj.notify(title="t" * title_len, body="b" * (limit + 50))
+
+    for call in mock_post.call_args_list:
+        payload = call.kwargs.get("data") or call.kwargs.get("json")
+        if isinstance(payload, (str, bytes)):
+            payload = json.loads(payload)
+
+        text = (
+            {**payload, **(payload.get("content") or {})}
+            if isinstance(payload.get("content"), dict)
+            else payload
+        )
+        assert len(text[field]) <= limit
+        assert ("👉" in text[field]) is ("ping=" in url)
+
+
+def test_split_keeps_text_without_counter_room():
+    """The text is still sent when a counter would leave no room for it."""
+
+    class Tiny(NotifyBase):
+        title_maxlen = 250
+        body_maxlen = 2
+        overflow_buffer = 2
+
+    pieces = Tiny()._apply_overflow(
+        "abcd", title="title", overflow=OverflowMode.SPLIT
+    )
+    assert [piece["body"] for piece in pieces] == ["ab", "cd"]
+    assert {piece["title"] for piece in pieces} == {"title"}

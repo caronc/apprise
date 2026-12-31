@@ -25,7 +25,6 @@
 # ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 # POSSIBILITY OF SUCH DAMAGE.
 
-from itertools import chain
 
 # To use this service you will need a Clickatell account to which you can get
 # your API_TOKEN at:
@@ -168,19 +167,12 @@ class NotifyClickatell(NotifyBase):
     def url(self, privacy=False, *args, **kwargs):
         """Returns the URL built dynamically based on specified arguments."""
 
-        params = self.url_parameters(privacy=privacy, *args, **kwargs)
-
-        return "{schema}://{source}{apikey}/{targets}/?{params}".format(
-            schema=self.secure_protocol,
-            source=f"{self.source}@" if self.source else "",
-            apikey=self.pprint(self.apikey, privacy, safe="="),
-            targets="/".join(
-                [
-                    NotifyClickatell.quote(t, safe="")
-                    for t in chain(self.targets, self._invalid_targets)
-                ]
-            ),
-            params=self.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.source,
+            host=self.pprint(self.apikey, privacy, quote=False),
+            targets=[*self.targets, *self._invalid_targets],
+            privacy=privacy,
         )
 
     def __len__(self):
@@ -296,24 +288,20 @@ class NotifyClickatell(NotifyBase):
             return results
 
         results["targets"] = NotifyClickatell.split_path(results["fullpath"])
-        results["apikey"] = NotifyClickatell.unquote(results["host"])
+        results["apikey"] = results["host"]
 
         if results["user"]:
-            results["source"] = NotifyClickatell.unquote(results["user"])
+            results["source"] = results["user"]
 
         # Support the 'to' variable so that we can support targets this way too
         # The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifyClickatell.parse_phone_no(
-                results["qsd"]["to"]
-            )
+            results["targets"] += parse_phone_no(results["qsd"]["to"])
 
         # Support the 'from'  and 'source' variable so that we can support
         # targets this way too.
         # The 'from' makes it easier to use yaml configuration
         if "from" in results["qsd"] and len(results["qsd"]["from"]):
-            results["source"] = NotifyClickatell.unquote(
-                results["qsd"]["from"]
-            )
+            results["source"] = results["qsd"]["from"]
 
         return results

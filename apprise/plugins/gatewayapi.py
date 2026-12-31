@@ -475,21 +475,13 @@ class NotifyGatewayAPI(NotifyBase):
             "batch": "yes" if self.batch else "no",
         }
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        return "{schema}://{sender}{apikey}/{targets}/?{params}".format(
-            schema=self.secure_protocol,
-            sender=(
-                f"{self.quote(self.sender, safe='')}@" if self.sender else ""
-            ),
-            apikey=self.pprint(self.apikey, privacy, safe=""),
-            # Refused phone numbers are written back after the valid ones
-            targets="/".join(
-                self.quote(x, safe="")
-                for x in self.targets + self.invalid_targets
-            ),
-            params=self.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.sender,
+            host=self.pprint(self.apikey, privacy, quote=False),
+            targets=self.targets + self.invalid_targets,
+            params=params,
+            privacy=privacy,
         )
 
     def __len__(self) -> int:
@@ -514,9 +506,9 @@ class NotifyGatewayAPI(NotifyBase):
         results["targets"] = NotifyGatewayAPI.split_path(results["fullpath"])
 
         # The host is our API Token unless it was provided separately
-        host = NotifyGatewayAPI.unquote(results["host"])
+        host = results["host"]
         if results["qsd"].get("key"):
-            results["apikey"] = NotifyGatewayAPI.unquote(results["qsd"]["key"])
+            results["apikey"] = results["qsd"]["key"]
             if host and all(
                 validate_regex(
                     entry,
@@ -533,31 +525,23 @@ class NotifyGatewayAPI(NotifyBase):
 
         # Sender ID
         if results["qsd"].get("from"):
-            results["sender"] = NotifyGatewayAPI.unquote(
-                results["qsd"]["from"]
-            )
+            results["sender"] = results["qsd"]["from"]
 
         elif results.get("user"):
-            results["sender"] = NotifyGatewayAPI.unquote(results["user"])
+            results["sender"] = results["user"]
 
         # Support the 'to' variable so that we can support targets this way too
         # The 'to' makes it easier to use yaml configuration
         if results["qsd"].get("to"):
-            results["targets"] += NotifyGatewayAPI.parse_phone_no(
-                results["qsd"]["to"]
-            )
+            results["targets"] += parse_phone_no(results["qsd"]["to"])
 
         # Region
         if results["qsd"].get("region"):
-            results["region"] = NotifyGatewayAPI.unquote(
-                results["qsd"]["region"]
-            )
+            results["region"] = results["qsd"]["region"]
 
         # Priority
         if results["qsd"].get("priority"):
-            results["priority"] = NotifyGatewayAPI.unquote(
-                results["qsd"]["priority"]
-            )
+            results["priority"] = results["qsd"]["priority"]
 
         # Batch Mode
         if results["qsd"].get("batch"):

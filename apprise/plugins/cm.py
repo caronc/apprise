@@ -475,22 +475,13 @@ class NotifyCM(NotifyBase):
             "batch": "yes" if self.batch else "no",
         }
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        return "{schema}://{source}{token}/{targets}?{params}".format(
-            schema=self.secure_protocol,
-            source=(
-                "{}@".format(NotifyCM.quote(self.source, safe=""))
-                if self.source
-                else ""
-            ),
-            token=self.pprint(self.token, privacy, safe=""),
-            targets="/".join(
-                NotifyCM.quote(x, safe="+")
-                for x in (self.targets + self.invalid_targets)
-            ),
-            params=NotifyCM.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.source,
+            host=self.pprint(self.token, privacy, quote=False),
+            targets=self.targets + self.invalid_targets,
+            params=params,
+            privacy=privacy,
         )
 
     @staticmethod
@@ -503,30 +494,30 @@ class NotifyCM(NotifyBase):
             return results
 
         # Our Product Token is the hostname
-        results["token"] = NotifyCM.unquote(results["host"])
+        results["token"] = results["host"]
 
         # Allow the Product Token to be given as ?token= instead
         if results["qsd"].get("token"):
-            results["token"] = NotifyCM.unquote(results["qsd"]["token"])
+            results["token"] = results["qsd"]["token"]
 
         # The sender sits before the Product Token
         if results["user"]:
-            results["source"] = NotifyCM.unquote(results["user"])
+            results["source"] = results["user"]
 
         # Support ?from= for the sender
         if results["qsd"].get("from"):
-            results["source"] = NotifyCM.unquote(results["qsd"]["from"])
+            results["source"] = results["qsd"]["from"]
 
         # Our phone numbers are in the path
         results["targets"] = NotifyCM.split_path(results["fullpath"])
 
         # Support ?to= for targets
         if results["qsd"].get("to"):
-            results["targets"] += NotifyCM.parse_phone_no(results["qsd"]["to"])
+            results["targets"] += parse_phone_no(results["qsd"]["to"])
 
         # Support ?channels= for the delivery channels
         if results["qsd"].get("channels"):
-            results["channels"] = NotifyCM.unquote(results["qsd"]["channels"])
+            results["channels"] = results["qsd"]["channels"]
 
         # Get Batch Mode Flag
         if results["qsd"].get("batch"):

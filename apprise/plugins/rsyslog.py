@@ -330,24 +330,17 @@ class NotifyRSyslog(NotifyBase):
             "logpid": "yes" if self.log_pid else "no",
         }
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        return "{schema}://{hostname}{port}/{facility}/?{params}".format(
-            schema=self.protocol,
-            hostname=NotifyRSyslog.quote(self.host, safe=""),
-            port=(
-                ""
-                if self.port is None
-                or self.port == self.template_tokens["port"]["default"]
-                else f":{self.port}"
-            ),
-            facility=(
+        # Return our constructed URL
+        return self.construct_url(
+            # There is no login to a syslog server
+            user="",
+            targets=(
                 self.template_tokens["facility"]["default"]
                 if self.facility not in SYSLOG_FACILITY_RMAP
                 else SYSLOG_FACILITY_RMAP[self.facility]
             ),
-            params=NotifyRSyslog.urlencode(params),
+            params=params,
+            privacy=privacy,
         )
 
     @staticmethod

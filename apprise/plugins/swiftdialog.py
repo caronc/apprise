@@ -277,11 +277,10 @@ class NotifySwiftDialog(NotifyBase):
 
     def url(self, privacy: bool = False, *args: Any, **kwargs: Any) -> str:
         """Return the local notification URL."""
-        # Our own options sit beside the ones every service shares
-        params = self.url_parameters(privacy=privacy, *args, **kwargs)
-        params.update(mode=self.mode, timer=self.timer)
+        params = {"mode": self.mode, "timer": self.timer}
 
-        return f"{self.protocol}://?{self.urlencode(params)}"
+        # Return our constructed URL
+        return self.construct_url(host="", params=params, privacy=privacy)
 
     @staticmethod
     def parse_url(url: str) -> Optional[dict[str, Any]]:

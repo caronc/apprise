@@ -87,7 +87,7 @@ from ..conversion import (
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
 from ..utils.json import requests_json_payload
-from ..utils.parse import parse_bool, parse_list, validate_regex
+from ..utils.parse import parse_bool, parse_list, url_decode, validate_regex
 from ..utils.templates import TemplateType, apply_template
 from .base import NotifyBase
 
@@ -2495,36 +2495,23 @@ class NotifyTelegram(NotifyBase):
         if self.template:
             params["template"] = self.template[0].url(privacy=privacy)
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
         # Store any Rich Message template token entries if specified
         params.update(self.url_kwargs(":", self.tokens, privacy))
 
         targets = []
         for chat_id, topic_ in self.targets:
             topic = topic_ if topic_ else self.topic
+            targets.append(f"{chat_id}:{topic}" if topic else chat_id)
 
-            targets.append(
-                "".join(
-                    [
-                        (
-                            NotifyTelegram.quote(f"{chat_id}", safe="@")
-                            if isinstance(chat_id, str)
-                            else f"{chat_id}"
-                        ),
-                        "" if not topic else f":{topic}",
-                    ]
-                )
-            )
-
-        # No need to check the user token because the user automatically gets
-        # appended into the list of chat ids
-        return "{schema}://{bot_token}/{targets}/?{params}".format(
-            schema=self.secure_protocol[0],
-            bot_token=self.pprint(self.bot_token, privacy, safe=""),
-            targets="/".join(targets),
-            params=NotifyTelegram.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            # No need to check the user token because the user automatically
+            # gets appended into the list of chat ids
+            # The token holds a colon, but is still one value
+            host=self.pprint(self.bot_token, privacy, quote=False),
+            targets=targets,
+            params=params,
+            privacy=privacy,
         )
 
     def __len__(self):
@@ -2544,13 +2531,15 @@ class NotifyTelegram(NotifyBase):
         # to actually change the colon into a slash (which will work too), but
         # it's more likely to cause confusion... So this is the next best thing
         # we also check for %3A (incase the URL is encoded) as %3A == :
+        # and for encoded digits (%31 is a 1)
         try:
             tgram = re.match(
                 r"(?P<protocol>(?:{})://)".format(
                     "|".join(NotifyTelegram.secure_protocol)
                 )
                 + r"(bot)?(?P<prefix>([a-z0-9_-]+)"
-                r"(:[a-z0-9_-]+)?@)?(?P<btoken_a>[0-9]+)(:|%3A)+"
+                r"(:[a-z0-9_-]+)?@)?(?P<btoken_a>([0-9]|%3[0-9])+)"
+                r"(:|%3A)+"
                 r"(?P<remaining>.*)$",
                 url,
                 re.I,
@@ -2592,9 +2581,9 @@ class NotifyTelegram(NotifyBase):
             return results
 
         # The first token is stored in the hostname
-        bot_token_a = NotifyTelegram.unquote(results["host"])
+        bot_token_a = results["host"]
 
-        # Get a nice unquoted list of path entries
+        # Get our list of path entries
         entries = NotifyTelegram.split_path(results["fullpath"])
         if not entries:
             # Nothing follows the colon, so half of the token is missing
@@ -2615,9 +2604,7 @@ class NotifyTelegram(NotifyBase):
         # Support the 'to' variable so that we can support rooms this way too
         # The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifyTelegram.parse_list(
-                results["qsd"]["to"]
-            )
+            results["targets"] += parse_list(results["qsd"]["to"])
 
         # Store our bot token
         results["bot_token"] = bot_token
@@ -2655,7 +2642,7 @@ class NotifyTelegram(NotifyBase):
 
         # Rich Message Template Handling
         if "template" in results["qsd"] and results["qsd"]["template"]:
-            results["template"] = NotifyTelegram.unquote(
+            results["template"] = url_decode(
                 results["qsd"]["template"], normalize=True
             )
 

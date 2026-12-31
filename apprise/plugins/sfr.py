@@ -47,7 +47,6 @@ import requests
 from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
-from ..url import PrivacyMode
 from ..utils.json import requests_json_payload
 from ..utils.parse import is_phone_no, parse_phone_no
 from .base import NotifyBase
@@ -399,23 +398,14 @@ class NotifySFR(NotifyBase):
             "media": self.media,
         }
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        return "{schema}://{user}:{password}@{sid}/{targets}?{params}".format(
-            schema=self.secure_protocol if self.secure else self.protocol,
+        # Return our constructed URL
+        return self.construct_url(
             user=self.user,
-            password=self.pprint(
-                self.password,
-                privacy,
-                mode=PrivacyMode.Secret,
-                safe="",
-            ),
-            sid=self.pprint(self.space_id, privacy, safe=""),
-            targets="/".join(
-                [NotifySFR.quote(x, safe="") for x in self.targets]
-            ),
-            params=self.urlencode(params),
+            password=self.password,
+            host=self.pprint(self.space_id, privacy, quote=False),
+            targets=self.targets,
+            params=params,
+            privacy=privacy,
         )
 
     def __len__(self):
@@ -443,19 +433,15 @@ class NotifySFR(NotifyBase):
 
         # Extract additional parameters
         qsd = results.get("qsd", {})
-        results["sender"] = NotifySFR.unquote(
-            qsd.get("sender", qsd.get("from"))
-        )
-        results["timeout"] = NotifySFR.unquote(qsd.get("timeout"))
-        results["voice"] = NotifySFR.unquote(qsd.get("voice"))
-        results["lang"] = NotifySFR.unquote(qsd.get("lang"))
-        results["media"] = NotifySFR.unquote(qsd.get("media"))
+        results["sender"] = qsd.get("sender", qsd.get("from")) or ""
+        results["timeout"] = qsd.get("timeout") or ""
+        results["voice"] = qsd.get("voice") or ""
+        results["lang"] = qsd.get("lang") or ""
+        results["media"] = qsd.get("media") or ""
 
         # Support the 'to' variable so that we can support rooms this way too
         # The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifySFR.parse_phone_no(
-                results["qsd"]["to"]
-            )
+            results["targets"] += parse_phone_no(results["qsd"]["to"])
 
         return results

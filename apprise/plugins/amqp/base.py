@@ -61,7 +61,6 @@ from typing import Any, Optional
 from ...common import NotifyFormat, NotifyType
 from ...exception import AppriseImproperlyConfigured
 from ...locale import gettext_lazy as _
-from ...url import PrivacyMode
 from ...utils.parse import parse_bool, parse_list
 from ..base import NotifyBase
 from .common import (
@@ -597,42 +596,11 @@ class NotifyAMQP(NotifyBase):
         # Append our headers into our parameters
         params.update(self.url_kwargs("+", self.headers, privacy))
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        # Determine Authentication
-        auth = ""
-        if self.user and self.password:
-            auth = "{user}:{password}@".format(
-                user=NotifyAMQP.quote(self.user, safe=""),
-                password=self.pprint(
-                    self.password, privacy, mode=PrivacyMode.Secret, safe=""
-                ),
-            )
-
-        elif self.user:
-            auth = "{user}@".format(
-                user=NotifyAMQP.quote(self.user, safe=""),
-            )
-
-        default_port = (
-            self.default_secure_port
-            if self.secure
-            else self.default_insecure_port
-        )
-
-        return "{schema}://{auth}{hostname}{port}/{targets}?{params}".format(
-            schema=self.secure_protocol if self.secure else self.protocol,
-            auth=auth,
-            # never encode hostname since we're expecting it to be a valid one
-            hostname=self.host,
-            port=(
-                ""
-                if self.port is None or self.port == default_port
-                else f":{self.port}"
-            ),
-            targets="/".join(NotifyAMQP.quote(x, safe="") for x in in_path),
-            params=NotifyAMQP.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            targets=in_path,
+            params=params,
+            privacy=privacy,
         )
 
     def __len__(self) -> int:
@@ -654,24 +622,22 @@ class NotifyAMQP(NotifyBase):
 
         # Values in to= keep the slashes used by many AMQP 1.0 addresses
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifyAMQP.parse_list(results["qsd"]["to"])
+            results["targets"] += parse_list(results["qsd"]["to"])
 
         # The AMQP version to use; version= wins over its ver= alias
         if "ver" in results["qsd"] and len(results["qsd"]["ver"]):
-            results["version"] = NotifyAMQP.unquote(results["qsd"]["ver"])
+            results["version"] = results["qsd"]["ver"]
 
         if "version" in results["qsd"] and len(results["qsd"]["version"]):
-            results["version"] = NotifyAMQP.unquote(results["qsd"]["version"])
+            results["version"] = results["qsd"]["version"]
 
         # The exchange to publish to
         if "exchange" in results["qsd"] and len(results["qsd"]["exchange"]):
-            results["exchange"] = NotifyAMQP.unquote(
-                results["qsd"]["exchange"]
-            )
+            results["exchange"] = results["qsd"]["exchange"]
 
         # The virtual host to use
         if "vhost" in results["qsd"] and len(results["qsd"]["vhost"]):
-            results["vhost"] = NotifyAMQP.unquote(results["qsd"]["vhost"])
+            results["vhost"] = results["qsd"]["vhost"]
 
         # Message flags
         if "persistent" in results["qsd"] and len(
@@ -684,18 +650,13 @@ class NotifyAMQP(NotifyBase):
 
         # Message priority and expiry
         if "priority" in results["qsd"] and len(results["qsd"]["priority"]):
-            results["priority"] = NotifyAMQP.unquote(
-                results["qsd"]["priority"]
-            )
+            results["priority"] = results["qsd"]["priority"]
 
         if "ttl" in results["qsd"] and len(results["qsd"]["ttl"]):
-            results["ttl"] = NotifyAMQP.unquote(results["qsd"]["ttl"])
+            results["ttl"] = results["qsd"]["ttl"]
 
-        # Add our message headers and tidy entries by unquoting them
-        results["headers"] = {
-            NotifyAMQP.unquote(x): NotifyAMQP.unquote(y)
-            for x, y in results["qsd+"].items()
-        }
+        # Add our message headers
+        results["headers"] = results["qsd+"]
 
         return results
 

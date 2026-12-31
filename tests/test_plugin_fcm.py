@@ -24,7 +24,7 @@
 # CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
 # ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 # POSSIBILITY OF SUCH DAMAGE.
-#
+
 # Great Resources:
 # - Dev/Legacy API:
 #    https://firebase.google.com/docs/cloud-messaging/http-server-ref
@@ -113,7 +113,7 @@ apprise_url_tests = (
         {
             # Valid topic
             "instance": NotifyFCM,
-            "privacy_url": "fcm://a...y/%23topic",
+            "privacy_url": "fcm://a...y/#topic",
         },
     ),
     (

@@ -9,9 +9,9 @@
 # 1. Redistributions of source code must retain the above copyright notice,
 #    this list of conditions and the following disclaimer.
 #
-# 2. Redistributions in binary form must reproduce the above copyright
-#    notice, this list of conditions and the following disclaimer in the
-#    documentation and/or other materials provided with the distribution.
+# 2. Redistributions in binary form must reproduce the above copyright notice,
+#    this list of conditions and the following disclaimer in the documentation
+#    and/or other materials provided with the distribution.
 #
 # THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
 # AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
@@ -612,16 +612,12 @@ class NotifyNotifyre(NotifyBase):
         if self.header:
             params["header"] = self.header
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        return "{schema}://{apikey}/{targets}/?{params}".format(
-            schema=self.secure_protocol,
-            apikey=self.pprint(self.apikey, privacy, safe=""),
-            targets="/".join(
-                NotifyNotifyre.quote(t, safe="+") for t in self.targets
-            ),
-            params=NotifyNotifyre.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            host=self.pprint(self.apikey, privacy, quote=False),
+            targets=self.targets,
+            params=params,
+            privacy=privacy,
         )
 
     @staticmethod
@@ -634,40 +630,34 @@ class NotifyNotifyre(NotifyBase):
             return results
 
         # API key is encoded in the URL host field
-        results["apikey"] = NotifyNotifyre.unquote(results["host"])
+        results["apikey"] = results["host"]
 
         # Targets are path entries
         results["targets"] = NotifyNotifyre.split_path(results["fullpath"])
 
         # ?to= provides additional targets (comma-separated)
         if "to" in results["qsd"] and results["qsd"]["to"]:
-            results["targets"] += NotifyNotifyre.parse_phone_no(
-                results["qsd"]["to"]
-            )
+            results["targets"] += parse_phone_no(results["qsd"]["to"])
 
         # ?mode= selects delivery mode
         if "mode" in results["qsd"] and results["qsd"]["mode"]:
-            results["mode"] = NotifyNotifyre.unquote(results["qsd"]["mode"])
+            results["mode"] = results["qsd"]["mode"]
 
         # ?from= specifies the sender phone/fax number
         if "from" in results["qsd"] and results["qsd"]["from"]:
-            results["source"] = NotifyNotifyre.unquote(results["qsd"]["from"])
+            results["source"] = results["qsd"]["from"]
 
         # ?campaign= sets the campaign name
         if "campaign" in results["qsd"] and results["qsd"]["campaign"]:
-            results["campaign"] = NotifyNotifyre.unquote(
-                results["qsd"]["campaign"]
-            )
+            results["campaign"] = results["qsd"]["campaign"]
 
         # ?template= sets the fax template name
         if "template" in results["qsd"] and results["qsd"]["template"]:
-            results["template"] = NotifyNotifyre.unquote(
-                results["qsd"]["template"]
-            )
+            results["template"] = results["qsd"]["template"]
 
         # ?ref= sets the client reference
         if "ref" in results["qsd"] and results["qsd"]["ref"]:
-            results["ref"] = NotifyNotifyre.unquote(results["qsd"]["ref"])
+            results["ref"] = results["qsd"]["ref"]
 
         # ?hq= sets high-quality fax flag (bool)
         if "hq" in results["qsd"] and results["qsd"]["hq"]:
@@ -675,8 +665,6 @@ class NotifyNotifyre(NotifyBase):
 
         # ?header= sets the fax cover page header string
         if "header" in results["qsd"] and results["qsd"]["header"]:
-            results["header"] = NotifyNotifyre.unquote(
-                results["qsd"]["header"]
-            )
+            results["header"] = results["qsd"]["header"]
 
         return results

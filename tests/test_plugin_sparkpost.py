@@ -570,6 +570,36 @@ def test_plugin_sparkpost_attachments(mock_post):
     assert mock_post.call_count == 1
 
 
+@mock.patch("requests.post")
+def test_plugin_sparkpost_template_tokens(mock_post):
+    """The default tokens are sent along with those in the URL."""
+    mock_post.return_value = mock.Mock(
+        status_code=requests.codes.ok, content=b"{}"
+    )
+    obj = Apprise.instantiate(
+        "sparkpost://user@example.com/{}/a@b.ca/?:software=Apprise".format(
+            "a" * 32
+        )
+    )
+    assert obj.send(body="body", title="title", notify_type=NotifyType.WARNING)
+
+    payload = loads(mock_post.call_args[1]["data"])
+    assert payload["substitution_data"] == {
+        "software": "Apprise",
+        "app_body": "body",
+        "app_title": "title",
+        "app_type": "warning",
+        "app_id": obj.app_id,
+        "app_desc": obj.app_desc,
+        "app_color": obj.color(NotifyType.WARNING),
+        "app_color_hex": obj.color(NotifyType.WARNING),
+        "app_url": obj.app_url,
+    }
+
+    # The defaults belong to one message, so they are not kept in the URL
+    assert obj.tokens == {"software": "Apprise"}
+
+
 def test_plugin_sparkpost_cc_bcc_invalid_branch():
     """NotifySparkPost() CC/BCC validation: invalid entries are dropped."""
 
@@ -608,7 +638,7 @@ def test_plugin_sparkpost_cc_names():
     assert obj.names["plain@example.com"] is False
 
     url = obj.url()
-    assert "Chris%3Al2g%40nuxref.com" in url
+    assert "Chris:l2g%40nuxref.com" in url
 
     # The names survive a round trip through url()
     obj2 = Apprise.instantiate(url)

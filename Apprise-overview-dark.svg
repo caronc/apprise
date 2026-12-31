@@ -12,7 +12,7 @@
   <title
      id="title">How Apprise fits together</title>
   <desc
-     id="desc">On the left, what sends a message: Apprise Mobile, anything that calls a web address, software with Apprise built in, which can send through Apprise Server or on its own, and the Apprise CLI. In the middle, Apprise Server, your self-hosted notification hub, which keeps credentials private, routes every app's notifications and sends scheduled reminders. It is built on the Apprise core library, the Python notification engine behind Apprise. On the right, the services they deliver to, such as Discord, Telegram, Slack, Signal, WhatsApp and email, out of over <!-- SERVICES:COUNT:BEGIN -->210<!-- SERVICES:COUNT:END -->.</desc>
+     id="desc">On the left, what sends a message: Apprise Mobile, anything that calls a web address, software with Apprise built in, which can send through Apprise Server or on its own, and the Apprise CLI. In the middle, Apprise Server, your self-hosted notification hub, which keeps credentials private, routes every app's notifications and sends scheduled reminders. It is built on the Apprise core library, the Python notification engine behind Apprise. On the right, the services they deliver to, such as Discord, Telegram, Slack, Signal, WhatsApp and email, out of over <!-- SERVICES:COUNT:BEGIN -->220<!-- SERVICES:COUNT:END -->.</desc>
   <defs
      id="defs4">
     <filter
@@ -2522,5 +2522,5 @@
        keyTimes="0;0.5926;0.7037;1"
        values="5;5;18;18" />
   </circle>
-<text x="1360.0" y="743.0" font-family="Noto Sans, Segoe UI, Helvetica, Arial, sans-serif" font-size="32" font-weight="700" fill="#ffffff" text-anchor="middle">Over <!-- SERVICES:COUNT:BEGIN -->210<!-- SERVICES:COUNT:END --> services</text>
+<text x="1360.0" y="743.0" font-family="Noto Sans, Segoe UI, Helvetica, Arial, sans-serif" font-size="32" font-weight="700" fill="#ffffff" text-anchor="middle">Over <!-- SERVICES:COUNT:BEGIN -->220<!-- SERVICES:COUNT:END --> services</text>
 </g></g><g mask="url(#focus-dimmed-area)"><use href="#focus-all" filter="url(#focus-dimmed)"/></g><g mask="url(#focus-faded-area)"><use href="#focus-all" filter="url(#focus-faded)"/></g></svg>

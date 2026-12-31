@@ -30,9 +30,9 @@ You can build your own rpm packages with the following:
    tox -e build-el9-rpm
    ```
 
-* Fedora 44
+* Fedora 45
    ```bash
-   tox -e build-f44-rpm
+   tox -e build-f45-rpm
    ```
 
 * Fedora Rawhide

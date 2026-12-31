@@ -473,6 +473,9 @@ testpaths = ["tests"]
 python_files = ["test_*.py", "tests/test_*.py"]
 filterwarnings = [
     "once::Warning",
+    # Our own plugins never use the helpers that URLBase only keeps for older
+    # plugins people wrote themselves.
+    "error:URLBase\\..+ is deprecated:DeprecationWarning",
     # Ignore warnings from PGPy's dependencies and unfinished checks, which
     # Apprise cannot resolve.
     "ignore::Warning:pgpy(\\.|$)",

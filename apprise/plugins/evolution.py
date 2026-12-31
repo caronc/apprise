@@ -517,32 +517,15 @@ class NotifyEvolution(NotifyBase):
     def url(self, privacy=False, *args, **kwargs):
         """Returns the URL built dynamically based on specified arguments."""
 
-        params = self.url_parameters(privacy=privacy, *args, **kwargs)
-
-        default_port = 443 if self.secure else 80
-
         targets = self.phone if self.phone else self.invalid_targets
 
-        return (
-            "{schema}://{apikey}@{host}{port}/{instance}/{targets}?{params}"
-        ).format(
-            schema=self.secure_protocol if self.secure else self.protocol,
-            apikey=(
-                self.pprint(self.apikey, "key", safe="")
-                if privacy
-                else NotifyEvolution.quote(self.apikey, safe="")
-            ),
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.pprint(self.apikey, privacy, quote=False),
             host=self.host,
-            port=(
-                ""
-                if not self.port or self.port == default_port
-                else f":{self.port}"
-            ),
-            instance=NotifyEvolution.quote(self.instance, safe=""),
-            targets="/".join(
-                [NotifyEvolution.quote(t, safe="+") for t in targets]
-            ),
-            params=NotifyEvolution.urlencode(params),
+            port=self.port,
+            targets=[self.instance, *targets],
+            privacy=privacy,
         )
 
     @staticmethod
@@ -556,7 +539,7 @@ class NotifyEvolution(NotifyBase):
 
         # The API key is placed in the user field of the URL
         if results.get("user"):
-            results["apikey"] = NotifyEvolution.unquote(results["user"])
+            results["apikey"] = results["user"]
         else:
             results["apikey"] = None
 
@@ -564,7 +547,7 @@ class NotifyEvolution(NotifyBase):
         entries = NotifyEvolution.split_path(results["fullpath"])
 
         try:
-            results["instance"] = NotifyEvolution.unquote(entries.pop(0))
+            results["instance"] = entries.pop(0)
         except IndexError:
             results["instance"] = None
 
@@ -572,8 +555,6 @@ class NotifyEvolution(NotifyBase):
 
         # Also accept ?to= query param for additional targets
         if "to" in results["qsd"] and results["qsd"]["to"]:
-            results["targets"] += NotifyEvolution.parse_phone_no(
-                results["qsd"]["to"]
-            )
+            results["targets"] += parse_phone_no(results["qsd"]["to"])
 
         return results

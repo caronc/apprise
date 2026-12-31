@@ -26,6 +26,7 @@
 # POSSIBILITY OF SUCH DAMAGE.USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 # POSSIBILITY OF SUCH DAMAGE.
 
+from copy import deepcopy
 import inspect
 from typing import Any, Optional
 
@@ -66,7 +67,7 @@ class CustomNotifyPlugin(NotifyBase):
     @staticmethod
     def parse_url(url: str) -> Optional[dict[str, Any]]:
         """Parses the URL and returns arguments retrieved."""
-        results = parse_url(url, verify_host=False, simple=True)
+        results = parse_url(url, verify_host=False, simple=True, decode=True)
         if not results:
             # The URL could not be parsed at all
             return results
@@ -92,22 +93,15 @@ class CustomNotifyPlugin(NotifyBase):
         accepts. When omitted, the wrapper passes every format through.
         """
 
-        if not isinstance(url, str):
-            msg = (
-                f"An invalid custom notify url/schema ({url}) provided in "
-                f"function {send_func.__name__}."
-            )
-            logger.warning(msg)
-            return None
-
         # Validate that our schema is okay
-        re_match = URL_DETAILS_RE.match(url)
+        re_match = URL_DETAILS_RE.match(url) if isinstance(url, str) else None
         if not re_match:
-            msg = (
-                f"An invalid custom notify url/schema ({url}) provided in "
-                f"function {send_func.__name__}."
+            # The URL may hold a password, so it is not shown
+            logger.warning(
+                "An invalid custom notify url/schema was provided in"
+                " function %s.",
+                send_func.__name__,
             )
-            logger.warning(msg)
             return None
 
         # Acquire our schema
@@ -118,16 +112,29 @@ class CustomNotifyPlugin(NotifyBase):
 
         # Keep a default set of arguments to apply to all called references
         base_args = parse_url(
-            url, default_schema=schema, verify_host=False, simple=True
+            url,
+            default_schema=schema,
+            verify_host=False,
+            simple=True,
+            decode=True,
         )
+        if not base_args:
+            # The URL may hold a password, so it is not shown
+            logger.warning(
+                "An invalid custom notify url/schema was provided in"
+                " function %s.",
+                send_func.__name__,
+            )
+            return None
 
         if schema in N_MGR:
             # we're already handling this object
-            msg = (
-                f"The schema ({url}) is already defined and could not be "
-                f"loaded from custom notify function {send_func.__name__}."
+            logger.warning(
+                "The schema (%s://) is already defined and could not be"
+                " loaded from custom notify function %s.",
+                schema,
+                send_func.__name__,
             )
-            logger.warning(msg)
             return None
 
         # We define our own custom wrapper class so that we can initialize
@@ -173,13 +180,14 @@ class CustomNotifyPlugin(NotifyBase):
                 #  init parent
                 super().__init__(**kwargs)
 
-                self._default_args = {}
+                # Start with a copy of our defaults, so that nothing set by
+                # one URL is ever seen by another
+                self._default_args = deepcopy(self._base_args)
 
                 # Some variables do not need to be set
                 kwargs.pop("secure", None)
 
                 # Apply our updates based on what was parsed
-                dict_full_update(self._default_args, self._base_args)
                 dict_full_update(self._default_args, kwargs)
 
                 # Update our arguments (applying them to what we originally)

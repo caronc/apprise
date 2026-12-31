@@ -1036,26 +1036,21 @@ class NotifyNostr(NotifyBase):
         if self.blossom:
             params["blossom"] = self.blossom
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        return "{schema}://{key}/{targets}?{params}".format(
-            schema=self.secure_protocol,
-            key=self.pprint(
+        # Return our constructed URL
+        return self.construct_url(
+            host=self.pprint(
                 bech32_encode("nsec", self.key.secret.to_bytes(32, "big")),
                 privacy,
-                safe="",
+                quote=False,
             ),
-            targets="/".join(
-                NotifyNostr.quote(
-                    bech32_encode("npub", bytes.fromhex(t))
-                    if IS_HEX_KEY.match(t)
-                    else t,
-                    safe="@",
-                )
+            targets=[
+                bech32_encode("npub", bytes.fromhex(t))
+                if IS_HEX_KEY.match(t)
+                else t
                 for t in (*self.targets, *self.invalid_targets)
-            ),
-            params=NotifyNostr.urlencode(params),
+            ],
+            params=params,
+            privacy=privacy,
         )
 
     def __len__(self) -> int:
@@ -1073,30 +1068,26 @@ class NotifyNostr(NotifyBase):
             return results
 
         # The secret key is our host, unless ?key= is given
-        results["secret_key"] = NotifyNostr.unquote(
-            results["qsd"]["key"]
-            if results["qsd"].get("key")
-            else results["host"]
-        )
+        results["secret_key"] = results["qsd"].get("key") or results["host"]
 
         # Recipients are found in the path
         results["targets"] = NotifyNostr.split_path(results["fullpath"])
 
         # Support ?to= for recipients too
         if results["qsd"].get("to"):
-            results["targets"] += NotifyNostr.parse_list(results["qsd"]["to"])
+            results["targets"] += parse_list(results["qsd"]["to"])
 
         # How direct messages are sent
         if results["qsd"].get("mode"):
-            results["mode"] = NotifyNostr.unquote(results["qsd"]["mode"])
+            results["mode"] = results["qsd"]["mode"]
 
         # The relays to publish to
         if results["qsd"].get("relay"):
-            results["relay"] = NotifyNostr.unquote(results["qsd"]["relay"])
+            results["relay"] = results["qsd"]["relay"]
 
         # The Blossom server used for attachments
         if results["qsd"].get("blossom"):
-            results["blossom"] = NotifyNostr.unquote(results["qsd"]["blossom"])
+            results["blossom"] = results["qsd"]["blossom"]
 
         return results
 

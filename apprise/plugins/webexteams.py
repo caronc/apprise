@@ -147,8 +147,9 @@ class NotifyWebexTeams(NotifyBase):
 
     # Do not set body_maxlen as it is set in a property value below
     # since the length varies depending on whether we are using a
-    # webhook (1000 chars) or the bot API (7439 chars)
+    # webhook (1000 chars) or the bot API (7439 bytes)
     # body_maxlen = see below @property defined
+    # maxlen_in_bytes = see below @property defined
 
     # We don't support titles for Webex notifications
     title_maxlen = 0
@@ -563,10 +564,17 @@ class NotifyWebexTeams(NotifyBase):
         return True
 
     @property
-    def body_maxlen(self):
+    def body_maxlen(self) -> int:
         """The maximum allowable characters allowed in the body per message.
-        Webhook mode is limited to 1000 chars; the Bot API allows 7439."""
+        Webhook mode is limited to 1000 chars; the Bot API allows 7439
+        bytes."""
         return 1000 if self.mode == WebexTeamsMode.WEBHOOK else 7439
+
+    @property
+    def maxlen_in_bytes(self) -> bool:
+        """True when the limit is counted in bytes instead of characters."""
+        # The Bot API counts UTF-8 bytes; webhooks count characters
+        return self.mode != WebexTeamsMode.WEBHOOK
 
     @property
     def url_identifier(self):
@@ -585,23 +593,21 @@ class NotifyWebexTeams(NotifyBase):
         """Returns the URL built dynamically based on specified arguments."""
 
         params = {"mode": self.mode}
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
         if self.mode == WebexTeamsMode.WEBHOOK:
-            return "{schema}://{token}/?{params}".format(
-                schema=self.secure_protocol[0],
-                token=self.pprint(self.token, privacy, safe=""),
-                params=NotifyWebexTeams.urlencode(params),
+            # Return our constructed URL
+            return self.construct_url(
+                host=self.pprint(self.token, privacy, quote=False),
+                params=params,
+                privacy=privacy,
             )
 
-        # BOT mode
-        return "{schema}://{token}/{targets}/?{params}".format(
-            schema=self.secure_protocol[0],
-            token=self.pprint(self.access_token, privacy, safe=""),
-            targets="/".join(
-                [NotifyWebexTeams.quote(r, safe="") for r in self.targets]
-            ),
-            params=NotifyWebexTeams.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            # BOT mode
+            host=self.pprint(self.access_token, privacy, quote=False),
+            targets=self.targets,
+            params=params,
+            privacy=privacy,
         )
 
     def __len__(self) -> int:
@@ -619,7 +625,7 @@ class NotifyWebexTeams(NotifyBase):
 
         # Explicit mode parameter wins
         if "mode" in results["qsd"] and results["qsd"]["mode"]:
-            results["mode"] = NotifyWebexTeams.unquote(results["qsd"]["mode"])
+            results["mode"] = results["qsd"]["mode"]
 
         # Pull additional room-ID path entries (bot mode)
         entries = NotifyWebexTeams.split_path(results["fullpath"])
@@ -630,9 +636,9 @@ class NotifyWebexTeams(NotifyBase):
 
         # Support ?token= for the primary token/access_token
         if "token" in results["qsd"] and results["qsd"]["token"]:
-            host = NotifyWebexTeams.unquote(results["qsd"]["token"])
+            host = results["qsd"]["token"]
         else:
-            host = NotifyWebexTeams.unquote(results["host"])
+            host = results["host"]
 
         # Determine whether this is webhook or bot mode.
         # Path entries mean bot mode (room IDs present).

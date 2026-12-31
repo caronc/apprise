@@ -46,7 +46,6 @@ import requests
 from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
-from ..url import PrivacyMode
 from ..utils.json import requests_json_payload
 from ..utils.parse import is_phone_no, parse_bool, parse_phone_no
 from .base import NotifyBase
@@ -408,24 +407,14 @@ class NotifyClickSend(NotifyBase):
             "batch": "yes" if self.batch else "no",
         }
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        # Setup Authentication
-        auth = "{user}:{password}@".format(
-            user=NotifyClickSend.quote(self.user, safe=""),
-            password=self.pprint(
-                self.password, privacy, mode=PrivacyMode.Secret, safe=""
-            ),
-        )
-
-        return "{schema}://{auth}{targets}?{params}".format(
-            schema=self.secure_protocol,
-            auth=auth,
-            targets="/".join(
-                [NotifyClickSend.quote(x, safe="") for x in self.targets]
-            ),
-            params=NotifyClickSend.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.user,
+            password=self.password,
+            host="",
+            targets=self.targets,
+            params=params,
+            privacy=privacy,
         )
 
     @property
@@ -461,7 +450,7 @@ class NotifyClickSend(NotifyBase):
             return results
 
         # All elements are targets
-        results["targets"] = [NotifyClickSend.unquote(results["host"])]
+        results["targets"] = [results["host"]]
 
         # All entries after the hostname are additional targets
         results["targets"].extend(
@@ -479,8 +468,6 @@ class NotifyClickSend(NotifyBase):
         # Support the 'to' variable so that we can support rooms this way too
         # The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifyClickSend.parse_phone_no(
-                results["qsd"]["to"]
-            )
+            results["targets"] += parse_phone_no(results["qsd"]["to"])
 
         return results

@@ -317,7 +317,7 @@ class NotifyIFTTT(NotifyBase):
         """Returns the URL built dynamically based on specified arguments."""
 
         # Our URL parameters
-        params = self.url_parameters(privacy=privacy, *args, **kwargs)
+        params = {}
 
         # Store any new key/value pairs added to our list
         params.update(self.url_kwargs("+", self.add_tokens, privacy))
@@ -325,13 +325,13 @@ class NotifyIFTTT(NotifyBase):
             self.url_kwargs("-", dict.fromkeys(self.del_tokens, ""), privacy)
         )
 
-        return "{schema}://{webhook_id}@{events}/?{params}".format(
-            schema=self.secure_protocol,
-            webhook_id=self.pprint(self.webhook_id, privacy, safe=""),
-            events="/".join(
-                [NotifyIFTTT.quote(x, safe="") for x in self.events]
-            ),
-            params=NotifyIFTTT.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.pprint(self.webhook_id, privacy, quote=False),
+            host="",
+            targets=self.events,
+            params=params,
+            privacy=privacy,
         )
 
     def __len__(self):
@@ -352,9 +352,6 @@ class NotifyIFTTT(NotifyBase):
             results["user"] if results["user"] else results["host"]
         )
 
-        # Unquote our API Key
-        results["webhook_id"] = NotifyIFTTT.unquote(results["webhook_id"])
-
         # Parse our add_tokens and del_tokens arguments (if specified)
         results["add_tokens"] = results["qsd+"]
         results["del_tokens"] = results["qsd-"]
@@ -364,14 +361,14 @@ class NotifyIFTTT(NotifyBase):
         if results["user"]:
             # If a user was defined, then the hostname is actually a event
             # too
-            results["events"].append(NotifyIFTTT.unquote(results["host"]))
+            results["events"].append(results["host"])
 
         # Now fetch the remaining tokens
         results["events"].extend(NotifyIFTTT.split_path(results["fullpath"]))
 
         # The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["events"] += NotifyIFTTT.parse_list(results["qsd"]["to"])
+            results["events"] += parse_list(results["qsd"]["to"])
 
         return results
 

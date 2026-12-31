@@ -25,10 +25,12 @@
 # ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 # POSSIBILITY OF SUCH DAMAGE.
 
-from json import dumps
+from json import dumps, loads
 import logging
+from unittest import mock
 
 from helpers import AppriseURLTester
+import pytest
 import requests
 
 from apprise import Apprise
@@ -217,3 +219,47 @@ def test_plugin_viber_to_targets():
     obj = Apprise.instantiate(obj.url(privacy=False))
     assert isinstance(obj, NotifyViber)
     assert obj.targets == ["hij", "klm"]
+
+
+@pytest.mark.parametrize("character", ["a", "Ж", "漢", "😊"])
+@pytest.mark.parametrize("overflow,count", [("split", 2), ("truncate", 1)])
+def test_plugin_viber_message_limit(mocker, character, overflow, count):
+    """Verify a long message stays within both limits of Viber."""
+    post = mocker.patch("requests.post")
+    post.return_value = mock.Mock(
+        content=VIBER_GOOD_RESPONSE, status_code=requests.codes.ok
+    )
+
+    obj = Apprise.instantiate(f"viber://token/target?overflow={overflow}")
+    assert isinstance(obj, NotifyViber)
+    body = character * 10000
+    assert obj.notify(body=body) is True
+
+    requested = [call[1]["data"] for call in post.call_args_list]
+    assert len(requested) == count
+
+    # Up to 30KB of JSON
+    assert all(len(data) <= 30000 for data in requested)
+
+    # Up to 7000 characters of text
+    messages = [loads(data)["text"] for data in requested]
+    assert messages[0] == body[:7000]
+    if overflow == "split":
+        assert "".join(messages) == body
+
+
+def test_plugin_viber_text(mocker):
+    """Verify text arrives as it was written."""
+    post = mocker.patch("requests.post")
+    post.return_value = mock.Mock(
+        content=VIBER_GOOD_RESPONSE, status_code=requests.codes.ok
+    )
+
+    obj = Apprise.instantiate("viber://token/target")
+    body = 'Привет "漢字"\n\\ 😊'
+    assert obj.notify(body=body) is True
+    assert loads(post.call_args[1]["data"])["text"] == body
+
+    # Half of an emoji can not be sent, but the rest of the text is
+    assert obj.notify(body="before \ud83d after") is True
+    assert loads(post.call_args[1]["data"])["text"] == "before ? after"

@@ -29,7 +29,6 @@ from collections import OrderedDict
 from datetime import datetime, timezone
 from hashlib import sha256
 import hmac
-from itertools import chain
 import re
 from typing import Any
 
@@ -692,49 +691,26 @@ class NotifySNS(NotifyBase):
         """Returns the URL built dynamically based on specified arguments."""
 
         # Our URL parameters
-        params = self.url_parameters(privacy=privacy, *args, **kwargs)
+        params = {"mode": self.mode}
 
-        # Always include mode so the round-trip preserves the setting
-        params["mode"] = self.mode
-
-        # Prepare session token prefix when using temporary credentials;
-        # + and = are RFC 3986 sub-delimiters safe in the userinfo position
-        # and look nicer unencoded; / must stay encoded (%2F) because an
-        # unencoded slash terminates the URL authority and breaks parsing
-        token_prefix = (
-            "{token}@".format(
-                token=self.pprint(self.aws_session_token, privacy, safe="+="),
-            )
-            if self.aws_session_token
-            else ""
-        )
-
-        return (
-            "{schema}://{token_prefix}{key_id}/{key_secret}"
-            "/{region}/{targets}/?{params}".format(
-                schema=self.secure_protocol,
-                token_prefix=token_prefix,
-                key_id=self.pprint(self.aws_access_key_id, privacy, safe=""),
-                key_secret=self.pprint(
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.pprint(self.aws_session_token, privacy, quote=False),
+            host=self.pprint(self.aws_access_key_id, privacy, quote=False),
+            # Topics are prefixed with a pound/hashtag symbol
+            targets=[
+                self.pprint(
                     self.aws_secret_access_key,
                     privacy,
                     mode=PrivacyMode.Secret,
-                    safe="",
+                    quote=False,
                 ),
-                region=NotifySNS.quote(self.aws_region_name, safe=""),
-                targets="/".join(
-                    [
-                        NotifySNS.quote(x)
-                        for x in chain(
-                            # Phone # are already prefixed with a plus symbol
-                            self.phone,
-                            # Topics are prefixed with a pound/hashtag symbol
-                            [f"#{x}" for x in self.topics],
-                        )
-                    ]
-                ),
-                params=NotifySNS.urlencode(params),
-            )
+                self.aws_region_name,
+                *self.phone,
+                *(f"#{x}" for x in self.topics),
+            ],
+            params=params,
+            privacy=privacy,
         )
 
     def __len__(self):
@@ -751,7 +727,7 @@ class NotifySNS(NotifyBase):
             return results
 
         # The AWS Access Key ID is stored in the hostname
-        access_key_id = NotifySNS.unquote(results["host"])
+        access_key_id = results["host"]
 
         # Our AWS Access Key Secret contains slashes in it which unfortunately
         # means it is of variable length after the hostname.  Since we require
@@ -801,32 +777,26 @@ class NotifySNS(NotifyBase):
         # Support the 'to' variable so that we can support rooms this way too
         # The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifySNS.parse_list(results["qsd"]["to"])
+            results["targets"] += parse_list(results["qsd"]["to"])
 
         # Handle secret_access_key over-ride
         if "secret" in results["qsd"] and len(results["qsd"]["secret"]):
-            results["secret_access_key"] = NotifySNS.unquote(
-                results["qsd"]["secret"]
-            )
+            results["secret_access_key"] = results["qsd"]["secret"]
         else:
             results["secret_access_key"] = secret_access_key
 
         # Handle access key id override; ?key= is the preferred alias,
         # ?access= is retained for backwards compatibility
         if "key" in results["qsd"] and len(results["qsd"]["key"]):
-            results["access_key_id"] = NotifySNS.unquote(results["qsd"]["key"])
+            results["access_key_id"] = results["qsd"]["key"]
         elif "access" in results["qsd"] and len(results["qsd"]["access"]):
-            results["access_key_id"] = NotifySNS.unquote(
-                results["qsd"]["access"]
-            )
+            results["access_key_id"] = results["qsd"]["access"]
         else:
             results["access_key_id"] = access_key_id
 
         # Handle region name id over-ride
         if "region" in results["qsd"] and len(results["qsd"]["region"]):
-            results["region_name"] = NotifySNS.unquote(
-                results["qsd"]["region"]
-            )
+            results["region_name"] = results["qsd"]["region"]
         else:
             results["region_name"] = region_name
 
@@ -834,17 +804,15 @@ class NotifySNS(NotifyBase):
         # ?token= kwarg overrides it when both appear
         results["session_token"] = None
         if results.get("user"):
-            results["session_token"] = NotifySNS.unquote(results["user"])
+            results["session_token"] = results["user"]
         if "token" in results["qsd"] and len(results["qsd"]["token"]):
-            results["session_token"] = NotifySNS.unquote(
-                results["qsd"]["token"]
-            )
+            results["session_token"] = results["qsd"]["token"]
 
         # Read mode parameter if supplied; None triggers auto-detection
         # in __init__ based on target composition
         results["mode"] = None
         if "mode" in results["qsd"] and results["qsd"]["mode"]:
-            results["mode"] = NotifySNS.unquote(results["qsd"]["mode"])
+            results["mode"] = results["qsd"]["mode"]
 
         # Return our result set
         return results

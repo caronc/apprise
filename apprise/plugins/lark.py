@@ -80,6 +80,9 @@ class NotifyLark(NotifyBase):
     # the same limit.
     overflow_amalgamate_title = True
 
+    # A line break joins the title and body
+    overflow_buffer = 1
+
     # Define object templates
     templates = ("{schema}://{token}",)
 
@@ -117,11 +120,13 @@ class NotifyLark(NotifyBase):
 
     def url(self, privacy=False, *args, **kwargs):
         """Returns the URL built dynamically based on specified arguments."""
-        params = self.url_parameters(privacy=privacy, *args, **kwargs)
-        return (
-            f"{self.secure_protocol}://"
-            f"{self.pprint(self.token, privacy, mode=PrivacyMode.Secret)}/"
-            f"?{NotifyLark.urlencode(params)}"
+
+        # Return our constructed URL
+        return self.construct_url(
+            host=self.pprint(
+                self.token, privacy, mode=PrivacyMode.Secret, quote=False
+            ),
+            privacy=privacy,
         )
 
     def send(
@@ -233,11 +238,11 @@ class NotifyLark(NotifyBase):
 
         # Set our token if found as an argument
         if "token" in results["qsd"] and len(results["qsd"]["token"]):
-            results["token"] = NotifyLark.unquote(results["qsd"]["token"])
+            results["token"] = results["qsd"]["token"]
 
         else:
             # Fall back to hose (if defined here)
-            results["token"] = NotifyLark.unquote(results["host"])
+            results["token"] = results["host"]
 
         return results
 
