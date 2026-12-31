@@ -359,10 +359,14 @@ class NotifyBlink1(NotifyBase):
             "fade": str(self.fade),
             "ledn": str(self.ledn),
         }
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
 
-        serial = self.serial if self.serial else "_"
-        return f"{self.protocol}://{serial}/?{NotifyBlink1.urlencode(params)}"
+        # Return our constructed URL
+        return self.construct_url(
+            # Without a serial number, the first device found is used
+            host=self.serial or "",
+            params=params,
+            privacy=privacy,
+        )
 
     @staticmethod
     def parse_url(url):
@@ -376,18 +380,16 @@ class NotifyBlink1(NotifyBase):
         # An underscore or empty value means "first available device".
         host = results.get("host", "")
         if host and host != "_":
-            results["serial"] = NotifyBlink1.unquote(host)
+            results["serial"] = host
 
         if results["qsd"].get("duration"):
-            results["duration"] = NotifyBlink1.unquote(
-                results["qsd"]["duration"]
-            )
+            results["duration"] = results["qsd"]["duration"]
 
         if results["qsd"].get("fade"):
-            results["fade"] = NotifyBlink1.unquote(results["qsd"]["fade"])
+            results["fade"] = results["qsd"]["fade"]
 
         if results["qsd"].get("ledn"):
-            results["ledn"] = NotifyBlink1.unquote(results["qsd"]["ledn"])
+            results["ledn"] = results["qsd"]["ledn"]
 
         return results
 

@@ -302,18 +302,12 @@ class NotifySignalgrid(NotifyBase):
             )
         )
 
-        return "{schema}://{client_key}/{targets}/?{params}".format(
-            schema=self.secure_protocol,
-            client_key=self.pprint(
-                self.client_key,
-                privacy,
-                safe="",
-            ),
-            targets="/".join(
-                NotifySignalgrid.quote(channel, safe="")
-                for channel in self.targets
-            ),
-            params=NotifySignalgrid.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            host=self.pprint(self.client_key, privacy, quote=False),
+            targets=self.targets,
+            params=params,
+            privacy=privacy,
         )
 
     @staticmethod
@@ -326,9 +320,7 @@ class NotifySignalgrid(NotifyBase):
 
         # The client key occupies the URL hostname:
         # signalgrid://CLIENT_KEY/CHANNEL1/CHANNEL2
-        results["client_key"] = NotifySignalgrid.unquote(
-            results.get("host") or ""
-        )
+        results["client_key"] = results.get("host") or ""
 
         # Every remaining path entry is a channel we deliver to
         results["targets"] = NotifySignalgrid.split_path(
@@ -337,15 +329,11 @@ class NotifySignalgrid(NotifyBase):
 
         # Support ?to= as a comma-separated alias for additional channels
         if "to" in results["qsd"] and results["qsd"]["to"]:
-            results["targets"] += NotifySignalgrid.parse_list(
-                results["qsd"]["to"]
-            )
+            results["targets"] += parse_list(results["qsd"]["to"])
 
         # Support ?client_key= to override the hostname-derived value
         if "client_key" in results["qsd"] and results["qsd"]["client_key"]:
-            results["client_key"] = NotifySignalgrid.unquote(
-                results["qsd"]["client_key"]
-            )
+            results["client_key"] = results["qsd"]["client_key"]
 
         # Support ?critical= to flag the notification as critical
         results["critical"] = parse_bool(results["qsd"].get("critical", False))

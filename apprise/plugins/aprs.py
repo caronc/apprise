@@ -24,7 +24,7 @@
 # CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
 # ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 # POSSIBILITY OF SUCH DAMAGE.
-#
+
 # To use this plugin, you need to be a licensed ham radio operator
 #
 # Plugin constraints:
@@ -69,7 +69,6 @@
 from __future__ import annotations
 
 import contextlib
-from itertools import chain
 import re
 import socket
 import sys
@@ -79,8 +78,7 @@ from .. import __version__
 from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
-from ..url import PrivacyMode
-from ..utils.parse import is_call_sign, parse_call_sign
+from ..utils.parse import is_call_sign, parse_call_sign, parse_list
 from .base import NotifyBase
 
 # Fixed APRS-IS server locales
@@ -188,7 +186,7 @@ class NotifyAprs(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Target Callsigns"),
                 "type": "list:string",
                 "required": True,
             },
@@ -694,30 +692,20 @@ class NotifyAprs(NotifyBase):
             # Store our locale if not default
             params["delay"] = f"{self.delay:.2f}"
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        # Setup Authentication
-        auth = "{user}:{password}@".format(
-            user=NotifyAprs.quote(self.user, safe=""),
-            password=self.pprint(
-                self.password, privacy, mode=PrivacyMode.Secret, safe=""
-            ),
-        )
-
-        return "{schema}://{auth}{targets}?{params}".format(
-            schema=self.secure_protocol,
-            auth=auth,
-            targets="/".join(
-                chain(
-                    [self.pprint(x, privacy, safe="") for x in self.targets],
-                    [
-                        self.pprint(x, privacy, safe="")
-                        for x in self.invalid_targets
-                    ],
-                )
-            ),
-            params=NotifyAprs.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.user,
+            password=self.password,
+            host="",
+            targets=[
+                *(self.pprint(x, privacy, quote=False) for x in self.targets),
+                *(
+                    self.pprint(x, privacy, quote=False)
+                    for x in self.invalid_targets
+                ),
+            ],
+            params=params,
+            privacy=privacy,
         )
 
     @property
@@ -748,24 +736,22 @@ class NotifyAprs(NotifyBase):
             return results
 
         # All elements are targets
-        results["targets"] = [NotifyAprs.unquote(results["host"])]
+        results["targets"] = [results["host"]]
 
         # All entries after the hostname are additional targets
         results["targets"].extend(NotifyAprs.split_path(results["fullpath"]))
 
         # Get Delay (if set)
         if "delay" in results["qsd"] and len(results["qsd"]["delay"]):
-            results["delay"] = NotifyAprs.unquote(results["qsd"]["delay"])
+            results["delay"] = results["qsd"]["delay"]
 
         # Support the 'to' variable so that we can support rooms this way too
         # The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifyAprs.parse_list(results["qsd"]["to"])
+            results["targets"] += parse_list(results["qsd"]["to"])
 
         # Set our APRS-IS server locale's key value and convert it to uppercase
         if "locale" in results["qsd"] and len(results["qsd"]["locale"]):
-            results["locale"] = NotifyAprs.unquote(
-                results["qsd"]["locale"]
-            ).upper()
+            results["locale"] = results["qsd"]["locale"].upper()
 
         return results

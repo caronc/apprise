@@ -60,7 +60,8 @@ from ..common import NotifyFormat, NotifyImageSize, NotifyType
 from ..conversion import commonmark_sections
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
-from ..utils.parse import parse_bool, parse_list, validate_regex
+from ..url import PrivacyMode
+from ..utils.parse import parse_bool, parse_list, url_decode, validate_regex
 from ..utils.templates import TemplateType, apply_template
 from .base import NotifyBase
 
@@ -130,6 +131,9 @@ class NotifyDiscord(NotifyBase):
     # The 2000 characters above defined by the body_maxlen include that of the
     # title.  Setting this to True ensures overflow options behave properly
     overflow_amalgamate_title = True
+
+    # A line break joins the title and body
+    overflow_buffer = 2
 
     # Discord has a limit of the number of fields you can include in an
     # embeds message. This value allows the discord message to safely
@@ -401,6 +405,15 @@ class NotifyDiscord(NotifyBase):
             raise AppriseImproperlyConfigured(msg)
 
         # else: NoneType - this is okay
+
+        if not self.template and self._format_override != (
+            NotifyFormat.MARKDOWN
+        ):
+            # Leave room for the mentions added to the end of each message
+            mentions = self.ping_payload(" ".join(self.ping))
+            self.body_maxlen = max(
+                0, self.body_maxlen - len(mentions.get("content", ""))
+            )
 
         return
 
@@ -1073,31 +1086,19 @@ class NotifyDiscord(NotifyBase):
 
         if self.template:
             # Include our template reference
-            params["template"] = NotifyDiscord.quote(
-                self.template[0].url(), safe=""
-            )
+            params["template"] = self.template[0].url(privacy=privacy)
 
         # Store any template token entries if specified
-        params.update({f":{k}": v for k, v in self.tokens.items()})
+        params.update(self.url_kwargs(":", self.tokens, privacy))
 
-        # Ensure our botname is set
-        botname = (
-            f"{NotifyDiscord.quote(self.user, safe='')}@" if self.user else ""
-        )
-
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        return (
-            "{schema}://{bname}{webhook_id}/{webhook_token}/?{params}".format(
-                schema=self.secure_protocol,
-                bname=botname,
-                webhook_id=self.pprint(self.webhook_id, privacy, safe=""),
-                webhook_token=self.pprint(
-                    self.webhook_token, privacy, safe=""
-                ),
-                params=NotifyDiscord.urlencode(params),
-            )
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.user,
+            host=self.pprint(self.webhook_id, privacy, quote=False),
+            targets=self.webhook_token,
+            target_privacy=PrivacyMode.Outer,
+            params=params,
+            privacy=privacy,
         )
 
     @property
@@ -1118,7 +1119,7 @@ class NotifyDiscord(NotifyBase):
             return results
 
         # Store our webhook ID
-        webhook_id = NotifyDiscord.unquote(results["host"])
+        webhook_id = results["host"]
 
         # Now fetch our tokens
         try:
@@ -1160,41 +1161,39 @@ class NotifyDiscord(NotifyBase):
 
         if "botname" in results["qsd"]:
             # Alias to User
-            results["user"] = NotifyDiscord.unquote(results["qsd"]["botname"])
+            results["user"] = results["qsd"]["botname"]
 
         if "flags" in results["qsd"]:
             # Alias to User
-            results["flags"] = NotifyDiscord.unquote(results["qsd"]["flags"])
+            results["flags"] = results["qsd"]["flags"]
 
         # Extract avatar url if it was specified
         if "avatar_url" in results["qsd"]:
-            results["avatar_url"] = NotifyDiscord.unquote(
-                results["qsd"]["avatar_url"]
-            )
+            results["avatar_url"] = results["qsd"]["avatar_url"]
 
         # Extract url if it was specified
         if "href" in results["qsd"]:
-            results["href"] = NotifyDiscord.unquote(results["qsd"]["href"])
+            results["href"] = results["qsd"]["href"]
 
         elif "url" in results["qsd"]:
-            results["href"] = NotifyDiscord.unquote(results["qsd"]["url"])
+            results["href"] = results["qsd"]["url"]
             # Markdown is implied
             results["format"] = NotifyFormat.MARKDOWN
 
         # Extract thread id if it was specified
         if "thread" in results["qsd"]:
-            results["thread"] = NotifyDiscord.unquote(results["qsd"]["thread"])
+            results["thread"] = results["qsd"]["thread"]
             # Markdown is implied
             results["format"] = NotifyFormat.MARKDOWN
 
         # Extract ping targets, comma/space separated
         if "ping" in results["qsd"]:
-            results["ping"] = NotifyDiscord.unquote(results["qsd"]["ping"])
+            results["ping"] = results["qsd"]["ping"]
 
         # Template Handling
         if "template" in results["qsd"] and results["qsd"]["template"]:
-            results["template"] = NotifyDiscord.unquote(
-                results["qsd"]["template"]
+            results["template"] = url_decode(
+                results["qsd"]["template"], normalize=True
             )
 
         # Store our template tokens

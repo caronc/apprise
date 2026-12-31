@@ -51,7 +51,6 @@
 
 from __future__ import annotations
 
-from json import loads
 import re
 import secrets
 from typing import Any, Optional
@@ -62,6 +61,7 @@ from ..attachment.base import AttachBase
 from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..utils.json import requests_json_payload
 from ..utils.parse import parse_bool, parse_list, validate_regex
 from .base import NotifyBase
 
@@ -142,7 +142,7 @@ class NotifyVK(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Target IDs"),
                 "type": "list:string",
                 "required": True,
             },
@@ -396,9 +396,11 @@ class NotifyVK(NotifyBase):
             self.logger.debug("I/O Exception: %s", str(e))
             return None
 
-        # A response that is not JSON is treated as a failure below
-        content = self._json(r)
+        # Extract JSON Payload
+        content = requests_json_payload(r)
 
+        # A response that is not JSON is treated as a failure below
+        #
         # Pictures come back as photo, server and hash; documents as file
         params = (
             {k: content.get(k) for k in ("photo", "server", "hash")}
@@ -511,9 +513,11 @@ class NotifyVK(NotifyBase):
                 allow_redirects=self.redirects,
             )
 
-            # A response that is not JSON leaves us the status code
-            content = self._json(r)
+            # Extract JSON Payload
+            content = requests_json_payload(r)
 
+            # A response that is not JSON leaves us the status code
+            #
             # VK reports most errors with a 200 response holding an error
             error = content.get("error")
             if (
@@ -551,19 +555,6 @@ class NotifyVK(NotifyBase):
 
         return (False, {})
 
-    @staticmethod
-    def _json(r: requests.Response) -> dict[str, Any]:
-        """Return a response's JSON object, or ``{}`` if it holds none."""
-        try:
-            content = loads(r.content)
-
-        except (AttributeError, TypeError, ValueError):
-            # The response was not JSON
-            return {}
-
-        # Only a JSON object holds the fields VK answers with
-        return content if isinstance(content, dict) else {}
-
     def __len__(self) -> int:
         """Returns the number of targets associated with this notification."""
         # Always return at least 1 so the framework counts this instance
@@ -586,18 +577,12 @@ class NotifyVK(NotifyBase):
             "preview": "yes" if self.preview else "no",
         }
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        return "{schema}://{token}/{targets}?{params}".format(
-            schema=self.secure_protocol,
-            token=self.pprint(self.token, privacy, safe=""),
-            # Refused targets are written back after the valid ones
-            targets="/".join(
-                NotifyVK.quote(x, safe="-")
-                for x in self.targets + self.invalid_targets
-            ),
-            params=NotifyVK.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            host=self.pprint(self.token, privacy, quote=False),
+            targets=[*self.targets, *self.invalid_targets],
+            params=params,
+            privacy=privacy,
         )
 
     @staticmethod
@@ -610,16 +595,16 @@ class NotifyVK(NotifyBase):
             return results
 
         # Our access token is stored in the hostname
-        results["token"] = NotifyVK.unquote(results["host"])
+        results["token"] = results["host"]
 
-        # Get our entries; split_path() looks after unquoting content for us
+        # Get our entries; split_path() decodes each one for us
         # by default
         results["targets"] = NotifyVK.split_path(results["fullpath"])
 
         # Support the 'to' variable so that we can support targets this way
         # too.  The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifyVK.parse_list(results["qsd"]["to"])
+            results["targets"] += parse_list(results["qsd"]["to"])
 
         # Show a preview of the first link in the message
         if "preview" in results["qsd"] and len(results["qsd"]["preview"]):

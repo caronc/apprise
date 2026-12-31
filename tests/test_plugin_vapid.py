@@ -2328,7 +2328,7 @@ def test_plugin_vapid_inline_endpoint_forms(endpoint, form):
 
     # The URL it writes holds the endpoint encoded, and reads back whole
     url = obj.url(privacy=False)
-    assert NotifyVapid.quote(endpoint, safe="") in url
+    assert NotifyVapid.quote(endpoint, safe=":") in url
 
     again = Apprise.instantiate(url)
     assert again.inline.endpoint == endpoint

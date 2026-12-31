@@ -56,7 +56,7 @@ from ...common import NotifyType
 from ...exception import AppriseImproperlyConfigured
 from ...locale import gettext_lazy as _
 from ...utils.logic import dict_full_update
-from ...utils.parse import parse_list, validate_regex
+from ...utils.parse import parse_list, url_decode, validate_regex
 from ..base import NotifyBase
 from .color import FCMColorManager
 from .common import FCM_MODES, FCMMode
@@ -183,7 +183,7 @@ class NotifyFCM(NotifyBase):
                 "default": FCMMode.Legacy,
             },
             "priority": {
-                "name": _("Mode"),
+                "name": _("Priority"),
                 "type": "choice:string",
                 "values": FCM_PRIORITIES,
             },
@@ -558,31 +558,23 @@ class NotifyFCM(NotifyBase):
 
         if self.keyfile:
             # Include our keyfile if specified
-            params["keyfile"] = NotifyFCM.quote(
-                self.keyfile[0].url(privacy=privacy), safe=""
-            )
+            params["keyfile"] = self.keyfile[0].url(privacy=privacy)
 
         if self.image_src:
             # Include our image path as part of our URL payload
             params["image_url"] = self.image_src
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
         # Add our data keyword/args into our URL response
-        params.update({f"+{k}": v for k, v in self.data_kwargs.items()})
+        params.update(self.url_kwargs("+", self.data_kwargs, privacy))
 
-        reference = (
-            NotifyFCM.quote(self.project)
+        # Return our constructed URL
+        return self.construct_url(
+            host=self.project
             if self.mode == FCMMode.OAuth2
-            else self.pprint(self.apikey, privacy, safe="")
-        )
-
-        return "{schema}://{reference}/{targets}?{params}".format(
-            schema=self.secure_protocol,
-            reference=reference,
-            targets="/".join([NotifyFCM.quote(x) for x in self.targets]),
-            params=NotifyFCM.urlencode(params),
+            else self.pprint(self.apikey, privacy, quote=False),
+            targets=self.targets,
+            params=params,
+            privacy=privacy,
         )
 
     def __len__(self):
@@ -599,7 +591,7 @@ class NotifyFCM(NotifyBase):
             return results
 
         # The apikey/project is stored in the hostname
-        results["apikey"] = NotifyFCM.unquote(results["host"])
+        results["apikey"] = results["host"]
         results["project"] = results["apikey"]
 
         # Get our Device IDs
@@ -610,19 +602,21 @@ class NotifyFCM(NotifyBase):
 
         # The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifyFCM.parse_list(results["qsd"]["to"])
+            results["targets"] += parse_list(results["qsd"]["to"])
 
         # Our Project ID
         if "project" in results["qsd"] and results["qsd"]["project"]:
-            results["project"] = NotifyFCM.unquote(results["qsd"]["project"])
+            results["project"] = results["qsd"]["project"]
 
         # Our Web API Key
         if "apikey" in results["qsd"] and results["qsd"]["apikey"]:
-            results["apikey"] = NotifyFCM.unquote(results["qsd"]["apikey"])
+            results["apikey"] = results["qsd"]["apikey"]
 
         # Our Keyfile (JSON)
         if "keyfile" in results["qsd"] and results["qsd"]["keyfile"]:
-            results["keyfile"] = NotifyFCM.unquote(results["qsd"]["keyfile"])
+            results["keyfile"] = url_decode(
+                results["qsd"]["keyfile"], normalize=True
+            )
 
         # The host is the project in OAuth2 mode and the API key in legacy
         # mode. Work the mode out the way __init__() does, and keep only
@@ -639,17 +633,15 @@ class NotifyFCM(NotifyBase):
 
         # Our Priority
         if "priority" in results["qsd"] and results["qsd"]["priority"]:
-            results["priority"] = NotifyFCM.unquote(results["qsd"]["priority"])
+            results["priority"] = results["qsd"]["priority"]
 
         # Our Color
         if "color" in results["qsd"] and results["qsd"]["color"]:
-            results["color"] = NotifyFCM.unquote(results["qsd"]["color"])
+            results["color"] = results["qsd"]["color"]
 
         # Extract image_url if it was specified
         if "image_url" in results["qsd"]:
-            results["image_url"] = NotifyFCM.unquote(
-                results["qsd"]["image_url"]
-            )
+            results["image_url"] = results["qsd"]["image_url"]
 
         # Store our data keyword/args if specified
         results["data_kwargs"] = results["qsd+"]

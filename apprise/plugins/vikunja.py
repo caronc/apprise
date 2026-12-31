@@ -1162,10 +1162,11 @@ class NotifyVikunja(NotifyBase):
             try:
                 content = loads(r.content)
 
-            except (AttributeError, TypeError, ValueError):
+            except (AttributeError, RecursionError, TypeError, ValueError):
                 # ValueError = r.content is Unparsable
                 # TypeError = r.content is None
                 # AttributeError = r is None
+                # RecursionError = r.content is nested too deeply
                 content = {}
 
             if r.status_code not in (
@@ -1272,38 +1273,35 @@ class NotifyVikunja(NotifyBase):
         if self.color_by_type != self.template_args["color"]["default"]:
             params["color"] = "yes" if self.color_by_type else "no"
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        # A task is a number on its own and a project has a # in front.
-        # The # and any slash in a name are encoded so they survive a
-        # reload.
-        targets = "/".join(
-            [
-                str(value)
-                if kind == TARGET_TASK
-                else NotifyVikunja.quote(f"#{value}", safe="")
-                for kind, value in self.targets
-            ]
-            + [NotifyVikunja.quote(x, safe="") for x in self.invalid_targets]
-        )
-
         if self.mode == VikunjaMode.CLOUD:
-            # The token takes the place of the host
-            return "{schema}://{token}/{targets}?{params}".format(
+            # Return our constructed URL
+            return self.construct_url(
+                # The token takes the place of the host
                 schema=self.secure_protocol,
-                token=self.pprint(self.token, privacy, safe=""),
-                targets=targets,
-                params=NotifyVikunja.urlencode(params),
+                host=self.pprint(self.token, privacy, quote=False),
+                targets=[
+                    *(
+                        value if kind == TARGET_TASK else f"#{value}"
+                        for (kind, value) in self.targets
+                    ),
+                    *self.invalid_targets,
+                ],
+                params=params,
+                privacy=privacy,
             )
 
-        return "{schema}://{token}@{host}{port}/{targets}?{params}".format(
-            schema=self.secure_protocol if self.secure else self.protocol,
-            token=self.pprint(self.token, privacy, safe=""),
-            host=self.host,
-            port=f":{self.port}" if self.port else "",
-            targets=targets,
-            params=NotifyVikunja.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.pprint(self.token, privacy, quote=False),
+            targets=[
+                *(
+                    value if kind == TARGET_TASK else f"#{value}"
+                    for (kind, value) in self.targets
+                ),
+                *self.invalid_targets,
+            ],
+            params=params,
+            privacy=privacy,
         )
 
     @staticmethod
@@ -1321,37 +1319,33 @@ class NotifyVikunja(NotifyBase):
         # Support ?to= for targets; project names can hold spaces and
         # brackets, so only split on commas
         if results["qsd"].get("to"):
-            results["targets"] += split_names(
-                NotifyVikunja.unquote(results["qsd"]["to"])
-            )
+            results["targets"] += split_names(results["qsd"]["to"])
 
         # The API token is placed before the host; it is kept on its own
         # so it is not read twice
-        results["token"] = (
-            NotifyVikunja.unquote(results["user"]) if results["user"] else None
-        )
+        results["token"] = results["user"] if results["user"] else None
         results["user"] = None
 
         # Allow the API token to be given as ?token= instead
         if results["qsd"].get("token"):
-            results["token"] = NotifyVikunja.unquote(results["qsd"]["token"])
+            results["token"] = results["qsd"]["token"]
 
         # Allow our own server to be given as ?host= and ?port=, so a URL
         # (or a YAML entry) can be built from options alone
         if results["qsd"].get("host"):
             if not results.get("token") and results["host"]:
                 # What sits in the host spot is really the token
-                results["token"] = NotifyVikunja.unquote(results["host"])
+                results["token"] = results["host"]
 
-            results["host"] = NotifyVikunja.unquote(results["qsd"]["host"])
+            results["host"] = results["qsd"]["host"]
 
         if results["qsd"].get("port"):
-            results["port"] = NotifyVikunja.unquote(results["qsd"]["port"])
+            results["port"] = results["qsd"]["port"]
 
         if results["qsd"].get("mode"):
             # An explicit mode always wins
             results["mode"] = parse_choice(
-                NotifyVikunja.unquote(results["qsd"]["mode"]),
+                results["qsd"]["mode"],
                 VIKUNJA_MODES,
                 default=results["qsd"]["mode"],
             )
@@ -1369,7 +1363,7 @@ class NotifyVikunja(NotifyBase):
         if mode == VikunjaMode.CLOUD:
             if not results.get("token"):
                 # The token was written in place of the host
-                results["token"] = NotifyVikunja.unquote(results["host"])
+                results["token"] = results["host"]
 
             # Vikunja Cloud has a fixed address of its own
             results["host"] = None
@@ -1390,13 +1384,13 @@ class NotifyVikunja(NotifyBase):
             "assignees",
         ):
             if results["qsd"].get(key):
-                results[key] = NotifyVikunja.unquote(results["qsd"][key])
+                results[key] = results["qsd"][key]
 
         # Allow ?assign= as a short form of ?assignees=
         if results["qsd"].get("assign"):
             results["assignees"] = split_names(
                 results.get("assignees")
-            ) + split_names(NotifyVikunja.unquote(results["qsd"]["assign"]))
+            ) + split_names(results["qsd"]["assign"])
 
         if "color" in results["qsd"]:
             results["color"] = parse_bool(results["qsd"]["color"])

@@ -220,6 +220,20 @@ def test_notify_base():
         "///",
     ]
 
+    # Give nothing, get nothing
+    assert NotifyBase.escape_html("") == ""
+    assert NotifyBase.escape_html(None) == ""
+    assert NotifyBase.escape_html(object()) == ""
+
+    # Test quote
+    assert NotifyBase.quote(" ") == "%20"
+    assert NotifyBase.quote(None) == ""
+
+
+# Older plugins people wrote themselves still call these
+@pytest.mark.filterwarnings("ignore:URLBase:DeprecationWarning")
+def test_notify_base_old_helpers():
+    """The deprecated helpers still work the way they used to."""
     # Test invalid data
     assert NotifyBase.parse_list(None) == []
     assert NotifyBase.parse_list(object()) == []
@@ -274,16 +288,36 @@ def test_notify_base():
     assert "+1-800-123-1234" in result
     assert "+1 800 123 4567" in result
 
-    # Give nothing, get nothing
-    assert NotifyBase.escape_html("") == ""
-    assert NotifyBase.escape_html(None) == ""
-    assert NotifyBase.escape_html(object()) == ""
+    # Text that was already decoded is not decoded again
+    results = NotifyBase.parse_url("json://localhost?to=a%2520b,c")
+    assert NotifyBase.parse_list(results["qsd"]["to"]) == ["a%20b", "c"]
+    entries = NotifyBase.split_path("/a%2520b/c")
+    assert NotifyBase.parse_list(entries) == ["a%20b", "c"]
 
-    # Test quote
+    # Decoding
     assert NotifyBase.unquote("%20") == " "
-    assert NotifyBase.quote(" ") == "%20"
     assert NotifyBase.unquote(None) == ""
-    assert NotifyBase.quote(None) == ""
+    assert NotifyBase.unquote("a%252Bb", normalize=True) == "a%2Bb"
+
+
+@pytest.mark.parametrize(
+    "name, instead",
+    [
+        ("unquote", "url_decode"),
+        ("parse_list", "parse_list"),
+        ("parse_phone_no", "parse_phone_no"),
+    ],
+)
+def test_notify_base_old_helper_notice(name, instead):
+    """A plugin author is told what to use, and where to change it."""
+    with pytest.warns(
+        DeprecationWarning, match=rf"{name}\(\) is deprecated.+\.{instead}\(\)"
+    ) as notices:
+        getattr(NotifyBase, name)("15551234567")
+
+    # The notice points at the line that made the call
+    assert len(notices) == 1
+    assert notices[0].filename == __file__
 
 
 def test_notify_base_urls():
@@ -374,6 +408,17 @@ def test_notify_base_urls():
     results = NotifyBase.parse_url("https://user:pass@localhost?user=newuser")
     assert "user" in results
     assert results["user"] == "newuser"
+
+    # user= and pass= are decoded once, like a user and password in front of
+    # the host.  Decoded twice, the password 5%20off would become "5 off".
+    for url in (
+        "https://m%2541e:5%2520off@localhost",
+        "https://localhost?user=m%2541e&pass=5%2520off",
+        "https://localhost?user=m%2541e&password=5%2520off",
+    ):
+        obj = NotifyBase(**NotifyBase.parse_url(url))
+        assert obj.user == "m%41e"
+        assert obj.password == "5%20off"
 
     # Test invalid urls
     assert NotifyBase.parse_url("https://:@/") is None

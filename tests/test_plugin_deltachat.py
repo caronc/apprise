@@ -60,7 +60,7 @@ apprise_url_tests = (
         {
             "instance": NotifyDeltaChat,
             "privacy_url": (
-                "deltachat://user:****@smtp.example.com/friend%40example.org"
+                "deltachat://user:****@smtp.example.com/friend@example.org"
             ),
         },
     ),
@@ -70,7 +70,7 @@ apprise_url_tests = (
         {
             "instance": NotifyDeltaChat,
             "privacy_url": (
-                "deltachats://user:****@smtp.example.com/friend%40example.org"
+                "deltachats://user:****@smtp.example.com/friend@example.org"
             ),
         },
     ),

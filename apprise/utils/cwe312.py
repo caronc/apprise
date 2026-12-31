@@ -25,8 +25,12 @@
 # ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 # POSSIBILITY OF SUCH DAMAGE.
 import re
+from string import punctuation
 
 from .parse import is_hostname, parse_url
+
+# The characters that can lead the name of a custom value (such as +X-Key)
+PREFIX_CHARS = punctuation + " "
 
 # Match the URL prefix even when malformed trailing content prevents parsing.
 LOGGABLE_SCHEMA_RE = re.compile(
@@ -70,10 +74,11 @@ SECRET_OPTION_RE = re.compile(
 def is_secret_option(name: str) -> bool:
     """Return True when an option is named like it holds a secret.
 
-    Headers and other custom values (+, - and :) follow the same rules, with
-    or without their prefix.
+    Headers and other custom values (such as +, - and :) follow the same
+    rules, with or without their prefix.
     """
-    return name.lstrip("+-: ").lower() in SECRET_OPTIONS or bool(
+    # Any symbol in front of the name is its prefix
+    return name.lstrip(PREFIX_CHARS).lower() in SECRET_OPTIONS or bool(
         SECRET_OPTION_RE.search(name)
     )
 

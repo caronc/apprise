@@ -74,7 +74,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
-from json import dumps, loads
+from json import dumps
 import re
 from typing import Any, Optional
 from uuid import uuid4
@@ -85,6 +85,7 @@ import requests
 from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..utils.json import requests_json_payload
 from ..utils.parse import (
     is_phone_no,
     parse_bool,
@@ -197,7 +198,7 @@ class NotifyTextbee(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Target Phone Numbers"),
                 "type": "list:string",
                 "required": True,
             },
@@ -493,9 +494,11 @@ class NotifyTextbee(NotifyBase):
                     failures,
                 )
 
+            # The service picks the time and id below, so each is shown in
+            # quotes, which keeps it on a single line.
             if data.get("estimatedCompletionAt"):
                 self.logger.info(
-                    "textbee expects to finish sending by %s.",
+                    "textbee expects to finish sending by %r.",
                     data["estimatedCompletionAt"],
                 )
 
@@ -504,7 +507,7 @@ class NotifyTextbee(NotifyBase):
             self.logger.info(
                 "Sent textbee notification to %d phone number(s)%s.",
                 len(batch),
-                f" (batch {batch_id})" if batch_id else "",
+                f" (batch {batch_id!r})" if batch_id else "",
             )
 
             # Delivered; a retry can safely skip this batch.
@@ -569,16 +572,8 @@ class NotifyTextbee(NotifyBase):
                 allow_redirects=self.redirects,
             )
 
-            try:
-                content = loads(r.content)
-
-            except (AttributeError, TypeError, ValueError):
-                # The response was not JSON; rely on the status code
-                content = {}
-
-            if not isinstance(content, dict):
-                # Any other JSON tells us nothing we can use
-                content = {}
+            # Extract JSON Payload
+            content = requests_json_payload(r)
 
             data = content.get("data")
             if (
@@ -683,19 +678,12 @@ class NotifyTextbee(NotifyBase):
             # As written, not the time it last worked out to
             params["delay"] = self.delay
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        return "{schema}://{apikey}/{targets}?{params}".format(
-            schema=self.secure_protocol,
-            apikey=self.pprint(self.apikey, privacy, safe=""),
-            targets="/".join(
-                [
-                    NotifyTextbee.quote(x, safe="+")
-                    for x in self.targets + self.invalid_targets
-                ]
-            ),
-            params=NotifyTextbee.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            host=self.pprint(self.apikey, privacy, quote=False),
+            targets=[*self.targets, *self.invalid_targets],
+            params=params,
+            privacy=privacy,
         )
 
     def __len__(self) -> int:
@@ -718,7 +706,7 @@ class NotifyTextbee(NotifyBase):
         results["targets"] = NotifyTextbee.split_path(results["fullpath"])
 
         # The host as written (an API Key, a phone number or api.textbee.dev)
-        host = NotifyTextbee.unquote(results["host"] or "")
+        host = results["host"] or ""
 
         # api.textbee.dev itself may be written out as the host
         official = bool(IS_TEXTBEE_HOST.match(host))
@@ -727,9 +715,9 @@ class NotifyTextbee(NotifyBase):
             # Allow the API Key to be given as ?key= instead; the host is
             # then a phone number to notify too, unless it is
             # api.textbee.dev itself
-            results["apikey"] = NotifyTextbee.unquote(results["qsd"]["key"])
+            results["apikey"] = results["qsd"]["key"]
             results["targets"] = [
-                *NotifyTextbee.parse_phone_no("" if official else host),
+                *parse_phone_no("" if official else host),
                 *results["targets"],
             ]
 
@@ -748,26 +736,22 @@ class NotifyTextbee(NotifyBase):
         # Support the 'to' variable so that we can support targets this way too
         # The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifyTextbee.parse_phone_no(
-                results["qsd"]["to"]
-            )
+            results["targets"] += parse_phone_no(results["qsd"]["to"])
 
         # The device that sends
         if "device" in results["qsd"] and len(results["qsd"]["device"]):
-            results["device"] = NotifyTextbee.unquote(results["qsd"]["device"])
+            results["device"] = results["qsd"]["device"]
 
         # The SIM that sends
         if "sim" in results["qsd"] and len(results["qsd"]["sim"]):
-            results["sim"] = NotifyTextbee.unquote(results["qsd"]["sim"])
+            results["sim"] = results["qsd"]["sim"]
 
         # When to send; ?schedule= is another name for ?delay=
         if "delay" in results["qsd"] and len(results["qsd"]["delay"]):
-            results["delay"] = NotifyTextbee.unquote(results["qsd"]["delay"])
+            results["delay"] = results["qsd"]["delay"]
 
         elif "schedule" in results["qsd"] and len(results["qsd"]["schedule"]):
-            results["delay"] = NotifyTextbee.unquote(
-                results["qsd"]["schedule"]
-            )
+            results["delay"] = results["qsd"]["schedule"]
 
         # One request for up to 50 phone numbers, or one each; a value we
         # can not read keeps the default

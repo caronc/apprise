@@ -43,7 +43,7 @@
 
 from __future__ import annotations
 
-from json import dumps, loads
+from json import dumps
 from typing import Any, Optional
 
 import requests
@@ -51,6 +51,7 @@ import requests
 from ..common import NotifyFormat, NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..utils.json import requests_json_payload
 from ..utils.parse import validate_regex
 from .base import NotifyBase
 
@@ -168,18 +169,8 @@ class NotifySelfPing(NotifyBase):
                 allow_redirects=self.redirects,
             )
 
-            try:
-                content = loads(r.content)
-
-            except (AttributeError, TypeError, ValueError):
-                # ValueError = r.content is not valid JSON
-                # TypeError = r.content is None
-                # AttributeError = r is None
-                content = {}
-
-            if not isinstance(content, dict):
-                # A JSON value that is not an object carries no details
-                content = {}
+            # Extract JSON Payload
+            content = requests_json_payload(r)
 
             if r.status_code != requests.codes.ok:
                 # Every SelfPing error is JSON shaped like
@@ -248,13 +239,10 @@ class NotifySelfPing(NotifyBase):
     def url(self, privacy: bool = False, *args: Any, **kwargs: Any) -> str:
         """Returns the URL built dynamically based on specified arguments."""
 
-        # Our URL parameters
-        params = self.url_parameters(privacy=privacy, *args, **kwargs)
-
-        return "{schema}://{apikey}/?{params}".format(
-            schema=self.secure_protocol,
-            apikey=self.pprint(self.apikey, privacy, safe=""),
-            params=NotifySelfPing.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            host=self.pprint(self.apikey, privacy, quote=False),
+            privacy=privacy,
         )
 
     @staticmethod
@@ -268,14 +256,12 @@ class NotifySelfPing(NotifyBase):
 
         # Support ?key= and ?apikey= so the key can be set in yaml
         if "key" in results["qsd"] and results["qsd"]["key"]:
-            results["apikey"] = NotifySelfPing.unquote(results["qsd"]["key"])
+            results["apikey"] = results["qsd"]["key"]
 
         elif "apikey" in results["qsd"] and results["qsd"]["apikey"]:
-            results["apikey"] = NotifySelfPing.unquote(
-                results["qsd"]["apikey"]
-            )
+            results["apikey"] = results["qsd"]["apikey"]
 
         else:
-            results["apikey"] = NotifySelfPing.unquote(results["host"])
+            results["apikey"] = results["host"]
 
         return results

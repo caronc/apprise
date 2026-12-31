@@ -24,7 +24,7 @@
 # CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
 # ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 # POSSIBILITY OF SUCH DAMAGE.
-#
+
 # To generate a private key file for your service account:
 #
 #  1. In the Firebase console, open Settings > Service Accounts.
@@ -44,6 +44,7 @@ from cryptography.hazmat.primitives import asymmetric, hashes, serialization
 import requests
 
 from ...logger import logger
+from ...utils.json import requests_json_payload
 
 
 class GoogleOAuth:
@@ -305,19 +306,35 @@ class GoogleOAuth:
 
         # If we get here, we made our request successfully, now we need
         # to parse out the data
-        response = json.loads(r.content)
-        self.__access_token = response["access_token"]
-        self.__refresh_token = response.get(
+        # Extract JSON Payload
+        content = requests_json_payload(r)
+
+        # Get our token
+        access_token = content.get("access_token")
+        if not access_token or not isinstance(access_token, str):
+            # We can't send anything without a token
+            logger.warning("FCM Access Token response contained no token.")
+            logger.debug("Response Details:\r\n%r", (r.content or b"")[:2000])
+            return None
+
+        # Store our tokens
+        self.__access_token = access_token
+        self.__refresh_token = content.get(
             "refresh_token", self.__refresh_token
         )
 
-        if "expires_in" in response:
-            delta = timedelta(seconds=int(response["expires_in"]))
+        try:
+            # Use the lifetime Google gave us
+            delta = timedelta(seconds=int(content.get("expires_in")))
             self.__access_token_expiry = (
                 delta + datetime.now(timezone.utc) - self.clock_skew
             )
 
-        else:
+        except (OverflowError, TypeError, ValueError):
+            # OverflowError = the number is too large
+            # TypeError = expires_in is missing, or is not a number
+            # ValueError = expires_in is text that is not a number
+
             # Allow some grace before we expire
             self.__access_token_expiry = expiry - self.clock_skew
 

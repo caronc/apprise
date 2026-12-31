@@ -379,10 +379,11 @@ class NotifyPushBullet(NotifyBase):
             try:
                 response = loads(r.content)
 
-            except (AttributeError, TypeError, ValueError):
+            except (AttributeError, RecursionError, TypeError, ValueError):
                 # ValueError = r.content is Unparsable
                 # TypeError = r.content is None
                 # AttributeError = r is None
+                # RecursionError = r.content is nested too deeply
 
                 # Fall back to the existing unparsed value
                 self.logger.debug(
@@ -453,20 +454,18 @@ class NotifyPushBullet(NotifyBase):
     def url(self, privacy=False, *args, **kwargs):
         """Returns the URL built dynamically based on specified arguments."""
 
-        # Our URL parameters
-        params = self.url_parameters(privacy=privacy, *args, **kwargs)
+        # Writing no targets is the same as sending to everything
+        targets = (
+            []
+            if tuple(self.targets) == (PUSHBULLET_SEND_TO_ALL,)
+            else self.targets
+        )
 
-        targets = "/".join([NotifyPushBullet.quote(x) for x in self.targets])
-        if targets == PUSHBULLET_SEND_TO_ALL:
-            # keyword is reserved for internal usage only; it's safe to remove
-            # it from the recipients list
-            targets = ""
-
-        return "{schema}://{accesstoken}/{targets}/?{params}".format(
-            schema=self.secure_protocol,
-            accesstoken=self.pprint(self.accesstoken, privacy, safe=""),
+        # Return our constructed URL
+        return self.construct_url(
+            host=self.pprint(self.accesstoken, privacy, quote=False),
             targets=targets,
-            params=NotifyPushBullet.urlencode(params),
+            privacy=privacy,
         )
 
     def __len__(self):
@@ -487,12 +486,10 @@ class NotifyPushBullet(NotifyBase):
 
         # The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifyPushBullet.parse_list(
-                results["qsd"]["to"]
-            )
+            results["targets"] += parse_list(results["qsd"]["to"])
 
         # Setup the token; we store it in Access Token for global
         # plugin consistency with naming conventions
-        results["accesstoken"] = NotifyPushBullet.unquote(results["host"])
+        results["accesstoken"] = results["host"]
 
         return results

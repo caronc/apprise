@@ -25,10 +25,13 @@
 # ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 # POSSIBILITY OF SUCH DAMAGE.
 
+# Replies to an IP address that sends too often:
+# https://open.dingtalk.com/document/development/call-frequency-limit
+
 import base64
 import hashlib
 import hmac
-from json import dumps, loads
+from json import dumps
 import re
 import time
 from typing import Any, Optional
@@ -39,6 +42,7 @@ from ..common import NotifyFormat, NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
 from ..url import PrivacyMode
+from ..utils.json import requests_json_payload
 from ..utils.parse import parse_list, validate_regex
 from .base import NotifyBase
 
@@ -82,6 +86,9 @@ class NotifyDingTalk(NotifyBase):
     # same limit.
     overflow_amalgamate_title = True
 
+    # Markdown places the title in a heading ("# " and a line break)
+    overflow_buffer = 3
+
     # Keep the title separate so send() can place it consistently in both
     # text and Markdown messages.
 
@@ -120,7 +127,7 @@ class NotifyDingTalk(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Phone Numbers to Mention"),
                 "type": "list:string",
             },
         },
@@ -305,31 +312,34 @@ class NotifyDingTalk(NotifyBase):
                 return False
 
             else:
+                # Extract JSON Payload
+                content = requests_json_payload(r)
+
                 # DingTalk answers a refused message with HTTP 200 and a
                 # non-zero errcode, so the response body needs inspecting.
-                try:
-                    content = loads(r.content)
-
-                except (AttributeError, RecursionError, TypeError, ValueError):
-                    # Not JSON (or nested too deeply to read); the HTTP
-                    # status is all we have to go on
-                    content = {}
-
-                # Anything other than a JSON object has no code to check
-                errcode = (
-                    content.get("errcode")
-                    if isinstance(content, dict)
-                    else None
-                )
+                # An unreadable reply has no code to check
+                errcode = content.get("errcode")
 
                 # A code of 0 is a success; DingTalk's documentation shows
-                # it as both a number and a string
-                if errcode not in (None, 0, "0"):
+                # it as both a number and a string.  A reply without a code
+                # is a refusal too: an IP address that sends too often gets a
+                # web page, or {"status": 1111, "punish": "deny"}, instead.
+                # Python treats false as 0, so that is ruled out as well.
+                if isinstance(errcode, bool) or errcode not in (0, "0"):
+                    try:
+                        # Only a number is shown in our warning
+                        error = int(errcode)
+
+                    except (OverflowError, TypeError, ValueError):
+                        # Not a number; the debug output holds the reply
+                        error = None
+
                     self.logger.warning(
-                        "DingTalk rejected our notification: "
-                        "errcode=%s errmsg=%s",
-                        errcode,
-                        content.get("errmsg"),
+                        "DingTalk refused the notification: error=%s.", error
+                    )
+
+                    self.logger.debug(
+                        "Response Details:\r\n%r", (r.content or b"")[:2000]
                     )
 
                     # Return; we're done
@@ -349,27 +359,15 @@ class NotifyDingTalk(NotifyBase):
     def url(self, privacy=False, *args, **kwargs):
         """Returns the URL built dynamically based on specified arguments."""
 
-        # Define any arguments set. url_parameters() knows how to
-        # serialize format= for a multi-format plugin; it is only
-        # emitted when the user asked for an explicit override.
-        args = self.url_parameters(privacy=privacy, *args, **kwargs)
-
-        return "{schema}://{secret}{token}/{targets}/?{args}".format(
-            schema=self.secure_protocol,
-            secret=(
-                ""
-                if not self.secret
-                else "{}@".format(
-                    self.pprint(
-                        self.secret, privacy, mode=PrivacyMode.Secret, safe=""
-                    )
-                )
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.secret
+            and self.pprint(
+                self.secret, privacy, mode=PrivacyMode.Secret, quote=False
             ),
-            token=self.pprint(self.token, privacy, safe=""),
-            targets="/".join(
-                [NotifyDingTalk.quote(x, safe="") for x in self.targets]
-            ),
-            args=NotifyDingTalk.urlencode(args),
+            host=self.pprint(self.token, privacy, quote=False),
+            targets=self.targets,
+            privacy=privacy,
         )
 
     @property
@@ -395,31 +393,27 @@ class NotifyDingTalk(NotifyBase):
             # We're done early as we couldn't load the results
             return results
 
-        results["token"] = NotifyDingTalk.unquote(results["host"])
+        results["token"] = results["host"]
 
         # if a user has been defined, use it's value as the secret
         if results.get("user"):
             results["secret"] = results.get("user")
 
-        # Get our entries; split_path() looks after unquoting content for us
+        # Get our entries; split_path() decodes each one for us
         # by default
         results["targets"] = NotifyDingTalk.split_path(results["fullpath"])
 
         # Support the use of the `token` keyword argument
         if "token" in results["qsd"] and len(results["qsd"]["token"]):
-            results["token"] = NotifyDingTalk.unquote(results["qsd"]["token"])
+            results["token"] = results["qsd"]["token"]
 
         # Support the use of the `secret` keyword argument
         if "secret" in results["qsd"] and len(results["qsd"]["secret"]):
-            results["secret"] = NotifyDingTalk.unquote(
-                results["qsd"]["secret"]
-            )
+            results["secret"] = results["qsd"]["secret"]
 
         # Support the 'to' variable so that we can support targets this way too
         # The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifyDingTalk.parse_list(
-                results["qsd"]["to"]
-            )
+            results["targets"] += parse_list(results["qsd"]["to"])
 
         return results

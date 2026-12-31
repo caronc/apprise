@@ -128,8 +128,7 @@ apprise_url_tests = (
         {
             # Other channels and batch mode
             "instance": NotifyCM,
-            "privacy_url": "cm://0...b/15551234567"
-            "?channels=whatsapp%2Csms&batch=yes",
+            "privacy_url": "cm://0...b/15551234567/?channels=whatsapp%2Csms&batch=yes",
         },
     ),
     (
@@ -244,7 +243,7 @@ def test_plugin_cm_round_trip():
         batch=True,
     )
     url = obj.url()
-    assert url.startswith(f"cm://Alerts@{TOKEN}/15551234567/123?")
+    assert url.startswith(f"cm://Alerts@{TOKEN}/15551234567/123/?")
 
     result = NotifyCM.parse_url(url)
     assert result["token"] == TOKEN
@@ -375,11 +374,11 @@ def test_plugin_cm_responses(mock_post):
         assert not obj.notify(body="body")
 
     # Responses we can not read fall back to the HTTP status code
-    for content in (None, b"", b"not json", b"[]"):
+    for content in (None, b"", b"not json", b"[]", b"[" * 200000):
         mock_post.return_value = _mk_resp(content)
         assert obj.notify(body="body")
 
-    # A refused request reports CM.com's reason when given one
+    # A refused request fails, with or without a reason
     for content in (
         b'{"details": "No account found", "errorCode": 101}',
         None,
@@ -434,3 +433,92 @@ def test_plugin_cm_apprise_integration(mock_post):
     assert apobj.add(f"cm://{TOKEN}/15551234567")
     assert apobj.notify(body="hello")
     assert mock_post.call_count == 1
+
+
+@pytest.mark.parametrize(
+    "error,code,expected",
+    [
+        # One recipient refused
+        (303, requests.codes.ok, "did not accept 15551234567: error=303."),
+        # A code that is not a number is not shown
+        ("fake", requests.codes.ok, "did not accept 15551234567: error=None."),
+        # The whole request refused
+        (101, requests.codes.bad_request, "phone numbers., error=400."),
+    ],
+)
+@mock.patch("requests.post")
+def test_plugin_cm_refused_log(mock_post, caplog, error, code, expected):
+    """NotifyCM() keeps a refused reply out of warnings."""
+
+    # Every message repeats our token and tries to start a new log line
+    text = f"{TOKEN}\nfake"
+    reply = {
+        "details": text,
+        "errorCode": 201,
+        "messages": [
+            {
+                "to": "0015551234567",
+                "messageDetails": text,
+                "messageErrorCode": error,
+            }
+        ],
+    }
+    mock_post.return_value = _mk_resp(json.dumps(reply).encode(), code)
+
+    obj = NotifyCM(token=TOKEN, targets=["15551234567"])
+    logging.disable(logging.NOTSET)
+    try:
+        with caplog.at_level(logging.DEBUG, logger="apprise"):
+            assert obj.send(body="test") is False
+
+    finally:
+        logging.disable(logging.CRITICAL)
+
+    # One warning, holding nothing that CM.com wrote
+    warnings = [
+        r.getMessage() for r in caplog.records if r.levelno == logging.WARNING
+    ]
+    assert len(warnings) == 1
+    assert warnings[0].endswith(expected)
+    assert TOKEN not in warnings[0]
+    assert "\n" not in warnings[0]
+
+    # The reply is still there for those who need to debug
+    assert "Response Details" in caplog.text
+
+
+@pytest.mark.parametrize("bad", [["00"], {"a": 1}, None])
+@mock.patch("requests.post")
+def test_plugin_cm_malformed_recipient(mock_post, bad):
+    """NotifyCM() reads the rest of a reply holding a malformed entry."""
+
+    reply = {
+        "errorCode": 201,
+        "messages": [
+            {"to": bad, "messageErrorCode": 303},
+            {"to": "0015551234567", "messageErrorCode": 0},
+        ],
+    }
+    mock_post.side_effect = [_mk_resp(json.dumps(reply).encode()), _mk_resp()]
+
+    aobj = Apprise()
+    assert aobj.add(f"cm://{TOKEN}/15551234567/15557654321?batch=yes&retry=1")
+    assert aobj.notify(body="test")
+
+    # Only the number that was not confirmed is sent to a second time
+    assert mock_post.call_count == 2
+    retried = mock_post.call_args_list[1][1]["data"]
+    assert "0015557654321" in retried
+    assert "0015551234567" not in retried
+
+
+@mock.patch("requests.post")
+def test_plugin_cm_deep_reply(mock_post):
+    """NotifyCM() reports an HTTP error with a reply too deep to read."""
+
+    mock_post.return_value = _mk_resp(
+        b"[" * 200000, requests.codes.internal_server_error
+    )
+
+    obj = NotifyCM(token=TOKEN, targets=["15551234567"])
+    assert obj.send(body="test") is False

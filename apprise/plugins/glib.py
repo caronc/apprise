@@ -362,9 +362,6 @@ class NotifyGLib(NotifyBase):
             else GLIB_URGENCIES[self.urgency],
         }
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
         # x in (x,y) screen coordinates
         # Use an explicit None check so a valid coordinate of 0 (a screen
         # edge) is preserved; this mirrors the send() payload which guards
@@ -376,8 +373,13 @@ class NotifyGLib(NotifyBase):
         if self.y_axis is not None:
             params["y"] = str(self.y_axis)
 
-        schema = self.protocol[0]
-        return f"{schema}://_/?{NotifyGLib.urlencode(params)}"
+        # Return our constructed URL
+        return self.construct_url(
+            # There is no host; older URLs have a _ in its place
+            host="",
+            params=params,
+            privacy=privacy,
+        )
 
     @staticmethod
     def parse_url(url):
@@ -402,16 +404,16 @@ class NotifyGLib(NotifyBase):
         # priority so that it is consistent with some of the other plugins
         if "priority" in results["qsd"] and len(results["qsd"]["priority"]):
             # We intentionally store the priority in the urgency section
-            results["urgency"] = NotifyGLib.unquote(results["qsd"]["priority"])
+            results["urgency"] = results["qsd"]["priority"]
 
         if "urgency" in results["qsd"] and len(results["qsd"]["urgency"]):
-            results["urgency"] = NotifyGLib.unquote(results["qsd"]["urgency"])
+            results["urgency"] = results["qsd"]["urgency"]
 
         # handle x,y coordinates
         if "x" in results["qsd"] and len(results["qsd"]["x"]):
-            results["x_axis"] = NotifyGLib.unquote(results["qsd"].get("x"))
+            results["x_axis"] = results["qsd"].get("x") or ""
 
         if "y" in results["qsd"] and len(results["qsd"]["y"]):
-            results["y_axis"] = NotifyGLib.unquote(results["qsd"].get("y"))
+            results["y_axis"] = results["qsd"].get("y") or ""
 
         return results

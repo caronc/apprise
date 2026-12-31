@@ -24,7 +24,7 @@
 # CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
 # ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 # POSSIBILITY OF SUCH DAMAGE.
-#
+
 # Sign-up at https://wxpusher.zjiecode.com/
 #
 # For personal notifications use the Simple Push Token (SPT) from
@@ -45,6 +45,7 @@ from ..common import NotifyFormat, NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
 from ..url import PrivacyMode
+from ..utils.json import requests_json_payload
 from ..utils.parse import parse_list, validate_regex
 from .base import NotifyBase
 
@@ -348,19 +349,10 @@ class NotifyWxPusher(NotifyBase):
                 allow_redirects=self.redirects,
             )
 
-            try:
-                content = json.loads(r.content)
-
-            except (AttributeError, TypeError, ValueError):
-                # ValueError = r.content is Unparsable
-                # TypeError = r.content is None
-                # AttributeError = r is None
-                content = {}
-                self.logger.debug("Failed to parse WxPusher JSON response.")
-
-            if not isinstance(content, dict):
-                # A list or other JSON value is not a WxPusher reply
-                content = {}
+            # Extract JSON Payload
+            content = requests_json_payload(r)
+            if not content:
+                self.logger.debug("No usable JSON in WxPusher response.")
 
             # 1000 is the expected return code for a successful query
             code = content.get("code")
@@ -441,41 +433,36 @@ class NotifyWxPusher(NotifyBase):
     def url(self, privacy: bool = False, *args: Any, **kwargs: Any) -> str:
         """Returns the URL built dynamically based on specified arguments."""
 
-        # Define any URL parameters
-        params = self.url_parameters(privacy=privacy, *args, **kwargs)
-
         if self.simple_push:
-            # Every SPT is a secret, and so is anything typed in their place
-            return "{schema}://{targets}/?{params}".format(
-                schema=self.secure_protocol,
-                targets="/".join(
-                    self.pprint(x, privacy, mode=PrivacyMode.Secret, safe="")
-                    for x in chain(self._spts, self._invalid_targets)
-                ),
-                params=NotifyWxPusher.urlencode(params),
+            # Return our constructed URL
+            return self.construct_url(
+                # Every SPT is a secret, and so is anything typed in its
+                # place
+                host="",
+                targets=chain(self._spts, self._invalid_targets),
+                target_privacy=PrivacyMode.Secret,
+                privacy=privacy,
             )
 
-        return "{schema}://{token}/{targets}/?{params}".format(
-            schema=self.secure_protocol,
-            token=self.pprint(
-                self.token, privacy, mode=PrivacyMode.Secret, safe=""
+        # Return our constructed URL
+        return self.construct_url(
+            host=self.pprint(
+                self.token, privacy, mode=PrivacyMode.Secret, quote=False
             ),
-            targets="/".join(
-                chain(
-                    [str(t) for t in self._topics],
-                    self._users,
-                    [
-                        # An SPT cannot join an App Token but stays secret
-                        self.pprint(
-                            x, privacy, mode=PrivacyMode.Secret, safe=""
-                        )
-                        if x.upper().startswith("SPT_")
-                        else NotifyWxPusher.quote(x, safe="")
-                        for x in self._invalid_targets
-                    ],
-                )
-            ),
-            params=NotifyWxPusher.urlencode(params),
+            targets=[
+                *(t for t in self._topics),
+                *self._users,
+                *(
+                    self.pprint(
+                        x, privacy, mode=PrivacyMode.Secret, quote=False
+                    )
+                    # An SPT cannot join an App Token but stays secret
+                    if x.upper().startswith("SPT_")
+                    else x
+                    for x in self._invalid_targets
+                ),
+            ],
+            privacy=privacy,
         )
 
     @staticmethod
@@ -487,14 +474,14 @@ class NotifyWxPusher(NotifyBase):
             # We're done early as we couldn't load the results
             return results
 
-        # Get our entries; split_path() looks after unquoting content for us
+        # Get our entries; split_path() decodes each one for us
         # by default
         results["targets"] = NotifyWxPusher.split_path(results["fullpath"])
 
         # App Token or Simple Push Token
         if "token" in results["qsd"] and len(results["qsd"]["token"]):
             # Extract the App token from an argument
-            results["token"] = NotifyWxPusher.unquote(results["qsd"]["token"])
+            results["token"] = results["qsd"]["token"]
             # Any host entry defined is actually part of the path
             # store it's element (if defined)
             if results["host"]:
@@ -504,13 +491,11 @@ class NotifyWxPusher(NotifyBase):
 
         else:
             # The hostname is our source number
-            results["token"] = NotifyWxPusher.unquote(results["host"])
+            results["token"] = results["host"]
 
         # Support the 'to' variable so that we can support rooms this way too
         # The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifyWxPusher.parse_list(
-                results["qsd"]["to"]
-            )
+            results["targets"] += parse_list(results["qsd"]["to"])
 
         return results

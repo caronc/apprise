@@ -39,7 +39,7 @@ import requests
 from ..common import ContentLocation
 from ..locale import gettext_lazy as _
 from ..utils.http import AppriseWatchdogUnavailable, TimedDownload
-from ..utils.parse import URL_ENCODED_PATH_SAFE_CHARS
+from ..utils.parse import url_decode
 from .base import AttachBase
 
 
@@ -328,7 +328,7 @@ class AttachHTTP(AttachBase):
                         # The path is percent-encoded; decode it first so an
                         # encoded slash can't leave a folder in the name
                         self.detected_name = os.path.basename(
-                            self.unquote(self.fullpath)
+                            url_decode(self.fullpath)
                         )
 
             except requests.RequestException as e:
@@ -436,7 +436,7 @@ class AttachHTTP(AttachBase):
         """Returns the URL built dynamically based on specified arguments."""
 
         # Our URL parameters
-        params = self.url_parameters(privacy=privacy, *args, **kwargs)
+        params = {}
 
         # Prepare our cache value
         if self.cache is not None:
@@ -463,23 +463,12 @@ class AttachHTTP(AttachBase):
         # token
         params.update(self.url_kwargs("", self.qsd, privacy))
 
-        # Determine Authentication
-        auth = self.url_auth(privacy)
-
-        default_port = 443 if self.secure else 80
-        return "{schema}://{auth}{hostname}{port}{fullpath}?{params}".format(
-            schema=self.secure_protocol if self.secure else self.protocol,
-            auth=auth,
-            hostname=self.quote(self.host, safe=""),
-            port=(
-                ""
-                if self.port is None or self.port == default_port
-                else f":{self.port}"
-            ),
-            fullpath=self.quote(
-                self.fullpath, safe=URL_ENCODED_PATH_SAFE_CHARS
-            ),
-            params=self.urlencode(params, safe="/"),
+        # Return our constructed URL
+        return self.construct_url(
+            # The path is still encoded, and is written as it is
+            fullpath=self.fullpath,
+            params=params,
+            privacy=privacy,
         )
 
     @staticmethod

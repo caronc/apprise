@@ -370,7 +370,7 @@ def test_plugin_youlmk_link_and_group(mock_post):
 
     # And come back out of the URL
     url = obj.url()
-    assert "url=https%3A%2F%2Fexample.com%2Fruns%2F1" in url
+    assert "url=https://example.com/runs/1" in url
     assert "group=deploys" in url
 
 

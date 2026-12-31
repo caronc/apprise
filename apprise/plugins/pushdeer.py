@@ -25,13 +25,13 @@
 # ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 # POSSIBILITY OF SUCH DAMAGE.
 
-from json import loads
-
 import requests
 
 from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..url import PrivacyMode
+from ..utils.json import requests_json_payload
 from ..utils.parse import validate_regex
 from .base import NotifyBase
 
@@ -174,30 +174,25 @@ class NotifyPushDeer(NotifyBase):
                 return False
 
             else:
+                # Extract JSON Payload
+                content = requests_json_payload(r)
+
                 # PushDeer answers a refused message with HTTP 200 and a
                 # non-zero code, so the response body needs inspecting:
                 # {"code": 80501, "error": "..."}
-                try:
-                    content = loads(r.content)
+                # An unreadable reply has no code to check
+                code = content.get("code")
 
-                except (AttributeError, RecursionError, TypeError, ValueError):
-                    # Not JSON (or nested too deeply to read); the HTTP
-                    # status is all we have to go on
-                    content = {}
-
-                # Anything other than a JSON object has no code to check
-                code = (
-                    content.get("code") if isinstance(content, dict) else None
-                )
-
-                # A code of 0 is a success
-                if code not in (None, 0, "0"):
+                # A code of 0 is a success.  PushDeer always sends one, so a
+                # reply without it is not a confirmed delivery.  Python
+                # treats false as 0, so that is ruled out too.
+                if isinstance(code, bool) or code not in (0, "0"):
                     try:
                         # Only a number is shown in our warning
                         error = int(code)
 
                     except (OverflowError, TypeError, ValueError):
-                        # Not a number; the debug output holds the full reply
+                        # Not a number; the debug output holds the reply
                         error = None
 
                     self.logger.warning(
@@ -239,20 +234,11 @@ class NotifyPushDeer(NotifyBase):
     def url(self, privacy=False, *args, **kwargs):
         """Returns the URL built dynamically based on specified arguments."""
 
-        # Prepare our parameters
-        params = self.url_parameters(privacy=privacy, *args, **kwargs)
-
-        if self.host:
-            url = "{schema}://{host}{port}/{pushkey}/?{params}"
-        else:
-            url = "{schema}://{pushkey}/?{params}"
-
-        return url.format(
-            schema=self.secure_protocol if self.secure else self.protocol,
-            host=self.host,
-            port="" if not self.port else f":{self.port}",
-            pushkey=self.pprint(self.push_key, privacy, safe=""),
-            params=self.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            targets=self.push_key,
+            target_privacy=PrivacyMode.Outer,
+            privacy=privacy,
         )
 
     @staticmethod

@@ -25,7 +25,6 @@
 # ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 # POSSIBILITY OF SUCH DAMAGE.
 
-from itertools import chain
 from json import dumps
 import re
 
@@ -297,9 +296,10 @@ class NotifyPushed(NotifyBase):
                 )
 
                 self.logger.warning(
-                    "Failed to send Pushed notification:{}{}error={}.".format(
-                        status_str, ", " if status_str else "", r.status_code
-                    )
+                    "Failed to send Pushed notification: %s%serror=%s.",
+                    status_str,
+                    ", " if status_str else "",
+                    r.status_code,
                 )
 
                 self.logger.debug(
@@ -335,27 +335,22 @@ class NotifyPushed(NotifyBase):
     def url(self, privacy=False, *args, **kwargs):
         """Returns the URL built dynamically based on specified arguments."""
 
-        # Our URL parameters
-        params = self.url_parameters(privacy=privacy, *args, **kwargs)
-
-        return "{schema}://{app_key}/{app_secret}/{targets}/?{params}".format(
-            schema=self.secure_protocol,
-            app_key=self.pprint(self.app_key, privacy, safe=""),
-            app_secret=self.pprint(
-                self.app_secret, privacy, mode=PrivacyMode.Secret, safe=""
-            ),
-            targets="/".join(
-                [
-                    NotifyPushed.quote(x)
-                    for x in chain(
-                        # Channels are prefixed with a pound/hashtag symbol
-                        [f"#{x}" for x in self.channels],
-                        # Users are prefixed with an @ symbol
-                        [f"@{x}" for x in self.users],
-                    )
-                ]
-            ),
-            params=NotifyPushed.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            host=self.pprint(self.app_key, privacy, quote=False),
+            # Channels are prefixed with a pound/hashtag symbol, and users
+            # with an @ symbol
+            targets=[
+                self.pprint(
+                    self.app_secret,
+                    privacy,
+                    mode=PrivacyMode.Secret,
+                    quote=False,
+                ),
+                *(f"#{x}" for x in self.channels),
+                *(f"@{x}" for x in self.users),
+            ],
+            privacy=privacy,
         )
 
     def __len__(self):
@@ -373,7 +368,7 @@ class NotifyPushed(NotifyBase):
             return results
 
         # The first token is stored in the hostname
-        app_key = NotifyPushed.unquote(results["host"])
+        app_key = results["host"]
 
         entries = NotifyPushed.split_path(results["fullpath"])
         # Now fetch the remaining tokens
@@ -391,7 +386,7 @@ class NotifyPushed(NotifyBase):
 
         # The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifyPushed.parse_list(results["qsd"]["to"])
+            results["targets"] += parse_list(results["qsd"]["to"])
 
         results["app_key"] = app_key
         results["app_secret"] = app_secret

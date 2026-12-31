@@ -379,18 +379,13 @@ class NotifySIGNL4(NotifyBase):
         if self.action != self.template_args["action"]["default"]:
             params["action"] = self.action
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        url = "{schema}://{secret}/?{params}"
-
-        return url.format(
-            schema=self.secure_protocol,
-            # never encode hostname since we're expecting it to be a valid one
-            secret=self.pprint(
-                self.secret, privacy, mode=PrivacyMode.Secret, safe=""
+        # Return our constructed URL
+        return self.construct_url(
+            host=self.pprint(
+                self.secret, privacy, mode=PrivacyMode.Secret, quote=False
             ),
-            params=NotifySIGNL4.urlencode(params),
+            params=params,
+            privacy=privacy,
         )
 
     @staticmethod
@@ -407,50 +402,40 @@ class NotifySIGNL4(NotifyBase):
 
         # The "secret" makes it easier to use yaml configuration
         if "secret" in results["qsd"] and len(results["qsd"]["secret"]):
-            results["secret"] = NotifySIGNL4.unquote(results["qsd"]["secret"])
+            results["secret"] = results["qsd"]["secret"]
         else:
-            results["secret"] = NotifySIGNL4.unquote(results["host"])
+            results["secret"] = results["host"]
 
         if "service" in results["qsd"] and len(results["qsd"]["service"]):
-            results["service"] = NotifySIGNL4.unquote(
-                results["qsd"]["service"]
-            )
+            results["service"] = results["qsd"]["service"]
 
         if "location" in results["qsd"] and len(results["qsd"]["location"]):
-            results["location"] = NotifySIGNL4.unquote(
-                results["qsd"]["location"]
-            )
+            results["location"] = results["qsd"]["location"]
 
         if "alerting_scenario" in results["qsd"] and len(
             results["qsd"]["alerting_scenario"]
         ):
-            results["alerting_scenario"] = NotifySIGNL4.unquote(
-                results["qsd"]["alerting_scenario"]
-            )
+            results["alerting_scenario"] = results["qsd"]["alerting_scenario"]
 
         if "filtering" in results["qsd"] and len(results["qsd"]["filtering"]):
             results["filtering"] = parse_bool(
-                NotifySIGNL4.unquote(results["qsd"]["filtering"]),
+                results["qsd"]["filtering"],
                 NotifySIGNL4.template_args["filtering"]["default"],
             )
 
         if "external_id" in results["qsd"] and len(
             results["qsd"]["external_id"]
         ):
-            results["external_id"] = NotifySIGNL4.unquote(
-                results["qsd"]["external_id"]
-            )
+            results["external_id"] = results["qsd"]["external_id"]
 
         elif "dedup" in results["qsd"] and results["qsd"]["dedup"]:
             # The name other on-call plugins use for this key
-            results["external_id"] = NotifySIGNL4.unquote(
-                results["qsd"]["dedup"]
-            )
+            results["external_id"] = results["qsd"]["dedup"]
 
         if "status" in results["qsd"] and len(results["qsd"]["status"]):
-            results["status"] = NotifySIGNL4.unquote(results["qsd"]["status"])
+            results["status"] = results["qsd"]["status"]
 
         if "action" in results["qsd"] and results["qsd"]["action"]:
-            results["action"] = NotifySIGNL4.unquote(results["qsd"]["action"])
+            results["action"] = results["qsd"]["action"]
 
         return results

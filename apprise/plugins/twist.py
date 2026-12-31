@@ -29,7 +29,6 @@
 # All of the documentation needed to work with the Twist API can be found
 # here: https://developer.twist.com/v3/
 
-from itertools import chain
 from json import loads
 import re
 
@@ -246,30 +245,21 @@ class NotifyTwist(NotifyBase):
     def url(self, privacy=False, *args, **kwargs):
         """Returns the URL built dynamically based on specified arguments."""
 
-        # Our URL parameters
-        params = self.url_parameters(privacy=privacy, *args, **kwargs)
-
-        return (
-            "{schema}://{password}:{user}@{host}/{targets}/?{params}".format(
-                schema=self.secure_protocol,
-                password=self.pprint(
-                    self.password, privacy, mode=PrivacyMode.Secret, safe=""
-                ),
-                user=self.quote(self.user, safe=""),
-                host=self.host,
-                targets="/".join(
-                    [
-                        NotifyTwist.quote(x, safe="")
-                        for x in chain(
-                            # Channels are prefixed with a pound/hashtag symbol
-                            [f"#{x}" for x in self.channels],
-                            # Channel IDs
-                            self.channel_ids,
-                        )
-                    ]
-                ),
-                params=NotifyTwist.urlencode(params),
-            )
+        # Return our constructed URL
+        return self.construct_url(
+            # The password is ahead of what is read back as an email address
+            user=self.pprint(
+                self.password, privacy, mode=PrivacyMode.Secret, quote=False
+            ),
+            password=self.user,
+            password_privacy=None,
+            targets=[
+                # Channels are prefixed with a pound/hashtag symbol
+                *(f"#{x}" for x in self.channels),
+                # Channel IDs
+                *self.channel_ids,
+            ],
+            privacy=privacy,
         )
 
     def __len__(self):
@@ -679,10 +669,11 @@ class NotifyTwist(NotifyBase):
             try:
                 content = loads(r.content)
 
-            except (TypeError, ValueError, AttributeError):
+            except (TypeError, ValueError, AttributeError, RecursionError):
                 # TypeError = r.content is not a String
                 # ValueError = r.content is Unparsable
                 # AttributeError = r.content is None
+                # RecursionError = r.content is nested too deeply
                 content = {}
                 self.logger.debug(
                     "Failed to parse Twist JSON response; body: %r",
@@ -726,10 +717,11 @@ class NotifyTwist(NotifyBase):
                 try:
                     content = loads(r.content)
 
-                except (TypeError, ValueError, AttributeError):
+                except (TypeError, ValueError, AttributeError, RecursionError):
                     # TypeError = r.content is not a String
                     # ValueError = r.content is Unparsable
                     # AttributeError = r.content is None
+                    # RecursionError = r.content is nested too deeply
                     content = {}
                     self.logger.debug(
                         "Failed to parse Twist JSON response; body: %r",
@@ -792,13 +784,9 @@ class NotifyTwist(NotifyBase):
                 # No targets to get our password from
                 return None
 
-            # We need to requote contents since this variable will get
-            # unquoted later on in the process.  This step appears a bit
-            # hacky, but it allows us to support the password in this location
+            # Support the password in this location
             #   - twist://user@example.com/password
-            results["password"] = NotifyTwist.quote(
-                results["targets"].pop(0), safe=""
-            )
+            results["password"] = results["targets"].pop(0)
 
         else:
             # Now we handle our format:
@@ -823,7 +811,7 @@ class NotifyTwist(NotifyBase):
 
         # The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifyTwist.parse_list(results["qsd"]["to"])
+            results["targets"] += parse_list(results["qsd"]["to"])
 
         return results
 

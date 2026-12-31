@@ -36,7 +36,7 @@
 
 from __future__ import annotations
 
-from json import dumps, loads
+from json import dumps
 import re
 from typing import Any, Optional, Union
 from uuid import uuid4
@@ -46,6 +46,7 @@ import requests
 from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..utils.json import requests_json_payload
 from ..utils.parse import (
     is_phone_no,
     parse_bool,
@@ -156,7 +157,7 @@ class NotifyFarazSMS(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Target Phone Numbers"),
                 "type": "list:string",
                 "required": True,
             },
@@ -358,19 +359,12 @@ class NotifyFarazSMS(NotifyBase):
                     allow_redirects=self.redirects,
                 )
 
-                # Attempt to parse JSON response for error reporting
-                try:
-                    json_response = loads(r.content)
+                # Extract JSON Payload
+                json_response = requests_json_payload(r)
 
-                except (AttributeError, TypeError, ValueError):
-                    # Without a readable answer, this is handled as a
-                    # failure below
-                    json_response = {}
-
-                if not isinstance(json_response, dict):
-                    # Anything but an object holds nothing we can use
-                    json_response = {}
-
+                # Without a readable answer, this is handled as a
+                # failure below
+                #
                 # The state of our request once it was accepted
                 data = json_response.get("data")
                 state = data.get("status") if isinstance(data, dict) else None
@@ -460,19 +454,12 @@ class NotifyFarazSMS(NotifyBase):
             "number_format": self.number_format,
         }
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        return "{schema}://{apikey}/{source}/{targets}?{params}".format(
-            schema=self.secure_protocol,
-            apikey=self.pprint(self.apikey, privacy, safe=""),
-            source=NotifyFarazSMS.quote(self.source, safe="+"),
-            # Refused phone numbers are written back after the valid ones
-            targets="/".join(
-                NotifyFarazSMS.quote(x, safe="")
-                for x in self.targets + self.invalid_targets
-            ),
-            params=NotifyFarazSMS.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            host=self.pprint(self.apikey, privacy, quote=False),
+            targets=[self.source, *self.targets, *self.invalid_targets],
+            params=params,
+            privacy=privacy,
         )
 
     def __len__(self) -> int:
@@ -499,15 +486,15 @@ class NotifyFarazSMS(NotifyBase):
 
         # API Key
         if "key" in results["qsd"] and len(results["qsd"]["key"]):
-            results["apikey"] = NotifyFarazSMS.unquote(results["qsd"]["key"])
+            results["apikey"] = results["qsd"]["key"]
             if results["host"]:
-                entries.insert(0, NotifyFarazSMS.unquote(results["host"]))
+                entries.insert(0, results["host"])
         else:
-            results["apikey"] = NotifyFarazSMS.unquote(results["host"])
+            results["apikey"] = results["host"]
 
         # Source / Sender line number
         if "from" in results["qsd"] and len(results["qsd"]["from"]):
-            results["source"] = NotifyFarazSMS.unquote(results["qsd"]["from"])
+            results["source"] = results["qsd"]["from"]
         elif entries:
             results["source"] = entries.pop(0)
 
@@ -517,9 +504,7 @@ class NotifyFarazSMS(NotifyBase):
         # Support the 'to' variable so that we can support targets this way too
         # The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifyFarazSMS.parse_phone_no(
-                results["qsd"]["to"]
-            )
+            results["targets"] += parse_phone_no(results["qsd"]["to"])
 
         # Batch mode
         if "batch" in results["qsd"] and len(results["qsd"]["batch"]):
@@ -529,8 +514,6 @@ class NotifyFarazSMS(NotifyBase):
         if "number_format" in results["qsd"] and len(
             results["qsd"]["number_format"]
         ):
-            results["number_format"] = NotifyFarazSMS.unquote(
-                results["qsd"]["number_format"]
-            )
+            results["number_format"] = results["qsd"]["number_format"]
 
         return results

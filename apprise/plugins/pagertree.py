@@ -393,26 +393,23 @@ class NotifyPagerTree(NotifyBase):
         if self.__tags:
             params["tags"] = ",".join(list(self.__tags))
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
         # Headers prefixed with a '+' sign
         # Append our headers into our parameters
         params.update(self.url_kwargs("+", self.headers, privacy))
 
         # Meta: {} prefixed with a '-' sign
         # Append our meta extras into our parameters
-        params.update({f"-{k}": v for k, v in self.meta_extras.items()})
+        params.update(self.url_kwargs("-", self.meta_extras, privacy))
 
         # Payload body extras prefixed with a ':' sign
         # Append our payload extras into our parameters
-        params.update({f":{k}": v for k, v in self.payload_extras.items()})
+        params.update(self.url_kwargs(":", self.payload_extras, privacy))
 
-        return "{schema}://{integration}?{params}".format(
-            schema=self.secure_protocol,
-            # never encode hostname since we're expecting it to be a valid one
-            integration=self.pprint(self.integration, privacy, safe=""),
-            params=NotifyPagerTree.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            host=self.pprint(self.integration, privacy, quote=False),
+            params=params,
+            privacy=privacy,
         )
 
     @staticmethod
@@ -426,78 +423,53 @@ class NotifyPagerTree(NotifyBase):
             return results
 
         # Add our headers that the user can potentially over-ride if they wish
-        # to to our returned result set and tidy entries by unquoting them
-        results["headers"] = {
-            NotifyPagerTree.unquote(x): NotifyPagerTree.unquote(y)
-            for x, y in results["qsd+"].items()
-        }
+        # to our returned result set
+        results["headers"] = results["qsd+"]
 
         # store any additional payload extra's defined
-        results["payload_extras"] = {
-            NotifyPagerTree.unquote(x): NotifyPagerTree.unquote(y)
-            for x, y in results["qsd:"].items()
-        }
+        results["payload_extras"] = results["qsd:"]
 
         # store any additional meta extra's defined
-        results["meta_extras"] = {
-            NotifyPagerTree.unquote(x): NotifyPagerTree.unquote(y)
-            for x, y in results["qsd-"].items()
-        }
+        results["meta_extras"] = results["qsd-"]
 
         # Integration ID
         if "id" in results["qsd"] and len(results["qsd"]["id"]):
             # Shortened version of integration id
-            results["integration"] = NotifyPagerTree.unquote(
-                results["qsd"]["id"]
-            )
+            results["integration"] = results["qsd"]["id"]
 
         elif "integration" in results["qsd"] and len(
             results["qsd"]["integration"]
         ):
-            results["integration"] = NotifyPagerTree.unquote(
-                results["qsd"]["integration"]
-            )
+            results["integration"] = results["qsd"]["integration"]
 
         else:
-            results["integration"] = NotifyPagerTree.unquote(results["host"])
+            results["integration"] = results["host"]
 
         # Set our thirdparty
 
         if "tid" in results["qsd"] and len(results["qsd"]["tid"]):
             # Shortened version of thirdparty
-            results["thirdparty"] = NotifyPagerTree.unquote(
-                results["qsd"]["tid"]
-            )
+            results["thirdparty"] = results["qsd"]["tid"]
 
         elif "thirdparty" in results["qsd"] and len(
             results["qsd"]["thirdparty"]
         ):
-            results["thirdparty"] = NotifyPagerTree.unquote(
-                results["qsd"]["thirdparty"]
-            )
+            results["thirdparty"] = results["qsd"]["thirdparty"]
 
         elif "dedup" in results["qsd"] and results["qsd"]["dedup"]:
             # The name other on-call plugins use for this key
-            results["thirdparty"] = NotifyPagerTree.unquote(
-                results["qsd"]["dedup"]
-            )
+            results["thirdparty"] = results["qsd"]["dedup"]
 
         # Set our urgency
         if "action" in results["qsd"] and len(results["qsd"]["action"]):
-            results["action"] = NotifyPagerTree.unquote(
-                results["qsd"]["action"]
-            )
+            results["action"] = results["qsd"]["action"]
 
         # Set our urgency
         if "urgency" in results["qsd"] and len(results["qsd"]["urgency"]):
-            results["urgency"] = NotifyPagerTree.unquote(
-                results["qsd"]["urgency"]
-            )
+            results["urgency"] = results["qsd"]["urgency"]
 
         # Set our tags
         if "tags" in results["qsd"] and len(results["qsd"]["tags"]):
-            results["tags"] = parse_list(
-                NotifyPagerTree.unquote(results["qsd"]["tags"])
-            )
+            results["tags"] = parse_list(results["qsd"]["tags"])
 
         return results

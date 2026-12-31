@@ -433,21 +433,25 @@ class NotifyOpush(NotifyBase):
         if self.click:
             params["click"] = self.click
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        # Assemble targets: devices, channels (%23-encoded), then any invalid
-        # entries so the URL round-trips faithfully
-        targets = "/".join(
-            [self.pprint(x, privacy, safe="") for x in self.devices]
-            + ["%23" + self.pprint(x, privacy, safe="") for x in self.channels]
-            + [self.pprint(x, privacy, safe="") for x in self.invalid_targets]
-        )
-
-        return "{schema}://{targets}/?{params}".format(
-            schema=self.secure_protocol,
-            targets=targets,
-            params=NotifyOpush.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            # The first target takes the place of our host
+            host="",
+            # Devices, channels, then any invalid entries so the URL
+            # round-trips faithfully
+            targets=[
+                *(self.pprint(x, privacy, quote=False) for x in self.devices),
+                *(
+                    "#" + self.pprint(x, privacy, quote=False)
+                    for x in self.channels
+                ),
+                *(
+                    self.pprint(x, privacy, quote=False)
+                    for x in self.invalid_targets
+                ),
+            ],
+            params=params,
+            privacy=privacy,
         )
 
     def __len__(self) -> int:
@@ -465,7 +469,7 @@ class NotifyOpush(NotifyBase):
 
         # Our first target is the host, the rest are on our path
         results["targets"] = [
-            NotifyOpush.unquote(x)
+            x
             for x in [
                 results["host"],
                 *NotifyOpush.split_path(results["fullpath"]),
@@ -475,9 +479,7 @@ class NotifyOpush(NotifyBase):
 
         # The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and results["qsd"]["to"]:
-            results["targets"] += NotifyOpush.parse_list(
-                NotifyOpush.unquote(results["qsd"]["to"])
-            )
+            results["targets"] += parse_list(results["qsd"]["to"])
 
         # Include images with our message
         results["include_image"] = parse_bool(
@@ -486,7 +488,7 @@ class NotifyOpush(NotifyBase):
 
         for key in ("level", "group", "sound", "click"):
             if key in results["qsd"] and results["qsd"][key]:
-                results[key] = NotifyOpush.unquote(results["qsd"][key])
+                results[key] = results["qsd"][key]
 
         return results
 

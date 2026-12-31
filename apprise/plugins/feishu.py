@@ -32,7 +32,7 @@
 #    https://open.feishu.cn/document/client-docs/bot-v3/add-custom-bot
 #
 
-from json import dumps, loads
+from json import dumps
 from typing import Any, Optional
 
 import requests
@@ -40,6 +40,7 @@ import requests
 from ..common import NotifyFormat, NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..utils.json import requests_json_payload
 from ..utils.parse import validate_regex
 from .base import NotifyBase
 
@@ -76,6 +77,9 @@ class NotifyFeishu(NotifyBase):
     # The title is joined to the body in one text field, so both share
     # the same limit.  A card shows the title in its own header instead.
     overflow_amalgamate_title = True
+
+    # A line break joins the title and body
+    overflow_buffer = 2
 
     # Card header colours, keyed by the notification type
     card_colors = {
@@ -232,16 +236,12 @@ class NotifyFeishu(NotifyBase):
                 return False
 
             else:
+                # Extract JSON Payload
+                content = requests_json_payload(r)
+
                 # Feishu answers a refused payload with HTTP 200 and a
                 # non-zero code, so the response body needs inspecting too.
-                try:
-                    content = loads(r.content)
-
-                except (AttributeError, TypeError, ValueError):
-                    # Not JSON; the HTTP status is all we have to go on
-                    content = {}
-
-                if isinstance(content, dict) and content.get("code"):
+                if content.get("code"):
                     self.logger.warning(
                         "Feishu rejected our notification: code=%s msg=%s",
                         content.get("code"),
@@ -276,13 +276,10 @@ class NotifyFeishu(NotifyBase):
     def url(self, privacy=False, *args, **kwargs):
         """Returns the URL built dynamically based on specified arguments."""
 
-        # Prepare our parameters
-        params = self.url_parameters(privacy=privacy, *args, **kwargs)
-
-        return "{schema}://{token}/?{params}".format(
-            schema=self.secure_protocol,
-            token=self.pprint(self.token, privacy, safe=""),
-            params=NotifyFeishu.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            host=self.pprint(self.token, privacy, quote=False),
+            privacy=privacy,
         )
 
     @staticmethod
@@ -299,9 +296,9 @@ class NotifyFeishu(NotifyBase):
 
         # Allow over-ride
         if "token" in results["qsd"] and len(results["qsd"]["token"]):
-            results["token"] = NotifyFeishu.unquote(results["qsd"]["token"])
+            results["token"] = results["qsd"]["token"]
 
         else:
-            results["token"] = NotifyFeishu.unquote(results["host"])
+            results["token"] = results["host"]
 
         return results

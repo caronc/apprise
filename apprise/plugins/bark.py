@@ -50,7 +50,7 @@ from ..common import NotifyFormat, NotifyImageSize, NotifyType
 from ..exception import AppriseImproperlyConfigured, ApprisePluginException
 from ..locale import gettext_lazy as _
 from ..url import PrivacyMode
-from ..utils.parse import parse_bool, parse_choice, parse_list
+from ..utils.parse import parse_bool, parse_choice, parse_list, url_decode
 from .base import NotifyBase
 
 # Sounds generated off of: https://github.com/Finb/Bark/tree/master/Sounds
@@ -197,7 +197,7 @@ class NotifyBark(NotifyBase):
                 "private": True,
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Target Devices"),
                 "type": "list:string",
                 "required": True,
                 "private": True,
@@ -859,35 +859,12 @@ class NotifyBark(NotifyBase):
                 safe="",
             )
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        # Determine Authentication
-        auth = self.url_auth(privacy)
-
-        default_port = 443 if self.secure else 80
-        return "{schema}://{auth}{hostname}{port}/{targets}?{params}".format(
-            schema=self.secure_protocol if self.secure else self.protocol,
-            auth=auth,
-            # never encode hostname since we're expecting it to be a valid one
-            hostname=self.host,
-            port=(
-                ""
-                if self.port is None or self.port == default_port
-                else f":{self.port}"
-            ),
-            targets="/".join(
-                [
-                    self.pprint(
-                        f"{x}",
-                        privacy,
-                        mode=PrivacyMode.Secret,
-                        safe="",
-                    )
-                    for x in self.targets
-                ]
-            ),
-            params=NotifyBark.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            targets=self.targets,
+            target_privacy=PrivacyMode.Secret,
+            params=params,
+            privacy=privacy,
         )
 
     def __len__(self):
@@ -909,49 +886,35 @@ class NotifyBark(NotifyBase):
 
         # Category
         if "category" in results["qsd"] and results["qsd"]["category"]:
-            results["category"] = NotifyBark.unquote(
-                results["qsd"]["category"].strip()
-            )
+            results["category"] = results["qsd"]["category"].strip()
 
         # Group
         if "group" in results["qsd"] and results["qsd"]["group"]:
-            results["group"] = NotifyBark.unquote(
-                results["qsd"]["group"].strip()
-            )
+            results["group"] = results["qsd"]["group"].strip()
 
         # Badge
         if "badge" in results["qsd"] and results["qsd"]["badge"]:
-            results["badge"] = NotifyBark.unquote(
-                results["qsd"]["badge"].strip()
-            )
+            results["badge"] = results["qsd"]["badge"].strip()
 
         # Volume
         if "volume" in results["qsd"] and results["qsd"]["volume"]:
-            results["volume"] = NotifyBark.unquote(
-                results["qsd"]["volume"].strip()
-            )
+            results["volume"] = results["qsd"]["volume"].strip()
 
         # Level
         if "level" in results["qsd"] and results["qsd"]["level"]:
-            results["level"] = NotifyBark.unquote(
-                results["qsd"]["level"].strip()
-            )
+            results["level"] = results["qsd"]["level"].strip()
 
         # Click (URL)
         if "click" in results["qsd"] and results["qsd"]["click"]:
-            results["click"] = NotifyBark.unquote(
-                results["qsd"]["click"].strip()
-            )
+            results["click"] = results["qsd"]["click"].strip()
 
         # Sound
         if "sound" in results["qsd"] and results["qsd"]["sound"]:
-            results["sound"] = NotifyBark.unquote(
-                results["qsd"]["sound"].strip()
-            )
+            results["sound"] = results["qsd"]["sound"].strip()
 
         # The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifyBark.parse_list(results["qsd"]["to"])
+            results["targets"] += parse_list(results["qsd"]["to"])
 
         # use image= for consistency with the other plugins
         results["include_image"] = parse_bool(
@@ -960,28 +923,22 @@ class NotifyBark(NotifyBase):
 
         # Icon URL
         if "icon" in results["qsd"] and results["qsd"]["icon"]:
-            results["icon"] = NotifyBark.unquote(
-                results["qsd"]["icon"].strip()
-            )
+            results["icon"] = results["qsd"]["icon"].strip()
 
         # Call
         results["call"] = parse_bool(results["qsd"].get("call", False))
 
         # Subtitle
         if "subtitle" in results["qsd"] and results["qsd"]["subtitle"]:
-            results["subtitle"] = NotifyBark.unquote(
-                results["qsd"]["subtitle"].strip()
-            )
+            results["subtitle"] = results["qsd"]["subtitle"].strip()
 
         # Copy content
         if "copy" in results["qsd"] and results["qsd"]["copy"]:
-            results["copy"] = NotifyBark.unquote(results["qsd"]["copy"])
+            results["copy"] = results["qsd"]["copy"]
 
         # Action
         if "action" in results["qsd"] and results["qsd"]["action"]:
-            results["action"] = NotifyBark.unquote(
-                results["qsd"]["action"].strip()
-            )
+            results["action"] = results["qsd"]["action"].strip()
 
         # Archive
         if "archive" in results["qsd"] and results["qsd"]["archive"]:
@@ -989,21 +946,19 @@ class NotifyBark(NotifyBase):
 
         # Archive TTL
         if "ttl" in results["qsd"] and results["qsd"]["ttl"]:
-            results["ttl"] = NotifyBark.unquote(results["qsd"]["ttl"].strip())
+            results["ttl"] = results["qsd"]["ttl"].strip()
 
         # Notification ID
         if "id" in results["qsd"] and results["qsd"]["id"]:
-            results["notification_id"] = NotifyBark.unquote(
-                results["qsd"]["id"].strip()
-            )
+            results["notification_id"] = results["qsd"]["id"].strip()
 
         # Delete
         results["delete"] = parse_bool(results["qsd"].get("delete", False))
 
         # Encryption Key
         if "key" in results["qsd"] and results["qsd"]["key"]:
-            results["encryption_key"] = NotifyBark.unquote(
-                results["qsd"]["key"]
+            results["encryption_key"] = url_decode(
+                results["qsd"]["key"], normalize=True
             )
 
         return results

@@ -35,7 +35,6 @@ from typing import Any, Optional
 from ...common import NotifyType
 from ...exception import AppriseImproperlyConfigured
 from ...locale import gettext_lazy as _
-from ...url import PrivacyMode
 from ...utils.parse import parse_bool, parse_choice, parse_list, validate_regex
 from ..base import NotifyBase
 from .adapter import (
@@ -343,40 +342,18 @@ class NotifyXMPP(NotifyBase):
         if self.xmpp_host and self.xmpp_host != self.host:
             params["xmpp"] = self.xmpp_host
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        auth = "{user}:{password}@".format(
-            user=self.quote(self.jid, safe=""),
-            password=self.pprint(
-                self.password,
-                privacy,
-                mode=PrivacyMode.Secret,
-                safe="",
-            ),
-        )
-
-        default_port = SECURE_MODES[self.secure_mode]["default_port"]
-        port = self.port if isinstance(self.port, int) else default_port
-        port_str = "" if port == default_port else f":{port}"
-
-        schema = self.secure_protocol if self.secure else self.protocol
-
-        # Targets can contain '/' as a resource separator, so ensure it is
-        # always percent-encoded in the path (otherwise Apprise will split it).
-        # Use %23 for the MUC '#' prefix so it is not misread as a fragment.
-        targets = "/".join(
-            ("%23" if mode == "groupchat" else "") + self.quote(jid, safe="")
-            for (mode, jid) in self.targets
-        )
-
-        return "{schema}://{auth}{host}{port}/{targets}?{params}".format(
-            schema=schema,
-            auth=auth,
-            host=self.host,
-            port=port_str,
-            targets=targets,
-            params=self.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.jid,
+            # Targets can contain '/' as a resource separator; it is encoded
+            # for us (otherwise Apprise will split it)
+            targets=[
+                f"#{jid}" if mode == "groupchat" else jid
+                for (mode, jid) in self.targets
+            ],
+            password=self.password,
+            params=params,
+            privacy=privacy,
         )
 
     def send(
@@ -530,18 +507,13 @@ class NotifyXMPP(NotifyBase):
             return None
 
         # Targets from path
-        results["targets"] = [
-            NotifyXMPP.unquote(t)
-            for t in NotifyXMPP.split_path(results.get("fullpath"))
-        ]
+        results["targets"] = NotifyXMPP.split_path(results.get("fullpath"))
 
         qd = results.get("qsd", {})
 
         # Support to= alias
         if "to" in qd and qd.get("to"):
-            results["targets"] += NotifyXMPP.parse_list(
-                NotifyXMPP.unquote(qd.get("to"))
-            )
+            results["targets"] += parse_list(qd.get("to"))
 
         if "mode" in results["qsd"] and len(results["qsd"]["mode"]):
             # Extract the secure mode to over-ride the default
@@ -557,10 +529,10 @@ class NotifyXMPP(NotifyBase):
             results["keepalive"] = parse_bool(results["qsd"]["keepalive"])
 
         if "name" in results["qsd"] and len(results["qsd"]["name"]):
-            results["name"] = NotifyXMPP.unquote(results["qsd"]["name"])
+            results["name"] = results["qsd"]["name"]
 
         if "xmpp" in results["qsd"] and len(results["qsd"]["xmpp"]):
-            results["xmpp_host"] = NotifyXMPP.unquote(results["qsd"]["xmpp"])
+            results["xmpp_host"] = results["qsd"]["xmpp"]
 
         if "scramplus" in results["qsd"] and len(results["qsd"]["scramplus"]):
             results["scramplus"] = parse_bool(

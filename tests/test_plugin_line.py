@@ -66,7 +66,7 @@ apprise_url_tests = (
             # minimum requirements met
             "instance": NotifyLine,
             # Our expected url(privacy=True) startswith() response:
-            "privacy_url": "line://****/t...t?",
+            "privacy_url": "line://****/t...t/?",
         },
     ),
     (
@@ -89,7 +89,7 @@ apprise_url_tests = (
             # minimum requirements met
             "instance": NotifyLine,
             # Our expected url(privacy=True) startswith() response:
-            "privacy_url": "line://****/t...1?",
+            "privacy_url": "line://****/t...1/?",
         },
     ),
     (

@@ -25,7 +25,6 @@
 # ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 # POSSIBILITY OF SUCH DAMAGE.
 
-from itertools import chain
 from json import dumps, loads
 import logging
 import re
@@ -526,10 +525,17 @@ class NotifySMSEagle(NotifyBase):
                         # Store our status
                         status_str = str(content["result"])
 
-                    except (AttributeError, TypeError, ValueError, KeyError):
+                    except (
+                        AttributeError,
+                        RecursionError,
+                        TypeError,
+                        ValueError,
+                        KeyError,
+                    ):
                         # ValueError = r.content is Unparsable
                         # TypeError = r.content is None
                         # AttributeError = r is None
+                        # RecursionError = r.content is nested too deeply
                         # KeyError = 'result' is not found in result
                         content = {}
                         self.logger.debug(
@@ -656,9 +662,6 @@ class NotifySMSEagle(NotifyBase):
             "test": "yes" if self.test else "no",
         }
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
         default_priority = self.template_args["priority"]["default"]
         if self.priority is not None:
             # Store our priority; but only if it was specified
@@ -671,36 +674,23 @@ class NotifySMSEagle(NotifyBase):
                 default_priority,
             )  # pragma: no cover
 
-        # Default port handling
-        default_port = 443 if self.secure else 80
-        return "{schema}://{token}@{hostname}{port}/{targets}?{params}".format(
-            schema=self.secure_protocol if self.secure else self.protocol,
-            token=self.pprint(
-                self.token, privacy, mode=PrivacyMode.Secret, safe=""
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.pprint(
+                self.token, privacy, mode=PrivacyMode.Secret, quote=False
             ),
-            # never encode hostname since we're expecting it to be a valid one
-            hostname=self.host,
-            port=(
-                ""
-                if self.port is None or self.port == default_port
-                else f":{self.port}"
-            ),
-            targets="/".join(
-                [
-                    NotifySMSEagle.quote(x, safe="#@")
-                    for x in chain(
-                        # Pass phones directly as is
-                        self.target_phones,
-                        # Contacts
-                        [f"@{x}" for x in self.target_contacts],
-                        # Groups
-                        [f"#{x}" for x in self.target_groups],
-                        # Pass along the same invalid entries as were provided
-                        self.invalid_targets,
-                    )
-                ]
-            ),
-            params=NotifySMSEagle.urlencode(params),
+            targets=[
+                # Pass phones directly as is
+                *self.target_phones,
+                # Contacts
+                *(f"@{x}" for x in self.target_contacts),
+                # Groups
+                *(f"#{x}" for x in self.target_groups),
+                # Pass along the same invalid entries as were provided
+                *self.invalid_targets,
+            ],
+            params=params,
+            privacy=privacy,
         )
 
     def __len__(self):
@@ -737,22 +727,20 @@ class NotifySMSEagle(NotifyBase):
             # We're done early as we couldn't load the results
             return results
 
-        # Get our entries; split_path() looks after unquoting content for us
+        # Get our entries; split_path() decodes each one for us
         # by default
         results["targets"] = NotifySMSEagle.split_path(results["fullpath"])
 
         if "token" in results["qsd"] and len(results["qsd"]["token"]):
-            results["token"] = NotifySMSEagle.unquote(results["qsd"]["token"])
+            results["token"] = results["qsd"]["token"]
 
         elif not results["password"] and results["user"]:
-            results["token"] = NotifySMSEagle.unquote(results["user"])
+            results["token"] = results["user"]
 
         # Support the 'to' variable so that we can support targets this way too
         # The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifySMSEagle.parse_phone_no(
-                results["qsd"]["to"]
-            )
+            results["targets"] += parse_phone_no(results["qsd"]["to"])
 
         # Get Batch Mode Flag
         results["batch"] = parse_bool(results["qsd"].get("batch", False))
@@ -768,8 +756,6 @@ class NotifySMSEagle(NotifyBase):
 
         # Get priority
         if "priority" in results["qsd"] and len(results["qsd"]["priority"]):
-            results["priority"] = NotifySMSEagle.unquote(
-                results["qsd"]["priority"]
-            )
+            results["priority"] = results["qsd"]["priority"]
 
         return results

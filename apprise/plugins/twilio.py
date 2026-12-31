@@ -45,7 +45,6 @@
 #
 from __future__ import annotations
 
-from json import loads
 import re
 from typing import Any
 from xml.sax.saxutils import escape
@@ -56,6 +55,7 @@ from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
 from ..url import PrivacyMode
+from ..utils.json import requests_json_payload
 from ..utils.parse import (
     is_phone_no,
     parse_choice,
@@ -487,24 +487,19 @@ class NotifyTwilio(NotifyBase):
                     # set up our status code to use
                     status_code = r.status_code
 
-                    try:
-                        # Update our status response if we can
-                        json_response = loads(r.content)
-                        status_code = json_response.get("code", status_code)
-                        status_str = json_response.get("message", status_str)
+                    # Extract JSON Payload
+                    json_response = requests_json_payload(r)
 
-                    except (AttributeError, TypeError, ValueError):
-                        # ValueError = r.content is Unparsable
-                        # TypeError = r.content is None
-                        # AttributeError = r is None
-
-                        # We could not parse JSON response.
+                    if not json_response:
                         # We will just use the status we already have.
                         self.logger.debug(
-                            "Failed to parse Twilio JSON response; body: %r",
+                            "No usable JSON in Twilio response; body: %r",
                             (r.content or b"")[:2000],
                         )
-                        pass
+
+                    # Update our status response if we can
+                    status_code = json_response.get("code", status_code)
+                    status_str = json_response.get("message", status_str)
 
                     self.logger.warning(
                         "Failed to send Twilio notification to {}: "
@@ -581,9 +576,7 @@ class NotifyTwilio(NotifyBase):
         """Returns the URL built dynamically based on specified arguments."""
 
         # Our URL parameters
-        params = self.url_parameters(privacy=privacy, *args, **kwargs)
-
-        params["method"] = self.method
+        params = {"method": self.method}
 
         if self.apikey is not None:
             # apikey specified; pass it back on the url (urlencode() quotes
@@ -592,34 +585,22 @@ class NotifyTwilio(NotifyBase):
                 self.apikey, privacy, mode=PrivacyMode.Tail, quote=False
             )
 
-        return "{schema}://{sid}:{token}@{source}/{targets}/?{params}".format(
-            schema=self.secure_protocol,
-            sid=self.pprint(
-                self.account_sid, privacy, mode=PrivacyMode.Tail, safe=""
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.pprint(
+                self.account_sid, privacy, mode=PrivacyMode.Tail, quote=False
             ),
-            token=self.pprint(self.auth_token, privacy, safe=""),
-            source=NotifyTwilio.quote(
-                (
-                    self.source
-                    if self.default_mode is TwilioMessageMode.TEXT
-                    else f"w:{self.source}"
-                ),
-                safe="",
-            ),
-            targets="/".join(
-                [
-                    NotifyTwilio.quote(
-                        (
-                            x[1]
-                            if x[0] is TwilioMessageMode.TEXT
-                            else f"w:{x[1]}"
-                        ),
-                        safe="",
-                    )
-                    for x in self.targets
-                ]
-            ),
-            params=NotifyTwilio.urlencode(params),
+            password=self.auth_token,
+            password_privacy=PrivacyMode.Outer,
+            host=self.source
+            if self.default_mode is TwilioMessageMode.TEXT
+            else f"w:{self.source}",
+            targets=[
+                x[1] if x[0] is TwilioMessageMode.TEXT else f"w:{x[1]}"
+                for x in self.targets
+            ],
+            params=params,
+            privacy=privacy,
         )
 
     def __len__(self):
@@ -637,30 +618,26 @@ class NotifyTwilio(NotifyBase):
             # We're done early as we couldn't load the results
             return results
 
-        # Get our entries; split_path() looks after unquoting content for us
+        # Get our entries; split_path() decodes each one for us
         # by default
         results["targets"] = NotifyTwilio.split_path(results["fullpath"])
 
         # The hostname is our source number
-        results["source"] = NotifyTwilio.unquote(results["host"])
+        results["source"] = results["host"]
 
         # Get our account_side and auth_token from the user/pass config
-        results["account_sid"] = NotifyTwilio.unquote(results["user"])
-        results["auth_token"] = NotifyTwilio.unquote(results["password"])
+        results["account_sid"] = results["user"]
+        results["auth_token"] = results["password"]
 
         # Auth Token
         if "token" in results["qsd"] and len(results["qsd"]["token"]):
             # Extract the account sid from an argument
-            results["auth_token"] = NotifyTwilio.unquote(
-                results["qsd"]["token"]
-            )
+            results["auth_token"] = results["qsd"]["token"]
 
         # Account SID
         if "sid" in results["qsd"] and len(results["qsd"]["sid"]):
             # Extract the account sid from an argument
-            results["account_sid"] = NotifyTwilio.unquote(
-                results["qsd"]["sid"]
-            )
+            results["account_sid"] = results["qsd"]["sid"]
 
         # API Key
         if "apikey" in results["qsd"] and len(results["qsd"]["apikey"]):
@@ -670,20 +647,20 @@ class NotifyTwilio(NotifyBase):
         # targets this way too.
         # The 'from' makes it easier to use yaml configuration
         if "from" in results["qsd"] and len(results["qsd"]["from"]):
-            results["source"] = NotifyTwilio.unquote(results["qsd"]["from"])
+            results["source"] = results["qsd"]["from"]
         if "source" in results["qsd"] and len(results["qsd"]["source"]):
-            results["source"] = NotifyTwilio.unquote(results["qsd"]["source"])
+            results["source"] = results["qsd"]["source"]
 
         # Support the 'to' variable so that we can support targets this way too
         # The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifyTwilio.parse_phone_no(
+            results["targets"] += parse_phone_no(
                 results["qsd"]["to"], prefix=True
             )
 
         # Notification method
         if "method" in results["qsd"] and len(results["qsd"]["method"]):
             # Extract the notification method from an argument
-            results["method"] = NotifyTwilio.unquote(results["qsd"]["method"])
+            results["method"] = results["qsd"]["method"]
 
         return results

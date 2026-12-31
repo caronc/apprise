@@ -587,8 +587,8 @@ def test_plugin_nextcloud_json_empty_returns_empty(mock_get, mock_post):
         targets=["#broken", "all", "userZ"],
     )
 
-    # Our notification
-    assert obj.send(body="x", title="y", notify_type=NotifyType.INFO) is True
+    # Our notification; the users we could not look up were not notified
+    assert obj.send(body="x", title="y", notify_type=NotifyType.INFO) is False
     # Only direct userZ posts because both expansions return empty
     assert mock_get.call_count == 2
     assert any(
@@ -681,3 +681,77 @@ def test_plugin_nextcloud_caching_group_and_all(mock_get, mock_post):
 
     # Assert that the set of actual users matches the set of expected users
     assert actual_users == expected_users
+
+
+@mock.patch("requests.get")
+def test_plugin_nextcloud_unusable_user_list(mock_get):
+    """A reply without a user list is a failed lookup."""
+    obj = NotifyNextcloud(host="localhost", user="admin", password="pass")
+    for reply in ({"ocs": None}, {"ocs": []}, {"ocs": {"data": None}}):
+        mock_get.return_value = mock.Mock(
+            status_code=requests.codes.ok, content=dumps(reply)
+        )
+        assert obj.all_users() is None
+        assert obj.users_by_group("group") is None
+
+    # Nothing was cached, so the users are found once the server recovers
+    mock_get.return_value.content = dumps(
+        {"ocs": {"data": {"users": ["user1"]}}}
+    )
+    assert obj.all_users() == {"user1"}
+    assert obj.users_by_group("group") == {"user1"}
+
+
+@mock.patch("requests.get")
+def test_plugin_nextcloud_empty_group_cached(mock_get):
+    """A group that really has no users is only looked up once."""
+    mock_get.return_value = mock.Mock(
+        status_code=requests.codes.ok,
+        content=dumps({"ocs": {"data": {"users": []}}}),
+    )
+
+    obj = NotifyNextcloud(host="localhost", user="admin", password="pass")
+    assert obj.users_by_group("group") == set()
+    assert obj.users_by_group("group") == set()
+    assert mock_get.call_count == 1
+
+
+@mock.patch("requests.post")
+@mock.patch("requests.get")
+def test_plugin_nextcloud_group_lookup_retried(mock_get, mock_post):
+    """A failed group lookup is retried without repeating a delivery."""
+    mock_post.return_value = mock.Mock(
+        status_code=requests.codes.ok, content=b""
+    )
+
+    # Nextcloud answers an unknown group with HTTP 200
+    missing = mock.Mock(
+        status_code=requests.codes.ok,
+        content=dumps(
+            {"ocs": {"meta": {"statuscode": 404}, "data": []}},
+        ),
+    )
+    found = mock.Mock(
+        status_code=requests.codes.ok,
+        content=dumps({"ocs": {"data": {"users": ["user2"]}}}),
+    )
+    mock_get.side_effect = [missing, found]
+
+    obj = Apprise.instantiate(
+        {
+            "schema": "ncloud",
+            "host": "localhost",
+            "user": "admin",
+            "password": "pass",
+            "targets": ["user1", "#group"],
+            "retry": 1,
+        }
+    )
+    aobj = Apprise()
+    aobj.add(obj)
+    assert bool(aobj.notify(body="test")) is True
+
+    # The group was looked up again, and each user was notified once
+    assert mock_get.call_count == 2
+    urls = [call[0][0] for call in mock_post.call_args_list]
+    assert [url.split("/")[-1] for url in urls] == ["user1", "user2"]

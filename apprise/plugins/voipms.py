@@ -106,7 +106,7 @@ class NotifyVoipms(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Target Phone Numbers"),
                 "type": "list:string",
                 "required": True,
             },
@@ -265,12 +265,13 @@ class NotifyVoipms(NotifyBase):
                 )
 
                 with contextlib.suppress(
-                    AttributeError, TypeError, ValueError
+                    AttributeError, RecursionError, TypeError, ValueError
                 ):
                     # Load our JSON object if valid
                     # ValueError = r.content is Unparsable
                     # TypeError = r.content is None
                     # AttributeError = r is None
+                    # RecursionError = r.content is nested too deeply
                     response = loads(r.content)
 
                 if r.status_code != requests.codes.ok:
@@ -349,32 +350,26 @@ class NotifyVoipms(NotifyBase):
     def url(self, privacy=False, *args, **kwargs):
         """Returns the URL built dynamically based on specified arguments."""
 
-        # Define any URL parameters
-        params = self.url_parameters(privacy=privacy, *args, **kwargs)
+        # What is ahead of the @ in our email is read back as a password
+        user, _, domain = self.email.rpartition("@")
 
-        schemaStr = (
-            "{schema}://{password}:{email}/{from_phone}/{targets}/?{params}"
-        )
-        return schemaStr.format(
-            schema=self.secure_protocol,
-            email=self.email,
-            password=self.pprint(self.password, privacy, safe=""),
-            from_phone=self.voip_ms_country_code
-            + self.pprint(self.source, privacy, safe=""),
-            # Refused phone numbers are written back as they were given,
-            # after the valid ones, so loading this URL again still has
-            # nobody to notify
-            targets="/".join(
-                [
-                    self.voip_ms_country_code + NotifyVoipms.quote(x, safe="")
-                    for x in self.targets
-                ]
-                + [
-                    NotifyVoipms.quote(x, safe="")
-                    for x in self.invalid_targets
-                ]
-            ),
-            params=NotifyVoipms.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.pprint(self.password, privacy, quote=False),
+            # Our email address is not a secret
+            password=user,
+            password_privacy=None,
+            host=domain,
+            targets=[
+                self.voip_ms_country_code
+                + self.pprint(self.source, privacy, quote=False),
+                *(self.voip_ms_country_code + x for x in self.targets),
+                # Refused phone numbers are written back as they were given,
+                # after the valid ones, so loading this URL again still has
+                # nobody to notify
+                *self.invalid_targets,
+            ],
+            privacy=privacy,
         )
 
     def __len__(self):
@@ -395,7 +390,7 @@ class NotifyVoipms(NotifyBase):
         results["targets"] = NotifyVoipms.split_path(results["fullpath"])
 
         if "from" in results["qsd"] and len(results["qsd"]["from"]):
-            results["source"] = NotifyVoipms.unquote(results["qsd"]["from"])
+            results["source"] = results["qsd"]["from"]
 
         elif results["targets"]:
             # The from phone no is the first entry in the list otherwise
@@ -409,13 +404,11 @@ class NotifyVoipms(NotifyBase):
         results["user"] = user
 
         results["email"] = "{}@{}".format(
-            NotifyVoipms.unquote(user),
-            NotifyVoipms.unquote(results["host"]),
+            user or "",
+            results["host"],
         )
 
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifyVoipms.parse_phone_no(
-                results["qsd"]["to"]
-            )
+            results["targets"] += parse_phone_no(results["qsd"]["to"])
 
         return results

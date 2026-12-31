@@ -50,7 +50,6 @@
 
 from __future__ import annotations
 
-from json import loads
 import re
 from typing import Any, Optional
 
@@ -59,6 +58,7 @@ import requests
 from ..common import NotifyType, OverflowMode
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..utils.json import requests_json_payload
 from ..utils.parse import validate_regex
 from .base import NotifyBase
 
@@ -170,19 +170,11 @@ class NotifyLFGAlarm(NotifyBase):
                 allow_redirects=self.redirects,
             )
 
-            # Read the reply; it tells us how many phones rang, or how
+            # Extract JSON Payload
+            response = requests_json_payload(r)
+
+            # The reply tells us how many phones rang, or how
             # long to wait before the alarm can ring again
-            try:
-                response = loads(r.content)
-                if not isinstance(response, dict):
-                    response = {}
-
-            except (AttributeError, TypeError, ValueError):
-                # ValueError = r.content is Unparsable
-                # TypeError = r.content is None
-                # AttributeError = r is None
-                response = {}
-
             if r.status_code != requests.codes.ok:
                 # We had a problem
                 status_str = NotifyLFGAlarm.http_response_code_lookup(
@@ -253,13 +245,10 @@ class NotifyLFGAlarm(NotifyBase):
     def url(self, privacy: bool = False, *args: Any, **kwargs: Any) -> str:
         """Returns the URL built dynamically based on specified arguments."""
 
-        # Define any URL parameters
-        params = self.url_parameters(privacy=privacy, *args, **kwargs)
-
-        return "{schema}://{token}/?{params}".format(
-            schema=self.secure_protocol,
-            token=self.pprint(self.token, privacy, safe=""),
-            params=NotifyLFGAlarm.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            host=self.pprint(self.token, privacy, quote=False),
+            privacy=privacy,
         )
 
     @staticmethod
@@ -272,11 +261,11 @@ class NotifyLFGAlarm(NotifyBase):
             return results
 
         # Our token is kept in the host
-        results["token"] = NotifyLFGAlarm.unquote(results["host"])
+        results["token"] = results["host"]
 
         # Support ?token= for an easier yaml configuration
         if "token" in results["qsd"] and results["qsd"]["token"]:
-            results["token"] = NotifyLFGAlarm.unquote(results["qsd"]["token"])
+            results["token"] = results["qsd"]["token"]
 
         return results
 

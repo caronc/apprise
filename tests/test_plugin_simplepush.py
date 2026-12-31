@@ -91,7 +91,7 @@ apprise_url_tests = (
             # The simplepush:// alias resolves to spush://
             "instance": NotifySimplePush,
             "requests_response_text": TASK_REPLY,
-            "privacy_url": "spush://A...A/alerts?",
+            "privacy_url": "spush://A...A/alerts/?",
         },
     ),
     (
@@ -100,7 +100,7 @@ apprise_url_tests = (
             # Send to two topics
             "instance": NotifySimplePush,
             "requests_response_text": TASK_REPLY,
-            "privacy_url": "spush://B...B/alerts/deploys?",
+            "privacy_url": "spush://B...B/alerts/deploys/?",
         },
     ),
     (
@@ -171,7 +171,7 @@ apprise_url_tests = (
         {
             "instance": NotifySimplePush,
             "requests_response_text": TASK_REPLY,
-            "privacy_url": "spush://C...C/alerts?",
+            "privacy_url": "spush://C...C/alerts/?",
         },
     ),
     (
@@ -206,7 +206,7 @@ apprise_url_tests = (
                 "scopes": ["send"],
                 "enabled": False,
             },
-            "privacy_url": "spush://s...8/site/@Alice/@Bob?",
+            "privacy_url": "spush://s...8/site/@Alice/@Bob/?",
         },
     ),
     (
@@ -320,7 +320,7 @@ apprise_url_encrypted_tests = (
             # Encrypted with the topic password
             "instance": NotifySimplePush,
             "requests_response_text": TASK_REPLY,
-            "privacy_url": "spush://****@E...E/alerts?",
+            "privacy_url": "spush://****@E...E/alerts/?",
         },
     ),
     (
@@ -329,7 +329,7 @@ apprise_url_encrypted_tests = (
             # Password through the password= argument
             "instance": NotifySimplePush,
             "requests_response_text": TASK_REPLY,
-            "privacy_url": "spush://****@E...E/alerts?",
+            "privacy_url": "spush://****@E...E/alerts/?",
         },
     ),
 )
@@ -386,6 +386,36 @@ def test_plugin_simplepush_schema_alias():
     assert alias.url_identifier == primary.url_identifier
     assert alias.url() == primary.url()
     assert alias.url().startswith("spush://")
+
+
+@pytest.mark.skipif(
+    not NOTIFY_SIMPLEPUSH_ENCRYPTION, reason="PyNaCl not installed"
+)
+def test_plugin_simplepush_password_escaping():
+    """NotifySimplePush() decodes the password only once."""
+
+    for url in (
+        "spush://5%2520off@token123/alerts",
+        "spush://token123/alerts?user=5%2520off",
+        "spush://token123/alerts?pass=5%2520off",
+        "spush://token123/alerts?password=5%2520off",
+        # ?password= or ?pass= is used when both are given
+        "spush://other@token123/alerts?password=5%2520off",
+        "spush://other@token123/alerts?pass=5%2520off",
+        # ?password= is used before ?pass=
+        "spush://token123/alerts?password=5%2520off&pass=other",
+        "spush://user@token123/alerts?pass=other&password=5%2520off",
+        # A blank one is ignored
+        "spush://5%2520off@token123/alerts?pass=",
+        "spush://other@token123/alerts?password=5%2520off&pass=",
+    ):
+        obj = Apprise.instantiate(url)
+        assert isinstance(obj, NotifySimplePush)
+        assert obj.password == "5%20off"
+        assert not obj.user
+
+        # The password is the same after the URL is written and read again
+        assert Apprise.instantiate(obj.url()).password == "5%20off"
 
 
 def test_plugin_simplepush_edge_cases():

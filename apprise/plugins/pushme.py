@@ -33,6 +33,13 @@ from ..locale import gettext_lazy as _
 from ..utils.parse import parse_bool, validate_regex
 from .base import NotifyBase
 
+# PushMe explains a refused message with a sentence instead of a code.  These
+# are the replies we know, and the reason we show for each of them.
+PUSHME_ERROR_MAP = {
+    # "Please check that the push_key is correct!"
+    "请检查push_key是否正确!".encode(): "Invalid push key",
+}
+
 
 class NotifyPushMe(NotifyBase):
     """A wrapper for PushMe Notifications."""
@@ -129,7 +136,12 @@ class NotifyPushMe(NotifyBase):
             "PushMe POST URL:"
             f" {self.notify_url} (cert_verify={self.verify_certificate!r})"
         )
-        self.logger.debug(f"PushMe Payload: {params!s}")
+
+        # The payload is logged without the token it carries
+        self.logger.debug(
+            "PushMe Payload: %s",
+            {k: v for k, v in params.items() if k != "push_key"},
+        )
 
         # Always call throttle before any remote server i/o is made
         self.throttle()
@@ -150,9 +162,10 @@ class NotifyPushMe(NotifyBase):
                 )
 
                 self.logger.warning(
-                    "Failed to send PushMe notification:{}{}error={}.".format(
-                        status_str, ", " if status_str else "", r.status_code
-                    )
+                    "Failed to send PushMe notification: %s%serror=%s.",
+                    status_str,
+                    ", " if status_str else "",
+                    r.status_code,
                 )
 
                 self.logger.debug(
@@ -166,12 +179,14 @@ class NotifyPushMe(NotifyBase):
                 # PushMe answers a refused message with HTTP 200 as well.
                 # The body is "success" when the message was sent, and the
                 # reason of the failure in any other case.  An empty body
-                # leaves us with only the HTTP status to go on.
-                if (r.content or b"").strip() not in (b"", b"success"):
-                    # The reason is free text, so it is kept out of our warning
+                # is not a confirmed delivery either.
+                reply = (r.content or b"").strip()
+                if reply != b"success":
+                    # Only our own wording is shown in our warning; the debug
+                    # output holds the reply
                     self.logger.warning(
-                        "PushMe refused the notification; "
-                        "the reason is in the debug output."
+                        "PushMe refused the notification: %s.",
+                        PUSHME_ERROR_MAP.get(reply, "Unknown reason"),
                     )
 
                     self.logger.debug(
@@ -211,14 +226,12 @@ class NotifyPushMe(NotifyBase):
             "status": "yes" if self.status else "no",
         }
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        # Official URLs are easy to assemble
-        return "{schema}://{token}/?{params}".format(
-            schema=self.protocol,
-            token=self.pprint(self.token, privacy, safe=""),
-            params=NotifyPushMe.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            # Official URLs are easy to assemble
+            host=self.pprint(self.token, privacy, quote=False),
+            params=params,
+            privacy=privacy,
         )
 
     @staticmethod
@@ -231,15 +244,15 @@ class NotifyPushMe(NotifyBase):
             return results
 
         # Store our token using the host
-        results["token"] = NotifyPushMe.unquote(results["host"])
+        results["token"] = results["host"]
 
         # The 'token' makes it easier to use yaml configuration
         if "token" in results["qsd"] and len(results["qsd"]["token"]):
-            results["token"] = NotifyPushMe.unquote(results["qsd"]["token"])
+            results["token"] = results["qsd"]["token"]
 
         elif "push_key" in results["qsd"] and len(results["qsd"]["push_key"]):
             # Support 'push_key' if specified
-            results["token"] = NotifyPushMe.unquote(results["qsd"]["push_key"])
+            results["token"] = results["qsd"]["push_key"]
 
         # Get status switch
         results["status"] = parse_bool(results["qsd"].get("status", True))

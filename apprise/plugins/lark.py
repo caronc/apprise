@@ -38,6 +38,7 @@ from ..common import NotifyFormat, NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
 from ..url import PrivacyMode
+from ..utils.json import requests_json_payload
 from ..utils.parse import validate_regex
 from .base import NotifyBase
 
@@ -79,6 +80,9 @@ class NotifyLark(NotifyBase):
     # the same limit.
     overflow_amalgamate_title = True
 
+    # A line break joins the title and body
+    overflow_buffer = 1
+
     # Define object templates
     templates = ("{schema}://{token}",)
 
@@ -116,11 +120,13 @@ class NotifyLark(NotifyBase):
 
     def url(self, privacy=False, *args, **kwargs):
         """Returns the URL built dynamically based on specified arguments."""
-        params = self.url_parameters(privacy=privacy, *args, **kwargs)
-        return (
-            f"{self.secure_protocol}://"
-            f"{self.pprint(self.token, privacy, mode=PrivacyMode.Secret)}/"
-            f"?{NotifyLark.urlencode(params)}"
+
+        # Return our constructed URL
+        return self.construct_url(
+            host=self.pprint(
+                self.token, privacy, mode=PrivacyMode.Secret, quote=False
+            ),
+            privacy=privacy,
         )
 
     def send(
@@ -192,16 +198,12 @@ class NotifyLark(NotifyBase):
                 )
                 return False
 
+            # Extract JSON Payload
+            content = requests_json_payload(r)
+
             # Lark answers a refused payload with HTTP 200 and a non-zero
             # code, so the response body needs inspecting too.
-            try:
-                content = json.loads(r.content)
-
-            except (AttributeError, TypeError, ValueError):
-                # Not JSON; the HTTP status is all we have to go on
-                content = {}
-
-            if isinstance(content, dict) and content.get("code"):
+            if content.get("code"):
                 self.logger.warning(
                     "Lark rejected our notification: code=%s msg=%s",
                     content.get("code"),
@@ -236,11 +238,11 @@ class NotifyLark(NotifyBase):
 
         # Set our token if found as an argument
         if "token" in results["qsd"] and len(results["qsd"]["token"]):
-            results["token"] = NotifyLark.unquote(results["qsd"]["token"])
+            results["token"] = results["qsd"]["token"]
 
         else:
             # Fall back to hose (if defined here)
-            results["token"] = NotifyLark.unquote(results["host"])
+            results["token"] = results["host"]
 
         return results
 

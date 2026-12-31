@@ -69,7 +69,6 @@ import requests
 from ..common import NotifyFormat, NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
-from ..url import PrivacyMode
 from ..utils.parse import parse_list, validate_regex
 from .base import NotifyBase
 
@@ -345,35 +344,20 @@ class NotifyXMatters(NotifyBase):
     def url(self, privacy: bool = False, *args: Any, **kwargs: Any) -> str:
         """Returns the URL built dynamically based on specified arguments."""
 
-        # Extend our parameters
-        params = self.url_parameters(privacy=privacy, *args, **kwargs)
-
-        # Our credentials, depending on how we authenticate
-        auth = (
-            "{apikey}@".format(
-                apikey=self.pprint(self.apikey, privacy, safe="")
-            )
+        # Our API key takes the place of a user and password
+        login = (
+            {"user": self.pprint(self.apikey, privacy, quote=False)}
             if self.apikey
-            else "{user}:{password}@".format(
-                user=NotifyXMatters.quote(self.user, safe=""),
-                password=self.pprint(
-                    self.password, privacy, mode=PrivacyMode.Secret, safe=""
-                ),
-            )
+            else {"user": self.user, "password": self.password}
         )
 
-        # Our integration ID comes first, followed by our recipients
-        entries = [NotifyXMatters.quote(self.integration_id, safe="")]
-        entries.extend(NotifyXMatters.quote(t, safe="") for t in self.targets)
-
-        return "{schema}://{auth}{host}{port}/{entries}/?{params}".format(
-            schema=self.secure_protocol,
-            auth=auth,
-            # never encode hostname since we're expecting it to be a valid one
+        # Return our constructed URL
+        return self.construct_url(
+            **login,
             host=self.host,
-            port="" if not self.port else f":{self.port}",
-            entries="/".join(entries),
-            params=NotifyXMatters.urlencode(params),
+            port=self.port,
+            targets=[self.integration_id, *self.targets],
+            privacy=privacy,
         )
 
     @staticmethod
@@ -394,24 +378,18 @@ class NotifyXMatters(NotifyBase):
         for key in ("to", "recipients"):
             if key in results["qsd"] and results["qsd"][key]:
                 results["targets"] += parse_list(
-                    NotifyXMatters.unquote(results["qsd"][key]),
+                    results["qsd"][key],
                     allow_whitespace=False,
                 )
 
         # Without a password, the user field holds our API key
         if not results["password"]:
-            results["apikey"] = (
-                NotifyXMatters.unquote(results["user"])
-                if results["user"]
-                else None
-            )
+            results["apikey"] = results["user"] if results["user"] else None
             results["user"] = None
 
         # Support ?apikey= for our API key
         if "apikey" in results["qsd"] and results["qsd"]["apikey"]:
-            results["apikey"] = NotifyXMatters.unquote(
-                results["qsd"]["apikey"]
-            )
+            results["apikey"] = results["qsd"]["apikey"]
 
         return results
 

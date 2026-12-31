@@ -1,32 +1,28 @@
-#
 # BSD 2-Clause License
 #
 # Apprise - Push Notification Library.
 # Copyright (c) 2026, Chris Caron <lead2gold@gmail.com>
 #
 # Redistribution and use in source and binary forms, with or without
-# modification, are permitted provided that the following conditions
-# are met:
+# modification, are permitted provided that the following conditions are met:
 #
-# 1. Redistributions of source code must retain the above copyright
-#    notice, this list of conditions and the following disclaimer.
+# 1. Redistributions of source code must retain the above copyright notice,
+#    this list of conditions and the following disclaimer.
 #
-# 2. Redistributions in binary form must reproduce the above copyright
-#    notice, this list of conditions and the following disclaimer in
-#    the documentation and/or other materials provided with the
-#    distribution.
+# 2. Redistributions in binary form must reproduce the above copyright notice,
+#    this list of conditions and the following disclaimer in the documentation
+#    and/or other materials provided with the distribution.
 #
-# THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
-# "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
-# LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS
-# FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE
-# COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT,
-# INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING,
-# BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
-# LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
-# CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
-# LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN
-# ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+# THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+# AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+# IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+# ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+# LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+# CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+# SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+# INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+# CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+# ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 # POSSIBILITY OF SUCH DAMAGE.
 
 # Disable logging for a cleaner testing output
@@ -346,7 +342,7 @@ def test_plugin_wechat_url():
         agentid=AGENTID,
         targets=["#5"],
     )
-    assert "%235" in obj.url()
+    assert "/#5/" in obj.url()
 
     # Tag gets + prefix
     obj = NotifyWeChat(
@@ -1012,3 +1008,33 @@ def test_plugin_wechat_message_limit_in_bytes():
     chunks = [entry["body"] for entry in obj._apply_overflow(body)]
     assert "".join(chunks) == body
     assert [len(chunk) for chunk in chunks] == [682, 682, 136]
+
+
+@pytest.mark.parametrize("errcode", [[], {}])
+@mock.patch("requests.post")
+@mock.patch("requests.get")
+def test_plugin_wechat_unusable_errcode(mock_get, mock_post, errcode):
+    """An errcode that is not a number is a failure."""
+    bad = mock.Mock(
+        status_code=requests.codes.ok, content=dumps({"errcode": errcode})
+    )
+    obj = NotifyWeChat(
+        corpid=CORPID,
+        corpsecret=CORPSECRET,
+        agentid=AGENTID,
+        targets=["user1"],
+    )
+
+    # Our token request is refused
+    mock_get.return_value = bad
+    assert obj.notify(body="test") is False
+    assert mock_get.call_count == 1
+
+    # Our message is refused
+    mock_get.return_value = mock.Mock(
+        status_code=requests.codes.ok,
+        content=dumps({"errcode": 0, "access_token": "abc"}),
+    )
+    mock_post.return_value = bad
+    assert obj.notify(body="test") is False
+    assert mock_post.call_count == 1

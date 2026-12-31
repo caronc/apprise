@@ -31,7 +31,6 @@
 #   - https://dashboard.nexmo.com/getting-started-guide
 #
 import contextlib
-from json import loads
 from typing import Any
 
 import requests
@@ -39,7 +38,7 @@ import requests
 from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
-from ..url import PrivacyMode
+from ..utils.json import requests_json_payload
 from ..utils.parse import is_phone_no, parse_phone_no, validate_regex
 from .base import NotifyBase
 
@@ -130,7 +129,7 @@ class NotifyVonage(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Target Phone Numbers"),
                 "type": "list:string",
             },
         },
@@ -155,7 +154,7 @@ class NotifyVonage(NotifyBase):
             # 24 - 48 hours. We recommend this value should be kept at its
             # default or at least 30 minutes.
             "ttl": {
-                "name": _("ttl"),
+                "name": _("Time To Live (ms)"),
                 "type": "int",
                 "default": 900000,
                 "min": 20000,
@@ -338,22 +337,12 @@ class NotifyVonage(NotifyBase):
                     has_error = True
                     continue
 
+                # Extract JSON Payload
+                content = requests_json_payload(r)
+
                 # Vonage answers a refused message with HTTP 200 as well, so
                 # the status of each message needs inspecting too.
-                try:
-                    content = loads(r.content)
-
-                except (AttributeError, RecursionError, TypeError, ValueError):
-                    # Not JSON (or nested too deeply to read); the HTTP
-                    # status is all we have to go on
-                    content = {}
-
-                # Anything other than a JSON object has no messages to check
-                messages = (
-                    content.get("messages")
-                    if isinstance(content, dict)
-                    else None
-                )
+                messages = content.get("messages")
 
                 # A long body is sent in several parts, and each of them has
                 # a status of its own.  Find the first one that was refused.
@@ -383,7 +372,7 @@ class NotifyVonage(NotifyBase):
                         code = int(status)
 
                     except (OverflowError, TypeError, ValueError):
-                        # Not a number; the debug output holds the full reply
+                        # Not a number; the debug output holds the reply
                         code = None
 
                     self.logger.warning(
@@ -436,24 +425,18 @@ class NotifyVonage(NotifyBase):
             "ttl": str(self.ttl),
         }
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
         # Refused phone numbers are written back after the valid ones
         # so that loading this URL again still has nobody to notify
         targets = self.targets + self.invalid_targets
 
-        return "{schema}://{key}:{secret}@{source}/{targets}/?{params}".format(
-            schema=self.secure_protocol[0],
-            key=self.pprint(self.apikey, privacy, safe=""),
-            secret=self.pprint(
-                self.secret, privacy, mode=PrivacyMode.Secret, safe=""
-            ),
-            source=NotifyVonage.quote(self.source, safe=""),
-            targets="/".join(
-                [NotifyVonage.quote(x, safe="") for x in targets]
-            ),
-            params=NotifyVonage.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.pprint(self.apikey, privacy, quote=False),
+            password=self.secret,
+            host=self.source,
+            targets=targets,
+            params=params,
+            privacy=privacy,
         )
 
     def __len__(self):
@@ -470,44 +453,42 @@ class NotifyVonage(NotifyBase):
             # We're done early as we couldn't load the results
             return results
 
-        # Get our entries; split_path() looks after unquoting content for us
+        # Get our entries; split_path() decodes each one for us
         # by default
         results["targets"] = NotifyVonage.split_path(results["fullpath"])
 
         # The hostname is our source number
-        results["source"] = NotifyVonage.unquote(results["host"])
+        results["source"] = results["host"]
 
         # Get our account_side and auth_token from the user/pass config
-        results["apikey"] = NotifyVonage.unquote(results["user"])
-        results["secret"] = NotifyVonage.unquote(results["password"])
+        results["apikey"] = results["user"]
+        results["secret"] = results["password"]
 
         # API Key
         if "key" in results["qsd"] and len(results["qsd"]["key"]):
             # Extract the API Key from an argument
-            results["apikey"] = NotifyVonage.unquote(results["qsd"]["key"])
+            results["apikey"] = results["qsd"]["key"]
 
         # API Secret
         if "secret" in results["qsd"] and len(results["qsd"]["secret"]):
             # Extract the API Secret from an argument
-            results["secret"] = NotifyVonage.unquote(results["qsd"]["secret"])
+            results["secret"] = results["qsd"]["secret"]
 
         # Support the 'from'  and 'source' variable so that we can support
         # targets this way too.
         # The 'from' makes it easier to use yaml configuration
         if "from" in results["qsd"] and len(results["qsd"]["from"]):
-            results["source"] = NotifyVonage.unquote(results["qsd"]["from"])
+            results["source"] = results["qsd"]["from"]
         if "source" in results["qsd"] and len(results["qsd"]["source"]):
-            results["source"] = NotifyVonage.unquote(results["qsd"]["source"])
+            results["source"] = results["qsd"]["source"]
 
         # Support the 'ttl' variable
         if "ttl" in results["qsd"] and len(results["qsd"]["ttl"]):
-            results["ttl"] = NotifyVonage.unquote(results["qsd"]["ttl"])
+            results["ttl"] = results["qsd"]["ttl"]
 
         # Support the 'to' variable so that we can support rooms this way too
         # The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifyVonage.parse_phone_no(
-                results["qsd"]["to"]
-            )
+            results["targets"] += parse_phone_no(results["qsd"]["to"])
 
         return results

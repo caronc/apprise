@@ -1027,8 +1027,16 @@ def test_apprise_urlbase_object():
     base = URLBase(**results)
     assert base.request_auth == ("", "pass")
     assert base.url().startswith("http://:pass@127.0.0.1/path/")
-    assert base.url_auth() == ":pass@"
-    assert "pass" not in base.url_auth(privacy=True)
+    assert "pass" not in base.url(privacy=True)
+
+    # The older way to write a login still works
+    with pytest.warns(DeprecationWarning, match="url_auth"):
+        assert base.url_auth() == ":pass@"
+    with pytest.warns(DeprecationWarning, match="url_auth"):
+        assert "pass" not in base.url_auth(privacy=True)
+    base = URLBase(**URLBase.parse_url("http://user@localhost/"))
+    with pytest.warns(DeprecationWarning, match="url_auth"):
+        assert base.url_auth() == "user@"
 
     # redirect= defaults to True (follows redirects, matching requests default)
     results = URLBase.parse_url("https://localhost/path/?redirect=yes")
@@ -2900,6 +2908,38 @@ def test_apprise_details_plugin_raw_template_tokens():
                     " Expected one of: string, bool, int, float,"
                     " choice:string, list:string, etc."
                 )
+
+
+def test_apprise_details_field_labels():
+    """Every field has a readable label for forms to show."""
+    for plugin in N_MGR.plugins(include_disabled=True):
+        for section_name in (
+            "template_tokens",
+            "template_args",
+            "template_kwargs",
+        ):
+            for key, token in getattr(plugin, section_name).items():
+                # An alias takes its label from the field it points to
+                if "alias_of" in token:
+                    continue
+
+                label = token["name"]
+                where = f"{plugin.__name__}.{section_name}[{key!r}]"
+
+                # Anything else would still turn into text, such as "None"
+                assert isinstance(label, (str, LazyTranslation)), (
+                    f"{where} label is not text"
+                )
+
+                # Check the English source, whatever language is active
+                name = label if isinstance(label, str) else label.text
+                assert name, f"{where} label is empty"
+
+                # Stray spaces make a second copy of the same translation
+                assert name == name.strip(), f"{where} has stray spaces"
+
+                # The raw key tells the user nothing about the field
+                assert name != key, f"{where} uses its key as its label"
 
 
 def test_apprise_details_email_token_types():

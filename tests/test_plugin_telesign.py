@@ -112,7 +112,7 @@ apprise_url_tests = (
             # A sender and a marketing message type
             "instance": NotifyTelesign,
             "privacy_url": f"telesign://{CUSTOMER_ID}:E...=@15551234567/"
-            "15551234568?type=mkt&from=Alerts",
+            "15551234568/?type=mkt&from=Alerts",
         },
     ),
     (

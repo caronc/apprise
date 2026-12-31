@@ -24,6 +24,7 @@
 # CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
 # ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 # POSSIBILITY OF SUCH DAMAGE.
+
 # Disable logging for a cleaner testing output
 from json import loads
 import logging
@@ -38,6 +39,10 @@ from apprise.exception import AppriseImproperlyConfigured
 from apprise.plugins.seven import NotifySeven
 
 logging.disable(logging.CRITICAL)
+
+# What seven answers to a message that it accepted
+GOOD_RESPONSE = {"success": "100"}
+
 # Our Testing URLs
 apprise_url_tests = (
     (
@@ -52,6 +57,7 @@ apprise_url_tests = (
         {
             # target phone number becomes who we text too; all is good
             "instance": NotifySeven,
+            "requests_response_text": GOOD_RESPONSE,
             # Our expected url(privacy=True) startswith() response:
             "privacy_url": "seven://a...a/15551232000",
         },
@@ -88,6 +94,7 @@ apprise_url_tests = (
         {
             # target phone number using to=
             "instance": NotifySeven,
+            "requests_response_text": GOOD_RESPONSE,
             # Our expected url(privacy=True) startswith() response:
             "privacy_url": "seven://a...a/15551232000",
         },
@@ -106,6 +113,7 @@ apprise_url_tests = (
         {
             # valid number, utilizing the optional from= variable
             "instance": NotifySeven,
+            "requests_response_text": GOOD_RESPONSE,
         },
     ),
     (
@@ -114,6 +122,7 @@ apprise_url_tests = (
             # valid number, utilizing the optional source= variable (same as
             # from)
             "instance": NotifySeven,
+            "requests_response_text": GOOD_RESPONSE,
         },
     ),
     (
@@ -121,6 +130,7 @@ apprise_url_tests = (
         {
             # valid number, utilizing the optional from= variable
             "instance": NotifySeven,
+            "requests_response_text": GOOD_RESPONSE,
         },
     ),
     (
@@ -129,6 +139,7 @@ apprise_url_tests = (
             # valid number, utilizing the optional source= variable (same as
             # from)
             "instance": NotifySeven,
+            "requests_response_text": GOOD_RESPONSE,
         },
     ),
     (
@@ -137,6 +148,7 @@ apprise_url_tests = (
             # valid number, utilizing the optional source= variable (same as
             # from)
             "instance": NotifySeven,
+            "requests_response_text": GOOD_RESPONSE,
         },
     ),
 )
@@ -198,11 +210,14 @@ def test_plugin_seven_edge_cases(mock_post):
         (b'{"success": "100", "messages": []}', True),
         (b'"100"', True),
         (b"100", True),
-        # Nothing to go on but the HTTP status
-        (b"{}", True),
-        (b"[]", True),
-        (b"not json", True),
-        (None, True),
+        # Nothing that confirms the delivery
+        (b"", False),
+        (b"{}", False),
+        (b"[]", False),
+        (b"not json", False),
+        (b'{"success": null}', False),
+        # Nested too deeply to read
+        pytest.param(b"[" * 200000, False, id="deep"),
         # The answer to an invalid API key
         (b'"900"', False),
         (b"900", False),
@@ -212,6 +227,9 @@ def test_plugin_seven_edge_cases(mock_post):
         (b'{"success": "101", "messages": []}', False),
         # Not a number, but not a success either
         (b'{"success": "refused"}', False),
+        (b'{"success": [1]}', False),
+        (b'{"success": Infinity}', False),
+        (b"900.0", False),
     ],
 )
 @mock.patch("requests.post")

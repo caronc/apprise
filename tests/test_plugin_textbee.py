@@ -162,7 +162,7 @@ apprise_url_tests = (
         {
             "instance": NotifyTextbee,
             # Our expected url(privacy=True) startswith() response:
-            "privacy_url": "textbee://t...2/+15555550123?batch=yes",
+            "privacy_url": "textbee://t...2/+15555550123/?batch=yes",
             "requests_response_text": ACCEPTED,
         },
     ),
@@ -208,7 +208,7 @@ apprise_url_tests = (
         {
             # api.textbee.dev with ?key=; it is not a phone number to notify
             "instance": NotifyTextbee,
-            "privacy_url": "textbee://t...2/+15555550123?",
+            "privacy_url": "textbee://t...2/+15555550123/?",
             "requests_response_text": ACCEPTED,
         },
     ),
@@ -225,7 +225,7 @@ apprise_url_tests = (
             # Choose the device that sends
             "instance": NotifyTextbee,
             "privacy_url": (
-                f"textbee://t...2/+15555550123?batch=yes&device={DEVICE}"
+                f"textbee://t...2/+15555550123/?batch=yes&device={DEVICE}"
             ),
             "requests_response_text": ACCEPTED,
         },
@@ -249,7 +249,7 @@ apprise_url_tests = (
         {
             # Send from the second SIM
             "instance": NotifyTextbee,
-            "privacy_url": "textbee://t...2/+15555550123?batch=yes&sim=2",
+            "privacy_url": "textbee://t...2/+15555550123/?batch=yes&sim=2",
             "requests_response_text": ACCEPTED,
         },
     ),
@@ -279,7 +279,7 @@ apprise_url_tests = (
         {
             # Send in 30 minutes
             "instance": NotifyTextbee,
-            "privacy_url": "textbee://t...2/+15555550123?batch=yes&delay=30m",
+            "privacy_url": "textbee://t...2/+15555550123/?batch=yes&delay=30m",
             "requests_response_text": ACCEPTED,
         },
     ),
@@ -289,7 +289,7 @@ apprise_url_tests = (
             # ?schedule= is another name for ?delay=
             "instance": NotifyTextbee,
             "privacy_url": (
-                "textbee://t...2/+15555550123?batch=yes&delay=1h30m"
+                "textbee://t...2/+15555550123/?batch=yes&delay=1h30m"
             ),
             "requests_response_text": ACCEPTED,
         },
@@ -322,7 +322,7 @@ apprise_url_tests = (
             # One request per phone number
             "instance": NotifyTextbee,
             "privacy_url": (
-                "textbee://t...2/+15555550123/+15555550124?batch=no"
+                "textbee://t...2/+15555550123/+15555550124/?batch=no"
             ),
             "requests_response_text": ACCEPTED,
         },
@@ -516,7 +516,7 @@ def test_plugin_textbee_edge_cases(mock_post):
 
     # Verify our URL looks good
     assert obj.url().startswith(
-        f"textbee://{APIKEY}/+15555550123/15555550124/900/12"
+        f"textbee://{APIKEY}/+15555550123/15555550124/900/12/"
         f"?batch=yes&device={DEVICE}&sim=2"
     )
 
@@ -936,11 +936,13 @@ def test_plugin_textbee_accepted(mock_post):
     ]
 
     lines = [call[0][0] % call[0][1:] for call in mock_info.call_args_list]
-    expected = "textbee expects to finish sending by 2026-12-24T09:00:00.000Z."
+    expected = (
+        "textbee expects to finish sending by '2026-12-24T09:00:00.000Z'."
+    )
     assert expected in lines
     expected = (
         "Sent textbee notification to 2 phone number(s) "
-        "(batch 6750f0c2a1b2c3d4e5f60799)."
+        "(batch '6750f0c2a1b2c3d4e5f60799')."
     )
     assert expected in lines
 
@@ -964,6 +966,51 @@ def test_plugin_textbee_accepted(mock_post):
     assert mock_warning.call_count == 0
     lines = [call[0][0] % call[0][1:] for call in mock_info.call_args_list]
     assert "Sent textbee notification to 2 phone number(s)." in lines
+
+
+@mock.patch("requests.post")
+def test_plugin_textbee_accepted_log(mock_post, caplog):
+    """NotifyTextbee() keeps what textbee reports on single log lines."""
+
+    mock_post.return_value = _response(
+        {
+            "data": {
+                "success": True,
+                "smsBatchId": "batch_123\nfake",
+                "estimatedCompletionAt": "2026-12-24\nfake",
+            },
+        }
+    )
+
+    obj = NotifyTextbee(apikey=APIKEY, targets="+15555550123")
+    logging.disable(logging.NOTSET)
+    try:
+        with caplog.at_level(logging.INFO, logger="apprise"):
+            assert obj.send(body="test") is True
+
+    finally:
+        logging.disable(logging.CRITICAL)
+
+    messages = [r.getMessage() for r in caplog.records]
+    assert len(messages) == 2
+    assert "2026-12-24" in messages[0]
+    assert "batch_123" in messages[1]
+    assert not any("\n" in message for message in messages)
+
+
+@mock.patch("requests.post")
+def test_plugin_textbee_deep_reply(mock_post):
+    """NotifyTextbee() sends the next batch when a reply is too deep."""
+
+    mock_post.side_effect = [_response(b"[" * 200000), _response(ACCEPTED)]
+
+    obj = NotifyTextbee(
+        apikey=APIKEY, targets=["+15555550123", "+15555550124"], batch=False
+    )
+
+    # The first number was not confirmed, but the second was still tried
+    assert obj.send(body="body") is False
+    assert mock_post.call_count == 2
 
 
 @mock.patch("requests.post")

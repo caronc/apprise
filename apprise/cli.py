@@ -1219,8 +1219,10 @@ def main(
     # Create our Apprise object
     a = Apprise(asset=asset, debug=debug)
 
-    # Track if we are performing a storage action
-    storage_action = bool(urls and "storage".startswith(urls[0]))
+    # Track if we are performing a storage action.  An empty first entry (such
+    # as an unset variable in a script) is a bad URL and not a short form of
+    # the storage keyword.
+    storage_action = bool(urls and urls[0] and "storage".startswith(urls[0]))
 
     # Save the original state; the storage block below always needs these.
     _in_storage_mode = storage_action
@@ -1475,7 +1477,8 @@ def main(
         filter_uids = _raw_urls[1:]
 
         action = PERSISTENT_STORAGE_MODES[0]
-        if filter_uids:
+        # An empty entry is not an action; it is kept as an ID below
+        if filter_uids and filter_uids[0]:
             action_ = next(  # pragma: no branch
                 (
                     a
@@ -1500,7 +1503,8 @@ def main(
             _f.lower() for _f in filter_uids if not GET_SCHEMA_RE.match(_f)
         ]
 
-        # Single pass: collect plugin uids, applying the uid-prefix filter
+        # Single pass: collect plugin uids, applying the uid-prefix filter.
+        # An empty prefix (such as an unset variable) matches nothing.
         uids = {}
         for plugin in a if not tags else a.find(tag=tags):
             id_ = plugin.url_id()
@@ -1509,7 +1513,8 @@ def main(
                 continue
 
             if uid_filter_list and not next(
-                (u for u in uid_filter_list if id_.startswith(u)), None
+                (u for u in uid_filter_list if u and id_.startswith(u)),
+                None,
             ):
                 # Plugin uid does not match any uid-prefix filter
                 logger.trace(

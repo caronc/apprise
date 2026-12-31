@@ -52,7 +52,7 @@ from base64 import b64encode
 from datetime import datetime, timezone
 from hashlib import sha256
 import hmac
-from json import dumps, loads
+from json import dumps
 import re
 from typing import Any, Optional
 from urllib.parse import quote
@@ -65,6 +65,7 @@ from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
 from ..url import PrivacyMode
+from ..utils.json import requests_json_payload
 from ..utils.parse import is_phone_no, parse_phone_no, validate_regex
 from .base import NotifyBase
 
@@ -167,7 +168,7 @@ class NotifyAWSWhatsApp(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Target Phone Numbers"),
                 "type": "list:string",
                 "required": True,
             },
@@ -710,14 +711,8 @@ class NotifyAWSWhatsApp(NotifyBase):
                 allow_redirects=self.redirects,
             )
 
-            try:
-                content = loads(r.content)
-
-            except (AttributeError, TypeError, ValueError):
-                # ValueError = r.content is Unparsable
-                # TypeError = r.content is None
-                # AttributeError = r is None
-                content = {}
+            # Extract JSON Payload
+            content = requests_json_payload(r)
 
             if r.status_code != requests.codes.ok:
                 # We had a problem
@@ -892,7 +887,7 @@ class NotifyAWSWhatsApp(NotifyBase):
         """Returns the URL built dynamically based on specified arguments."""
 
         # Our URL parameters
-        params = self.url_parameters(privacy=privacy, *args, **kwargs)
+        params = {}
 
         if self.template:
             # Add our template and its language to our URL
@@ -905,39 +900,25 @@ class NotifyAWSWhatsApp(NotifyBase):
 
         # Payload body extras prefixed with a ':' sign
         # Append our payload extras into our parameters
-        params.update({f":{k}": v for k, v in self.template_mapping.items()})
+        params.update(self.url_kwargs(":", self.template_mapping, privacy))
 
-        # Prepare session token prefix when using temporary credentials;
-        # + and = are RFC 3986 sub-delimiters safe in the userinfo position
-        # and look nicer unencoded; / must stay encoded (%2F) because an
-        # unencoded slash terminates the URL authority and breaks parsing
-        token_prefix = (
-            "{token}@".format(
-                token=self.pprint(self.aws_session_token, privacy, safe="+="),
-            )
-            if self.aws_session_token
-            else ""
-        )
-
-        return (
-            "{schema}://{token_prefix}{key_id}/{key_secret}/{region}"
-            "/{from_id}/{targets}/?{params}".format(
-                schema=self.secure_protocol,
-                token_prefix=token_prefix,
-                key_id=self.pprint(self.aws_access_key_id, privacy, safe=""),
-                key_secret=self.pprint(
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.pprint(self.aws_session_token, privacy, quote=False),
+            host=self.pprint(self.aws_access_key_id, privacy, quote=False),
+            targets=[
+                self.pprint(
                     self.aws_secret_access_key,
                     privacy,
                     mode=PrivacyMode.Secret,
-                    safe="",
+                    quote=False,
                 ),
-                region=NotifyAWSWhatsApp.quote(self.aws_region_name, safe=""),
-                from_id=NotifyAWSWhatsApp.quote(self.from_phone_id, safe=""),
-                targets="/".join(
-                    [NotifyAWSWhatsApp.quote(x) for x in self.targets]
-                ),
-                params=NotifyAWSWhatsApp.urlencode(params),
-            )
+                self.aws_region_name,
+                self.from_phone_id,
+                *self.targets,
+            ],
+            params=params,
+            privacy=privacy,
         )
 
     def __len__(self) -> int:
@@ -955,7 +936,7 @@ class NotifyAWSWhatsApp(NotifyBase):
             return results
 
         # The AWS Access Key ID is stored in the hostname
-        access_key_id = NotifyAWSWhatsApp.unquote(results["host"])
+        access_key_id = results["host"]
 
         # Our AWS Access Key Secret contains slashes in it which unfortunately
         # means it is of variable length after the hostname.  Since we require
@@ -1012,36 +993,26 @@ class NotifyAWSWhatsApp(NotifyBase):
         # Support the 'to' variable so that we can support targets this way
         # too. The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifyAWSWhatsApp.parse_phone_no(
-                results["qsd"]["to"]
-            )
+            results["targets"] += parse_phone_no(results["qsd"]["to"])
 
         # Handle secret_access_key over-ride
         if "secret" in results["qsd"] and len(results["qsd"]["secret"]):
-            results["secret_access_key"] = NotifyAWSWhatsApp.unquote(
-                results["qsd"]["secret"]
-            )
+            results["secret_access_key"] = results["qsd"]["secret"]
         else:
             results["secret_access_key"] = secret_access_key
 
         # Handle access key id override; ?key= is the preferred alias,
         # ?access= is also supported
         if "key" in results["qsd"] and len(results["qsd"]["key"]):
-            results["access_key_id"] = NotifyAWSWhatsApp.unquote(
-                results["qsd"]["key"]
-            )
+            results["access_key_id"] = results["qsd"]["key"]
         elif "access" in results["qsd"] and len(results["qsd"]["access"]):
-            results["access_key_id"] = NotifyAWSWhatsApp.unquote(
-                results["qsd"]["access"]
-            )
+            results["access_key_id"] = results["qsd"]["access"]
         else:
             results["access_key_id"] = access_key_id
 
         # Handle region name id over-ride
         if "region" in results["qsd"] and len(results["qsd"]["region"]):
-            results["region_name"] = NotifyAWSWhatsApp.unquote(
-                results["qsd"]["region"]
-            )
+            results["region_name"] = results["qsd"]["region"]
         else:
             results["region_name"] = region_name
 
@@ -1049,31 +1020,21 @@ class NotifyAWSWhatsApp(NotifyBase):
         # ?token= kwarg overrides it when both appear
         results["session_token"] = None
         if results.get("user"):
-            results["session_token"] = NotifyAWSWhatsApp.unquote(
-                results["user"]
-            )
+            results["session_token"] = results["user"]
         if "token" in results["qsd"] and len(results["qsd"]["token"]):
-            results["session_token"] = NotifyAWSWhatsApp.unquote(
-                results["qsd"]["token"]
-            )
+            results["session_token"] = results["qsd"]["token"]
 
         # Template
         if "template" in results["qsd"] and len(results["qsd"]["template"]):
-            results["template"] = NotifyAWSWhatsApp.unquote(
-                results["qsd"]["template"]
-            )
+            results["template"] = results["qsd"]["template"]
 
         # Template Language
         if "lang" in results["qsd"] and len(results["qsd"]["lang"]):
-            results["language"] = NotifyAWSWhatsApp.unquote(
-                results["qsd"]["lang"]
-            )
+            results["language"] = results["qsd"]["lang"]
 
         # Attachment staging bucket
         if "bucket" in results["qsd"] and len(results["qsd"]["bucket"]):
-            results["bucket"] = NotifyAWSWhatsApp.unquote(
-                results["qsd"]["bucket"]
-            )
+            results["bucket"] = results["qsd"]["bucket"]
 
         # Store our template mapping
         results["template_mapping"] = results["qsd:"]

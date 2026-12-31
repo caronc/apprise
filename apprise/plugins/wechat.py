@@ -1,32 +1,28 @@
-#
 # BSD 2-Clause License
 #
 # Apprise - Push Notification Library.
 # Copyright (c) 2026, Chris Caron <lead2gold@gmail.com>
 #
 # Redistribution and use in source and binary forms, with or without
-# modification, are permitted provided that the following conditions
-# are met:
+# modification, are permitted provided that the following conditions are met:
 #
-# 1. Redistributions of source code must retain the above copyright
-#    notice, this list of conditions and the following disclaimer.
+# 1. Redistributions of source code must retain the above copyright notice,
+#    this list of conditions and the following disclaimer.
 #
-# 2. Redistributions in binary form must reproduce the above copyright
-#    notice, this list of conditions and the following disclaimer in
-#    the documentation and/or other materials provided with the
-#    distribution.
+# 2. Redistributions in binary form must reproduce the above copyright notice,
+#    this list of conditions and the following disclaimer in the documentation
+#    and/or other materials provided with the distribution.
 #
-# THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
-# "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
-# LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS
-# FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE
-# COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT,
-# INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING,
-# BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
-# LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
-# CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
-# LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN
-# ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+# THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+# AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+# IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+# ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+# LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+# CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+# SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+# INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+# CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+# ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 # POSSIBILITY OF SUCH DAMAGE.
 
 # WeCom (WeChat Work / Enterprise WeChat) Application Message API.
@@ -84,6 +80,8 @@ import requests
 from ..common import NotifyFormat, NotifyType, PersistentStoreMode
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..url import PrivacyMode
+from ..utils.json import requests_json_payload
 from ..utils.parse import parse_list, validate_regex
 from .base import NotifyBase
 
@@ -363,13 +361,11 @@ class NotifyWeChat(NotifyBase):
                 # Return None to indicate failure
                 return None
 
-            # Parse the JSON response body
-            try:
-                content = json.loads(r.content)
-            except (AttributeError, TypeError, ValueError):
-                content = {}
+            # Extract JSON Payload
+            content = requests_json_payload(r)
+            if not content:
                 self.logger.debug(
-                    "Failed to parse WeChat JSON response; body: %r",
+                    "No usable JSON in WeChat response; body: %r",
                     (r.content or b"")[:2000],
                 )
 
@@ -377,7 +373,8 @@ class NotifyWeChat(NotifyBase):
             errcode = content.get("errcode", 0) if content else -1
             if errcode != 0:
                 errmsg = WECHAT_ERROR_CODES.get(
-                    errcode,
+                    # Only a number can be looked up
+                    errcode if isinstance(errcode, int) else None,
                     content.get("errmsg", "Unknown error")
                     if content
                     else "Unknown error",
@@ -511,13 +508,11 @@ class NotifyWeChat(NotifyBase):
                 # Return; we're done
                 return False
 
-            # Parse the JSON response body
-            try:
-                content = json.loads(r.content)
-            except (AttributeError, TypeError, ValueError):
-                content = {}
+            # Extract JSON Payload
+            content = requests_json_payload(r)
+            if not content:
                 self.logger.debug(
-                    "Failed to parse WeChat JSON response; body: %r",
+                    "No usable JSON in WeChat response; body: %r",
                     (r.content or b"")[:2000],
                 )
 
@@ -526,11 +521,15 @@ class NotifyWeChat(NotifyBase):
             if errcode != 0:
                 # Token error codes mean the cached token has expired;
                 # evict it so the next call fetches a fresh one
-                if errcode in WECHAT_TOKEN_ERROR_CODES:
+                if (
+                    isinstance(errcode, int)
+                    and errcode in WECHAT_TOKEN_ERROR_CODES
+                ):
                     self.store.set("access_token", None, expires=1)
 
                 errmsg = WECHAT_ERROR_CODES.get(
-                    errcode,
+                    # Only a number can be looked up
+                    errcode if isinstance(errcode, int) else None,
                     content.get("errmsg", "Unknown error")
                     if content
                     else "Unknown error",
@@ -577,53 +576,28 @@ class NotifyWeChat(NotifyBase):
         """Returns the URL built dynamically based on specified
         arguments."""
 
-        params = {}
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
         # Re-assemble the targets list, restoring each type's prefix.
-        # Department IDs use # which must be percent-encoded in paths.
-        targets = []
-        for user in self.users:
-            if user.startswith("@"):
-                # @all and any other @-prefixed broadcast keyword;
-                # emit as-is since the @ is already present
-                targets.append(NotifyWeChat.quote(user, safe="@"))
-            else:
-                # Regular user ID; always emit with @ prefix so the
-                # URL is self-describing and consistent with the
-                # target_user prefix declaration
-                targets.append("@{}".format(NotifyWeChat.quote(user, safe="")))
-        for dept in self.departments:
-            # Encode # as %23 so it is not treated as a URL fragment
-            targets.append("%23{}".format(dept))
-        for tag in self.tag_ids:
-            targets.append("+{}".format(tag))
-        # Always include invalid entries so the URL round-trips without
-        # silent data loss
-        for inv in self.invalid_targets:
-            targets.append(NotifyWeChat.quote(inv, safe=""))
+        targets = [
+            # @all and any other @-prefixed broadcast keyword is emitted as-is
+            # since the @ is already present. A regular user ID is always
+            # emitted with an @ prefix so the URL is self-describing and
+            # consistent with the target_user prefix declaration
+            *(x if x.startswith("@") else f"@{x}" for x in self.users),
+            *(f"#{x}" for x in self.departments),
+            *(f"+{x}" for x in self.tag_ids),
+            # Always include invalid entries so the URL round-trips without
+            # silent data loss
+            *self.invalid_targets,
+        ]
 
-        default_schema = self.secure_protocol
-
-        if targets:
-            return (
-                "{schema}://{corpid}:{corpsecret}@{agentid}"
-                "/{targets}/?{params}".format(
-                    schema=default_schema,
-                    corpid=NotifyWeChat.quote(self.corpid, safe=""),
-                    corpsecret=self.pprint(self.corpsecret, privacy, safe=""),
-                    agentid=self.agentid,
-                    targets="/".join(targets),
-                    params=NotifyWeChat.urlencode(params),
-                )
-            )
-
-        return "{schema}://{corpid}:{corpsecret}@{agentid}/?{params}".format(
-            schema=default_schema,
-            corpid=NotifyWeChat.quote(self.corpid, safe=""),
-            corpsecret=self.pprint(self.corpsecret, privacy, safe=""),
-            agentid=self.agentid,
-            params=NotifyWeChat.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.corpid,
+            password=self.corpsecret,
+            password_privacy=PrivacyMode.Outer,
+            host=self.agentid,
+            targets=targets,
+            privacy=privacy,
         )
 
     @staticmethod
@@ -637,20 +611,20 @@ class NotifyWeChat(NotifyBase):
             return results
 
         # Corp ID comes from the URL user field
-        results["corpid"] = NotifyWeChat.unquote(results["user"])
+        results["corpid"] = results["user"]
 
         # App Secret comes from the URL password field
-        results["corpsecret"] = NotifyWeChat.unquote(results["password"])
+        results["corpsecret"] = results["password"]
 
         # Agent ID comes from the URL host field
-        results["agentid"] = NotifyWeChat.unquote(results["host"])
+        results["agentid"] = results["host"]
 
         # Collect targets from the URL path
         results["targets"] = NotifyWeChat.split_path(results["fullpath"])
 
         # Support ?to= for additional comma-separated targets
         if "to" in results["qsd"] and results["qsd"]["to"]:
-            results["targets"] += NotifyWeChat.parse_list(results["qsd"]["to"])
+            results["targets"] += parse_list(results["qsd"]["to"])
 
         return results
 

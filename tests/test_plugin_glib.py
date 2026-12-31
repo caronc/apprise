@@ -309,7 +309,7 @@ def test_plugin_glib_url_redaction(enabled_glib_environment):
     url = obj.url(privacy=True)
     assert "image=" in url
     assert "urgency=" in url
-    assert url.startswith("glib://_/")
+    assert url.startswith("glib://?")
 
 
 def test_plugin_glib_require_version_importerror(monkeypatch):

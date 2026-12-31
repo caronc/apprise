@@ -61,7 +61,7 @@
 #   https://developer.kookapp.cn/doc/http/direct-message
 #   https://developer.kookapp.cn/doc/http/asset
 
-from json import dumps, loads
+from json import dumps
 import re
 from typing import Any, Optional
 
@@ -71,6 +71,7 @@ from ..common import NotifyFormat, NotifyType
 from ..conversion import commonmark_headings_to_bold
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..utils.json import requests_json_payload
 from ..utils.parse import parse_choice, parse_list
 from .base import NotifyBase
 
@@ -366,13 +367,10 @@ class NotifyKook(NotifyBase):
                 self.logger.debug("Response Details:\r\n%s", r.content)
                 return False
 
+            # Extract JSON Payload
+            content = requests_json_payload(r)
+
             # Check for API-level error in the JSON response
-            try:
-                content = loads(r.content) or {}
-
-            except (AttributeError, TypeError, ValueError):
-                content = {}
-
             if content.get("code", 0) != 0:
                 self.logger.warning(
                     "Failed to send Kook webhook notification:"
@@ -477,13 +475,10 @@ class NotifyKook(NotifyBase):
                     has_error = True
                     continue
 
+                # Extract JSON Payload
+                content = requests_json_payload(r)
+
                 # Check API-level error code
-                try:
-                    content = loads(r.content) or {}
-
-                except (AttributeError, TypeError, ValueError):
-                    content = {}
-
                 if content.get("code", 0) != 0:
                     self.logger.warning(
                         "Failed to send Kook Bot notification to"
@@ -596,13 +591,10 @@ class NotifyKook(NotifyBase):
                             has_error = True
                             continue
 
+                        # Extract JSON Payload
+                        content = requests_json_payload(r)
+
                         # Check API-level error code in the attachment response
-                        try:
-                            content = loads(r.content) or {}
-
-                        except (AttributeError, TypeError, ValueError):
-                            content = {}
-
                         if content.get("code", 0) != 0:
                             self.logger.warning(
                                 "Failed to post Kook attachment to"
@@ -687,14 +679,12 @@ class NotifyKook(NotifyBase):
                 self.logger.debug("Response Details:\r\n%s", r.content)
                 return None
 
+            # Extract JSON Payload
+            content = requests_json_payload(r)
+
             # Parse the CDN URL from the response body
-            try:
-                content = loads(r.content) or {}
-
-            except (AttributeError, TypeError, ValueError):
-                content = {}
-
-            cdn_url = content.get("data", {}).get("url")
+            data = content.get("data")
+            cdn_url = data.get("url") if isinstance(data, dict) else None
             if not cdn_url:
                 self.logger.warning("Kook CDN upload returned no URL.")
                 return None
@@ -745,9 +735,6 @@ class NotifyKook(NotifyBase):
         if self.mode != KookMode.BOT:
             params["mode"] = self.mode
 
-        # Append standard Apprise URL parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
         # Reconstruct the targets list from channels and DM users
         all_targets = list(self.channels) + [
             f"{KOOK_DM_PREFIX}{uid}" for uid in self.dm_users
@@ -756,19 +743,19 @@ class NotifyKook(NotifyBase):
         all_targets += self._invalid_targets
 
         if all_targets:
-            return "{schema}://{token}/{targets}/?{params}".format(
-                schema=self.secure_protocol,
-                token=self.pprint(self.token, privacy, safe=""),
-                targets="/".join(
-                    NotifyKook.quote(t, safe="@") for t in all_targets
-                ),
-                params=NotifyKook.urlencode(params),
+            # Return our constructed URL
+            return self.construct_url(
+                host=self.pprint(self.token, privacy, quote=False),
+                targets=all_targets,
+                params=params,
+                privacy=privacy,
             )
 
-        return "{schema}://{token}/?{params}".format(
-            schema=self.secure_protocol,
-            token=self.pprint(self.token, privacy, safe=""),
-            params=NotifyKook.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            host=self.pprint(self.token, privacy, quote=False),
+            params=params,
+            privacy=privacy,
         )
 
     @staticmethod
@@ -781,22 +768,22 @@ class NotifyKook(NotifyBase):
             return results
 
         # The host field holds the bot token / webhook key
-        results["token"] = NotifyKook.unquote(results["host"])
+        results["token"] = results["host"]
 
         # Allow ?token= to override the host-supplied token
         if "token" in results["qsd"] and results["qsd"]["token"]:
-            results["token"] = NotifyKook.unquote(results["qsd"]["token"])
+            results["token"] = results["qsd"]["token"]
 
         # Collect path entries as targets
         results["targets"] = NotifyKook.split_path(results["fullpath"])
 
         # Allow ?to= as a comma-separated alias for targets
         if "to" in results["qsd"] and results["qsd"]["to"]:
-            results["targets"] += NotifyKook.parse_list(results["qsd"]["to"])
+            results["targets"] += parse_list(results["qsd"]["to"])
 
         # Extract operating mode
         if "mode" in results["qsd"] and results["qsd"]["mode"]:
-            results["mode"] = NotifyKook.unquote(results["qsd"]["mode"])
+            results["mode"] = results["qsd"]["mode"]
 
         return results
 

@@ -53,7 +53,7 @@
 
 from __future__ import annotations
 
-from json import dumps, loads
+from json import dumps
 import re
 from typing import Any, Optional
 
@@ -63,6 +63,7 @@ from .. import exception
 from ..apprise_attachment import AppriseAttachment
 from ..common import NotifyFormat, NotifyType
 from ..locale import gettext_lazy as _
+from ..utils.json import requests_json_payload
 from ..utils.parse import parse_list
 from .base import NotifyBase
 
@@ -274,18 +275,15 @@ class NotifyOneBot(NotifyBase):
                 )
                 return False
 
-            try:
-                content = loads(r.content)
+            # Extract JSON Payload
+            content = requests_json_payload(r)
 
-            except (AttributeError, TypeError, ValueError):
-                # Accept an empty or unreadable HTTP 200 response.
-                content = {}
-
+            # Accept an empty or unreadable HTTP 200 response.
+            #
             # OneBot can report an action failure inside an HTTP 200 response.
-            if isinstance(content, dict) and (
-                content.get("status") == "failed"
-                or content.get("retcode", 0) not in (0, 1)
-            ):
+            if content.get("status") == "failed" or content.get(
+                "retcode", 0
+            ) not in (0, 1):
                 self.logger.warning(
                     "Failed to send OneBot %s: retcode=%s, %s",
                     action,
@@ -441,9 +439,6 @@ class NotifyOneBot(NotifyBase):
 
     def url(self, privacy: bool = False, *args: Any, **kwargs: Any) -> str:
         """Return a OneBot URL for the current settings and targets."""
-        # Include shared notification URL parameters.
-        params = self.url_parameters(privacy=privacy, *args, **kwargs)
-
         # Keep `@` readable while encoding the `#` used for groups.
         targets = (
             [f"@{u}" for u in self.users]
@@ -451,17 +446,13 @@ class NotifyOneBot(NotifyBase):
             + self.invalid_targets
         )
 
-        return "{schema}://{token}{host}{port}/{targets}?{params}".format(
-            schema=self.secure_protocol if self.secure else self.protocol,
-            token=(
-                "{}@".format(self.pprint(self.token, privacy, safe=""))
-                if self.token
-                else ""
-            ),
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.pprint(self.token, privacy, quote=False),
             host=self.host,
-            port="" if not self.port else f":{self.port}",
-            targets="/".join(NotifyOneBot.quote(t, safe="@") for t in targets),
-            params=NotifyOneBot.urlencode(params),
+            port=self.port,
+            targets=targets,
+            privacy=privacy,
         )
 
     @staticmethod
@@ -473,15 +464,13 @@ class NotifyOneBot(NotifyBase):
             return results
 
         # Read the token from the query string or URL user field.
-        results["token"] = NotifyOneBot.unquote(
-            results["qsd"].get("token") or results["user"]
-        )
+        results["token"] = results["qsd"].get("token") or results["user"] or ""
 
         # Treat every path entry as a target.
         results["targets"] = NotifyOneBot.split_path(results["fullpath"])
 
         # Support the ?to= argument
         if results["qsd"].get("to"):
-            results["targets"] += NotifyOneBot.parse_list(results["qsd"]["to"])
+            results["targets"] += parse_list(results["qsd"]["to"])
 
         return results

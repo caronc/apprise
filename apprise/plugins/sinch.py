@@ -43,6 +43,7 @@ from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
 from ..url import PrivacyMode
+from ..utils.json import requests_json_payload
 from ..utils.parse import is_phone_no, parse_phone_no, validate_regex
 from .base import NotifyBase
 
@@ -104,7 +105,7 @@ class NotifySinch(NotifyBase):
         NotifyBase.template_tokens,
         **{
             "service_plan_id": {
-                "name": _("Account SID"),
+                "name": _("Service Plan ID"),
                 "type": "string",
                 "private": True,
                 "required": True,
@@ -362,20 +363,12 @@ class NotifySinch(NotifyBase):
                     # set up our status code to use
                     status_code = r.status_code
 
-                    try:
-                        # Update our status response if we can
-                        json_response = json.loads(r.content)
-                        status_code = json_response.get("code", status_code)
-                        status_str = json_response.get("message", status_str)
+                    # Extract JSON Payload
+                    json_response = requests_json_payload(r)
 
-                    except (AttributeError, TypeError, ValueError):
-                        # ValueError = r.content is Unparsable
-                        # TypeError = r.content is None
-                        # AttributeError = r is None
-
-                        # We could not parse JSON response.
-                        # We will just use the status we already have.
-                        pass
+                    # Update our status response if we can
+                    status_code = json_response.get("code", status_code)
+                    status_str = json_response.get("message", status_str)
 
                     self.logger.warning(
                         "Failed to send Sinch notification to {}: "
@@ -436,22 +429,24 @@ class NotifySinch(NotifyBase):
             "region": self.region,
         }
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
         # Refused phone numbers are written back after the valid ones
         # so that loading this URL again still has nobody to notify
         targets = self.targets + self.invalid_targets
 
-        return "{schema}://{spi}:{token}@{source}/{targets}/?{params}".format(
-            schema=self.secure_protocol,
-            spi=self.pprint(
-                self.service_plan_id, privacy, mode=PrivacyMode.Tail, safe=""
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.pprint(
+                self.service_plan_id,
+                privacy,
+                mode=PrivacyMode.Tail,
+                quote=False,
             ),
-            token=self.pprint(self.api_token, privacy, safe=""),
-            source=NotifySinch.quote(self.source, safe=""),
-            targets="/".join([NotifySinch.quote(x, safe="") for x in targets]),
-            params=NotifySinch.urlencode(params),
+            password=self.api_token,
+            password_privacy=PrivacyMode.Outer,
+            host=self.source,
+            targets=targets,
+            params=params,
+            privacy=privacy,
         )
 
     def __len__(self):
@@ -468,47 +463,43 @@ class NotifySinch(NotifyBase):
             # We're done early as we couldn't load the results
             return results
 
-        # Get our entries; split_path() looks after unquoting content for us
+        # Get our entries; split_path() decodes each one for us
         # by default
         results["targets"] = NotifySinch.split_path(results["fullpath"])
 
         # The hostname is our source number
-        results["source"] = NotifySinch.unquote(results["host"])
+        results["source"] = results["host"]
 
         # Get our service_plan_ide and api_token from the user/pass config
-        results["service_plan_id"] = NotifySinch.unquote(results["user"])
-        results["api_token"] = NotifySinch.unquote(results["password"])
+        results["service_plan_id"] = results["user"]
+        results["api_token"] = results["password"]
 
         # Auth Token
         if "token" in results["qsd"] and len(results["qsd"]["token"]):
             # Extract the account spi from an argument
-            results["api_token"] = NotifySinch.unquote(results["qsd"]["token"])
+            results["api_token"] = results["qsd"]["token"]
 
         # Account SID
         if "spi" in results["qsd"] and len(results["qsd"]["spi"]):
             # Extract the account spi from an argument
-            results["service_plan_id"] = NotifySinch.unquote(
-                results["qsd"]["spi"]
-            )
+            results["service_plan_id"] = results["qsd"]["spi"]
 
         # Support the 'from'  and 'source' variable so that we can support
         # targets this way too.
         # The 'from' makes it easier to use yaml configuration
         if "from" in results["qsd"] and len(results["qsd"]["from"]):
-            results["source"] = NotifySinch.unquote(results["qsd"]["from"])
+            results["source"] = results["qsd"]["from"]
 
         if "source" in results["qsd"] and len(results["qsd"]["source"]):
-            results["source"] = NotifySinch.unquote(results["qsd"]["source"])
+            results["source"] = results["qsd"]["source"]
 
         # Allow one to define a region
         if "region" in results["qsd"] and len(results["qsd"]["region"]):
-            results["region"] = NotifySinch.unquote(results["qsd"]["region"])
+            results["region"] = results["qsd"]["region"]
 
         # Support the 'to' variable so that we can support targets this way too
         # The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifySinch.parse_phone_no(
-                results["qsd"]["to"]
-            )
+            results["targets"] += parse_phone_no(results["qsd"]["to"])
 
         return results

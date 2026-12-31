@@ -43,7 +43,7 @@
 
 from __future__ import annotations
 
-from json import dumps, loads
+from json import dumps
 import re
 from typing import Any, Optional
 
@@ -52,6 +52,8 @@ import requests
 from ..common import NotifyImageSize, NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..url import PrivacyMode
+from ..utils.json import requests_json_payload
 from ..utils.parse import parse_bool, validate_regex
 from .base import NotifyBase
 
@@ -267,17 +269,12 @@ class NotifyNotifyApp(NotifyBase):
                 # Mark our failure
                 return False
 
-            try:
-                content = loads(r.content)
+            # Extract JSON Payload
+            content = requests_json_payload(r)
 
-            except (AttributeError, TypeError, ValueError):
-                # An unreadable response still means it was accepted
-                content = {}
-
+            # An unreadable response still means it was accepted
+            #
             # A Device Group reports devices it could not reach
-            if not isinstance(content, dict):
-                content = {}
-
             failures = content.get("failureCount")
             if failures:
                 self.logger.warning(
@@ -326,14 +323,13 @@ class NotifyNotifyApp(NotifyBase):
         if self.thread:
             params["thread"] = self.thread
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        return "{schema}://{device}/{token}/?{params}".format(
-            schema=self.secure_protocol,
-            device=self.pprint(self.device, privacy, safe=""),
-            token=self.pprint(self.token, privacy, safe=""),
-            params=NotifyNotifyApp.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            host=self.pprint(self.device, privacy, quote=False),
+            targets=self.token,
+            target_privacy=PrivacyMode.Outer,
+            params=params,
+            privacy=privacy,
         )
 
     @staticmethod
@@ -346,7 +342,7 @@ class NotifyNotifyApp(NotifyBase):
             return results
 
         # Our Device ID is the host
-        results["device"] = NotifyNotifyApp.unquote(results["host"])
+        results["device"] = results["host"]
 
         # Our Token is the first entry on our path
         entries = NotifyNotifyApp.split_path(results["fullpath"])
@@ -354,7 +350,7 @@ class NotifyNotifyApp(NotifyBase):
 
         # The 'token' makes it easier to use yaml configuration
         if "token" in results["qsd"] and results["qsd"]["token"]:
-            results["token"] = NotifyNotifyApp.unquote(results["qsd"]["token"])
+            results["token"] = results["qsd"]["token"]
 
         # Include images with our message
         results["include_image"] = parse_bool(
@@ -363,9 +359,7 @@ class NotifyNotifyApp(NotifyBase):
 
         # Our thread identifier
         if "thread" in results["qsd"] and results["qsd"]["thread"]:
-            results["thread"] = NotifyNotifyApp.unquote(
-                results["qsd"]["thread"]
-            )
+            results["thread"] = results["qsd"]["thread"]
 
         # Time sensitive delivery
         if "urgent" in results["qsd"] and results["qsd"]["urgent"]:

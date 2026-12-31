@@ -726,21 +726,19 @@ class NotifyBlueSky(NotifyBase):
     def url(self, privacy=False, *args, **kwargs):
         """Returns the URL built dynamically based on specified arguments."""
 
-        # Apply our other parameters
-        params = self.url_parameters(privacy=privacy, *args, **kwargs)
-
         user = self.user
         if self.host != self.bluesky_default_host:
             user += f".{self.host}"
 
-        # our URL
-        return "{schema}://{user}@{password}?{params}".format(
-            schema=self.secure_protocol[0],
-            user=NotifyBlueSky.quote(user, safe=""),
-            password=self.pprint(
-                self.password, privacy, mode=PrivacyMode.Secret, safe=""
-            ),
-            params=NotifyBlueSky.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            user=user,
+            # Our password is in place of the host, even if it is missing
+            host=self.pprint(
+                self.password, privacy, mode=PrivacyMode.Secret, quote=False
+            )
+            or "",
+            privacy=privacy,
         )
 
     @staticmethod
@@ -752,8 +750,9 @@ class NotifyBlueSky(NotifyBase):
             # We're done early as we couldn't load the results
             return results
 
+        # The host is our password when no other was given
         if not results.get("password") and results["host"]:
-            results["password"] = NotifyBlueSky.unquote(results["host"])
+            results["password"] = results["host"]
 
         # Do not use host field
         results["host"] = None

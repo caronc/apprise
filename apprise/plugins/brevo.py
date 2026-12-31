@@ -27,18 +27,28 @@
 
 # API Reference: https://developers.brevo.com/reference/getting-started-1
 
+from __future__ import annotations
+
 from json import dumps
 import logging
 from os.path import splitext
+from typing import Any, Optional, Union
 
 import requests
 
 from .. import exception
+from ..apprise_attachment import AppriseAttachment
 from ..common import NotifyFormat, NotifyType
 from ..conversion import convert_between
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
-from ..utils.parse import is_email, parse_list, validate_regex
+from ..utils.parse import (
+    format_email,
+    is_email,
+    parse_emails,
+    parse_sender,
+    validate_regex,
+)
 from ..utils.sanitize import sanitize_payload
 from .base import NotifyBase
 
@@ -145,6 +155,9 @@ class NotifyBrevo(NotifyBase):
     # The default subject to use if one isn't specified.
     default_empty_subject = "<no subject>"
 
+    # Brevo limits sender and reply-to display names to 70 characters.
+    display_name_max_length = 70
+
     # Define object templates
     templates = (
         "{schema}://{apikey}:{from_email}",
@@ -173,7 +186,7 @@ class NotifyBrevo(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Target Emails"),
                 "type": "list:string",
             },
         },
@@ -183,6 +196,11 @@ class NotifyBrevo(NotifyBase):
     template_args = dict(
         NotifyBase.template_args,
         **{
+            "name": {
+                "name": _("From Name"),
+                "type": "string",
+                "map_to": "from_name",
+            },
             "reply": {
                 "name": _("Reply To Email"),
                 "type": "string",
@@ -204,14 +222,15 @@ class NotifyBrevo(NotifyBase):
 
     def __init__(
         self,
-        apikey,
-        from_email,
-        targets=None,
-        reply_to=None,
-        cc=None,
-        bcc=None,
-        **kwargs,
-    ):
+        apikey: str,
+        from_email: str,
+        targets: Optional[Union[str, list[str]]] = None,
+        reply_to: Optional[str] = None,
+        cc: Optional[Union[str, list[str]]] = None,
+        bcc: Optional[Union[str, list[str]]] = None,
+        from_name: Optional[str] = None,
+        **kwargs: Any,
+    ) -> None:
         """Initialize Notify Brevo Object."""
         super().__init__(**kwargs)
 
@@ -224,30 +243,32 @@ class NotifyBrevo(NotifyBase):
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 
-        result = is_email(from_email)
-        if not result:
-            msg = f"Invalid ~From~ email specified: {from_email}"
+        # The sender is one address, which may have a name
+        sender = parse_sender(from_email)
+        if not (sender and sender[1]):
+            msg = f"Invalid ~From~ email specified: {from_email!r}"
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 
         # Store email address
-        self.from_email = result["full_email"]
+        self.from_email = sender[1]
+
+        # Optional sender display name.  The name= option is used over a name
+        # found in front of the email address
+        self.from_name = from_name if from_name else sender[0]
 
         # Reply-to
         self.reply_to = None
         if reply_to:
-            result = is_email(reply_to)
-            if not result:
-                msg = "An invalid Brevo Reply To ({}) was specified.".format(
+            result = parse_sender(reply_to)
+            if not (result and result[1]):
+                msg = "An invalid Brevo Reply To ({!r}) was specified.".format(
                     f"{reply_to}"
                 )
                 self.logger.warning(msg)
                 raise AppriseImproperlyConfigured(msg)
 
-            self.reply_to = (
-                result["name"] if result["name"] else False,
-                result["full_email"],
-            )
+            self.reply_to = (result[0] or False, result[1])
 
         # Acquire Targets (To Emails)
         self.targets = []
@@ -263,7 +284,7 @@ class NotifyBrevo(NotifyBase):
 
         # Text holding only separators (such as ;) names nobody, and counts
         # the same as giving no recipients at all
-        recipients = parse_list(targets)
+        recipients = parse_emails(targets, unique=True)
 
         # Validate recipients (to:) and drop bad ones:
         if recipients:
@@ -274,7 +295,7 @@ class NotifyBrevo(NotifyBase):
                     continue
 
                 self.logger.warning(
-                    "Dropped invalid email (%s) specified.", recipient
+                    "Dropped invalid email (%r) specified.", recipient
                 )
                 self.invalid_targets.append(recipient)
 
@@ -283,18 +304,19 @@ class NotifyBrevo(NotifyBase):
             self.targets.append(self.from_email)
 
         # Validate recipients (cc:) and drop bad ones:
-        for recipient in parse_list(cc):
+        for recipient in parse_emails(cc):
             result = is_email(recipient)
             if result:
                 self.cc.add(result["full_email"])
                 continue
 
             self.logger.warning(
-                f"Dropped invalid Carbon Copy email ({recipient}) specified.",
+                "Dropped invalid Carbon Copy email (%r) specified.",
+                recipient,
             )
 
         # Validate recipients (bcc:) and drop bad ones:
-        for recipient in parse_list(bcc):
+        for recipient in parse_emails(bcc):
             result = is_email(recipient)
             if result:
                 self.bcc.add(result["full_email"])
@@ -302,7 +324,7 @@ class NotifyBrevo(NotifyBase):
 
             self.logger.warning(
                 "Dropped invalid Blind Carbon Copy email "
-                f"({recipient}) specified.",
+                f"({recipient!r}) specified.",
             )
 
         return
@@ -316,11 +338,15 @@ class NotifyBrevo(NotifyBase):
         """
         return (self.secure_protocol, self.apikey, self.from_email)
 
-    def url(self, privacy=False, *args, **kwargs):
+    def url(self, privacy: bool = False, *args: Any, **kwargs: Any) -> str:
         """Returns the URL built dynamically based on specified arguments."""
 
         # Our URL parameters
-        params = self.url_parameters(privacy=privacy, *args, **kwargs)
+        params = {}
+
+        if self.from_name:
+            # Handle our sender display name
+            params["name"] = self.from_name
 
         if len(self.cc) > 0:
             # Handle our Carbon Copy Addresses
@@ -332,11 +358,7 @@ class NotifyBrevo(NotifyBase):
 
         if self.reply_to:
             # Handle our reply to address
-            params["reply"] = (
-                "{} <{}>".format(*self.reply_to)
-                if self.reply_to[0]
-                else self.reply_to[1]
-            )
+            params["reply"] = format_email(self.reply_to[1], self.reply_to[0])
 
         # a simple boolean check as to whether we display our target emails
         # or not
@@ -344,26 +366,24 @@ class NotifyBrevo(NotifyBase):
             len(self.targets) == 1 and self.targets[0] == self.from_email
         )
 
-        return "{schema}://{apikey}:{from_email}/{targets}?{params}".format(
-            schema=self.secure_protocol,
-            apikey=self.pprint(self.apikey, privacy, safe=""),
-            # never encode email since it plays a huge role in our hostname
-            from_email=self.from_email,
+        # What is ahead of our sender's @ is read back as a password
+        sender, _, domain = self.from_email.rpartition("@")
+
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.pprint(self.apikey, privacy, quote=False),
+            # Our sender is not a secret
+            password=sender,
+            password_privacy=None,
+            host=domain,
             targets=(
-                ""
-                if not has_targets
-                else "/".join(
-                    [NotifyBrevo.quote(x, safe="") for x in self.targets]
-                    # Recipients that were dropped are written back too, so
-                    # the URL still reads as having recipients rather than
-                    # falling back to the sender's own address
-                    + [
-                        NotifyBrevo.quote(x, safe="")
-                        for x in self.invalid_targets
-                    ]
-                )
+                # Recipients that were dropped are written back too, so
+                # the URL still reads as having recipients rather than
+                # falling back to the sender's own address
+                [*self.targets, *self.invalid_targets] if has_targets else None
             ),
-            params=NotifyBrevo.urlencode(params),
+            params=params,
+            privacy=privacy,
         )
 
     def __len__(self):
@@ -372,13 +392,13 @@ class NotifyBrevo(NotifyBase):
 
     def send(
         self,
-        body,
-        title="",
-        notify_type=NotifyType.INFO,
-        attach=None,
-        body_format=None,
-        **kwargs,
-    ):
+        body: str,
+        title: str = "",
+        notify_type: NotifyType = NotifyType.INFO,
+        attach: Optional[AppriseAttachment] = None,
+        body_format: Optional[NotifyFormat] = None,
+        **kwargs: Any,
+    ) -> bool:
         """Perform Brevo Notification."""
 
         if not self.targets:
@@ -407,6 +427,13 @@ class NotifyBrevo(NotifyBase):
             "to": [{"email": None}],
             "subject": title if title else self.default_empty_subject,
         }
+
+        if self.from_name:
+            # Shorten a long name so that Brevo still accepts the email
+            payload_["sender"]["name"] = self.from_name[
+                : self.display_name_max_length
+            ]
+
         # Resolve the requested delivery representation for this send.
         # Brevo still wants both htmlContent and textContent, so the
         # resolved format decides which one is the original body and
@@ -498,6 +525,12 @@ class NotifyBrevo(NotifyBase):
 
         if self.reply_to:
             payload_["replyTo"] = {"email": self.reply_to[1]}
+
+            if self.reply_to[0]:
+                # Include the reply-to display name
+                payload_["replyTo"]["name"] = self.reply_to[0][
+                    : self.display_name_max_length
+                ]
 
         targets = list(self.targets)
         while len(targets) > 0:
@@ -601,7 +634,7 @@ class NotifyBrevo(NotifyBase):
         return not has_error
 
     @staticmethod
-    def parse_url(url):
+    def parse_url(url: str) -> Optional[dict[str, Any]]:
         """Parses the URL and returns enough arguments that can allow us to re-
         instantiate this object."""
 
@@ -628,31 +661,37 @@ class NotifyBrevo(NotifyBase):
             return None
 
         # Prepare our API Key
-        results["apikey"] = NotifyBrevo.unquote(results["user"])
+        results["apikey"] = results["user"]
 
         # Prepare our From Email Address
         results["from_email"] = "{}@{}".format(
-            NotifyBrevo.unquote(results["password"]),
-            NotifyBrevo.unquote(results["host"]),
+            results["password"] or "",
+            results["host"],
         )
+
+        # Handle our sender display name
+        if "name" in results["qsd"] and len(results["qsd"]["name"]):
+            results["from_name"] = results["qsd"]["name"]
 
         # Acquire our targets
         results["targets"] = NotifyBrevo.split_path(results["fullpath"])
 
         # The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifyBrevo.parse_list(results["qsd"]["to"])
+            results["targets"] += parse_emails(
+                results["qsd"]["to"], unique=True
+            )
 
         # Handle Carbon Copy Addresses
         if "cc" in results["qsd"] and len(results["qsd"]["cc"]):
-            results["cc"] = NotifyBrevo.parse_list(results["qsd"]["cc"])
+            results["cc"] = parse_emails(results["qsd"]["cc"])
 
         # Handle Blind Carbon Copy Addresses
         if "bcc" in results["qsd"] and len(results["qsd"]["bcc"]):
-            results["bcc"] = NotifyBrevo.parse_list(results["qsd"]["bcc"])
+            results["bcc"] = parse_emails(results["qsd"]["bcc"])
 
         # Handle Reply To Address
         if "reply" in results["qsd"] and len(results["qsd"]["reply"]):
-            results["reply_to"] = NotifyBrevo.unquote(results["qsd"]["reply"])
+            results["reply_to"] = results["qsd"]["reply"]
 
         return results

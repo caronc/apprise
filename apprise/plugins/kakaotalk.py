@@ -71,7 +71,7 @@
 
 from __future__ import annotations
 
-from json import dumps, loads
+from json import dumps
 from typing import Any, Optional
 
 import requests
@@ -79,6 +79,7 @@ import requests
 from ..common import NotifyFormat, NotifyType, PersistentStoreMode
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..utils.json import requests_json_payload
 from ..utils.parse import parse_list, validate_regex
 from .base import NotifyBase
 
@@ -182,7 +183,7 @@ class NotifyKakaoTalk(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Target IDs"),
                 "type": "list:string",
             },
         },
@@ -448,15 +449,8 @@ class NotifyKakaoTalk(NotifyBase):
                 allow_redirects=self.redirects,
             )
 
-            try:
-                content = loads(r.content)
-
-            except (AttributeError, TypeError, ValueError):
-                # The response was not JSON; rely on the status code
-                content = {}
-
-            if not isinstance(content, dict):
-                content = {}
+            # Extract JSON Payload
+            content = requests_json_payload(r)
 
             if r.status_code != requests.codes.ok:
                 # An expired or revoked token is fetched again next time
@@ -526,26 +520,18 @@ class NotifyKakaoTalk(NotifyBase):
         if self.link:
             params["link"] = self.link
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        # The Client Secret is optional
-        secret = (
-            "{}@".format(self.pprint(self.client_secret, privacy, safe=""))
-            if self.client_secret
-            else ""
-        )
-
-        return "{schema}://{secret}{cid}/{token}/{targets}?{params}".format(
-            schema=self.secure_protocol[0],
-            secret=secret,
-            cid=self.pprint(self.client_id, privacy, safe=""),
-            token=self.pprint(self.refresh_token, privacy, safe=""),
-            targets="/".join(
-                NotifyKakaoTalk.quote(x, safe="")
-                for x in (self.targets + self.invalid_targets)
-            ),
-            params=NotifyKakaoTalk.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            # The Client Secret is optional
+            user=self.pprint(self.client_secret, privacy, quote=False),
+            host=self.pprint(self.client_id, privacy, quote=False),
+            targets=[
+                self.pprint(self.refresh_token, privacy, quote=False),
+                *self.targets,
+                *self.invalid_targets,
+            ],
+            params=params,
+            privacy=privacy,
         )
 
     @staticmethod
@@ -558,11 +544,11 @@ class NotifyKakaoTalk(NotifyBase):
             return results
 
         # The host is our Client ID
-        results["client_id"] = NotifyKakaoTalk.unquote(results["host"])
+        results["client_id"] = results["host"]
 
         # The optional Client Secret sits in front of the @
         if results["user"]:
-            results["client_secret"] = NotifyKakaoTalk.unquote(results["user"])
+            results["client_secret"] = results["user"]
 
         # The first path entry is our refresh token; the rest are targets
         entries = NotifyKakaoTalk.split_path(results["fullpath"])
@@ -571,18 +557,14 @@ class NotifyKakaoTalk(NotifyBase):
 
         # Allow the Client Secret to be given as ?secret= instead
         if results["qsd"].get("secret"):
-            results["client_secret"] = NotifyKakaoTalk.unquote(
-                results["qsd"]["secret"]
-            )
+            results["client_secret"] = results["qsd"]["secret"]
 
         # Support ?link= for where a tap on the message goes
         if results["qsd"].get("link"):
-            results["link"] = NotifyKakaoTalk.unquote(results["qsd"]["link"])
+            results["link"] = results["qsd"]["link"]
 
         # Support ?to= for targets
         if results["qsd"].get("to"):
-            results["targets"] += NotifyKakaoTalk.parse_list(
-                results["qsd"]["to"]
-            )
+            results["targets"] += parse_list(results["qsd"]["to"])
 
         return results

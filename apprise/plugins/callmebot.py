@@ -691,25 +691,22 @@ class NotifyCallMeBot(NotifyBase):
         if self.timeout:
             params["timeout"] = str(self.timeout)
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
         # Our API key comes first, followed by our recipients.  Telegram
         # users are written without their @ so the first one reads as an
         # ordinary host; the mode tells them apart from an API key.
-        # Rejected recipients are kept exactly as written (any @ encoded)
-        # so they are still rejected when the URL is read back.
-        entries = [
-            NotifyCallMeBot.quote(x.lstrip("@"), safe="+")
-            for x in self.targets
-        ] + [NotifyCallMeBot.quote(x, safe="+") for x in self.invalid_targets]
+        # Rejected recipients are kept exactly as written so they are still
+        # rejected when the URL is read back.
+        entries = [x.lstrip("@") for x in self.targets] + self.invalid_targets
         if self.apikey:
-            entries.insert(0, self.pprint(self.apikey, privacy, safe=""))
+            entries.insert(0, self.pprint(self.apikey, privacy, quote=False))
 
-        return "{schema}://{entries}/?{params}".format(
-            schema=self.secure_protocol,
-            entries="/".join(entries),
-            params=NotifyCallMeBot.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            # The first entry takes the place of our host
+            host="",
+            targets=entries,
+            params=params,
+            privacy=privacy,
         )
 
     @staticmethod
@@ -723,7 +720,7 @@ class NotifyCallMeBot(NotifyBase):
 
         # A Telegram user written first (callmebot://@user) is read as an
         # empty login followed by the host, so put its @ back
-        host = NotifyCallMeBot.unquote(results["host"] or "")
+        host = results["host"] or ""
         if host and results["user"] == "":
             host = f"@{host}"
 
@@ -733,14 +730,12 @@ class NotifyCallMeBot(NotifyBase):
         )
 
         # The mode, when one was given
-        mode = NotifyCallMeBot.unquote(results["qsd"].get("mode") or "")
+        mode = results["qsd"].get("mode") or ""
         results["mode"] = mode
 
         if results["qsd"].get("apikey"):
             # The API key was given on its own; the rest are recipients
-            results["apikey"] = NotifyCallMeBot.unquote(
-                results["qsd"]["apikey"]
-            )
+            results["apikey"] = results["qsd"]["apikey"]
 
         elif entries and not (
             entries[0].startswith("@")
@@ -766,7 +761,7 @@ class NotifyCallMeBot(NotifyBase):
         # The voice call options
         for key in ("lang", "repeat", "cc", "timeout"):
             if results["qsd"].get(key):
-                results[key] = NotifyCallMeBot.unquote(results["qsd"][key])
+                results[key] = results["qsd"][key]
 
         return results
 

@@ -37,7 +37,6 @@ from .. import __version__ as VERSION
 from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
-from ..url import PrivacyMode
 from ..utils.parse import parse_bool
 from .base import NotifyBase
 
@@ -249,10 +248,11 @@ class NotifyEmby(NotifyBase):
         try:
             results = loads(r.content)
 
-        except (AttributeError, TypeError, ValueError):
+        except (AttributeError, RecursionError, TypeError, ValueError):
             # ValueError = r.content is Unparsable
             # TypeError = r.content is None
             # AttributeError = r is None
+            # RecursionError = r.content is nested too deeply
 
             # This is a problem; abort
             return False
@@ -415,10 +415,11 @@ class NotifyEmby(NotifyBase):
         try:
             results = loads(r.content)
 
-        except (AttributeError, TypeError, ValueError):
+        except (AttributeError, RecursionError, TypeError, ValueError):
             # ValueError = r.content is Unparsable
             # TypeError = r.content is None
             # AttributeError = r is None
+            # RecursionError = r.content is nested too deeply
 
             # We need to abort at this point
             return sessions
@@ -638,34 +639,10 @@ class NotifyEmby(NotifyBase):
             "modal": "yes" if self.modal else "no",
         }
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        # Determine Authentication
-        auth = ""
-        if self.user and self.password:
-            auth = "{user}:{password}@".format(
-                user=NotifyEmby.quote(self.user, safe=""),
-                password=self.pprint(
-                    self.password, privacy, mode=PrivacyMode.Secret, safe=""
-                ),
-            )
-        else:  # self.user is set
-            auth = "{user}@".format(
-                user=NotifyEmby.quote(self.user, safe=""),
-            )
-
-        return "{schema}://{auth}{hostname}{port}/?{params}".format(
-            schema=self.secure_protocol if self.secure else self.protocol,
-            auth=auth,
-            hostname=self.host,
-            port=(
-                ""
-                if self.port is None
-                or self.port == self.template_tokens["port"]["default"]
-                else f":{self.port}"
-            ),
-            params=NotifyEmby.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            params=params,
+            privacy=privacy,
         )
 
     @property

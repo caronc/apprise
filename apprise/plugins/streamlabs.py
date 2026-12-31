@@ -488,12 +488,11 @@ class NotifyStreamlabs(NotifyBase):
             "special_text_color": self.special_text_color,
         }
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-        return "{schema}://{access_token}/?{params}".format(
-            schema=self.secure_protocol,
-            access_token=self.pprint(self.access_token, privacy, safe=""),
-            params=NotifyStreamlabs.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            host=self.pprint(self.access_token, privacy, quote=False),
+            params=params,
+            privacy=privacy,
         )
 
     @staticmethod
@@ -510,60 +509,42 @@ class NotifyStreamlabs(NotifyBase):
             return results
 
         # Store our access code
-        access_token = NotifyStreamlabs.unquote(results["host"])
+        access_token = results["host"]
         results["access_token"] = access_token
 
         # call
         if "call" in results["qsd"] and results["qsd"]["call"]:
-            results["call"] = NotifyStreamlabs.unquote(
-                results["qsd"]["call"].strip().upper()
-            )
+            results["call"] = results["qsd"]["call"].strip().upper()
         # donation - amount
         if "amount" in results["qsd"] and results["qsd"]["amount"]:
-            results["amount"] = NotifyStreamlabs.unquote(
-                results["qsd"]["amount"]
-            )
+            results["amount"] = results["qsd"]["amount"]
         # donation - currency
         if "currency" in results["qsd"] and results["qsd"]["currency"]:
-            results["currency"] = NotifyStreamlabs.unquote(
-                results["qsd"]["currency"].strip().upper()
-            )
+            results["currency"] = results["qsd"]["currency"].strip().upper()
         # donation - name
         if "name" in results["qsd"] and results["qsd"]["name"]:
-            results["name"] = NotifyStreamlabs.unquote(
-                results["qsd"]["name"].strip()
-            )
+            results["name"] = results["qsd"]["name"].strip()
         # donation - identifier
         if "identifier" in results["qsd"] and results["qsd"]["identifier"]:
-            results["identifier"] = NotifyStreamlabs.unquote(
-                results["qsd"]["identifier"].strip()
-            )
+            results["identifier"] = results["qsd"]["identifier"].strip()
         # alert - alert_type
         if "alert_type" in results["qsd"] and results["qsd"]["alert_type"]:
-            results["alert_type"] = NotifyStreamlabs.unquote(
-                results["qsd"]["alert_type"]
-            )
+            results["alert_type"] = results["qsd"]["alert_type"]
         # alert - image_href
         if "image_href" in results["qsd"] and results["qsd"]["image_href"]:
-            results["image_href"] = NotifyStreamlabs.unquote(
-                results["qsd"]["image_href"]
-            )
+            results["image_href"] = results["qsd"]["image_href"]
         # alert - sound_href
         if "sound_href" in results["qsd"] and results["qsd"]["sound_href"]:
-            results["sound_href"] = NotifyStreamlabs.unquote(
-                results["qsd"]["sound_href"].strip()
-            )
+            results["sound_href"] = results["qsd"]["sound_href"].strip()
         # alert - duration
         if "duration" in results["qsd"] and results["qsd"]["duration"]:
-            results["duration"] = NotifyStreamlabs.unquote(
-                results["qsd"]["duration"].strip()
-            )
+            results["duration"] = results["qsd"]["duration"].strip()
         # alert - special_text_color
         if (
             "special_text_color" in results["qsd"]
             and results["qsd"]["special_text_color"]
         ):
-            results["special_text_color"] = NotifyStreamlabs.unquote(
+            results["special_text_color"] = (
                 results["qsd"]["special_text_color"].strip().upper()
             )
 

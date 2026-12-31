@@ -147,6 +147,9 @@ class NotifyFluxer(NotifyBase):
     # title. Setting this to True ensures overflow options behave properly
     overflow_amalgamate_title = True
 
+    # A line break joins the title and body
+    overflow_buffer = 2
+
     # Fluxer limit for number of embed fields per message
     fluxer_max_fields = 10
 
@@ -463,6 +466,13 @@ class NotifyFluxer(NotifyBase):
 
         self.ping: list[str] = parse_list(ping)
 
+        if self.notify_format != NotifyFormat.MARKDOWN:
+            # Leave room for the mentions added to the end of each message
+            mentions = self.ping_payload(" ".join(self.ping))
+            self.body_maxlen = max(
+                0, self.body_maxlen - len(mentions.get("content", ""))
+            )
+
         self.ratelimit_reset = datetime.now(timezone.utc).replace(tzinfo=None)
         self.ratelimit_remaining = self.default_delay_sec
 
@@ -664,7 +674,9 @@ class NotifyFluxer(NotifyBase):
                 prefix += f":{self.port}"
 
             # Add the configured API path.
-            prefix += self.fullpath.rstrip("/")
+            prefix += NotifyFluxer.quote(
+                self.fullpath.rstrip("/"), safe=URL_PATH_SAFE_CHARS
+            )
 
         notify_url = self.notify_url.format(
             prefix=prefix,
@@ -893,54 +905,35 @@ class NotifyFluxer(NotifyBase):
         if self.ping:
             params["ping"] = ",".join(self.ping)
 
-        botname = (
-            f"{NotifyFluxer.quote(self.user, safe='')}@" if self.user else ""
-        )
-
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
+        # Our webhook is written after the server, if there is one
+        webhook = (self.webhook_id, self.webhook_token)
+        targets = [self.pprint(x, privacy, quote=False) for x in webhook]
 
         if self.mode == FluxerMode.PRIVATE:
-            # Preserve the root path; otherwise parsing defaults to /api.
+            # Keep an explicit host-root path distinct from the /api default.
             if self.fullpath == "/":
                 params["path"] = "/"
 
-            default_port = 443 if self.secure else 80
-            port = (
-                ""
-                if self.port is None or self.port == default_port
-                else f":{self.port}"
+            # Return our constructed URL
+            return self.construct_url(
+                user=self.user,
+                host=self.host,
+                port=self.port,
+                path=self.fullpath,
+                targets=targets,
+                params=params,
+                privacy=privacy,
             )
 
-            schema = self.secure_protocol if self.secure else self.protocol
-            return (
-                "{schema}://{bname}{host}{port}{fullpath}{webhook_id}"
-                "/{webhook_token}/?{params}".format(
-                    schema=schema,
-                    bname=botname,
-                    host=self.host,
-                    port=port,
-                    fullpath=NotifyFluxer.quote(
-                        self.fullpath, safe=URL_PATH_SAFE_CHARS
-                    ),
-                    webhook_id=self.pprint(self.webhook_id, privacy, safe=""),
-                    webhook_token=self.pprint(
-                        self.webhook_token, privacy, safe=""
-                    ),
-                    params=NotifyFluxer.urlencode(params),
-                )
-            )
-
-        # Cloud Mode
-        return (
-            "{schema}://{bname}{webhook_id}/{webhook_token}/?{params}".format(
-                schema=self.protocol,
-                bname=botname,
-                webhook_id=self.pprint(self.webhook_id, privacy, safe=""),
-                webhook_token=self.pprint(
-                    self.webhook_token, privacy, safe=""
-                ),
-                params=NotifyFluxer.urlencode(params),
-            )
+        # Return our constructed URL
+        return self.construct_url(
+            # Cloud mode
+            schema=self.protocol,
+            user=self.user,
+            host="",
+            targets=targets,
+            params=params,
+            privacy=privacy,
         )
 
     @property
@@ -984,7 +977,7 @@ class NotifyFluxer(NotifyBase):
 
         # Tokenize our URL
         tokens = [
-            NotifyFluxer.unquote(results["host"]),
+            results["host"],
             *NotifyFluxer.split_path(results["fullpath"]),
         ]
 
@@ -997,9 +990,7 @@ class NotifyFluxer(NotifyBase):
 
         # Mode override
         if "mode" in results["qsd"] and results["qsd"]["mode"]:
-            results["mode"] = NotifyFluxer.unquote(
-                results["qsd"]["mode"].strip().lower()
-            )
+            results["mode"] = results["qsd"]["mode"].strip().lower()
 
         else:
             # We can try to detect the mode based on the validity of the
@@ -1042,25 +1033,23 @@ class NotifyFluxer(NotifyBase):
         )
 
         if "botname" in results["qsd"]:
-            results["user"] = NotifyFluxer.unquote(results["qsd"]["botname"])
+            results["user"] = results["qsd"]["botname"]
 
         elif "name" in results["qsd"]:
-            results["user"] = NotifyFluxer.unquote(results["qsd"]["name"])
+            results["user"] = results["qsd"]["name"]
 
         if "flags" in results["qsd"]:
-            results["flags"] = NotifyFluxer.unquote(results["qsd"]["flags"])
+            results["flags"] = results["qsd"]["flags"]
 
         if "avatar_url" in results["qsd"]:
-            results["avatar_url"] = NotifyFluxer.unquote(
-                results["qsd"]["avatar_url"]
-            )
+            results["avatar_url"] = results["qsd"]["avatar_url"]
 
         if "href" in results["qsd"]:
-            results["href"] = NotifyFluxer.unquote(results["qsd"]["href"])
+            results["href"] = results["qsd"]["href"]
             results["format"] = NotifyFormat.MARKDOWN
 
         elif "url" in results["qsd"]:
-            results["href"] = NotifyFluxer.unquote(results["qsd"]["url"])
+            results["href"] = results["qsd"]["url"]
             results["format"] = NotifyFormat.MARKDOWN
 
         # Update Avatar Icon
@@ -1071,16 +1060,14 @@ class NotifyFluxer(NotifyBase):
         )
 
         if "thread" in results["qsd"]:
-            results["thread"] = NotifyFluxer.unquote(results["qsd"]["thread"])
+            results["thread"] = results["qsd"]["thread"]
             results["format"] = NotifyFormat.MARKDOWN
 
         if "thread_name" in results["qsd"]:
-            results["thread_name"] = NotifyFluxer.unquote(
-                results["qsd"]["thread_name"]
-            )
+            results["thread_name"] = results["qsd"]["thread_name"]
 
         if "ping" in results["qsd"]:
-            results["ping"] = NotifyFluxer.unquote(results["qsd"]["ping"])
+            results["ping"] = results["qsd"]["ping"]
 
         # Pop our tokens from back to front
         results["webhook_token"] = None if not tokens else tokens.pop()
@@ -1089,12 +1076,12 @@ class NotifyFluxer(NotifyBase):
         # Remaining segments form the self-hosted API path. An omitted path
         # stays unset so initialization can apply the /api default.
         results["fullpath"] = (
-            None if len(tokens) <= 1 else "/{}/".format("/".join(tokens[1:]))
+            None if len(tokens) <= 1 else NotifyFluxer.join_path(tokens[1:])
         )
 
         # path= overrides URL segments and can explicitly select the host root.
         if "path" in results["qsd"] and results["qsd"]["path"]:
-            results["fullpath"] = NotifyFluxer.unquote(results["qsd"]["path"])
+            results["fullpath"] = results["qsd"]["path"]
 
         if results["mode"] == FluxerMode.CLOUD:
             # Cloud mode always posts to fluxer.app, so there is no host of

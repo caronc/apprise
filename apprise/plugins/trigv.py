@@ -162,7 +162,7 @@ class NotifyTrigv(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Target Channels"),
                 "type": "list:string",
             },
             "host": {
@@ -487,39 +487,25 @@ class NotifyTrigv(NotifyBase):
         if self.priority is not None:
             params["priority"] = self.priority
 
-        # Extend our parameters with the ones on our parent class
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        # Omit the path entirely when we're only using our default
-        # channel; otherwise render every channel we notify
-        targets_path = (
-            ""
-            if self.targets == [DEFAULT_CHANNEL]
-            else "/"
-            + "/".join(
-                NotifyTrigv.quote(target, safe="") for target in self.targets
-            )
-        )
-
-        # A custom hostname is rendered as a user@host URL
+        # Our default channel does not need to be written
+        targets = [] if self.targets == [DEFAULT_CHANNEL] else self.targets
         if self.host:
-            return (
-                "{schema}://{api_key}@{host}{port}{targets_path}/?{params}"
-            ).format(
-                schema=self.secure_protocol if self.secure else self.protocol,
-                api_key=self.pprint(self.api_key, privacy, safe=""),
+            # Return our constructed URL
+            return self.construct_url(
+                user=self.pprint(self.api_key, privacy, quote=False),
                 host=self.host,
-                port="" if not self.port else f":{self.port}",
-                targets_path=targets_path,
-                params=NotifyTrigv.urlencode(params),
+                port=self.port,
+                targets=targets,
+                params=params,
+                privacy=privacy,
             )
 
-        # Otherwise our API key is the sole hostname component
-        return "{schema}://{api_key}{targets_path}/?{params}".format(
-            schema=self.secure_protocol if self.secure else self.protocol,
-            api_key=self.pprint(self.api_key, privacy, safe=""),
-            targets_path=targets_path,
-            params=NotifyTrigv.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            host=self.pprint(self.api_key, privacy, quote=False),
+            targets=targets,
+            params=params,
+            privacy=privacy,
         )
 
     @staticmethod
@@ -536,28 +522,28 @@ class NotifyTrigv(NotifyBase):
         # Our API key is either the user portion of a user@host URL,
         # or the host itself when no custom hostname is in play
         if results.get("user"):
-            results["api_key"] = NotifyTrigv.unquote(results["user"])
+            results["api_key"] = results["user"]
         else:
-            results["api_key"] = NotifyTrigv.unquote(results["host"])
+            results["api_key"] = results["host"]
             results["host"] = None
 
         qsd = results["qsd"]
 
         # ?to= is our standard way to add more targets
         if "to" in qsd and len(qsd["to"]):
-            results["targets"] += NotifyTrigv.parse_list(qsd["to"])
+            results["targets"] += parse_list(qsd["to"])
 
         if "url" in qsd and len(qsd["url"]):
-            results["supplemental_url"] = NotifyTrigv.unquote(qsd["url"])
+            results["supplemental_url"] = qsd["url"]
 
         if "image_url" in qsd and len(qsd["image_url"]):
-            results["image_url"] = NotifyTrigv.unquote(qsd["image_url"])
+            results["image_url"] = qsd["image_url"]
 
         if "urgency" in qsd and len(qsd["urgency"]):
-            results["urgency"] = NotifyTrigv.unquote(qsd["urgency"])
+            results["urgency"] = qsd["urgency"]
 
         if "event_type" in qsd and len(qsd["event_type"]):
-            results["event_type"] = NotifyTrigv.unquote(qsd["event_type"])
+            results["event_type"] = qsd["event_type"]
 
         if "priority" in qsd and len(qsd["priority"]):
             results["priority"] = qsd["priority"]

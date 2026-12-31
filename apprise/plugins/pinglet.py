@@ -50,7 +50,7 @@ from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
 from ..url import PrivacyMode
-from ..utils.parse import validate_regex
+from ..utils.parse import URL_PATH_SAFE_CHARS, validate_regex
 from .base import NotifyBase
 
 
@@ -317,7 +317,8 @@ class NotifyPinglet(NotifyBase):
             url += f":{self.port}"
 
         # Append our namespace/topic path
-        url += f"{self.fullpath}{self.namespace}/{self.topic}"
+        url += NotifyPinglet.quote(self.fullpath, safe=URL_PATH_SAFE_CHARS)
+        url += f"{self.namespace}/{self.topic}"
 
         # Prepare Pinglet Object
         payload = {
@@ -424,35 +425,20 @@ class NotifyPinglet(NotifyBase):
         }
 
         # Append our badges into our parameters
-        params.update({f":{k}": v for k, v in self.badges.items()})
+        params.update(self.url_kwargs(":", self.badges, privacy))
 
         # Append our metadata into our parameters
-        params.update({f"+{k}": v for k, v in self.data.items()})
+        params.update(self.url_kwargs("+", self.data, privacy))
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        # Our default port
-        default_port = 443 if self.secure else 80
-        return (
-            "{schema}://{token}@{hostname}{port}{fullpath}"
-            "{namespace}/{topic}/?{params}".format(
-                schema=self.secure_protocol if self.secure else self.protocol,
-                token=self.pprint(
-                    self.token, privacy, mode=PrivacyMode.Secret, safe=""
-                ),
-                # never encode hostname since we're expecting it to be valid
-                hostname=self.host,
-                port=(
-                    ""
-                    if self.port is None or self.port == default_port
-                    else f":{self.port}"
-                ),
-                fullpath=NotifyPinglet.quote(self.fullpath, safe="/"),
-                namespace=NotifyPinglet.quote(self.namespace, safe=""),
-                topic=NotifyPinglet.quote(self.topic, safe=""),
-                params=NotifyPinglet.urlencode(params),
-            )
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.pprint(
+                self.token, privacy, mode=PrivacyMode.Secret, quote=False
+            ),
+            path=self.fullpath,
+            targets=[self.namespace, self.topic],
+            params=params,
+            privacy=privacy,
         )
 
     @staticmethod
@@ -482,35 +468,23 @@ class NotifyPinglet(NotifyBase):
 
         # Re-assemble our full path (anything left is a path prefix such
         # as a reverse-proxy mount point)
-        results["fullpath"] = (
-            "/" if not entries else "/{}/".format("/".join(entries))
-        )
+        results["fullpath"] = NotifyPinglet.join_path(entries)
 
         # Our API Key is the user component of the URL...
-        results["token"] = (
-            NotifyPinglet.unquote(results["user"]) if results["user"] else None
-        )
+        results["token"] = results["user"] if results["user"] else None
 
         # ... but it can also be provided as ?token=
         if "token" in results["qsd"] and len(results["qsd"]["token"]):
-            results["token"] = NotifyPinglet.unquote(results["qsd"]["token"])
+            results["token"] = results["qsd"]["token"]
 
         # Set our priority
         if "priority" in results["qsd"] and len(results["qsd"]["priority"]):
-            results["priority"] = NotifyPinglet.unquote(
-                results["qsd"]["priority"]
-            )
+            results["priority"] = results["qsd"]["priority"]
 
         # Store our badges (:key=value)
-        results["badges"] = {
-            NotifyPinglet.unquote(x): NotifyPinglet.unquote(y)
-            for x, y in results["qsd:"].items()
-        }
+        results["badges"] = results["qsd:"]
 
         # Store our metadata (+key=value)
-        results["data"] = {
-            NotifyPinglet.unquote(x): NotifyPinglet.unquote(y)
-            for x, y in results["qsd+"].items()
-        }
+        results["data"] = results["qsd+"]
 
         return results

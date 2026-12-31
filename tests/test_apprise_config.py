@@ -26,8 +26,10 @@
 # POSSIBILITY OF SUCH DAMAGE.
 
 # Disable logging for a cleaner testing output
+from concurrent.futures import ThreadPoolExecutor
 import logging
 import sys
+import threading
 import time
 from unittest import mock
 
@@ -572,7 +574,7 @@ def test_apprise_config_with_apprise_obj(tmpdir):
     N_MGR._schema_map["good"] = GoodNotification
 
     # Create ourselves a config object
-    ac = AppriseConfig(cache=False)
+    ac = AppriseConfig()
 
     # Nothing loaded yet
     assert len(ac) == 0
@@ -1420,6 +1422,104 @@ def test_config_base_parse_url_cache_variants():
     r = ConfigBase.parse_url("file:///tmp/apprise.yml?cache=yes")
     assert isinstance(r, dict)
     assert r.get("cache") is True
+
+
+@pytest.mark.parametrize(
+    "query, cache, expected",
+    [
+        # Neither the caller nor the URL chose; keep the content
+        ("", None, True),
+        # The caller's choice
+        ("", False, False),
+        ("", 30, 30),
+        ("", True, True),
+        # The URL's choice
+        ("?cache=no", None, False),
+        ("?cache=30", None, 30),
+        # The caller wins over the URL
+        ("?cache=no", True, True),
+        ("?cache=yes", False, False),
+    ],
+)
+def test_apprise_config_cache(tmpdir, query, cache, expected):
+    """
+    API: AppriseConfig() cache applies to the sources it is given
+    """
+    t = tmpdir.join("apprise.cfg")
+    url = f"file://{t!s}{query}"
+
+    # The source can be given right away
+    first = AppriseConfig(url, cache=cache)
+
+    # ... or added afterwards
+    second = AppriseConfig(cache=cache)
+    assert second.add(url) is True
+
+    # ... or have its own cache value that wins over ours
+    third = AppriseConfig(cache=not cache)
+    assert third.add(url, cache=expected) is True
+
+    for ac in (first, second, third):
+        assert ac[0].cache is expected
+
+        t.write("json://first")
+        assert [s.host for s in ac.services()] == ["first"]
+
+        # Only a source that is not cached picks up a change
+        t.write("json://second")
+        assert [s.host for s in ac.services()] == [
+            "first" if expected else "second"
+        ]
+
+
+@pytest.mark.parametrize("cache", [False, True])
+def test_config_overlapping_reads(tmpdir, cache):
+    """
+    API: ConfigBase() threads reading together each get a complete list
+    """
+    t = tmpdir.join("apprise.cfg")
+    t.write("json://first\njson://second")
+
+    ac = AppriseConfig(f"file://{t!s}", cache=cache)
+
+    # Hold every thread inside its read until all of them have arrived
+    count = 4
+    barrier = threading.Barrier(count, timeout=10)
+    read = ConfigFile.read
+
+    def overlapping_read(self, **kwargs):
+        """Read our file at the same time as the other threads"""
+        content = read(self, **kwargs)
+        barrier.wait()
+        return content
+
+    with (
+        mock.patch.object(ConfigFile, "read", overlapping_read),
+        ThreadPoolExecutor(max_workers=count) as pool,
+    ):
+        futures = [pool.submit(ac.services) for _ in range(count)]
+        results = [future.result() for future in futures]
+
+    # Nothing is missing and nothing is repeated
+    for services in results:
+        assert [s.host for s in services] == ["first", "second"]
+
+
+def test_apprise_config_invalid_cache(tmpdir):
+    """
+    API: AppriseConfig() refuses a source with a negative cache value
+    """
+    t = tmpdir.join("apprise.cfg")
+    t.write("json://localhost")
+
+    # The URL's value is checked
+    ac = AppriseConfig()
+    assert ac.add(f"file://{t!s}?cache=-5") is False
+    assert len(ac) == 0
+
+    # The caller's value is used instead of the one in the URL
+    assert ac.add(f"file://{t!s}?cache=-5", cache=True) is True
+    assert len(ac) == 1
 
 
 def test_config_base_parse_url_invalid_format_removed():

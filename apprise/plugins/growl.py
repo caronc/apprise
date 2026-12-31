@@ -413,29 +413,21 @@ class NotifyGrowl(NotifyBase):
             "version": self.version,
         }
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        auth = ""
-        if self.user:
+        # Return our constructed URL
+        return self.construct_url(
             # The growl password is stored in the user field
-            auth = "{password}@".format(
-                password=self.pprint(
-                    self.user, privacy, mode=PrivacyMode.Secret, safe=""
-                ),
-            )
-
-        return "{schema}://{auth}{hostname}{port}/?{params}".format(
-            schema=self.secure_protocol if self.secure else self.protocol,
-            auth=auth,
-            # never encode hostname since we're expecting it to be a valid one
-            hostname=self.host,
-            port=(
-                ""
-                if self.port is None or self.port == self.default_port
-                else f":{self.port}"
+            user=(
+                self.pprint(
+                    self.user, privacy, mode=PrivacyMode.Secret, quote=False
+                )
+                if self.user
+                else ""
             ),
-            params=NotifyGrowl.urlencode(params),
+            host=self.host,
+            # Our default port was filled in for us, so it is left out
+            port=None if self.port == self.default_port else self.port,
+            params=params,
+            privacy=privacy,
         )
 
     @staticmethod
@@ -451,11 +443,7 @@ class NotifyGrowl(NotifyBase):
         if "version" in results["qsd"] and len(results["qsd"]["version"]):
             # Allow the user to specify the version of the protocol to use.
             try:
-                version = int(
-                    NotifyGrowl.unquote(results["qsd"]["version"])
-                    .strip()
-                    .split(".")[0]
-                )
+                version = int(results["qsd"]["version"].strip().split(".")[0])
 
             except (AttributeError, IndexError, TypeError, ValueError):
                 NotifyGrowl.logger.warning(
@@ -466,9 +454,7 @@ class NotifyGrowl(NotifyBase):
 
         # Set our priority
         if "priority" in results["qsd"] and len(results["qsd"]["priority"]):
-            results["priority"] = NotifyGrowl.unquote(
-                results["qsd"]["priority"]
-            )
+            results["priority"] = results["qsd"]["priority"]
 
         # Because of the URL formatting, the password is actually where the
         # username field is. For this reason, we just preform this small hack

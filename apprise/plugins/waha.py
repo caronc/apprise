@@ -52,7 +52,7 @@
 
 from __future__ import annotations
 
-from json import dumps, loads
+from json import dumps
 import re
 from typing import Any, Optional
 
@@ -78,6 +78,7 @@ from ..conversion import (
 )
 from ..exception import AppriseException, AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..utils.json import requests_json_payload
 from ..utils.parse import (
     is_phone_no,
     parse_bool,
@@ -642,20 +643,12 @@ class NotifyWAHA(NotifyBase):
                 requests.codes.ok,
                 requests.codes.created,
             ):
-                try:
-                    content = loads(r.content)
-
-                except (AttributeError, TypeError, ValueError):
-                    # The response was not JSON
-                    content = {}
+                # Extract JSON Payload
+                content = requests_json_payload(r)
 
                 # An error response looks like:
                 # {"message": "Unauthorized", "statusCode": 401}
-                message = (
-                    content.get("message")
-                    if isinstance(content, dict)
-                    else None
-                )
+                message = content.get("message")
 
                 # Prefer WAHA's own explanation when it gave one
                 status_str = (
@@ -726,23 +719,14 @@ class NotifyWAHA(NotifyBase):
         if self.preview != self.template_args["preview"]["default"]:
             params["preview"] = "yes" if self.preview else "no"
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        return "{schema}://{apikey}{host}{port}/{targets}?{params}".format(
-            schema=self.secure_protocol if self.secure else self.protocol,
-            apikey=(
-                "{}@".format(self.pprint(self.apikey, privacy, safe=""))
-                if self.apikey
-                else ""
-            ),
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.pprint(self.apikey, privacy, quote=False),
             host=self.host,
-            port=f":{self.port}" if self.port else "",
-            targets="/".join(
-                NotifyWAHA.quote(x, safe="@+")
-                for x in (self.targets + self.invalid_targets)
-            ),
-            params=NotifyWAHA.urlencode(params),
+            port=self.port,
+            targets=self.targets + self.invalid_targets,
+            params=params,
+            privacy=privacy,
         )
 
     @staticmethod
@@ -755,20 +739,18 @@ class NotifyWAHA(NotifyBase):
             return results
 
         # The API key is placed in the user field of the URL
-        results["apikey"] = (
-            NotifyWAHA.unquote(results["user"]) if results["user"] else None
-        )
+        results["apikey"] = results["user"] if results["user"] else None
 
         # Allow the API key to be given as ?apikey= instead
         if results["qsd"].get("apikey"):
-            results["apikey"] = NotifyWAHA.unquote(results["qsd"]["apikey"])
+            results["apikey"] = results["qsd"]["apikey"]
 
         # Our chat IDs are in the path
         results["targets"] = NotifyWAHA.split_path(results["fullpath"])
 
         # The WAHA session to send from
         if results["qsd"].get("session"):
-            results["session"] = NotifyWAHA.unquote(results["qsd"]["session"])
+            results["session"] = results["qsd"]["session"]
 
         # Link preview toggle
         if "preview" in results["qsd"]:
@@ -776,8 +758,6 @@ class NotifyWAHA(NotifyBase):
 
         # Support ?to= for targets
         if results["qsd"].get("to"):
-            results["targets"] += NotifyWAHA.parse_phone_no(
-                results["qsd"]["to"]
-            )
+            results["targets"] += parse_phone_no(results["qsd"]["to"])
 
         return results

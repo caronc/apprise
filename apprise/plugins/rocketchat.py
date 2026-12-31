@@ -25,7 +25,6 @@
 # ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 # POSSIBILITY OF SUCH DAMAGE.
 
-from itertools import chain
 from json import dumps, loads
 import re
 
@@ -35,12 +34,15 @@ from ..common import NotifyFormat, NotifyImageSize, NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
 from ..url import PrivacyMode
-from ..utils.parse import parse_bool, parse_list
+from ..utils.parse import parse_bool, parse_list, url_decode
 from .base import NotifyBase
 
 IS_CHANNEL = re.compile(r"^#(?P<name>[A-Za-z0-9_-]+)$")
 IS_USER = re.compile(r"^@(?P<name>[A-Za-z0-9._-]+)$")
 IS_ROOM_ID = re.compile(r"^(?P<name>[A-Za-z0-9]+)$")
+
+# A webhook has two parts
+IS_WEBHOOK = re.compile(r"[A-Za-z0-9]+/[A-Za-z0-9]+")
 
 # Extend HTTP Error Messages
 RC_HTTP_ERROR_MAP = {
@@ -354,55 +356,38 @@ class NotifyRocketChat(NotifyBase):
             "mode": self.mode,
         }
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
         # Determine Authentication
-        if self.mode in (RocketChatAuthMode.BASIC, RocketChatAuthMode.TOKEN):
-            auth = "{user}:{password}@".format(
-                user=NotifyRocketChat.quote(self.user, safe=""),
-                password=self.pprint(
-                    self.password, privacy, mode=PrivacyMode.Secret, safe=""
-                ),
+        user, password = self.user, self.password
+        if self.mode == RocketChatAuthMode.WEBHOOK:
+            webhook = self.pprint(
+                self.webhook, privacy, mode=PrivacyMode.Secret, quote=False
             )
+            if not IS_WEBHOOK.fullmatch(self.webhook):
+                # Only a webhook in its usual form is found ahead of the host
+                params["webhook"] = webhook
 
-        else:
-            auth = "{user}{webhook}@".format(
-                user=(
-                    "{}:".format(NotifyRocketChat.quote(self.user, safe=""))
-                    if self.user
-                    else ""
-                ),
-                webhook=self.pprint(
-                    self.webhook, privacy, mode=PrivacyMode.Secret, safe=""
-                ),
-            )
+            elif self.user:
+                password = webhook
 
-        default_port = 443 if self.secure else 80
-        return "{schema}://{auth}{hostname}{port}/{targets}/?{params}".format(
-            schema=self.secure_protocol if self.secure else self.protocol,
-            auth=auth,
-            # never encode hostname since we're expecting it to be a valid one
-            hostname=self.host,
-            port=(
-                ""
-                if self.port is None or self.port == default_port
-                else f":{self.port}"
-            ),
-            targets="/".join(
-                [
-                    NotifyRocketChat.quote(x, safe="@#")
-                    for x in chain(
-                        # Channels are prefixed with a pound/hashtag symbol
-                        [f"#{x}" for x in self.channels],
-                        # Rooms are as is
-                        self.rooms,
-                        # Users
-                        [f"@{x}" for x in self.users],
-                    )
-                ]
-            ),
-            params=NotifyRocketChat.urlencode(params),
+            else:
+                user, password = webhook, None
+
+        # Return our constructed URL
+        return self.construct_url(
+            user=user,
+            password=password,
+            host=self.host,
+            port=self.port,
+            targets=[
+                # Channels are prefixed with a pound/hashtag symbol
+                *(f"#{x}" for x in self.channels),
+                # Rooms are as is
+                *self.rooms,
+                # Users
+                *(f"@{x}" for x in self.users),
+            ],
+            params=params,
+            privacy=privacy,
         )
 
     def __len__(self):
@@ -689,11 +674,12 @@ class NotifyRocketChat(NotifyBase):
                     "data", {"userId": None}
                 ).get("userId")
 
-        except (AttributeError, TypeError, ValueError):
+        except (AttributeError, RecursionError, TypeError, ValueError):
             # Our response was not the JSON type we had expected it to be
             # - ValueError = r.content is Unparsable
             # - TypeError = r.content is None
             # - AttributeError = r is None
+            # - RecursionError = r.content is nested too deeply
             self.logger.debug(
                 "Failed to parse Rocket.Chat JSON response; body: %r",
                 (r.content or b"")[:2000],
@@ -778,9 +764,8 @@ class NotifyRocketChat(NotifyBase):
             # rocket://webhook@host
             # rocket://user:webhook@host
             match = re.match(
-                r"^\s*(?P<schema>[^:]+://)((?P<user>[^:]+):)?"
-                r"(?P<webhook>[a-z0-9]+(/|%2F)"
-                r"[a-z0-9]+)\@(?P<url>.+)$",
+                r"^\s*(?P<schema>[^:]+://)((?P<user>[^:@]+):)?"
+                r"(?P<webhook>[^:@]+)\@(?P<url>.+)$",
                 url,
                 re.I,
             )
@@ -788,6 +773,11 @@ class NotifyRocketChat(NotifyBase):
         except TypeError:
             # Not a string
             return None
+
+        # A webhook is always two parts with a slash between them
+        webhook = url_decode(match.group("webhook")) if match else ""
+        if not IS_WEBHOOK.fullmatch(webhook):
+            match = None
 
         if match:
             # Re-assemble our URL without the webhook
@@ -808,20 +798,17 @@ class NotifyRocketChat(NotifyBase):
 
         if match:
             # store our webhook
-            results["webhook"] = NotifyRocketChat.unquote(
-                match.group("webhook")
-            )
+            results["webhook"] = webhook
 
             # Take on the password too in the event we're in basic mode
-            # We do not unquote() as this is done at a later state
-            results["password"] = match.group("webhook")
+            results["password"] = results["webhook"]
 
         # Apply our targets
         results["targets"] = NotifyRocketChat.split_path(results["fullpath"])
 
         # The user may have forced the mode
         if "mode" in results["qsd"] and len(results["qsd"]["mode"]):
-            results["mode"] = NotifyRocketChat.unquote(results["qsd"]["mode"])
+            results["mode"] = results["qsd"]["mode"]
 
         # avatar icon
         if "avatar" in results["qsd"] and len(results["qsd"]["avatar"]):
@@ -829,9 +816,7 @@ class NotifyRocketChat(NotifyBase):
 
         # The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifyRocketChat.parse_list(
-                results["qsd"]["to"]
-            )
+            results["targets"] += parse_list(results["qsd"]["to"])
 
         if match and "mode" in results:
             # What came before the @ was kept as both a webhook and a
@@ -844,8 +829,6 @@ class NotifyRocketChat(NotifyBase):
 
         # The 'webhook' over-ride (if specified)
         if "webhook" in results["qsd"] and len(results["qsd"]["webhook"]):
-            results["webhook"] = NotifyRocketChat.unquote(
-                results["qsd"]["webhook"]
-            )
+            results["webhook"] = results["qsd"]["webhook"]
 
         return results

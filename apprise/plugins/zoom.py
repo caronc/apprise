@@ -9,9 +9,9 @@
 # 1. Redistributions of source code must retain the above copyright notice,
 #    this list of conditions and the following disclaimer.
 #
-# 2. Redistributions in binary form must reproduce the above copyright
-#    notice, this list of conditions and the following disclaimer in the
-#    documentation and/or other materials provided with the distribution.
+# 2. Redistributions in binary form must reproduce the above copyright notice,
+#    this list of conditions and the following disclaimer in the documentation
+#    and/or other materials provided with the distribution.
 #
 # THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
 # AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
@@ -64,6 +64,7 @@ import requests
 from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..url import PrivacyMode
 from ..utils.parse import parse_choice, validate_regex
 from .base import NotifyBase
 
@@ -128,6 +129,9 @@ class NotifyZoom(NotifyBase):
     # combined payload must stay within body_maxlen.  Setting this flag
     # ensures Apprise enforces the combined limit across both modes.
     overflow_amalgamate_title = True
+
+    # A colon and a space join the title and body
+    overflow_buffer = 2
 
     # Define object URL templates
     templates = ("{schema}://{webhook_id}/{token}",)
@@ -331,13 +335,14 @@ class NotifyZoom(NotifyBase):
 
         # Always include mode so the round-trip is stable
         params = {"mode": self.mode}
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
 
-        return "{schema}://{webhook_id}/{token}/?{params}".format(
-            schema=self.secure_protocol,
-            webhook_id=self.pprint(self.webhook_id, privacy, safe=""),
-            token=self.pprint(self.token, privacy, safe=""),
-            params=NotifyZoom.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            host=self.pprint(self.webhook_id, privacy, quote=False),
+            targets=self.token,
+            target_privacy=PrivacyMode.Outer,
+            params=params,
+            privacy=privacy,
         )
 
     @staticmethod
@@ -349,20 +354,20 @@ class NotifyZoom(NotifyBase):
             return results
 
         # The host holds the webhook ID
-        results["webhook_id"] = NotifyZoom.unquote(results["host"])
+        results["webhook_id"] = results["host"]
 
         # The first path segment carries the verification token
         path = NotifyZoom.split_path(results["fullpath"])
         if path:
-            results["token"] = NotifyZoom.unquote(path.pop(0))
+            results["token"] = path.pop(0)
 
         # Support ?token= override (useful with native URLs)
         if "token" in results["qsd"] and results["qsd"]["token"]:
-            results["token"] = NotifyZoom.unquote(results["qsd"]["token"])
+            results["token"] = results["qsd"]["token"]
 
         # Support ?mode= parameter
         if "mode" in results["qsd"] and results["qsd"]["mode"]:
-            results["mode"] = NotifyZoom.unquote(results["qsd"]["mode"])
+            results["mode"] = results["qsd"]["mode"]
 
         return results
 

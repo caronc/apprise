@@ -95,6 +95,7 @@ import requests
 from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..url import PrivacyMode
 from ..utils.parse import is_hostname, is_ipaddr, parse_choice, validate_regex
 from .base import NotifyBase
 
@@ -293,7 +294,7 @@ class LametricSound:
         ("positive6", "positive06", "pos06", "p6", "++++++"),
     )
     STATISTIC = (LametricSoundCategory.NOTIFICATIONS, ("statistic", "stat"))
-    THUNDER = (LametricSoundCategory.NOTIFICATIONS, "thunder")
+    THUNDER = (LametricSoundCategory.NOTIFICATIONS, ("thunder",))
     WATER01 = (LametricSoundCategory.NOTIFICATIONS, ("water1", "water01"))
     WATER02 = (LametricSoundCategory.NOTIFICATIONS, ("water2", "water02"))
     WIN01 = (LametricSoundCategory.NOTIFICATIONS, ("win", "win01", "win1"))
@@ -349,7 +350,7 @@ LAMETRIC_SOUNDS = (
     LametricSound.POSITIVE03,
     LametricSound.POSITIVE04,
     LametricSound.POSITIVE05,
-    LametricSound.POSITIVE01,
+    LametricSound.POSITIVE06,
     LametricSound.STATISTIC,
     LametricSound.THUNDER,
     LametricSound.WATER02,
@@ -359,6 +360,12 @@ LAMETRIC_SOUNDS = (
     LametricSound.WIN01,
     LametricSound.WIN02,
 )
+
+# Every sound name and alias, pointing to its sound. The order above decides
+# which sound a shortened name (such as 'alarm') plays
+LAMETRIC_SOUND_MAP = {
+    name: sound for sound in LAMETRIC_SOUNDS for name in sound[1]
+}
 
 
 class NotifyLametric(NotifyBase):
@@ -648,26 +655,16 @@ class NotifyLametric(NotifyBase):
 
         self.sound = None
         if isinstance(sound, str):
-            # If sound is set, get it's match
-            self.sound = self.sound_lookup(sound.strip().lower())
+            # If sound is set, get it's match; all of the names are compared
+            # at once, so that 'win' is not taken for 'wind'
+            self.sound = LAMETRIC_SOUND_MAP.get(
+                parse_choice(sound, LAMETRIC_SOUND_MAP)
+            )
             if self.sound is None:
                 self.logger.warning(
                     f"An invalid LaMetric sound ({sound}) was specified."
                 )
         return
-
-    @staticmethod
-    def sound_lookup(lookup):
-        """A simple match function that takes string and returns the
-        LametricSound object it was found in."""
-
-        for x in LAMETRIC_SOUNDS:
-            if parse_choice(lookup, x[1]):
-                # We're done
-                return x
-
-        # No match was found
-        return None
 
     def _cloud_notification_payload(self, body, notify_type, headers):
         """Return URL and payload for cloud directed requests."""
@@ -916,23 +913,22 @@ class NotifyLametric(NotifyBase):
             "mode": self.mode,
         }
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
         if self.icon:
             # Assign our icon IF one was specified
             params["icon"] = self.icon
 
         if self.mode == LametricMode.CLOUD:
-            # Upstream/LaMetric App Return
-            return "{schema}://{token}@{app_id}/{app_ver}/?{params}".format(
+            # Return our constructed URL
+            return self.construct_url(
+                # Upstream/LaMetric App Return
                 schema=self.protocol,
-                token=self.pprint(
-                    self.lametric_app_access_token, privacy, safe=""
+                user=self.pprint(
+                    self.lametric_app_access_token, privacy, quote=False
                 ),
-                app_id=self.pprint(self.lametric_app_id, privacy, safe=""),
-                app_ver=NotifyLametric.quote(self.lametric_app_ver, safe=""),
-                params=NotifyLametric.urlencode(params),
+                host=self.pprint(self.lametric_app_id, privacy, quote=False),
+                targets=self.lametric_app_ver,
+                params=params,
+                privacy=privacy,
             )
 
         #
@@ -952,30 +948,23 @@ class NotifyLametric(NotifyBase):
             # The first element of our tuple is always the id
             params["sound"] = self.sound[1][0]
 
-        if self.user:
-            # Write an explicit user before the API key.
-            auth = "{user}:{apikey}@".format(
-                user=NotifyLametric.quote(self.user, safe=""),
-                apikey=self.pprint(self.lametric_apikey, privacy, safe=""),
-            )
-        else:  # self.apikey is set
-            auth = "{apikey}@".format(
-                apikey=self.pprint(self.lametric_apikey, privacy, safe=""),
-            )
+        # Our API key is the password, or the user if there is none
+        login = (
+            {"user": self.user, "password": self.lametric_apikey}
+            if self.user
+            else {
+                "user": self.pprint(self.lametric_apikey, privacy, quote=False)
+            }
+        )
 
-        # Local Return
-        return "{schema}://{auth}{hostname}{port}/?{params}".format(
-            schema=self.secure_protocol if self.secure else self.protocol,
-            auth=auth,
-            # never encode hostname since we're expecting it to be a valid one
-            hostname=self.host,
-            port=(
-                ""
-                if self.port is None
-                or self.port == self.template_tokens["port"]["default"]
-                else f":{self.port}"
-            ),
-            params=NotifyLametric.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            **login,
+            password_privacy=PrivacyMode.Outer,
+            host=self.host,
+            port=self.port,
+            params=params,
+            privacy=privacy,
         )
 
     @staticmethod
@@ -996,51 +985,39 @@ class NotifyLametric(NotifyBase):
             results["password"] = results["user"]
             results["user"] = None
 
-        # Get unquoted entries
+        # Get our path entries
         entries = NotifyLametric.split_path(results["fullpath"])
 
         # Priority Handling
         if "priority" in results["qsd"] and results["qsd"]["priority"]:
-            results["priority"] = NotifyLametric.unquote(
-                results["qsd"]["priority"].strip().lower()
-            )
+            results["priority"] = results["qsd"]["priority"].strip().lower()
 
         # Icon Type
         if "icon" in results["qsd"] and results["qsd"]["icon"]:
-            results["icon"] = NotifyLametric.unquote(
-                results["qsd"]["icon"].strip().lower()
-            )
+            results["icon"] = results["qsd"]["icon"].strip().lower()
 
         # Icon Type
         if "icon_type" in results["qsd"] and results["qsd"]["icon_type"]:
-            results["icon_type"] = NotifyLametric.unquote(
-                results["qsd"]["icon_type"].strip().lower()
-            )
+            results["icon_type"] = results["qsd"]["icon_type"].strip().lower()
 
         # Sound
         if "sound" in results["qsd"] and results["qsd"]["sound"]:
-            results["sound"] = NotifyLametric.unquote(
-                results["qsd"]["sound"].strip().lower()
-            )
+            results["sound"] = results["qsd"]["sound"].strip().lower()
 
         # API Key (Device Mode)
         if "apikey" in results["qsd"] and results["qsd"]["apikey"]:
             # Extract API Key from an argument
-            results["apikey"] = NotifyLametric.unquote(
-                results["qsd"]["apikey"]
-            )
+            results["apikey"] = results["qsd"]["apikey"]
 
         # App ID
         if "app" in results["qsd"] and results["qsd"]["app"]:
             # Extract the App ID from an argument
-            results["app_id"] = NotifyLametric.unquote(results["qsd"]["app"])
+            results["app_id"] = results["qsd"]["app"]
 
         # App Version
         if "app_ver" in results["qsd"] and results["qsd"]["app_ver"]:
             # Extract the App ID from an argument
-            results["app_ver"] = NotifyLametric.unquote(
-                results["qsd"]["app_ver"]
-            )
+            results["app_ver"] = results["qsd"]["app_ver"]
 
         elif entries:
             # Store our app id
@@ -1048,15 +1025,11 @@ class NotifyLametric(NotifyBase):
 
         if "token" in results["qsd"] and results["qsd"]["token"]:
             # Extract Application Access Token from an argument
-            results["app_token"] = NotifyLametric.unquote(
-                results["qsd"]["token"]
-            )
+            results["app_token"] = results["qsd"]["token"]
 
         # Mode override
         if "mode" in results["qsd"] and results["qsd"]["mode"]:
-            results["mode"] = NotifyLametric.unquote(
-                results["qsd"]["mode"].strip().lower()
-            )
+            results["mode"] = results["qsd"]["mode"].strip().lower()
         else:
             # We can try to detect the mode based on the validity of the
             # hostname. We can also scan the validity of the Application
@@ -1091,16 +1064,14 @@ class NotifyLametric(NotifyBase):
         if results["mode"] == LametricMode.DEVICE:
             # Device Mode Defaults
             if "apikey" not in results:
-                results["apikey"] = NotifyLametric.unquote(results["password"])
+                results["apikey"] = results["password"]
 
         else:
             # CLOUD Mode Defaults
             if "app_id" not in results:
-                results["app_id"] = NotifyLametric.unquote(results["host"])
+                results["app_id"] = results["host"]
             if "app_token" not in results:
-                results["app_token"] = NotifyLametric.unquote(
-                    results["password"]
-                )
+                results["app_token"] = results["password"]
 
             # The cloud has no host of our own; the host was the app id,
             # and reporting both would read it twice

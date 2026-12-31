@@ -27,7 +27,6 @@
 
 from __future__ import annotations
 
-from itertools import chain
 from typing import Any
 
 try:
@@ -46,7 +45,6 @@ except ImportError:
 from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
-from ..url import PrivacyMode
 from ..utils.parse import is_phone_no, parse_phone_no
 from .base import NotifyBase
 
@@ -130,7 +128,7 @@ class NotifySMPP(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Target Phone Numbers"),
                 "type": "list:string",
                 "required": True,
             },
@@ -198,25 +196,10 @@ class NotifySMPP(NotifyBase):
     def url(self, privacy=False, *args, **kwargs):
         """Returns the URL built dynamically based on specified arguments."""
 
-        params = self.url_parameters(privacy=privacy, *args, **kwargs)
-
-        return (
-            "{schema}://{user}:{password}@{host}/{source}/{targets}/?{params}"
-        ).format(
-            schema=self.secure_protocol if self.secure else self.protocol,
-            user=NotifySMPP.quote(self.user, safe=""),
-            password=self.pprint(
-                self.password, privacy, mode=PrivacyMode.Secret, safe=""
-            ),
-            host=f"{self.host}:{self.port}" if self.port else self.host,
-            source=self.source,
-            targets="/".join(
-                [
-                    NotifySMPP.quote(t, safe="")
-                    for t in chain(self.targets, self._invalid_targets)
-                ]
-            ),
-            params=self.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            targets=[self.source, *self.targets, *self._invalid_targets],
+            privacy=privacy,
         )
 
     def __len__(self):
@@ -336,17 +319,17 @@ class NotifySMPP(NotifyBase):
         # targets this way too.
         # The 'from' makes it easier to use yaml configuration
         if "from" in results["qsd"] and len(results["qsd"]["from"]):
-            results["source"] = NotifySMPP.unquote(results["qsd"]["from"])
+            results["source"] = results["qsd"]["from"]
 
             # hostname will also be a target in this case
             results["targets"] = [
-                *NotifySMPP.parse_phone_no(results["host"]),
+                *parse_phone_no(results["host"]),
                 *NotifySMPP.split_path(results["fullpath"]),
             ]
 
         else:
             # store our source
-            results["source"] = NotifySMPP.unquote(results["host"])
+            results["source"] = results["host"]
 
             # store targets
             results["targets"] = NotifySMPP.split_path(results["fullpath"])
@@ -354,36 +337,26 @@ class NotifySMPP(NotifyBase):
         # Support the 'to' variable so that we can support targets this way too
         # The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifySMPP.parse_phone_no(
-                results["qsd"]["to"]
-            )
+            results["targets"] += parse_phone_no(results["qsd"]["to"])
 
         results["targets"] = NotifySMPP.split_path(results["fullpath"])
 
         # Support the 'to' variable so that we can support targets this way too
         # 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifySMPP.parse_phone_no(
-                results["qsd"]["to"]
-            )
+            results["targets"] += parse_phone_no(results["qsd"]["to"])
 
         # store any additional payload extras defined
-        results["payload"] = {
-            NotifySMPP.unquote(x): NotifySMPP.unquote(y)
-            for x, y in results["qsd:"].items()
-        }
+        results["payload"] = results["qsd:"]
 
         # Add our GET parameters in the event the user wants to pass them
-        results["params"] = {
-            NotifySMPP.unquote(x): NotifySMPP.unquote(y)
-            for x, y in results["qsd-"].items()
-        }
+        results["params"] = results["qsd-"]
 
         # Support the 'from' and 'source' variable so that we can support
         # targets this way too.
         # 'from' makes it easier to use yaml configuration
         if "from" in results["qsd"] and len(results["qsd"]["from"]):
-            results["source"] = NotifySMPP.unquote(results["qsd"]["from"])
+            results["source"] = results["qsd"]["from"]
         elif results["targets"]:
             # from phone number is the first entry in the list otherwise
             results["source"] = results["targets"].pop(0)

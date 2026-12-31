@@ -50,7 +50,7 @@
 
 from __future__ import annotations
 
-from json import dumps, loads
+from json import dumps
 from typing import Any, Optional
 
 import requests
@@ -58,6 +58,8 @@ import requests
 from ..common import NotifyFormat, NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..url import PrivacyMode
+from ..utils.json import requests_json_payload
 from ..utils.parse import parse_choice, parse_list
 from .base import NotifyBase
 
@@ -176,7 +178,7 @@ class NotifyGorush(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Target Devices"),
                 "type": "list:string",
                 "required": True,
             },
@@ -399,15 +401,13 @@ class NotifyGorush(NotifyBase):
             # Mark our failure
             return False
 
-        try:
-            content = loads(r.content)
+        # Extract JSON Payload
+        content = requests_json_payload(r)
 
-        except (AttributeError, TypeError, ValueError):
-            # An empty or unreadable reply still means Gorush accepted it.
-            content = {}
-
+        # An empty or unreadable reply still means Gorush accepted it.
+        #
         # Gorush only lists failed devices, and only in its sync mode.
-        logs = content.get("logs") if isinstance(content, dict) else None
+        logs = content.get("logs")
         failed = [
             entry
             for entry in (logs if isinstance(logs, list) else [])
@@ -476,25 +476,15 @@ class NotifyGorush(NotifyBase):
         if self.badge is not None:
             params["badge"] = str(self.badge)
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
         # Append our data entries
-        params.update({f"+{k}": v for k, v in self.data_kwargs.items()})
+        params.update(self.url_kwargs("+", self.data_kwargs, privacy))
 
-        # Determine Authentication
-        auth = self.url_auth(privacy)
-
-        return "{schema}://{auth}{host}{port}/{targets}?{params}".format(
-            schema=self.secure_protocol if self.secure else self.protocol,
-            auth=auth,
-            # never encode hostname since we're expecting it to be a valid one
-            host=self.host,
-            port="" if not self.port else f":{self.port}",
-            targets="/".join(
-                self.pprint(t, privacy, safe="") for t in self.targets
-            ),
-            params=NotifyGorush.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            targets=self.targets,
+            target_privacy=PrivacyMode.Outer,
+            params=params,
+            privacy=privacy,
         )
 
     @staticmethod
@@ -510,21 +500,19 @@ class NotifyGorush(NotifyBase):
 
         # Support the ?to= argument
         if results["qsd"].get("to"):
-            results["targets"] += NotifyGorush.parse_list(results["qsd"]["to"])
+            results["targets"] += parse_list(results["qsd"]["to"])
 
         # mode= is an alias; platform= wins when both are given
         if results["qsd"].get("mode"):
-            results["platform"] = NotifyGorush.unquote(results["qsd"]["mode"])
+            results["platform"] = results["qsd"]["mode"]
 
         if results["qsd"].get("platform"):
-            results["platform"] = NotifyGorush.unquote(
-                results["qsd"]["platform"]
-            )
+            results["platform"] = results["qsd"]["platform"]
 
         # Read our remaining options
         for key in ("priority", "topic", "sound", "badge"):
             if results["qsd"].get(key):
-                results[key] = NotifyGorush.unquote(results["qsd"][key])
+                results[key] = results["qsd"][key]
 
         # Store our data entries
         results["data_kwargs"] = results["qsd+"]

@@ -5,9 +5,9 @@
 #
 msgid ""
 msgstr ""
-"Project-Id-Version: apprise 2.4.0\n"
+"Project-Id-Version: apprise 2.5.0\n"
 "Report-Msgid-Bugs-To: lead2gold@gmail.com\n"
-"POT-Creation-Date: 2026-12-05 23:13-0500\n"
+"POT-Creation-Date: 2026-12-30 20:02-0500\n"
 "PO-Revision-Date: 2026-09-25 12:00-0400\n"
 "Last-Translator: Chris Caron <lead2gold@gmail.com>\n"
 "Language: pt\n"
@@ -18,247 +18,294 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Generated-By: Babel 2.19.0\n"
 
-#: apprise/attachment/base.py:98 apprise/url.py:160
+#: apprise/attachment/base.py:114 apprise/url.py:171
 msgid "Verify SSL"
 msgstr "Verificar o SSL"
 
-#: apprise/url.py:170
+#: apprise/url.py:181
 msgid "Follow Redirects"
 msgstr "Seguir os redirecionamentos"
 
-#: apprise/url.py:180
+#: apprise/url.py:191
 msgid "Socket Read Timeout"
 msgstr "Tempo limite de leitura do socket"
 
-#: apprise/url.py:194
+#: apprise/url.py:205
 msgid "Socket Connect Timeout"
 msgstr "Tempo limite de ligação do socket"
 
-#: apprise/attachment/base.py:84
+#: apprise/attachment/base.py:100
 msgid "Cache Age"
 msgstr "Idade da cache"
 
-#: apprise/attachment/base.py:90
+#: apprise/attachment/base.py:106
 msgid "Forced Mime Type"
 msgstr "Tipo MIME forçado"
 
-#: apprise/attachment/base.py:94
+#: apprise/attachment/base.py:110
 msgid "Forced File Name"
 msgstr "Nome de ficheiro forçado"
 
-#: apprise/attachment/file.py:41 apprise/config/file.py:41
+#: apprise/attachment/file.py:43 apprise/config/file.py:42
 msgid "Local File"
 msgstr "Ficheiro local"
 
-#: apprise/attachment/http.py:56 apprise/config/http.py:56
+#: apprise/attachment/http.py:50 apprise/config/http.py:60
 msgid "Web Based"
 msgstr "Baseado na web"
 
-#: apprise/attachment/memory.py:46 apprise/config/memory.py:37
+#: apprise/attachment/memory.py:47 apprise/config/memory.py:37
 msgid "Memory"
 msgstr "Memória"
 
-#: apprise/plugins/__init__.py:282
+#: apprise/plugins/__init__.py:291
 msgid "Schema"
 msgstr "Esquema"
 
-#: apprise/plugins/__init__.py:421
+#: apprise/plugins/__init__.py:469
 msgid "No dependencies."
 msgstr "Sem dependências."
 
-#: apprise/plugins/__init__.py:424
+#: apprise/plugins/__init__.py:472
 msgid "Packages are required to function."
 msgstr "São necessários pacotes para funcionar."
 
-#: apprise/plugins/__init__.py:428
+#: apprise/plugins/__init__.py:476
 msgid "Packages are recommended to improve functionality."
 msgstr "Recomendam-se pacotes para melhorar a funcionalidade."
 
-#: apprise/plugins/acs.py:129 apprise/plugins/brevo.py:166
-#: apprise/plugins/groundmail.py:151 apprise/plugins/mailersend.py:135
-#: apprise/plugins/postmark.py:124 apprise/plugins/resend.py:114
-#: apprise/plugins/sendgrid.py:124
+#: apprise/plugins/acs.py:137 apprise/plugins/brevo.py:179
+#: apprise/plugins/groundmail.py:159 apprise/plugins/mailersend.py:135
+#: apprise/plugins/postmark.py:131 apprise/plugins/resend.py:122
+#: apprise/plugins/sendgrid.py:124 apprise/plugins/sequenzy.py:133
 msgid "Source Email"
 msgstr "Correio eletrónico de origem"
 
-#: apprise/plugins/acs.py:134 apprise/plugins/flock.py:100
-#: apprise/plugins/twitter.py:176
+#: apprise/plugins/acs.py:142 apprise/plugins/flock.py:100
+#: apprise/plugins/twitter.py:178
 msgid "Access Key"
 msgstr "Chave de acesso"
 
-#: apprise/plugins/acs.py:141 apprise/plugins/amqp/base.py:163
-#: apprise/plugins/apprise_api.py:125 apprise/plugins/bark.py:174
+#: apprise/plugins/acs.py:149 apprise/plugins/amqp/base.py:162
+#: apprise/plugins/apprise_api.py:131 apprise/plugins/bark.py:174
 #: apprise/plugins/betterstack.py:152 apprise/plugins/cups.py:132
-#: apprise/plugins/custom_form.py:140 apprise/plugins/custom_json.py:122
-#: apprise/plugins/custom_xml.py:122 apprise/plugins/emby.py:86
-#: apprise/plugins/enigma2.py:110 apprise/plugins/evolution.py:128
-#: apprise/plugins/flowtriq.py:119 apprise/plugins/fluxer.py:187
-#: apprise/plugins/goalert.py:151 apprise/plugins/gorush.py:154
-#: apprise/plugins/gotify.py:130 apprise/plugins/growl.py:142
-#: apprise/plugins/home_assistant.py:123 apprise/plugins/humhub.py:139
-#: apprise/plugins/infobip.py:122 apprise/plugins/ipp.py:170
-#: apprise/plugins/irc/base.py:118 apprise/plugins/kodi.py:95
-#: apprise/plugins/lametric.py:461 apprise/plugins/mastodon.py:189
-#: apprise/plugins/matrix/base.py:295 apprise/plugins/mattermost.py:162
-#: apprise/plugins/misskey.py:118 apprise/plugins/mqtt.py:154
-#: apprise/plugins/nextcloud.py:116 apprise/plugins/nextcloudtalk.py:102
+#: apprise/plugins/custom_form.py:139 apprise/plugins/custom_json.py:121
+#: apprise/plugins/custom_xml.py:121 apprise/plugins/emby.py:85
+#: apprise/plugins/enigma2.py:108 apprise/plugins/evolution.py:129
+#: apprise/plugins/flowtriq.py:119 apprise/plugins/fluxer.py:190
+#: apprise/plugins/goalert.py:152 apprise/plugins/gorush.py:156
+#: apprise/plugins/gotify.py:131 apprise/plugins/growl.py:142
+#: apprise/plugins/home_assistant.py:155 apprise/plugins/humhub.py:137
+#: apprise/plugins/infobip.py:123 apprise/plugins/ipp.py:170
+#: apprise/plugins/irc/base.py:116 apprise/plugins/kodi.py:98
+#: apprise/plugins/lametric.py:469 apprise/plugins/mastodon.py:193
+#: apprise/plugins/matrix/base.py:305 apprise/plugins/mattermost.py:166
+#: apprise/plugins/misskey.py:118 apprise/plugins/mqtt.py:153
+#: apprise/plugins/nextcloud.py:115 apprise/plugins/nextcloudtalk.py:105
 #: apprise/plugins/notica.py:126 apprise/plugins/notifico.py:167
-#: apprise/plugins/ntfy.py:210 apprise/plugins/onebot.py:137
+#: apprise/plugins/ntfy.py:224 apprise/plugins/onebot.py:138
 #: apprise/plugins/opsimate.py:189 apprise/plugins/parseplatform.py:95
-#: apprise/plugins/pinglet.py:144 apprise/plugins/pushdeer.py:76
-#: apprise/plugins/pushjet.py:72 apprise/plugins/revolt.py:145
-#: apprise/plugins/rocketchat.py:121 apprise/plugins/rsyslog.py:181
-#: apprise/plugins/signal_api.py:124 apprise/plugins/smseagle.py:137
-#: apprise/plugins/sogs.py:209 apprise/plugins/sparetext.py:204
-#: apprise/plugins/synology.py:89 apprise/plugins/teltonika.py:124
-#: apprise/plugins/vikunja.py:255 apprise/plugins/waha.py:160
-#: apprise/plugins/workflows.py:139 apprise/plugins/xmatters.py:130
-#: apprise/plugins/xmpp/base.py:102
+#: apprise/plugins/pingaling.py:111 apprise/plugins/pinglet.py:144
+#: apprise/plugins/pushdeer.py:78 apprise/plugins/pushjet.py:72
+#: apprise/plugins/revolt.py:151 apprise/plugins/rocketchat.py:123
+#: apprise/plugins/rsyslog.py:181 apprise/plugins/signal_api.py:124
+#: apprise/plugins/smseagle.py:136 apprise/plugins/sogs.py:210
+#: apprise/plugins/sparetext.py:205 apprise/plugins/synology.py:89
+#: apprise/plugins/teltonika.py:125 apprise/plugins/vikunja.py:255
+#: apprise/plugins/waha.py:162 apprise/plugins/workflows.py:140
+#: apprise/plugins/xmatters.py:129 apprise/plugins/xmpp/base.py:101
 msgid "Hostname"
 msgstr "Nome do anfitrião"
 
-#: apprise/plugins/acs.py:146 apprise/plugins/brevo.py:171
-#: apprise/plugins/email/base.py:170 apprise/plugins/groundmail.py:156
-#: apprise/plugins/mailersend.py:140 apprise/plugins/mailgun.py:151
-#: apprise/plugins/office365.py:283 apprise/plugins/one_signal.py:126
-#: apprise/plugins/pingram.py:190 apprise/plugins/postmark.py:129
+#: apprise/plugins/acs.py:154 apprise/plugins/brevo.py:184
+#: apprise/plugins/email/base.py:184 apprise/plugins/groundmail.py:164
+#: apprise/plugins/mailersend.py:140 apprise/plugins/mailgun.py:156
+#: apprise/plugins/office365.py:294 apprise/plugins/one_signal.py:125
+#: apprise/plugins/pingram.py:192 apprise/plugins/postmark.py:136
 #: apprise/plugins/pushbullet.py:101 apprise/plugins/pushsafer.py:375
-#: apprise/plugins/resend.py:119 apprise/plugins/sendgrid.py:129
-#: apprise/plugins/sendpulse.py:136 apprise/plugins/slack.py:290
-#: apprise/plugins/threema.py:106
+#: apprise/plugins/resend.py:127 apprise/plugins/sendgrid.py:129
+#: apprise/plugins/sendpulse.py:144 apprise/plugins/sequenzy.py:138
+#: apprise/plugins/slack.py:292 apprise/plugins/threema.py:108
+#: apprise/plugins/unlimitedmessaging.py:152
 msgid "Target Email"
 msgstr "Correio eletrónico de destino"
 
-#: apprise/plugins/acs.py:151 apprise/plugins/africas_talking.py:161
-#: apprise/plugins/amqp/base.py:183 apprise/plugins/aprs.py:191
-#: apprise/plugins/awswhatsapp.py:170 apprise/plugins/bale.py:117
-#: apprise/plugins/bark.py:200 apprise/plugins/brevo.py:176
-#: apprise/plugins/bulksms.py:148 apprise/plugins/bulkvs.py:111
-#: apprise/plugins/burstsms.py:138 apprise/plugins/callmebot.py:229
-#: apprise/plugins/clickatell.py:94 apprise/plugins/clicksend.py:113
-#: apprise/plugins/cliq.py:191 apprise/plugins/cm.py:158
-#: apprise/plugins/d7networks.py:111 apprise/plugins/dapnet.py:139
-#: apprise/plugins/dingtalk.py:123 apprise/plugins/eight00com.py:129
-#: apprise/plugins/email/base.py:175 apprise/plugins/evolution.py:151
-#: apprise/plugins/exotel.py:192 apprise/plugins/fcm/__init__.py:169
-#: apprise/plugins/flock.py:126 apprise/plugins/fortysixelks.py:112
-#: apprise/plugins/gorush.py:179 apprise/plugins/groundmail.py:161
-#: apprise/plugins/gupshup.py:144 apprise/plugins/home_assistant.py:154
-#: apprise/plugins/httpsms.py:98 apprise/plugins/humhub.py:150
-#: apprise/plugins/infobip.py:134 apprise/plugins/instagram.py:152
-#: apprise/plugins/irc/base.py:150 apprise/plugins/join.py:173
-#: apprise/plugins/kakaotalk.py:185 apprise/plugins/kaleyra.py:196
-#: apprise/plugins/kavenegar.py:136 apprise/plugins/kook.py:179
-#: apprise/plugins/line.py:94 apprise/plugins/mailersend.py:145
-#: apprise/plugins/mailgun.py:156 apprise/plugins/mastodon.py:211
-#: apprise/plugins/matrix/base.py:340 apprise/plugins/mattermost.py:196
-#: apprise/plugins/max.py:194 apprise/plugins/messagebird.py:100
-#: apprise/plugins/mobilemessage.py:145 apprise/plugins/mqtt.py:180
-#: apprise/plugins/msg91.py:124 apprise/plugins/nextcloud.py:148
-#: apprise/plugins/nextcloudtalk.py:135 apprise/plugins/nextmsg.py:145
-#: apprise/plugins/nostr/base.py:247 apprise/plugins/notifiarr.py:108
-#: apprise/plugins/notifyre.py:144 apprise/plugins/ntfy.py:240
-#: apprise/plugins/octopush.py:154 apprise/plugins/office365.py:288
-#: apprise/plugins/one_signal.py:143 apprise/plugins/onebot.py:167
-#: apprise/plugins/opush.py:157 apprise/plugins/pingram.py:206
-#: apprise/plugins/plivo.py:118 apprise/plugins/postmark.py:134
-#: apprise/plugins/pushbullet.py:106 apprise/plugins/pushed.py:108
-#: apprise/plugins/pushover.py:399 apprise/plugins/pushplus.py:312
-#: apprise/plugins/pushsafer.py:380 apprise/plugins/pushy.py:98
-#: apprise/plugins/reddit.py:173 apprise/plugins/resend.py:124
-#: apprise/plugins/revolt.py:169 apprise/plugins/ringcentral.py:225
-#: apprise/plugins/rocketchat.py:168 apprise/plugins/sendgrid.py:134
-#: apprise/plugins/sendpulse.py:141 apprise/plugins/serwersms.py:162
-#: apprise/plugins/seven.py:89 apprise/plugins/sfr.py:114
-#: apprise/plugins/signal_api.py:165 apprise/plugins/simplepush.py:195
-#: apprise/plugins/sinch.py:141 apprise/plugins/slack.py:307
-#: apprise/plugins/smpp.py:133 apprise/plugins/smsc.py:157
-#: apprise/plugins/smseagle.py:174 apprise/plugins/smsmanager.py:120
-#: apprise/plugins/smstunnel.py:136 apprise/plugins/sns.py:172
-#: apprise/plugins/sparetext.py:237 apprise/plugins/taskade.py:129
-#: apprise/plugins/telegram.py:609 apprise/plugins/telesign.py:150
-#: apprise/plugins/telnyx.py:108 apprise/plugins/teltonika.py:153
-#: apprise/plugins/textbee.py:200 apprise/plugins/threema.py:116
-#: apprise/plugins/trigv.py:162 apprise/plugins/twilio.py:182
-#: apprise/plugins/twist.py:124 apprise/plugins/twitter.py:194
-#: apprise/plugins/vapid/__init__.py:168 apprise/plugins/vikunja.py:284
-#: apprise/plugins/vk.py:145 apprise/plugins/voipms.py:109
-#: apprise/plugins/vonage.py:109 apprise/plugins/waha.py:195
-#: apprise/plugins/wechat.py:219 apprise/plugins/whapi.py:181
-#: apprise/plugins/whatsapp.py:167 apprise/plugins/wirepusher.py:138
-#: apprise/plugins/wxpusher.py:140 apprise/plugins/xmatters.py:155
-#: apprise/plugins/xmpp/base.py:135 apprise/plugins/zalo.py:125
-#: apprise/plugins/zulip.py:157
-msgid "Targets"
-msgstr "Destinos"
+#: apprise/plugins/acs.py:159 apprise/plugins/brevo.py:189
+#: apprise/plugins/email/base.py:189 apprise/plugins/groundmail.py:169
+#: apprise/plugins/mailersend.py:145 apprise/plugins/mailgun.py:161
+#: apprise/plugins/office365.py:299 apprise/plugins/postmark.py:141
+#: apprise/plugins/resend.py:132 apprise/plugins/sendgrid.py:134
+#: apprise/plugins/sendpulse.py:149 apprise/plugins/sequenzy.py:143
+#: apprise/plugins/ses.py:202 apprise/plugins/smtp2go.py:132
+#: apprise/plugins/sparkpost.py:183
+msgid "Target Emails"
+msgstr "Correios eletrónicos de destino"
 
-#: apprise/plugins/acs.py:174 apprise/plugins/brevo.py:195
-#: apprise/plugins/callmebot.py:264 apprise/plugins/email/base.py:246
-#: apprise/plugins/groundmail.py:195 apprise/plugins/mailersend.py:159
-#: apprise/plugins/mailgun.py:185 apprise/plugins/office365.py:308
-#: apprise/plugins/pingram.py:253 apprise/plugins/postmark.py:158
-#: apprise/plugins/resend.py:158 apprise/plugins/sendgrid.py:154
-#: apprise/plugins/sendpulse.py:171 apprise/plugins/ses.py:233
-#: apprise/plugins/smtp2go.py:144 apprise/plugins/sparkpost.py:202
+#: apprise/plugins/acs.py:182 apprise/plugins/brevo.py:213
+#: apprise/plugins/callmebot.py:264 apprise/plugins/email/base.py:260
+#: apprise/plugins/groundmail.py:203 apprise/plugins/mailersend.py:159
+#: apprise/plugins/mailgun.py:190 apprise/plugins/office365.py:319
+#: apprise/plugins/pingram.py:255 apprise/plugins/postmark.py:165
+#: apprise/plugins/resend.py:166 apprise/plugins/sendgrid.py:154
+#: apprise/plugins/sendpulse.py:179 apprise/plugins/sequenzy.py:177
+#: apprise/plugins/ses.py:246 apprise/plugins/smtp2go.py:151
+#: apprise/plugins/sparkpost.py:209
 msgid "Carbon Copy"
 msgstr "Cópia"
 
-#: apprise/plugins/acs.py:178 apprise/plugins/brevo.py:199
-#: apprise/plugins/email/base.py:250 apprise/plugins/groundmail.py:199
-#: apprise/plugins/mailersend.py:163 apprise/plugins/mailgun.py:189
-#: apprise/plugins/office365.py:312 apprise/plugins/pingram.py:257
-#: apprise/plugins/postmark.py:162 apprise/plugins/resend.py:162
-#: apprise/plugins/sendgrid.py:158 apprise/plugins/sendpulse.py:175
-#: apprise/plugins/ses.py:237 apprise/plugins/smtp2go.py:148
-#: apprise/plugins/sparkpost.py:206
+#: apprise/plugins/acs.py:186 apprise/plugins/brevo.py:217
+#: apprise/plugins/email/base.py:264 apprise/plugins/groundmail.py:207
+#: apprise/plugins/mailersend.py:163 apprise/plugins/mailgun.py:194
+#: apprise/plugins/office365.py:323 apprise/plugins/pingram.py:259
+#: apprise/plugins/postmark.py:169 apprise/plugins/resend.py:170
+#: apprise/plugins/sendgrid.py:158 apprise/plugins/sendpulse.py:183
+#: apprise/plugins/sequenzy.py:181 apprise/plugins/ses.py:250
+#: apprise/plugins/smtp2go.py:155 apprise/plugins/sparkpost.py:213
 msgid "Blind Carbon Copy"
 msgstr "Cópia oculta"
 
-#: apprise/plugins/acs.py:182 apprise/plugins/email/base.py:202
-#: apprise/plugins/groundmail.py:187 apprise/plugins/mailersend.py:167
-#: apprise/plugins/office365.py:316 apprise/plugins/pingram.py:239
-#: apprise/plugins/resend.py:150
+#: apprise/plugins/acs.py:190 apprise/plugins/email/base.py:216
+#: apprise/plugins/groundmail.py:195 apprise/plugins/mailersend.py:167
+#: apprise/plugins/office365.py:327 apprise/plugins/pingram.py:241
+#: apprise/plugins/resend.py:158 apprise/plugins/sequenzy.py:169
 msgid "Reply To"
 msgstr "Responder a"
+
+#: apprise/plugins/adafruitio.py:125 apprise/plugins/apprise_api.py:142
+#: apprise/plugins/bark.py:185 apprise/plugins/bluesky.py:126
+#: apprise/plugins/cups.py:142 apprise/plugins/custom_form.py:150
+#: apprise/plugins/custom_json.py:132 apprise/plugins/custom_xml.py:132
+#: apprise/plugins/emby.py:97 apprise/plugins/enigma2.py:119
+#: apprise/plugins/freemobile.py:79 apprise/plugins/gorush.py:167
+#: apprise/plugins/home_assistant.py:166 apprise/plugins/ipp.py:181
+#: apprise/plugins/jira.py:259 apprise/plugins/kodi.py:109
+#: apprise/plugins/lametric.py:480 apprise/plugins/matrix/base.py:316
+#: apprise/plugins/nextcloud.py:126 apprise/plugins/nextcloudtalk.py:116
+#: apprise/plugins/notica.py:136 apprise/plugins/notifico.py:177
+#: apprise/plugins/ntfy.py:234 apprise/plugins/opsgenie.py:257
+#: apprise/plugins/pushjet.py:89 apprise/plugins/rocketchat.py:134
+#: apprise/plugins/serwersms.py:131 apprise/plugins/signal_api.py:135
+#: apprise/plugins/smpp.py:95 apprise/plugins/sparetext.py:215
+#: apprise/plugins/synology.py:100 apprise/plugins/teltonika.py:136
+#: apprise/plugins/xmatters.py:139
+msgid "Username"
+msgstr "Nome de utilizador"
+
+#: apprise/plugins/adafruitio.py:131 apprise/plugins/africas_talking.py:149
+#: apprise/plugins/arabybot.py:124 apprise/plugins/brevo.py:172
+#: apprise/plugins/burstsms.py:110 apprise/plugins/callmebot.py:198
+#: apprise/plugins/clawdcall.py:118 apprise/plugins/clicksend.py:123
+#: apprise/plugins/dot.py:138 apprise/plugins/easysendsms.py:118
+#: apprise/plugins/evolution.py:123 apprise/plugins/exotel.py:215
+#: apprise/plugins/farazsms.py:139 apprise/plugins/fcm/__init__.py:141
+#: apprise/plugins/flowtriq.py:113 apprise/plugins/groundmail.py:152
+#: apprise/plugins/groundmail.py:190 apprise/plugins/gupshup.py:126
+#: apprise/plugins/httpsms.py:78 apprise/plugins/infobip.py:117
+#: apprise/plugins/jira.py:253 apprise/plugins/join.py:141
+#: apprise/plugins/kaleyra.py:180 apprise/plugins/kavenegar.py:116
+#: apprise/plugins/kumulos.py:89 apprise/plugins/mailersend.py:128
+#: apprise/plugins/mailgun.py:150 apprise/plugins/messagebird.py:79
+#: apprise/plugins/nextmsg.py:132 apprise/plugins/notifly.py:122
+#: apprise/plugins/notifyre.py:132 apprise/plugins/nowlark.py:148
+#: apprise/plugins/octopush.py:137 apprise/plugins/one_signal.py:114
+#: apprise/plugins/opsgenie.py:251 apprise/plugins/pagerduty.py:158
+#: apprise/plugins/pinglet.py:138 apprise/plugins/pingram.py:185
+#: apprise/plugins/postmark.py:125 apprise/plugins/prowl.py:123
+#: apprise/plugins/resend.py:115 apprise/plugins/resend.py:153
+#: apprise/plugins/selfping.py:98 apprise/plugins/sendgrid.py:117
+#: apprise/plugins/sequenzy.py:126 apprise/plugins/sequenzy.py:164
+#: apprise/plugins/seven.py:77 apprise/plugins/smsmanager.py:107
+#: apprise/plugins/smstunnel.py:123 apprise/plugins/smtp2go.py:126
+#: apprise/plugins/sparetext.py:224 apprise/plugins/sparkpost.py:177
+#: apprise/plugins/splunk.py:166 apprise/plugins/supabird.py:173
+#: apprise/plugins/techuluspush.py:98 apprise/plugins/telesign.py:137
+#: apprise/plugins/telnyx.py:88 apprise/plugins/textbee.py:187
+#: apprise/plugins/trigv.py:152 apprise/plugins/twilio.py:202
+#: apprise/plugins/vapid/__init__.py:206 apprise/plugins/vonage.py:104
+#: apprise/plugins/waha.py:173 apprise/plugins/wayvz.py:94
+#: apprise/plugins/wpush.py:158 apprise/plugins/xmatters.py:134
+msgid "API Key"
+msgstr "Chave da API"
+
+#: apprise/plugins/adafruitio.py:138 apprise/plugins/adafruitio.py:145
+#: apprise/plugins/amqp/base.py:182 apprise/plugins/bulksms.py:146
+#: apprise/plugins/callmebot.py:229 apprise/plugins/cliq.py:192
+#: apprise/plugins/fcm/__init__.py:166 apprise/plugins/flock.py:126
+#: apprise/plugins/home_assistant.py:186 apprise/plugins/humhub.py:148
+#: apprise/plugins/irc/base.py:148 apprise/plugins/jira.py:287
+#: apprise/plugins/join.py:173 apprise/plugins/kook.py:180
+#: apprise/plugins/mastodon.py:216 apprise/plugins/matrix/base.py:350
+#: apprise/plugins/mattermost.py:200 apprise/plugins/max.py:195
+#: apprise/plugins/mqtt.py:179 apprise/plugins/nextcloud.py:147
+#: apprise/plugins/one_signal.py:142 apprise/plugins/onebot.py:168
+#: apprise/plugins/opsgenie.py:285 apprise/plugins/opush.py:157
+#: apprise/plugins/pingram.py:208 apprise/plugins/pushbullet.py:106
+#: apprise/plugins/pushed.py:107 apprise/plugins/pushover.py:399
+#: apprise/plugins/pushplus.py:312 apprise/plugins/pushsafer.py:380
+#: apprise/plugins/pushy.py:98 apprise/plugins/rocketchat.py:170
+#: apprise/plugins/serwersms.py:161 apprise/plugins/signal_api.py:165
+#: apprise/plugins/simplepush.py:196 apprise/plugins/sinch.py:142
+#: apprise/plugins/slack.py:309 apprise/plugins/smseagle.py:174
+#: apprise/plugins/sns.py:171 apprise/plugins/tdcomms.py:167
+#: apprise/plugins/threema.py:118 apprise/plugins/twilio.py:182
+#: apprise/plugins/twist.py:123 apprise/plugins/unlimitedmessaging.py:157
+#: apprise/plugins/vapid/__init__.py:212 apprise/plugins/vikunja.py:284
+#: apprise/plugins/waha.py:197 apprise/plugins/wechat.py:220
+#: apprise/plugins/whapi.py:183 apprise/plugins/whatsapp.py:168
+#: apprise/plugins/wxpusher.py:154 apprise/plugins/xmatters.py:154
+#: apprise/plugins/xmpp/base.py:134 apprise/plugins/zulip.py:157
+msgid "Targets"
+msgstr "Destinos"
+
+#: apprise/plugins/adafruitio.py:157 apprise/plugins/callmebot.py:243
+#: apprise/plugins/cups.py:163 apprise/plugins/fcm/__init__.py:180
+#: apprise/plugins/fluxer.py:232 apprise/plugins/kook.py:200
+#: apprise/plugins/lametric.py:519 apprise/plugins/mattermost.py:235
+#: apprise/plugins/nostr/base.py:263 apprise/plugins/notifyre.py:159
+#: apprise/plugins/ntfy.py:310 apprise/plugins/office365.py:331
+#: apprise/plugins/pingram.py:236 apprise/plugins/revolt.py:202
+#: apprise/plugins/sns.py:203 apprise/plugins/sparetext.py:256
+#: apprise/plugins/vapid/__init__.py:250 apprise/plugins/vikunja.py:302
+#: apprise/plugins/webexteams.py:199 apprise/plugins/zoom.py:163
+msgid "Mode"
+msgstr "Modo"
+
+#: apprise/plugins/adafruitio.py:163
+msgid "Paid Account"
+msgstr "Conta paga"
 
 #: apprise/plugins/africas_talking.py:143
 msgid "App User Name"
 msgstr "Nome de utilizador da aplicação"
 
-#: apprise/plugins/africas_talking.py:149 apprise/plugins/brevo.py:159
-#: apprise/plugins/burstsms.py:111 apprise/plugins/callmebot.py:198
-#: apprise/plugins/clicksend.py:99 apprise/plugins/dot.py:136
-#: apprise/plugins/evolution.py:122 apprise/plugins/exotel.py:215
-#: apprise/plugins/fcm/__init__.py:144 apprise/plugins/flowtriq.py:113
-#: apprise/plugins/groundmail.py:144 apprise/plugins/groundmail.py:182
-#: apprise/plugins/gupshup.py:124 apprise/plugins/httpsms.py:78
-#: apprise/plugins/infobip.py:116 apprise/plugins/jira.py:237
-#: apprise/plugins/join.py:141 apprise/plugins/kaleyra.py:178
-#: apprise/plugins/kavenegar.py:116 apprise/plugins/kumulos.py:88
-#: apprise/plugins/mailersend.py:128 apprise/plugins/mailgun.py:145
-#: apprise/plugins/messagebird.py:79 apprise/plugins/nextmsg.py:132
-#: apprise/plugins/notifly.py:121 apprise/plugins/notifyre.py:131
-#: apprise/plugins/octopush.py:137 apprise/plugins/one_signal.py:115
-#: apprise/plugins/opsgenie.py:235 apprise/plugins/pagerduty.py:158
-#: apprise/plugins/pinglet.py:138 apprise/plugins/pingram.py:183
-#: apprise/plugins/postmark.py:118 apprise/plugins/prowl.py:122
-#: apprise/plugins/resend.py:107 apprise/plugins/resend.py:145
-#: apprise/plugins/sendgrid.py:117 apprise/plugins/seven.py:76
-#: apprise/plugins/smsmanager.py:107 apprise/plugins/smstunnel.py:122
-#: apprise/plugins/smtp2go.py:119 apprise/plugins/sparetext.py:223
-#: apprise/plugins/sparkpost.py:170 apprise/plugins/splunk.py:166
-#: apprise/plugins/techuluspush.py:98 apprise/plugins/telesign.py:136
-#: apprise/plugins/telnyx.py:88 apprise/plugins/textbee.py:186
-#: apprise/plugins/trigv.py:149 apprise/plugins/twilio.py:202
-#: apprise/plugins/vapid/__init__.py:162 apprise/plugins/vonage.py:81
-#: apprise/plugins/waha.py:171 apprise/plugins/wpush.py:158
-#: apprise/plugins/xmatters.py:135
-msgid "API Key"
-msgstr "Chave da API"
-
 #: apprise/plugins/africas_talking.py:156 apprise/plugins/fortysixelks.py:107
 msgid "Target Phone"
 msgstr "Telefone de destino"
+
+#: apprise/plugins/africas_talking.py:161 apprise/plugins/arabybot.py:138
+#: apprise/plugins/awswhatsapp.py:171 apprise/plugins/bulkvs.py:110
+#: apprise/plugins/burstsms.py:137 apprise/plugins/clawdcall.py:132
+#: apprise/plugins/clickatell.py:93 apprise/plugins/clicksend.py:137
+#: apprise/plugins/cm.py:159 apprise/plugins/d7networks.py:112
+#: apprise/plugins/easysendsms.py:140 apprise/plugins/eight00com.py:129
+#: apprise/plugins/evolution.py:152 apprise/plugins/exotel.py:192
+#: apprise/plugins/farazsms.py:160 apprise/plugins/fortysixelks.py:112
+#: apprise/plugins/gatewayapi.py:181 apprise/plugins/gupshup.py:146
+#: apprise/plugins/httpsms.py:98 apprise/plugins/infobip.py:135
+#: apprise/plugins/kaleyra.py:198 apprise/plugins/kavenegar.py:136
+#: apprise/plugins/messagebird.py:100 apprise/plugins/mobilemessage.py:145
+#: apprise/plugins/msg91.py:124 apprise/plugins/notifyre.py:145
+#: apprise/plugins/octopush.py:154 apprise/plugins/plivo.py:120
+#: apprise/plugins/ringcentral.py:226 apprise/plugins/seven.py:90
+#: apprise/plugins/sfr.py:114 apprise/plugins/smpp.py:131
+#: apprise/plugins/smsc.py:156 apprise/plugins/smsmanager.py:120
+#: apprise/plugins/smstunnel.py:137 apprise/plugins/sparetext.py:238
+#: apprise/plugins/telesign.py:151 apprise/plugins/telnyx.py:108
+#: apprise/plugins/teltonika.py:154 apprise/plugins/textbee.py:201
+#: apprise/plugins/voipms.py:109 apprise/plugins/vonage.py:132
+#: apprise/plugins/wayvz.py:115
+msgid "Target Phone Numbers"
+msgstr "Números de telefone de destino"
 
 #: apprise/plugins/africas_talking.py:177
 msgid "From"
@@ -268,355 +315,383 @@ msgstr "Remetente"
 msgid "SMS Mode"
 msgstr "Modo SMS"
 
-#: apprise/plugins/africas_talking.py:192 apprise/plugins/bulksms.py:181
-#: apprise/plugins/bulkvs.py:132 apprise/plugins/burstsms.py:173
-#: apprise/plugins/clicksend.py:131 apprise/plugins/cm.py:183
-#: apprise/plugins/d7networks.py:145 apprise/plugins/dapnet.py:168
-#: apprise/plugins/exotel.py:224 apprise/plugins/home_assistant.py:171
-#: apprise/plugins/jira.py:289 apprise/plugins/kaleyra.py:241
-#: apprise/plugins/mailgun.py:193 apprise/plugins/mastodon.py:256
-#: apprise/plugins/mobilemessage.py:182 apprise/plugins/octopush.py:174
-#: apprise/plugins/one_signal.py:190 apprise/plugins/opsgenie.py:314
-#: apprise/plugins/plivo.py:141 apprise/plugins/signal_api.py:187
-#: apprise/plugins/smseagle.py:213 apprise/plugins/smsmanager.py:153
-#: apprise/plugins/smtp2go.py:152 apprise/plugins/sparetext.py:266
-#: apprise/plugins/sparkpost.py:210 apprise/plugins/textbee.py:236
-#: apprise/plugins/twitter.py:219
+#: apprise/plugins/africas_talking.py:192 apprise/plugins/bulksms.py:179
+#: apprise/plugins/bulkvs.py:131 apprise/plugins/burstsms.py:176
+#: apprise/plugins/clicksend.py:155 apprise/plugins/cm.py:184
+#: apprise/plugins/d7networks.py:146 apprise/plugins/dapnet.py:168
+#: apprise/plugins/easysendsms.py:161 apprise/plugins/exotel.py:224
+#: apprise/plugins/farazsms.py:181 apprise/plugins/gatewayapi.py:214
+#: apprise/plugins/home_assistant.py:203 apprise/plugins/jira.py:305
+#: apprise/plugins/kaleyra.py:243 apprise/plugins/mailgun.py:198
+#: apprise/plugins/mastodon.py:261 apprise/plugins/mobilemessage.py:182
+#: apprise/plugins/octopush.py:174 apprise/plugins/one_signal.py:189
+#: apprise/plugins/opsgenie.py:330 apprise/plugins/plivo.py:143
+#: apprise/plugins/signal_api.py:187 apprise/plugins/smseagle.py:213
+#: apprise/plugins/smsmanager.py:153 apprise/plugins/smtp2go.py:159
+#: apprise/plugins/sparetext.py:267 apprise/plugins/sparkpost.py:217
+#: apprise/plugins/textbee.py:237 apprise/plugins/twitter.py:221
 msgid "Batch Mode"
 msgstr "Modo por lotes"
 
-#: apprise/plugins/anypush.py:140 apprise/plugins/apprise_api.py:151
-#: apprise/plugins/betterstack.py:146 apprise/plugins/bulksms.py:121
-#: apprise/plugins/chanify.py:75 apprise/plugins/dingtalk.py:105
-#: apprise/plugins/exotel.py:168 apprise/plugins/feishu.py:95
-#: apprise/plugins/firehydrant.py:147 apprise/plugins/gotify.py:124
-#: apprise/plugins/incidentio.py:127 apprise/plugins/kook.py:173
-#: apprise/plugins/lauther.py:116 apprise/plugins/lfgalarm.py:99
-#: apprise/plugins/mattermost.py:168 apprise/plugins/notica.py:119
-#: apprise/plugins/notifiarr.py:96 apprise/plugins/notifyapp.py:111
-#: apprise/plugins/ntfy.py:229 apprise/plugins/pushme.py:63
-#: apprise/plugins/ryver.py:100 apprise/plugins/serverchan.py:86
-#: apprise/plugins/slack.py:357 apprise/plugins/synology.py:115
-#: apprise/plugins/zulip.py:140
+#: apprise/plugins/amonit.py:111 apprise/plugins/anypush.py:140
+#: apprise/plugins/apprise_api.py:157 apprise/plugins/betterstack.py:146
+#: apprise/plugins/chanify.py:75 apprise/plugins/dingtalk.py:112
+#: apprise/plugins/exotel.py:168 apprise/plugins/feishu.py:99
+#: apprise/plugins/firehydrant.py:147 apprise/plugins/gotify.py:125
+#: apprise/plugins/hook2push.py:104 apprise/plugins/incidentio.py:128
+#: apprise/plugins/kook.py:174 apprise/plugins/lauther.py:116
+#: apprise/plugins/lfgalarm.py:99 apprise/plugins/mattermost.py:172
+#: apprise/plugins/notica.py:119 apprise/plugins/notifiarr.py:95
+#: apprise/plugins/notifyapp.py:113 apprise/plugins/ntfy.py:243
+#: apprise/plugins/pingaling.py:122 apprise/plugins/pushme.py:70
+#: apprise/plugins/ryver.py:101 apprise/plugins/serverchan.py:86
+#: apprise/plugins/slack.py:359 apprise/plugins/synology.py:115
+#: apprise/plugins/wxpusher.py:136 apprise/plugins/zulip.py:140
 msgid "Token"
 msgstr "Token"
 
-#: apprise/plugins/amqp/base.py:222 apprise/plugins/anypush.py:157
+#: apprise/plugins/amonit.py:118 apprise/plugins/evolution.py:140
+msgid "Instance Name"
+msgstr "Nome da instância"
+
+#: apprise/plugins/amonit.py:137 apprise/plugins/amqp/base.py:221
+#: apprise/plugins/anypush.py:157 apprise/plugins/beepo.py:159
 #: apprise/plugins/dapnet.py:151 apprise/plugins/exotel.py:242
-#: apprise/plugins/firehydrant.py:177 apprise/plugins/gorush.py:200
-#: apprise/plugins/gotify.py:154 apprise/plugins/growl.py:165
-#: apprise/plugins/ilert.py:163 apprise/plugins/jira.py:294
-#: apprise/plugins/join.py:190 apprise/plugins/lametric.py:495
-#: apprise/plugins/lauther.py:133 apprise/plugins/ntfy.py:282
-#: apprise/plugins/opsgenie.py:287 apprise/plugins/pinglet.py:178
-#: apprise/plugins/prowl.py:142 apprise/plugins/pushover.py:410
-#: apprise/plugins/pushsafer.py:391 apprise/plugins/simplepush.py:216
-#: apprise/plugins/smseagle.py:189 apprise/plugins/squadcast.py:184
-#: apprise/plugins/vikunja.py:314 apprise/plugins/wirepusher.py:158
-#: apprise/plugins/youlmk.py:167
+#: apprise/plugins/fcm/__init__.py:186 apprise/plugins/firehydrant.py:177
+#: apprise/plugins/gatewayapi.py:208 apprise/plugins/gorush.py:202
+#: apprise/plugins/gotify.py:155 apprise/plugins/growl.py:165
+#: apprise/plugins/ilert.py:163 apprise/plugins/jira.py:310
+#: apprise/plugins/join.py:190 apprise/plugins/lametric.py:503
+#: apprise/plugins/lauther.py:133 apprise/plugins/nowlark.py:172
+#: apprise/plugins/ntfy.py:296 apprise/plugins/opsgenie.py:303
+#: apprise/plugins/pinglet.py:178 apprise/plugins/prowl.py:143
+#: apprise/plugins/pushover.py:410 apprise/plugins/pushsafer.py:391
+#: apprise/plugins/simplepush.py:217 apprise/plugins/smseagle.py:189
+#: apprise/plugins/squadcast.py:184 apprise/plugins/vikunja.py:314
+#: apprise/plugins/wirepusher.py:158 apprise/plugins/youlmk.py:167
 msgid "Priority"
 msgstr "Prioridade"
 
-#: apprise/plugins/anypush.py:163 apprise/plugins/discord.py:204
-#: apprise/plugins/fluxer.py:252 apprise/plugins/pushover.py:422
-#: apprise/plugins/pushward.py:248 apprise/plugins/trigv.py:187
+#: apprise/plugins/amonit.py:142 apprise/plugins/jira.py:320
+#: apprise/plugins/opsgenie.py:313
+msgid "Alias"
+msgstr "Alias"
+
+#: apprise/plugins/anypush.py:163 apprise/plugins/discord.py:208
+#: apprise/plugins/fluxer.py:255 apprise/plugins/nowlark.py:178
+#: apprise/plugins/pushover.py:422 apprise/plugins/pushward.py:254
+#: apprise/plugins/trigv.py:190
 msgid "URL"
 msgstr "URL"
 
-#: apprise/plugins/amqp/base.py:168 apprise/plugins/apprise_api.py:130
+#: apprise/plugins/amqp/base.py:167 apprise/plugins/apprise_api.py:136
 #: apprise/plugins/bark.py:179 apprise/plugins/betterstack.py:156
-#: apprise/plugins/cups.py:136 apprise/plugins/custom_form.py:145
-#: apprise/plugins/custom_json.py:127 apprise/plugins/custom_xml.py:127
-#: apprise/plugins/email/base.py:164 apprise/plugins/emby.py:91
-#: apprise/plugins/enigma2.py:115 apprise/plugins/evolution.py:133
-#: apprise/plugins/flowtriq.py:124 apprise/plugins/fluxer.py:191
-#: apprise/plugins/goalert.py:156 apprise/plugins/gorush.py:159
-#: apprise/plugins/gotify.py:141 apprise/plugins/growl.py:147
-#: apprise/plugins/home_assistant.py:128 apprise/plugins/humhub.py:144
-#: apprise/plugins/ipp.py:175 apprise/plugins/irc/base.py:123
-#: apprise/plugins/kodi.py:100 apprise/plugins/lametric.py:465
-#: apprise/plugins/mastodon.py:199 apprise/plugins/matrix/base.py:300
-#: apprise/plugins/mattermost.py:178 apprise/plugins/misskey.py:128
-#: apprise/plugins/mqtt.py:159 apprise/plugins/nextcloud.py:121
-#: apprise/plugins/nextcloudtalk.py:107 apprise/plugins/notica.py:130
-#: apprise/plugins/notifico.py:171 apprise/plugins/ntfy.py:214
-#: apprise/plugins/onebot.py:142 apprise/plugins/opsimate.py:194
-#: apprise/plugins/parseplatform.py:100 apprise/plugins/pinglet.py:149
-#: apprise/plugins/pushdeer.py:80 apprise/plugins/pushjet.py:77
-#: apprise/plugins/revolt.py:149 apprise/plugins/rocketchat.py:126
-#: apprise/plugins/rsyslog.py:186 apprise/plugins/signal_api.py:129
-#: apprise/plugins/smpp.py:113 apprise/plugins/smseagle.py:142
-#: apprise/plugins/sogs.py:214 apprise/plugins/sparetext.py:208
-#: apprise/plugins/synology.py:94 apprise/plugins/teltonika.py:129
-#: apprise/plugins/trigv.py:170 apprise/plugins/vikunja.py:259
-#: apprise/plugins/waha.py:165 apprise/plugins/workflows.py:144
-#: apprise/plugins/xmpp/base.py:107
+#: apprise/plugins/cups.py:136 apprise/plugins/custom_form.py:144
+#: apprise/plugins/custom_json.py:126 apprise/plugins/custom_xml.py:126
+#: apprise/plugins/email/base.py:178 apprise/plugins/emby.py:90
+#: apprise/plugins/enigma2.py:113 apprise/plugins/evolution.py:134
+#: apprise/plugins/flowtriq.py:124 apprise/plugins/fluxer.py:194
+#: apprise/plugins/goalert.py:157 apprise/plugins/gorush.py:161
+#: apprise/plugins/gotify.py:142 apprise/plugins/growl.py:147
+#: apprise/plugins/home_assistant.py:160 apprise/plugins/humhub.py:142
+#: apprise/plugins/ipp.py:175 apprise/plugins/irc/base.py:121
+#: apprise/plugins/kodi.py:103 apprise/plugins/lametric.py:473
+#: apprise/plugins/mastodon.py:204 apprise/plugins/matrix/base.py:310
+#: apprise/plugins/mattermost.py:182 apprise/plugins/misskey.py:129
+#: apprise/plugins/mqtt.py:158 apprise/plugins/nextcloud.py:120
+#: apprise/plugins/nextcloudtalk.py:110 apprise/plugins/notica.py:130
+#: apprise/plugins/notifico.py:171 apprise/plugins/ntfy.py:228
+#: apprise/plugins/onebot.py:143 apprise/plugins/opsimate.py:194
+#: apprise/plugins/parseplatform.py:100 apprise/plugins/pingaling.py:116
+#: apprise/plugins/pinglet.py:149 apprise/plugins/pushdeer.py:82
+#: apprise/plugins/pushjet.py:77 apprise/plugins/revolt.py:155
+#: apprise/plugins/rocketchat.py:128 apprise/plugins/rsyslog.py:186
+#: apprise/plugins/signal_api.py:129 apprise/plugins/smpp.py:111
+#: apprise/plugins/smseagle.py:141 apprise/plugins/sogs.py:215
+#: apprise/plugins/sparetext.py:209 apprise/plugins/synology.py:94
+#: apprise/plugins/teltonika.py:130 apprise/plugins/trigv.py:173
+#: apprise/plugins/vikunja.py:259 apprise/plugins/waha.py:167
+#: apprise/plugins/workflows.py:145 apprise/plugins/xmpp/base.py:106
 msgid "Port"
 msgstr "Porta"
 
-#: apprise/plugins/apprise_api.py:136 apprise/plugins/bark.py:185
-#: apprise/plugins/bluesky.py:126 apprise/plugins/cups.py:142
-#: apprise/plugins/custom_form.py:151 apprise/plugins/custom_json.py:133
-#: apprise/plugins/custom_xml.py:133 apprise/plugins/emby.py:98
-#: apprise/plugins/enigma2.py:121 apprise/plugins/freemobile.py:79
-#: apprise/plugins/gorush.py:165 apprise/plugins/home_assistant.py:134
-#: apprise/plugins/ipp.py:181 apprise/plugins/jira.py:243
-#: apprise/plugins/kodi.py:106 apprise/plugins/lametric.py:472
-#: apprise/plugins/matrix/base.py:306 apprise/plugins/nextcloud.py:127
-#: apprise/plugins/nextcloudtalk.py:113 apprise/plugins/notica.py:136
-#: apprise/plugins/notifico.py:177 apprise/plugins/ntfy.py:220
-#: apprise/plugins/opsgenie.py:241 apprise/plugins/pushjet.py:89
-#: apprise/plugins/rocketchat.py:132 apprise/plugins/serwersms.py:132
-#: apprise/plugins/signal_api.py:135 apprise/plugins/smpp.py:97
-#: apprise/plugins/sparetext.py:214 apprise/plugins/synology.py:100
-#: apprise/plugins/teltonika.py:135 apprise/plugins/xmatters.py:140
-msgid "Username"
-msgstr "Nome de utilizador"
-
-#: apprise/plugins/amqp/base.py:178 apprise/plugins/apprise_api.py:140
-#: apprise/plugins/aprs.py:176 apprise/plugins/bark.py:189
-#: apprise/plugins/bluesky.py:131 apprise/plugins/bulkvs.py:91
-#: apprise/plugins/cups.py:146 apprise/plugins/custom_form.py:155
-#: apprise/plugins/custom_json.py:137 apprise/plugins/custom_xml.py:137
-#: apprise/plugins/dapnet.py:124 apprise/plugins/email/base.py:154
-#: apprise/plugins/emby.py:102 apprise/plugins/enigma2.py:125
-#: apprise/plugins/freemobile.py:84 apprise/plugins/gorush.py:169
-#: apprise/plugins/growl.py:153 apprise/plugins/home_assistant.py:138
-#: apprise/plugins/humhub.py:134 apprise/plugins/ipp.py:185
-#: apprise/plugins/irc/base.py:133 apprise/plugins/kodi.py:110
-#: apprise/plugins/matrix/base.py:310 apprise/plugins/mqtt.py:169
-#: apprise/plugins/nextcloud.py:131 apprise/plugins/nextcloudtalk.py:118
+#: apprise/plugins/amqp/base.py:177 apprise/plugins/apprise_api.py:146
+#: apprise/plugins/aprs.py:174 apprise/plugins/bark.py:189
+#: apprise/plugins/bluesky.py:131 apprise/plugins/bulkvs.py:90
+#: apprise/plugins/cups.py:146 apprise/plugins/custom_form.py:154
+#: apprise/plugins/custom_json.py:136 apprise/plugins/custom_xml.py:136
+#: apprise/plugins/dapnet.py:124 apprise/plugins/email/base.py:168
+#: apprise/plugins/emby.py:101 apprise/plugins/enigma2.py:123
+#: apprise/plugins/freemobile.py:84 apprise/plugins/gorush.py:171
+#: apprise/plugins/growl.py:153 apprise/plugins/home_assistant.py:170
+#: apprise/plugins/humhub.py:132 apprise/plugins/ipp.py:185
+#: apprise/plugins/irc/base.py:131 apprise/plugins/kodi.py:113
+#: apprise/plugins/matrix/base.py:320 apprise/plugins/mqtt.py:168
+#: apprise/plugins/nextcloud.py:130 apprise/plugins/nextcloudtalk.py:121
 #: apprise/plugins/notica.py:140 apprise/plugins/notifico.py:181
-#: apprise/plugins/ntfy.py:224 apprise/plugins/pushjet.py:93
-#: apprise/plugins/reddit.py:148 apprise/plugins/rocketchat.py:136
-#: apprise/plugins/serwersms.py:137 apprise/plugins/signal_api.py:139
-#: apprise/plugins/simplepush.py:179 apprise/plugins/smpp.py:102
-#: apprise/plugins/smsc.py:144 apprise/plugins/sparetext.py:218
-#: apprise/plugins/synology.py:104 apprise/plugins/teltonika.py:140
-#: apprise/plugins/twist.py:102 apprise/plugins/voipms.py:89
-#: apprise/plugins/wirepusher.py:180 apprise/plugins/xmatters.py:144
-#: apprise/plugins/xmpp/base.py:118
+#: apprise/plugins/ntfy.py:238 apprise/plugins/pushjet.py:93
+#: apprise/plugins/reddit.py:148 apprise/plugins/rocketchat.py:138
+#: apprise/plugins/serwersms.py:136 apprise/plugins/signal_api.py:139
+#: apprise/plugins/simplepush.py:180 apprise/plugins/smpp.py:100
+#: apprise/plugins/smsc.py:143 apprise/plugins/sparetext.py:219
+#: apprise/plugins/synology.py:104 apprise/plugins/teltonika.py:141
+#: apprise/plugins/twist.py:101 apprise/plugins/voipms.py:89
+#: apprise/plugins/wirepusher.py:180 apprise/plugins/xmatters.py:143
+#: apprise/plugins/xmpp/base.py:117
 msgid "Password"
 msgstr "Palavra-passe"
 
-#: apprise/plugins/apprise_api.py:145 apprise/plugins/custom_form.py:160
-#: apprise/plugins/custom_json.py:142 apprise/plugins/custom_xml.py:142
-#: apprise/plugins/enigma2.py:130 apprise/plugins/fluxer.py:197
-#: apprise/plugins/goalert.py:162 apprise/plugins/gotify.py:135
-#: apprise/plugins/ipp.py:190 apprise/plugins/mattermost.py:174
+#: apprise/plugins/apprise_api.py:151 apprise/plugins/custom_form.py:159
+#: apprise/plugins/custom_json.py:141 apprise/plugins/custom_xml.py:141
+#: apprise/plugins/enigma2.py:128 apprise/plugins/fluxer.py:200
+#: apprise/plugins/goalert.py:163 apprise/plugins/gotify.py:136
+#: apprise/plugins/ipp.py:190 apprise/plugins/mattermost.py:178
 #: apprise/plugins/notica.py:145 apprise/plugins/opsimate.py:200
-#: apprise/plugins/pinglet.py:155 apprise/plugins/revolt.py:202
+#: apprise/plugins/pinglet.py:155 apprise/plugins/revolt.py:208
 #: apprise/plugins/synology.py:109
 msgid "Path"
 msgstr "Caminho"
 
-#: apprise/plugins/apprise_api.py:165 apprise/plugins/firehydrant.py:190
-#: apprise/plugins/jira.py:308 apprise/plugins/ntfy.py:288
-#: apprise/plugins/opsgenie.py:301 apprise/plugins/opsimate.py:246
+#: apprise/plugins/apprise_api.py:177 apprise/plugins/firehydrant.py:190
+#: apprise/plugins/jira.py:324 apprise/plugins/ntfy.py:302
+#: apprise/plugins/opsgenie.py:317 apprise/plugins/opsimate.py:246
 #: apprise/plugins/pagertree.py:148 apprise/plugins/squadcast.py:194
 msgid "Tags"
 msgstr "Etiquetas"
 
-#: apprise/plugins/apprise_api.py:169
+#: apprise/plugins/apprise_api.py:181
 msgid "Query Method"
 msgstr "Método de consulta"
 
-#: apprise/plugins/apprise_api.py:175
+#: apprise/plugins/apprise_api.py:187
 msgid "Apprise API Version"
 msgstr "Versão da API do Apprise"
 
-#: apprise/plugins/apprise_api.py:189 apprise/plugins/custom_form.py:190
-#: apprise/plugins/custom_json.py:166 apprise/plugins/custom_xml.py:166
-#: apprise/plugins/enigma2.py:153 apprise/plugins/nextcloud.py:181
-#: apprise/plugins/nextcloudtalk.py:162 apprise/plugins/notica.py:156
+#: apprise/plugins/apprise_api.py:201 apprise/plugins/custom_form.py:189
+#: apprise/plugins/custom_json.py:165 apprise/plugins/custom_xml.py:165
+#: apprise/plugins/enigma2.py:151 apprise/plugins/nextcloud.py:180
+#: apprise/plugins/nextcloudtalk.py:165 apprise/plugins/notica.py:156
 #: apprise/plugins/pagertree.py:157 apprise/plugins/synology.py:140
 msgid "HTTP Header"
 msgstr "Cabeçalho HTTP"
 
-#: apprise/plugins/amqp/base.py:174 apprise/plugins/aprs.py:171
-#: apprise/plugins/bulkvs.py:86 apprise/plugins/clicksend.py:94
-#: apprise/plugins/dapnet.py:119 apprise/plugins/email/base.py:150
-#: apprise/plugins/mailgun.py:135 apprise/plugins/mqtt.py:165
-#: apprise/plugins/reddit.py:143 apprise/plugins/sendpulse.py:112
-#: apprise/plugins/smtp2go.py:109 apprise/plugins/sparkpost.py:160
+#: apprise/plugins/amqp/base.py:173 apprise/plugins/aprs.py:169
+#: apprise/plugins/bulkvs.py:85 apprise/plugins/clicksend.py:118
+#: apprise/plugins/dapnet.py:119 apprise/plugins/email/base.py:164
+#: apprise/plugins/mailgun.py:140 apprise/plugins/mqtt.py:164
+#: apprise/plugins/reddit.py:143 apprise/plugins/sendpulse.py:120
+#: apprise/plugins/smtp2go.py:116 apprise/plugins/sparkpost.py:167
 msgid "User Name"
 msgstr "Nome de utilizador"
 
-#: apprise/plugins/aprs.py:182 apprise/plugins/aprs.py:203
+#: apprise/plugins/aprs.py:180 apprise/plugins/aprs.py:201
 #: apprise/plugins/dapnet.py:130 apprise/plugins/dapnet.py:163
 msgid "Target Callsign"
 msgstr "Indicativo de destino"
 
-#: apprise/plugins/aprs.py:208
+#: apprise/plugins/aprs.py:189 apprise/plugins/dapnet.py:139
+msgid "Target Callsigns"
+msgstr "Indicativos de destino"
+
+#: apprise/plugins/aprs.py:206
 msgid "Resend Delay"
 msgstr "Atraso de reenvio"
 
-#: apprise/plugins/aprs.py:215
+#: apprise/plugins/aprs.py:213
 msgid "Locale"
 msgstr "Configuração regional"
 
-#: apprise/plugins/awswhatsapp.py:132 apprise/plugins/ses.py:158
-#: apprise/plugins/sns.py:134
-msgid "Session Token"
-msgstr "Token da sessão"
-
-#: apprise/plugins/awswhatsapp.py:138 apprise/plugins/ses.py:170
-#: apprise/plugins/sns.py:140
-msgid "Access Key ID"
-msgstr "Identificador da chave de acesso"
-
-#: apprise/plugins/awswhatsapp.py:144 apprise/plugins/ses.py:176
-#: apprise/plugins/sns.py:146
-msgid "Secret Access Key"
-msgstr "Chave de acesso secreta"
-
-#: apprise/plugins/awswhatsapp.py:150 apprise/plugins/cliq.py:212
-#: apprise/plugins/kaleyra.py:220 apprise/plugins/ses.py:182
-#: apprise/plugins/sinch.py:158 apprise/plugins/sns.py:152
-msgid "Region"
-msgstr "Região"
-
-#: apprise/plugins/awswhatsapp.py:157 apprise/plugins/whatsapp.py:135
-msgid "From Phone ID"
-msgstr "Identificador do telefone do remetente"
-
-#: apprise/plugins/awswhatsapp.py:163 apprise/plugins/bulksms.py:134
-#: apprise/plugins/bulkvs.py:104 apprise/plugins/burstsms.py:131
-#: apprise/plugins/callmebot.py:205 apprise/plugins/clickatell.py:87
-#: apprise/plugins/clicksend.py:106 apprise/plugins/cm.py:151
-#: apprise/plugins/d7networks.py:104 apprise/plugins/dingtalk.py:118
-#: apprise/plugins/eight00com.py:122 apprise/plugins/evolution.py:144
-#: apprise/plugins/exotel.py:185 apprise/plugins/gupshup.py:137
-#: apprise/plugins/httpsms.py:91 apprise/plugins/infobip.py:127
-#: apprise/plugins/kaleyra.py:189 apprise/plugins/kavenegar.py:129
-#: apprise/plugins/messagebird.py:93 apprise/plugins/mobilemessage.py:138
-#: apprise/plugins/msg91.py:117 apprise/plugins/notifyre.py:137
-#: apprise/plugins/octopush.py:147 apprise/plugins/plivo.py:111
-#: apprise/plugins/ringcentral.py:219 apprise/plugins/serwersms.py:149
-#: apprise/plugins/seven.py:82 apprise/plugins/signal_api.py:151
-#: apprise/plugins/sinch.py:128 apprise/plugins/smpp.py:126
-#: apprise/plugins/smsc.py:150 apprise/plugins/smseagle.py:153
-#: apprise/plugins/smsmanager.py:113 apprise/plugins/smstunnel.py:129
-#: apprise/plugins/sns.py:159 apprise/plugins/sparetext.py:230
-#: apprise/plugins/telesign.py:143 apprise/plugins/telnyx.py:101
-#: apprise/plugins/teltonika.py:146 apprise/plugins/textbee.py:193
-#: apprise/plugins/threema.py:99 apprise/plugins/twilio.py:169
-#: apprise/plugins/voipms.py:102 apprise/plugins/vonage.py:102
-#: apprise/plugins/waha.py:176 apprise/plugins/whapi.py:162
-#: apprise/plugins/whatsapp.py:148
+#: apprise/plugins/arabybot.py:131 apprise/plugins/awswhatsapp.py:164
+#: apprise/plugins/bulksms.py:132 apprise/plugins/bulkvs.py:103
+#: apprise/plugins/burstsms.py:130 apprise/plugins/callmebot.py:205
+#: apprise/plugins/clawdcall.py:125 apprise/plugins/clickatell.py:86
+#: apprise/plugins/clicksend.py:130 apprise/plugins/cm.py:152
+#: apprise/plugins/d7networks.py:105 apprise/plugins/dingtalk.py:125
+#: apprise/plugins/easysendsms.py:133 apprise/plugins/eight00com.py:122
+#: apprise/plugins/evolution.py:145 apprise/plugins/exotel.py:185
+#: apprise/plugins/farazsms.py:153 apprise/plugins/gatewayapi.py:174
+#: apprise/plugins/gupshup.py:139 apprise/plugins/httpsms.py:91
+#: apprise/plugins/infobip.py:128 apprise/plugins/kaleyra.py:191
+#: apprise/plugins/kavenegar.py:129 apprise/plugins/messagebird.py:93
+#: apprise/plugins/mobilemessage.py:138 apprise/plugins/msg91.py:117
+#: apprise/plugins/notifyre.py:138 apprise/plugins/octopush.py:147
+#: apprise/plugins/plivo.py:113 apprise/plugins/ringcentral.py:220
+#: apprise/plugins/serwersms.py:148 apprise/plugins/seven.py:83
+#: apprise/plugins/signal_api.py:151 apprise/plugins/sinch.py:129
+#: apprise/plugins/smpp.py:124 apprise/plugins/smsc.py:149
+#: apprise/plugins/smseagle.py:153 apprise/plugins/smsmanager.py:113
+#: apprise/plugins/smstunnel.py:130 apprise/plugins/sns.py:158
+#: apprise/plugins/sparetext.py:231 apprise/plugins/telesign.py:144
+#: apprise/plugins/telnyx.py:101 apprise/plugins/teltonika.py:147
+#: apprise/plugins/textbee.py:194 apprise/plugins/threema.py:101
+#: apprise/plugins/twilio.py:169 apprise/plugins/unlimitedmessaging.py:145
+#: apprise/plugins/voipms.py:102 apprise/plugins/vonage.py:125
+#: apprise/plugins/waha.py:178 apprise/plugins/wayvz.py:108
+#: apprise/plugins/whapi.py:164 apprise/plugins/whatsapp.py:149
 msgid "Target Phone No"
 msgstr "Número de telefone de destino"
 
-#: apprise/plugins/awswhatsapp.py:202 apprise/plugins/notifyre.py:173
-#: apprise/plugins/whatsapp.py:129
+#: apprise/plugins/arabybot.py:156 apprise/plugins/bulksms.py:158
+#: apprise/plugins/bulkvs.py:96 apprise/plugins/bulkvs.py:122
+#: apprise/plugins/clickatell.py:81 apprise/plugins/eight00com.py:115
+#: apprise/plugins/eight00com.py:143 apprise/plugins/farazsms.py:146
+#: apprise/plugins/fortysixelks.py:101 apprise/plugins/httpsms.py:84
+#: apprise/plugins/httpsms.py:116 apprise/plugins/ringcentral.py:214
+#: apprise/plugins/signal_api.py:144 apprise/plugins/sinch.py:122
+#: apprise/plugins/smpp.py:117 apprise/plugins/smsmanager.py:135
+#: apprise/plugins/telnyx.py:94 apprise/plugins/telnyx.py:126
+#: apprise/plugins/twilio.py:162 apprise/plugins/voipms.py:95
+#: apprise/plugins/vonage.py:118
+msgid "From Phone No"
+msgstr "Número de telefone do remetente"
+
+#: apprise/plugins/arabybot.py:162 apprise/plugins/awswhatsapp.py:203
+#: apprise/plugins/notifyre.py:174 apprise/plugins/whatsapp.py:130
 msgid "Template Name"
 msgstr "Nome do modelo"
 
-#: apprise/plugins/awswhatsapp.py:207 apprise/plugins/callmebot.py:253
-#: apprise/plugins/one_signal.py:161 apprise/plugins/sfr.py:126
-#: apprise/plugins/whatsapp.py:142
+#: apprise/plugins/arabybot.py:167 apprise/plugins/awswhatsapp.py:208
+#: apprise/plugins/callmebot.py:253 apprise/plugins/one_signal.py:160
+#: apprise/plugins/sfr.py:126 apprise/plugins/whatsapp.py:143
 msgid "Language"
 msgstr "Idioma"
 
-#: apprise/plugins/awswhatsapp.py:214
-msgid "S3 Bucket"
-msgstr "Bucket S3"
-
-#: apprise/plugins/awswhatsapp.py:227 apprise/plugins/gupshup.py:180
-#: apprise/plugins/msg91.py:149 apprise/plugins/whatsapp.py:204
+#: apprise/plugins/arabybot.py:178 apprise/plugins/awswhatsapp.py:228
+#: apprise/plugins/gupshup.py:182 apprise/plugins/msg91.py:149
+#: apprise/plugins/whatsapp.py:205
 msgid "Template Mapping"
 msgstr "Mapeamento do modelo"
 
-#: apprise/plugins/bale.py:105 apprise/plugins/lark.py:89
-#: apprise/plugins/max.py:174 apprise/plugins/revolt.py:155
-#: apprise/plugins/telegram.py:594 apprise/plugins/zalo.py:113
+#: apprise/plugins/awswhatsapp.py:133 apprise/plugins/ses.py:171
+#: apprise/plugins/sns.py:133
+msgid "Session Token"
+msgstr "Token da sessão"
+
+#: apprise/plugins/awswhatsapp.py:139 apprise/plugins/ses.py:183
+#: apprise/plugins/sns.py:139
+msgid "Access Key ID"
+msgstr "Identificador da chave de acesso"
+
+#: apprise/plugins/awswhatsapp.py:145 apprise/plugins/ses.py:189
+#: apprise/plugins/sns.py:145
+msgid "Secret Access Key"
+msgstr "Chave de acesso secreta"
+
+#: apprise/plugins/awswhatsapp.py:151 apprise/plugins/cliq.py:213
+#: apprise/plugins/gatewayapi.py:202 apprise/plugins/kaleyra.py:222
+#: apprise/plugins/ses.py:195 apprise/plugins/sinch.py:159
+#: apprise/plugins/sns.py:151
+msgid "Region"
+msgstr "Região"
+
+#: apprise/plugins/awswhatsapp.py:158 apprise/plugins/whatsapp.py:136
+msgid "From Phone ID"
+msgstr "Identificador do telefone do remetente"
+
+#: apprise/plugins/awswhatsapp.py:215
+msgid "S3 Bucket"
+msgstr "Bucket S3"
+
+#: apprise/plugins/bale.py:105 apprise/plugins/lark.py:93
+#: apprise/plugins/max.py:175 apprise/plugins/revolt.py:161
+#: apprise/plugins/telegram.py:597 apprise/plugins/zalo.py:114
 msgid "Bot Token"
 msgstr "Token do bot"
 
-#: apprise/plugins/bale.py:112 apprise/plugins/max.py:181
-#: apprise/plugins/telegram.py:603 apprise/plugins/waha.py:189
-#: apprise/plugins/whapi.py:175 apprise/plugins/zalo.py:120
+#: apprise/plugins/bale.py:112 apprise/plugins/max.py:182
+#: apprise/plugins/telegram.py:606 apprise/plugins/waha.py:191
+#: apprise/plugins/whapi.py:177 apprise/plugins/zalo.py:121
 msgid "Target Chat ID"
 msgstr "Identificador da conversa de destino"
 
-#: apprise/plugins/bark.py:194 apprise/plugins/fcm/__init__.py:158
-#: apprise/plugins/gorush.py:174 apprise/plugins/home_assistant.py:149
+#: apprise/plugins/bale.py:117 apprise/plugins/telegram.py:612
+#: apprise/plugins/zalo.py:126
+msgid "Target Chat IDs"
+msgstr "Identificadores das conversas de destino"
+
+#: apprise/plugins/bark.py:194 apprise/plugins/fcm/__init__.py:155
+#: apprise/plugins/gorush.py:176 apprise/plugins/home_assistant.py:181
 #: apprise/plugins/opush.py:142 apprise/plugins/pushbullet.py:90
 #: apprise/plugins/pushover.py:387 apprise/plugins/pushsafer.py:370
 #: apprise/plugins/pushy.py:86
 msgid "Target Device"
 msgstr "Dispositivo de destino"
 
-#: apprise/plugins/bark.py:213 apprise/plugins/gorush.py:209
-#: apprise/plugins/lametric.py:517 apprise/plugins/lauther.py:139
-#: apprise/plugins/macosx.py:166 apprise/plugins/opush.py:187
+#: apprise/plugins/bark.py:200 apprise/plugins/gorush.py:181
+msgid "Target Devices"
+msgstr "Dispositivos de destino"
+
+#: apprise/plugins/bark.py:213 apprise/plugins/gorush.py:211
+#: apprise/plugins/lametric.py:525 apprise/plugins/lauther.py:139
+#: apprise/plugins/macosx.py:167 apprise/plugins/opush.py:187
 #: apprise/plugins/pushover.py:416 apprise/plugins/pushsafer.py:396
 #: apprise/plugins/pushy.py:111
 msgid "Sound"
 msgstr "Som"
 
 #: apprise/plugins/bark.py:218 apprise/plugins/firehydrant.py:172
-#: apprise/plugins/opush.py:178 apprise/plugins/pushward.py:191
+#: apprise/plugins/opush.py:178 apprise/plugins/pushward.py:197
 msgid "Level"
 msgstr "Nível"
 
-#: apprise/plugins/bark.py:223 apprise/plugins/pushward.py:221
-#: apprise/plugins/simplepush.py:221
+#: apprise/plugins/bark.py:223 apprise/plugins/pushward.py:227
+#: apprise/plugins/simplepush.py:222
 msgid "Volume"
 msgstr "Volume"
 
-#: apprise/plugins/bark.py:229 apprise/plugins/firehydrant.py:186
-#: apprise/plugins/ilert.py:173 apprise/plugins/incidentio.py:156
-#: apprise/plugins/ntfy.py:270 apprise/plugins/opsimate.py:229
+#: apprise/plugins/bark.py:229 apprise/plugins/beepo.py:165
+#: apprise/plugins/firehydrant.py:186 apprise/plugins/hook2push.py:130
+#: apprise/plugins/ilert.py:173 apprise/plugins/incidentio.py:157
+#: apprise/plugins/ntfy.py:284 apprise/plugins/opsimate.py:229
 #: apprise/plugins/opush.py:191 apprise/plugins/pagerduty.py:199
 msgid "Click"
 msgstr "Clique"
 
-#: apprise/plugins/bark.py:233 apprise/plugins/gorush.py:213
+#: apprise/plugins/bark.py:233 apprise/plugins/gorush.py:215
 #: apprise/plugins/pushy.py:115
 msgid "Badge"
 msgstr "Insígnia"
 
-#: apprise/plugins/bark.py:238 apprise/plugins/github.py:245
+#: apprise/plugins/bark.py:238 apprise/plugins/github.py:246
 msgid "Category"
 msgstr "Categoria"
 
-#: apprise/plugins/bark.py:242 apprise/plugins/join.py:159
-#: apprise/plugins/lauther.py:158 apprise/plugins/opush.py:183
-#: apprise/plugins/pagerduty.py:190 apprise/plugins/youlmk.py:212
+#: apprise/plugins/bark.py:242 apprise/plugins/beepo.py:169
+#: apprise/plugins/join.py:159 apprise/plugins/lauther.py:158
+#: apprise/plugins/opush.py:183 apprise/plugins/pagerduty.py:190
+#: apprise/plugins/youlmk.py:212
 msgid "Group"
 msgstr "Grupo"
 
-#: apprise/plugins/bark.py:246 apprise/plugins/cliq.py:222
-#: apprise/plugins/dbus.py:229 apprise/plugins/discord.py:237
-#: apprise/plugins/fcm/__init__.py:198 apprise/plugins/firehydrant.py:194
-#: apprise/plugins/flock.py:137 apprise/plugins/fluxer.py:287
-#: apprise/plugins/glib.py:189 apprise/plugins/gnome.py:154
-#: apprise/plugins/growl.py:177 apprise/plugins/ilert.py:177
-#: apprise/plugins/join.py:184 apprise/plugins/kodi.py:128
-#: apprise/plugins/line.py:109 apprise/plugins/macosx.py:157
-#: apprise/plugins/matrix/base.py:351 apprise/plugins/mattermost.py:219
-#: apprise/plugins/notifiarr.py:130 apprise/plugins/notifyapp.py:127
-#: apprise/plugins/ntfy.py:256 apprise/plugins/one_signal.py:169
-#: apprise/plugins/opush.py:172 apprise/plugins/pagerduty.py:218
-#: apprise/plugins/ryver.py:125 apprise/plugins/slack.py:325
-#: apprise/plugins/telegram.py:620 apprise/plugins/vapid/__init__.py:214
-#: apprise/plugins/windows.py:106 apprise/plugins/workflows.py:176
-#: apprise/plugins/youlmk.py:219
+#: apprise/plugins/bark.py:246 apprise/plugins/cliq.py:223
+#: apprise/plugins/dbus.py:229 apprise/plugins/discord.py:241
+#: apprise/plugins/firehydrant.py:194 apprise/plugins/flock.py:137
+#: apprise/plugins/fluxer.py:290 apprise/plugins/glib.py:189
+#: apprise/plugins/gnome.py:154 apprise/plugins/growl.py:177
+#: apprise/plugins/ilert.py:177 apprise/plugins/join.py:184
+#: apprise/plugins/kodi.py:131 apprise/plugins/line.py:109
+#: apprise/plugins/macosx.py:158 apprise/plugins/matrix/base.py:361
+#: apprise/plugins/mattermost.py:223 apprise/plugins/notifiarr.py:129
+#: apprise/plugins/notifyapp.py:129 apprise/plugins/ntfy.py:270
+#: apprise/plugins/one_signal.py:168 apprise/plugins/opush.py:172
+#: apprise/plugins/pagerduty.py:218 apprise/plugins/ryver.py:126
+#: apprise/plugins/slack.py:327 apprise/plugins/telegram.py:623
+#: apprise/plugins/vapid/__init__.py:300 apprise/plugins/windows.py:106
+#: apprise/plugins/workflows.py:177 apprise/plugins/youlmk.py:219
 msgid "Include Image"
 msgstr "Incluir a imagem"
 
 #: apprise/plugins/bark.py:252 apprise/plugins/lauther.py:147
-#: apprise/plugins/mattermost.py:215 apprise/plugins/revolt.py:186
+#: apprise/plugins/mattermost.py:219 apprise/plugins/revolt.py:192
 msgid "Icon URL"
 msgstr "URL do ícone"
 
-#: apprise/plugins/bark.py:256 apprise/plugins/streamlabs.py:122
+#: apprise/plugins/bark.py:256 apprise/plugins/streamlabs.py:129
 msgid "Call"
 msgstr "Chamada"
 
-#: apprise/plugins/bark.py:261 apprise/plugins/one_signal.py:157
-#: apprise/plugins/pushward.py:253
+#: apprise/plugins/bark.py:261 apprise/plugins/one_signal.py:156
+#: apprise/plugins/pushward.py:259
 msgid "Subtitle"
 msgstr "Subtítulo"
 
@@ -625,12 +700,12 @@ msgid "Copy Content"
 msgstr "Conteúdo a copiar"
 
 #: apprise/plugins/bark.py:269 apprise/plugins/firehydrant.py:164
-#: apprise/plugins/goalert.py:187 apprise/plugins/ilert.py:153
-#: apprise/plugins/incidentio.py:146 apprise/plugins/jira.py:315
-#: apprise/plugins/opsgenie.py:305 apprise/plugins/opsimate.py:219
+#: apprise/plugins/goalert.py:188 apprise/plugins/ilert.py:153
+#: apprise/plugins/incidentio.py:147 apprise/plugins/jira.py:331
+#: apprise/plugins/opsgenie.py:321 apprise/plugins/opsimate.py:219
 #: apprise/plugins/pagerduty.py:224 apprise/plugins/pagertree.py:127
 #: apprise/plugins/signl4.py:137 apprise/plugins/splunk.py:203
-#: apprise/plugins/squadcast.py:174
+#: apprise/plugins/squadcast.py:174 apprise/plugins/teampager.py:173
 msgid "Action"
 msgstr "Ação"
 
@@ -638,11 +713,11 @@ msgstr "Ação"
 msgid "Archive"
 msgstr "Arquivar"
 
-#: apprise/plugins/amqp/base.py:228 apprise/plugins/bark.py:281
+#: apprise/plugins/amqp/base.py:227 apprise/plugins/bark.py:281
 msgid "Time To Live"
 msgstr "Tempo de vida"
 
-#: apprise/plugins/bark.py:286 apprise/plugins/home_assistant.py:166
+#: apprise/plugins/bark.py:286 apprise/plugins/home_assistant.py:198
 msgid "Notification ID"
 msgstr "Identificador da notificação"
 
@@ -651,50 +726,60 @@ msgid "Delete Notification"
 msgstr "Eliminar a notificação"
 
 #: apprise/plugins/bark.py:296 apprise/plugins/pushover.py:448
-#: apprise/plugins/pushward.py:273
+#: apprise/plugins/pushward.py:279
 msgid "Encryption Key"
 msgstr "Chave de cifragem"
 
-#: apprise/plugins/base.py:351
+#: apprise/plugins/base.py:405
 msgid "Overflow Mode"
 msgstr "Modo de excesso"
 
-#: apprise/plugins/base.py:366
+#: apprise/plugins/base.py:420
 msgid "Notify Format"
 msgstr "Formato da notificação"
 
-#: apprise/plugins/base.py:382
+#: apprise/plugins/base.py:436
 msgid "Interpret Emojis"
 msgstr "Interpretar os emojis"
 
-#: apprise/plugins/base.py:392
+#: apprise/plugins/base.py:446
 msgid "Persistent Storage"
 msgstr "Armazenamento persistente"
 
-#: apprise/plugins/base.py:402
+#: apprise/plugins/base.py:456
 msgid "Timezone"
 msgstr "Zona horária"
 
-#: apprise/plugins/base.py:411
+#: apprise/plugins/base.py:465
 msgid "Service Retry"
 msgstr "Tentativas do serviço"
 
-#: apprise/plugins/base.py:419
+#: apprise/plugins/base.py:473
 msgid "Inter-Retry Wait"
 msgstr "Espera entre tentativas"
 
-#: apprise/plugins/base.py:427
+#: apprise/plugins/base.py:481
 msgid "Optional Service"
 msgstr "Serviço opcional"
 
-#: apprise/plugins/betterstack.py:162 apprise/plugins/email/base.py:185
-#: apprise/plugins/pingram.py:244 apprise/plugins/sendpulse.py:152
-#: apprise/plugins/ses.py:164
+#: apprise/plugins/beepo.py:140 apprise/plugins/google_chat.py:129
+#: apprise/plugins/squadcast.py:150
+msgid "Webhook Key"
+msgstr "Chave do webhook"
+
+#: apprise/plugins/beepo.py:173 apprise/plugins/gorush.py:207
+#: apprise/plugins/ntfy.py:248 apprise/plugins/pinglet.py:166
+msgid "Topic"
+msgstr "Tópico"
+
+#: apprise/plugins/betterstack.py:162 apprise/plugins/email/base.py:199
+#: apprise/plugins/pingram.py:246 apprise/plugins/sendpulse.py:160
+#: apprise/plugins/ses.py:177
 msgid "From Email"
 msgstr "Correio eletrónico do remetente"
 
-#: apprise/plugins/betterstack.py:166 apprise/plugins/jira.py:265
-#: apprise/plugins/opsgenie.py:263
+#: apprise/plugins/betterstack.py:166 apprise/plugins/jira.py:281
+#: apprise/plugins/opsgenie.py:279
 msgid "Target Team"
 msgstr "Equipa de destino"
 
@@ -730,97 +815,84 @@ msgstr "Tempo de desvanecimento (ms)"
 msgid "LED Number"
 msgstr "Número do LED"
 
-#: apprise/plugins/brevo.py:187 apprise/plugins/postmark.py:150
-#: apprise/plugins/ses.py:206
+#: apprise/plugins/brevo.py:200 apprise/plugins/groundmail.py:185
+#: apprise/plugins/mailgun.py:172 apprise/plugins/postmark.py:152
+#: apprise/plugins/resend.py:148 apprise/plugins/sequenzy.py:159
+#: apprise/plugins/ses.py:224 apprise/plugins/smtp2go.py:143
+#: apprise/plugins/sparkpost.py:194
+msgid "From Name"
+msgstr "Nome do remetente"
+
+#: apprise/plugins/brevo.py:205 apprise/plugins/postmark.py:157
+#: apprise/plugins/ses.py:219
 msgid "Reply To Email"
 msgstr "Correio eletrónico de resposta"
 
-#: apprise/plugins/bulksms.py:127 apprise/plugins/dingtalk.py:112
-#: apprise/plugins/nextcloudtalk.py:124 apprise/plugins/signl4.py:100
-msgid "Secret"
-msgstr "Segredo"
+#: apprise/plugins/bulksms.py:119
+msgid "Token ID"
+msgstr "Identificador do token"
 
-#: apprise/plugins/bulksms.py:141 apprise/plugins/nextcloud.py:142
+#: apprise/plugins/bulksms.py:125
+msgid "Token Secret"
+msgstr "Segredo do token"
+
+#: apprise/plugins/bulksms.py:139 apprise/plugins/nextcloud.py:141
 #: apprise/plugins/pushover.py:393
 msgid "Target Group"
 msgstr "Grupo de destino"
 
-#: apprise/plugins/bulksms.py:160 apprise/plugins/bulkvs.py:97
-#: apprise/plugins/bulkvs.py:123 apprise/plugins/clickatell.py:82
-#: apprise/plugins/eight00com.py:115 apprise/plugins/eight00com.py:143
-#: apprise/plugins/fortysixelks.py:101 apprise/plugins/httpsms.py:84
-#: apprise/plugins/httpsms.py:116 apprise/plugins/ringcentral.py:213
-#: apprise/plugins/signal_api.py:144 apprise/plugins/sinch.py:121
-#: apprise/plugins/smpp.py:119 apprise/plugins/smsmanager.py:135
-#: apprise/plugins/telnyx.py:94 apprise/plugins/telnyx.py:126
-#: apprise/plugins/twilio.py:162 apprise/plugins/voipms.py:95
-#: apprise/plugins/vonage.py:95
-msgid "From Phone No"
-msgstr "Número de telefone do remetente"
-
-#: apprise/plugins/bulksms.py:166
+#: apprise/plugins/bulksms.py:164
 msgid "Route Group"
 msgstr "Grupo de encaminhamento"
 
-#: apprise/plugins/bulksms.py:173 apprise/plugins/d7networks.py:137
-#: apprise/plugins/exotel.py:230 apprise/plugins/mobilemessage.py:164
+#: apprise/plugins/bulksms.py:171 apprise/plugins/d7networks.py:138
+#: apprise/plugins/easysendsms.py:156 apprise/plugins/exotel.py:230
+#: apprise/plugins/mobilemessage.py:164
 msgid "Unicode Characters"
 msgstr "Caracteres Unicode"
 
-#: apprise/plugins/burstsms.py:118 apprise/plugins/threema.py:93
-#: apprise/plugins/vonage.py:88
+#: apprise/plugins/burstsms.py:117 apprise/plugins/threema.py:95
+#: apprise/plugins/vonage.py:111
 msgid "API Secret"
 msgstr "Segredo da API"
 
-#: apprise/plugins/burstsms.py:125 apprise/plugins/cm.py:147
-#: apprise/plugins/infobip.py:149 apprise/plugins/kaleyra.py:184
-#: apprise/plugins/mobilemessage.py:131 apprise/plugins/smsc.py:172
-#: apprise/plugins/telesign.py:165
+#: apprise/plugins/burstsms.py:124 apprise/plugins/cm.py:148
+#: apprise/plugins/easysendsms.py:126 apprise/plugins/gatewayapi.py:168
+#: apprise/plugins/infobip.py:150 apprise/plugins/kaleyra.py:186
+#: apprise/plugins/mobilemessage.py:131 apprise/plugins/smsc.py:171
+#: apprise/plugins/telesign.py:166 apprise/plugins/wayvz.py:103
 msgid "Sender ID"
 msgstr "Identificador do remetente"
 
-#: apprise/plugins/burstsms.py:159 apprise/plugins/smstunnel.py:159
+#: apprise/plugins/burstsms.py:158 apprise/plugins/smstunnel.py:160
 msgid "Country"
 msgstr "País"
 
 #: apprise/plugins/burstsms.py:168
-msgid "validity"
-msgstr "validade"
+msgid "Validity Period (minutes)"
+msgstr "Período de validade (minutos)"
 
 #: apprise/plugins/callmebot.py:212 apprise/plugins/instagram.py:146
-#: apprise/plugins/max.py:187 apprise/plugins/onebot.py:153
-#: apprise/plugins/wxpusher.py:134
+#: apprise/plugins/max.py:188 apprise/plugins/onebot.py:154
+#: apprise/plugins/wxpusher.py:148
 msgid "Target User ID"
 msgstr "Identificador do utilizador de destino"
 
-#: apprise/plugins/callmebot.py:222 apprise/plugins/irc/base.py:138
-#: apprise/plugins/jira.py:259 apprise/plugins/line.py:89
-#: apprise/plugins/mastodon.py:205 apprise/plugins/matrix/base.py:322
-#: apprise/plugins/nextcloud.py:136 apprise/plugins/nostr/base.py:242
-#: apprise/plugins/one_signal.py:131 apprise/plugins/opsgenie.py:257
-#: apprise/plugins/pushed.py:96 apprise/plugins/pushplus.py:305
-#: apprise/plugins/rocketchat.py:157 apprise/plugins/slack.py:295
-#: apprise/plugins/twitter.py:188 apprise/plugins/wechat.py:199
-#: apprise/plugins/xmpp/base.py:124 apprise/plugins/zulip.py:147
+#: apprise/plugins/callmebot.py:222 apprise/plugins/irc/base.py:136
+#: apprise/plugins/jira.py:275 apprise/plugins/line.py:89
+#: apprise/plugins/mastodon.py:210 apprise/plugins/matrix/base.py:332
+#: apprise/plugins/nextcloud.py:135 apprise/plugins/nostr/base.py:241
+#: apprise/plugins/one_signal.py:130 apprise/plugins/opsgenie.py:273
+#: apprise/plugins/pushed.py:95 apprise/plugins/pushplus.py:305
+#: apprise/plugins/rocketchat.py:159 apprise/plugins/slack.py:297
+#: apprise/plugins/twitter.py:190 apprise/plugins/wechat.py:200
+#: apprise/plugins/xmpp/base.py:123 apprise/plugins/zulip.py:147
 msgid "Target User"
 msgstr "Utilizador de destino"
 
-#: apprise/plugins/callmebot.py:243 apprise/plugins/cups.py:163
-#: apprise/plugins/fcm/__init__.py:183 apprise/plugins/fcm/__init__.py:189
-#: apprise/plugins/fluxer.py:229 apprise/plugins/kook.py:199
-#: apprise/plugins/lametric.py:511 apprise/plugins/mattermost.py:231
-#: apprise/plugins/nostr/base.py:264 apprise/plugins/notifyre.py:158
-#: apprise/plugins/ntfy.py:296 apprise/plugins/office365.py:320
-#: apprise/plugins/pingram.py:234 apprise/plugins/revolt.py:196
-#: apprise/plugins/sns.py:204 apprise/plugins/sparetext.py:255
-#: apprise/plugins/vapid/__init__.py:179 apprise/plugins/vikunja.py:302
-#: apprise/plugins/webexteams.py:198 apprise/plugins/zoom.py:159
-msgid "Mode"
-msgstr "Modo"
-
-#: apprise/plugins/callmebot.py:248 apprise/plugins/max.py:223
-#: apprise/plugins/telegram.py:637 apprise/plugins/vk.py:160
-#: apprise/plugins/waha.py:215 apprise/plugins/whapi.py:196
+#: apprise/plugins/callmebot.py:248 apprise/plugins/max.py:224
+#: apprise/plugins/telegram.py:640 apprise/plugins/vk.py:160
+#: apprise/plugins/waha.py:217 apprise/plugins/whapi.py:198
 msgid "Web Page Preview"
 msgstr "Pré-visualização da página web"
 
@@ -832,72 +904,69 @@ msgstr "Repetição"
 msgid "Timeout"
 msgstr "Tempo limite"
 
-#: apprise/plugins/callmemcp.py:112 apprise/plugins/github.py:222
+#: apprise/plugins/callmemcp.py:112 apprise/plugins/github.py:223
 msgid "Number"
 msgstr "Número"
-
-#: apprise/plugins/farazsms.py:183
-msgid "Number Format"
-msgstr "Formato dos números"
 
 #: apprise/plugins/chanify.py:48
 msgid "Chanify"
 msgstr "Chanify"
 
-#: apprise/plugins/clawdcall.py:147
+#: apprise/plugins/clawdcall.py:150
 msgid "Intro Message"
 msgstr "Mensagem de introdução"
 
-#: apprise/plugins/clickatell.py:46
+#: apprise/plugins/clickatell.py:45
 msgid "Clickatell"
 msgstr "Clickatell"
 
-#: apprise/plugins/clickatell.py:76 apprise/plugins/eight00com.py:109
-#: apprise/plugins/opsimate.py:183 apprise/plugins/rocketchat.py:141
-#: apprise/plugins/simplepush.py:173 apprise/plugins/vikunja.py:265
+#: apprise/plugins/clickatell.py:75 apprise/plugins/eight00com.py:109
+#: apprise/plugins/gatewayapi.py:159 apprise/plugins/opsimate.py:183
+#: apprise/plugins/rocketchat.py:143 apprise/plugins/simplepush.py:174
+#: apprise/plugins/tdcomms.py:148 apprise/plugins/vikunja.py:265
 msgid "API Token"
 msgstr "Token da API"
 
-#: apprise/plugins/cliq.py:168 apprise/plugins/discord.py:177
-#: apprise/plugins/fluxer.py:215 apprise/plugins/google_chat.py:134
-#: apprise/plugins/stackfield.py:93 apprise/plugins/webexteams.py:172
+#: apprise/plugins/cliq.py:169 apprise/plugins/discord.py:181
+#: apprise/plugins/fluxer.py:218 apprise/plugins/google_chat.py:135
+#: apprise/plugins/stackfield.py:93 apprise/plugins/webexteams.py:173
 msgid "Webhook Token"
 msgstr "Token do webhook"
 
-#: apprise/plugins/cliq.py:175 apprise/plugins/discord.py:166
-#: apprise/plugins/flock.py:107 apprise/plugins/fluxer.py:203
-#: apprise/plugins/ryver.py:107 apprise/plugins/slack.py:242
-#: apprise/plugins/viber.py:100 apprise/plugins/zulip.py:128
+#: apprise/plugins/cliq.py:176 apprise/plugins/discord.py:170
+#: apprise/plugins/flock.py:107 apprise/plugins/fluxer.py:206
+#: apprise/plugins/ryver.py:108 apprise/plugins/slack.py:244
+#: apprise/plugins/viber.py:99 apprise/plugins/zulip.py:128
 msgid "Bot Name"
 msgstr "Nome do bot"
 
-#: apprise/plugins/cliq.py:179 apprise/plugins/irc/base.py:144
-#: apprise/plugins/mattermost.py:184 apprise/plugins/notifiarr.py:102
+#: apprise/plugins/cliq.py:180 apprise/plugins/irc/base.py:142
+#: apprise/plugins/mattermost.py:188 apprise/plugins/notifiarr.py:101
 #: apprise/plugins/opush.py:149 apprise/plugins/pushbullet.py:95
-#: apprise/plugins/pushed.py:102 apprise/plugins/rocketchat.py:151
-#: apprise/plugins/slack.py:301 apprise/plugins/trigv.py:157
-#: apprise/plugins/twist.py:113 apprise/plugins/xmpp/base.py:129
+#: apprise/plugins/pushed.py:101 apprise/plugins/rocketchat.py:153
+#: apprise/plugins/slack.py:303 apprise/plugins/trigv.py:160
+#: apprise/plugins/twist.py:112 apprise/plugins/xmpp/base.py:128
 msgid "Target Channel"
 msgstr "Canal de destino"
 
-#: apprise/plugins/cliq.py:185
+#: apprise/plugins/cliq.py:186
 msgid "Target Bot"
 msgstr "Bot de destino"
 
-#: apprise/plugins/cliq.py:218
+#: apprise/plugins/cliq.py:219
 msgid "Company ID"
 msgstr "ID da empresa"
 
-#: apprise/plugins/cliq.py:228 apprise/plugins/simplepush.py:206
+#: apprise/plugins/cliq.py:229 apprise/plugins/simplepush.py:207
 msgid "Broadcast"
 msgstr "Transmissão"
 
-#: apprise/plugins/cm.py:136
+#: apprise/plugins/cm.py:137
 msgid "Product Token"
 msgstr "Token do produto"
 
-#: apprise/plugins/cm.py:179 apprise/plugins/pingram.py:223
-#: apprise/plugins/signalgrid.py:102
+#: apprise/plugins/cm.py:180 apprise/plugins/nextmsg.py:145
+#: apprise/plugins/pingram.py:225 apprise/plugins/signalgrid.py:102
 msgid "Channels"
 msgstr "Canais"
 
@@ -909,31 +978,31 @@ msgstr "Impressora CUPS"
 msgid "Printers"
 msgstr "Impressoras"
 
-#: apprise/plugins/custom_form.py:173 apprise/plugins/custom_json.py:155
-#: apprise/plugins/custom_xml.py:155
+#: apprise/plugins/custom_form.py:172 apprise/plugins/custom_json.py:154
+#: apprise/plugins/custom_xml.py:154
 msgid "Fetch Method"
 msgstr "Método de obtenção"
 
-#: apprise/plugins/custom_form.py:179
+#: apprise/plugins/custom_form.py:178
 msgid "Attach File As"
 msgstr "Anexar o ficheiro como"
 
-#: apprise/plugins/custom_form.py:194 apprise/plugins/custom_json.py:170
-#: apprise/plugins/custom_xml.py:170 apprise/plugins/notifly.py:157
+#: apprise/plugins/custom_form.py:193 apprise/plugins/custom_json.py:169
+#: apprise/plugins/custom_xml.py:169 apprise/plugins/notifly.py:158
 #: apprise/plugins/pagertree.py:161
 msgid "Payload Extras"
 msgstr "Extras da carga útil"
 
-#: apprise/plugins/custom_form.py:198 apprise/plugins/custom_json.py:174
-#: apprise/plugins/custom_xml.py:174
+#: apprise/plugins/custom_form.py:197 apprise/plugins/custom_json.py:173
+#: apprise/plugins/custom_xml.py:173
 msgid "GET Params"
 msgstr "Parâmetros GET"
 
-#: apprise/plugins/d7networks.py:98
+#: apprise/plugins/d7networks.py:99
 msgid "API Access Token"
 msgstr "Token de acesso da API"
 
-#: apprise/plugins/d7networks.py:128 apprise/plugins/seven.py:106
+#: apprise/plugins/d7networks.py:129 apprise/plugins/seven.py:107
 msgid "Originating Address"
 msgstr "Endereço de origem"
 
@@ -951,7 +1020,7 @@ msgstr "Notificação do DBus"
 
 #: apprise/plugins/dbus.py:205 apprise/plugins/glib.py:166
 #: apprise/plugins/gnome.py:142 apprise/plugins/pagertree.py:143
-#: apprise/plugins/trigv.py:196
+#: apprise/plugins/trigv.py:199
 msgid "Urgency"
 msgstr "Urgência"
 
@@ -963,132 +1032,139 @@ msgstr "Eixo X"
 msgid "Y-Axis"
 msgstr "Eixo Y"
 
-#: apprise/plugins/discord.py:171 apprise/plugins/fluxer.py:208
-#: apprise/plugins/ifttt.py:104 apprise/plugins/zoom.py:140
+#: apprise/plugins/dingtalk.py:119 apprise/plugins/hook2push.py:111
+#: apprise/plugins/nextcloudtalk.py:127 apprise/plugins/signl4.py:100
+#: apprise/plugins/teampager.py:149
+msgid "Secret"
+msgstr "Segredo"
+
+#: apprise/plugins/dingtalk.py:130
+msgid "Phone Numbers to Mention"
+msgstr "Números de telefone a mencionar"
+
+#: apprise/plugins/discord.py:175 apprise/plugins/fluxer.py:211
+#: apprise/plugins/ifttt.py:104 apprise/plugins/zoom.py:144
 msgid "Webhook ID"
 msgstr "Identificador do webhook"
 
-#: apprise/plugins/discord.py:190 apprise/plugins/fluxer.py:238
+#: apprise/plugins/discord.py:194 apprise/plugins/fluxer.py:241
 msgid "Text To Speech"
 msgstr "Síntese de voz"
 
-#: apprise/plugins/discord.py:195 apprise/plugins/fluxer.py:243
+#: apprise/plugins/discord.py:199 apprise/plugins/fluxer.py:246
 msgid "Avatar Image"
 msgstr "Imagem do avatar"
 
-#: apprise/plugins/discord.py:200 apprise/plugins/fluxer.py:248
-#: apprise/plugins/ntfy.py:262
+#: apprise/plugins/discord.py:204 apprise/plugins/fluxer.py:251
+#: apprise/plugins/ntfy.py:276
 msgid "Avatar URL"
 msgstr "URL do avatar"
 
-#: apprise/plugins/discord.py:213 apprise/plugins/fluxer.py:259
-#: apprise/plugins/notifyapp.py:133 apprise/plugins/pushward.py:257
+#: apprise/plugins/discord.py:217 apprise/plugins/fluxer.py:262
+#: apprise/plugins/notifyapp.py:135 apprise/plugins/pushward.py:263
+#: apprise/plugins/tdcomms.py:161
 msgid "Thread ID"
 msgstr "Identificador do tópico"
 
-#: apprise/plugins/discord.py:217 apprise/plugins/fluxer.py:267
+#: apprise/plugins/discord.py:221 apprise/plugins/fluxer.py:270
 msgid "Display Footer"
 msgstr "Mostrar o rodapé"
 
-#: apprise/plugins/discord.py:222 apprise/plugins/fluxer.py:272
+#: apprise/plugins/discord.py:226 apprise/plugins/fluxer.py:275
 msgid "Footer Logo"
 msgstr "Logótipo do rodapé"
 
-#: apprise/plugins/discord.py:227 apprise/plugins/fluxer.py:277
+#: apprise/plugins/discord.py:231 apprise/plugins/fluxer.py:280
 msgid "Use Fields"
 msgstr "Utilizar os campos"
 
-#: apprise/plugins/discord.py:232 apprise/plugins/fluxer.py:282
+#: apprise/plugins/discord.py:236 apprise/plugins/fluxer.py:285
 msgid "Discord Flags"
 msgstr "Indicadores do Discord"
 
-#: apprise/plugins/discord.py:246 apprise/plugins/fluxer.py:293
+#: apprise/plugins/discord.py:250 apprise/plugins/fluxer.py:296
 msgid "Ping Users/Roles"
 msgstr "Mencionar utilizadores ou funções"
 
-#: apprise/plugins/discord.py:250 apprise/plugins/slack.py:364
-#: apprise/plugins/workflows.py:201
+#: apprise/plugins/discord.py:254 apprise/plugins/slack.py:366
+#: apprise/plugins/workflows.py:202
 msgid "Template Path"
 msgstr "Caminho do modelo"
 
-#: apprise/plugins/discord.py:258
+#: apprise/plugins/discord.py:262
 msgid "Batch Attachments"
 msgstr "Agrupar os anexos"
 
-#: apprise/plugins/discord.py:268 apprise/plugins/mailgun.py:207
-#: apprise/plugins/pingram.py:266 apprise/plugins/slack.py:374
-#: apprise/plugins/sparkpost.py:224 apprise/plugins/telegram.py:679
-#: apprise/plugins/workflows.py:222
+#: apprise/plugins/discord.py:272 apprise/plugins/mailgun.py:212
+#: apprise/plugins/pingram.py:268 apprise/plugins/slack.py:376
+#: apprise/plugins/sparkpost.py:231 apprise/plugins/telegram.py:682
+#: apprise/plugins/workflows.py:223
 msgid "Template Tokens"
 msgstr "Tokens do modelo"
 
-#: apprise/plugins/dot.py:142
+#: apprise/plugins/dot.py:144
 msgid "Device Serial Number"
 msgstr "Número de série do dispositivo"
 
-#: apprise/plugins/dot.py:155
+#: apprise/plugins/dot.py:157
 msgid "API Mode"
 msgstr "Modo da API"
 
-#: apprise/plugins/dot.py:161
+#: apprise/plugins/dot.py:163
 msgid "Refresh Now"
 msgstr "Atualizar agora"
 
-#: apprise/plugins/dot.py:167
+#: apprise/plugins/dot.py:169
 msgid "Text Signature"
 msgstr "Assinatura do texto"
 
-#: apprise/plugins/dot.py:171
+#: apprise/plugins/dot.py:173
 msgid "Icon Base64 (Text API)"
 msgstr "Ícone em Base64 (API de texto)"
 
-#: apprise/plugins/dot.py:175
+#: apprise/plugins/dot.py:177
 msgid "Image Base64 (Image API)"
 msgstr "Imagem em Base64 (API de imagem)"
 
-#: apprise/plugins/dot.py:180 apprise/plugins/kakaotalk.py:199
-#: apprise/plugins/simplepush.py:231 apprise/plugins/youlmk.py:200
+#: apprise/plugins/dot.py:182 apprise/plugins/kakaotalk.py:200
+#: apprise/plugins/simplepush.py:232 apprise/plugins/youlmk.py:200
 msgid "Link"
 msgstr "Ligação"
 
-#: apprise/plugins/dot.py:184
+#: apprise/plugins/dot.py:186
 msgid "Border"
 msgstr "Contorno"
 
-#: apprise/plugins/dot.py:191
+#: apprise/plugins/dot.py:193
 msgid "Dither Type"
 msgstr "Tipo de pontilhado"
 
-#: apprise/plugins/dot.py:197
+#: apprise/plugins/dot.py:199
 msgid "Dither Kernel"
 msgstr "Núcleo de pontilhado"
 
-#: apprise/plugins/dot.py:203
+#: apprise/plugins/dot.py:205
 msgid "Task Key"
 msgstr "Chave da tarefa"
 
-#: apprise/plugins/echonotify.py:113
+#: apprise/plugins/echonotify.py:114
 msgid "Push ID"
 msgstr "ID de notificação push"
 
-#: apprise/plugins/echonotify.py:127
+#: apprise/plugins/echonotify.py:128
 msgid "Signing Key"
 msgstr "Chave de assinatura"
 
-#: apprise/plugins/emby.py:113
+#: apprise/plugins/emby.py:112
 msgid "Modal"
 msgstr "Modal"
 
-#: apprise/plugins/enigma2.py:140
+#: apprise/plugins/enigma2.py:138
 msgid "Server Timeout"
 msgstr "Tempo limite do servidor"
 
-#: apprise/plugins/evolution.py:139
-msgid "Instance Name"
-msgstr "Nome da instância"
-
-#: apprise/plugins/exotel.py:162 apprise/plugins/kaleyra.py:173
-#: apprise/plugins/sinch.py:107 apprise/plugins/twilio.py:148
+#: apprise/plugins/exotel.py:162 apprise/plugins/kaleyra.py:175
+#: apprise/plugins/twilio.py:148
 msgid "Account SID"
 msgstr "SID da conta"
 
@@ -1096,21 +1172,25 @@ msgstr "SID da conta"
 msgid "From Phone No / Sender ID"
 msgstr "Número de telefone do remetente ou identificador do remetente"
 
-#: apprise/plugins/exotel.py:235 apprise/plugins/jira.py:282
-#: apprise/plugins/mailgun.py:175 apprise/plugins/opsgenie.py:280
-#: apprise/plugins/pagerduty.py:203 apprise/plugins/pingram.py:228
-#: apprise/plugins/sparkpost.py:192 apprise/plugins/squadcast.py:167
+#: apprise/plugins/exotel.py:235 apprise/plugins/jira.py:298
+#: apprise/plugins/mailgun.py:180 apprise/plugins/opsgenie.py:296
+#: apprise/plugins/pagerduty.py:203 apprise/plugins/pingram.py:230
+#: apprise/plugins/sparkpost.py:199 apprise/plugins/squadcast.py:167
 msgid "Region Name"
 msgstr "Nome da região"
 
-#: apprise/plugins/feishu.py:51
+#: apprise/plugins/farazsms.py:186
+msgid "Number Format"
+msgstr "Formato dos números"
+
+#: apprise/plugins/feishu.py:52
 msgid "Feishu"
 msgstr "Feishu"
 
-#: apprise/plugins/firehydrant.py:182 apprise/plugins/goalert.py:193
-#: apprise/plugins/ilert.py:159 apprise/plugins/incidentio.py:152
+#: apprise/plugins/firehydrant.py:182 apprise/plugins/goalert.py:194
+#: apprise/plugins/ilert.py:159 apprise/plugins/incidentio.py:153
 #: apprise/plugins/opsimate.py:225 apprise/plugins/pagerduty.py:230
-#: apprise/plugins/squadcast.py:180
+#: apprise/plugins/squadcast.py:180 apprise/plugins/teampager.py:179
 msgid "Deduplication Key"
 msgstr "Chave de desduplicação"
 
@@ -1126,11 +1206,11 @@ msgstr "Para o identificador do utilizador"
 msgid "To Channel ID"
 msgstr "Para o identificador do canal"
 
-#: apprise/plugins/flowtriq.py:130 apprise/plugins/matrix/base.py:373
+#: apprise/plugins/flowtriq.py:130 apprise/plugins/matrix/base.py:383
 msgid "Webhook Path"
 msgstr "Caminho do webhook"
 
-#: apprise/plugins/fluxer.py:263
+#: apprise/plugins/fluxer.py:266
 msgid "Thread Name"
 msgstr "Nome do tópico"
 
@@ -1150,36 +1230,36 @@ msgstr "Palavra-passe da API"
 msgid "Free-Mobile"
 msgstr "Free-Mobile"
 
-#: apprise/plugins/github.py:197 apprise/plugins/groupme.py:131
+#: apprise/plugins/github.py:198 apprise/plugins/groupme.py:133
 #: apprise/plugins/instagram.py:139 apprise/plugins/line.py:83
-#: apprise/plugins/mastodon.py:194 apprise/plugins/matrix/base.py:315
-#: apprise/plugins/misskey.py:123 apprise/plugins/onebot.py:148
+#: apprise/plugins/mastodon.py:198 apprise/plugins/matrix/base.py:325
+#: apprise/plugins/misskey.py:123 apprise/plugins/onebot.py:149
 #: apprise/plugins/pushbullet.py:84 apprise/plugins/pushover.py:381
-#: apprise/plugins/smseagle.py:148 apprise/plugins/spugpush.py:69
-#: apprise/plugins/streamlabs.py:108 apprise/plugins/taskade.py:117
-#: apprise/plugins/vk.py:132 apprise/plugins/whapi.py:155
-#: apprise/plugins/whatsapp.py:122
+#: apprise/plugins/smseagle.py:147 apprise/plugins/spugpush.py:68
+#: apprise/plugins/streamlabs.py:115 apprise/plugins/taskade.py:118
+#: apprise/plugins/unlimitedmessaging.py:134 apprise/plugins/vk.py:132
+#: apprise/plugins/whapi.py:157 apprise/plugins/whatsapp.py:123
 msgid "Access Token"
 msgstr "Token de acesso"
 
-#: apprise/plugins/github.py:204
+#: apprise/plugins/github.py:205
 msgid "Owner"
 msgstr "Proprietário"
 
-#: apprise/plugins/github.py:210
+#: apprise/plugins/github.py:211
 msgid "Repository"
 msgstr "Repositório"
 
-#: apprise/plugins/github.py:216 apprise/plugins/octopush.py:190
+#: apprise/plugins/github.py:217 apprise/plugins/octopush.py:190
 msgid "Type"
 msgstr "Tipo"
 
-#: apprise/plugins/github.py:237 apprise/plugins/ilert.py:188
+#: apprise/plugins/github.py:238 apprise/plugins/ilert.py:188
 #: apprise/plugins/vikunja.py:327
 msgid "Labels"
 msgstr "Etiquetas"
 
-#: apprise/plugins/github.py:241 apprise/plugins/vikunja.py:331
+#: apprise/plugins/github.py:242 apprise/plugins/vikunja.py:331
 msgid "Assignees"
 msgstr "Responsáveis"
 
@@ -1199,58 +1279,43 @@ msgstr "É necessário um ambiente Gnome local."
 msgid "Gnome Notification"
 msgstr "Notificação do Gnome"
 
-#: apprise/plugins/goalert.py:168
+#: apprise/plugins/goalert.py:169
 msgid "Integration Keys"
 msgstr "Chaves de integração"
 
-#: apprise/plugins/goalert.py:202 apprise/plugins/incidentio.py:165
+#: apprise/plugins/goalert.py:203 apprise/plugins/incidentio.py:166
 #: apprise/plugins/pinglet.py:196
 msgid "Metadata"
 msgstr "Metadados"
 
-#: apprise/plugins/google_chat.py:122
+#: apprise/plugins/google_chat.py:123
 msgid "Workspace"
 msgstr "Área de trabalho"
 
-#: apprise/plugins/google_chat.py:128 apprise/plugins/squadcast.py:150
-msgid "Webhook Key"
-msgstr "Chave do webhook"
-
-#: apprise/plugins/google_chat.py:140
+#: apprise/plugins/google_chat.py:141
 msgid "Thread Key"
 msgstr "Chave do tópico"
 
-#: apprise/plugins/gorush.py:191
+#: apprise/plugins/gorush.py:193
 msgid "Platform"
 msgstr "Plataforma"
 
-#: apprise/plugins/gorush.py:205 apprise/plugins/ntfy.py:234
-#: apprise/plugins/pinglet.py:166
-msgid "Topic"
-msgstr "Tópico"
-
-#: apprise/plugins/fcm/__init__.py:216 apprise/plugins/gorush.py:226
+#: apprise/plugins/fcm/__init__.py:207 apprise/plugins/gorush.py:228
 msgid "Data Entries"
 msgstr "Entradas de dados"
 
-#: apprise/plugins/groundmail.py:172 apprise/plugins/resend.py:135
+#: apprise/plugins/groundmail.py:180 apprise/plugins/resend.py:143
+#: apprise/plugins/sequenzy.py:154
 msgid "From Address"
 msgstr "Endereço do remetente"
 
-#: apprise/plugins/groundmail.py:177 apprise/plugins/mailgun.py:167
-#: apprise/plugins/postmark.py:145 apprise/plugins/resend.py:140
-#: apprise/plugins/ses.py:211 apprise/plugins/smtp2go.py:136
-#: apprise/plugins/sparkpost.py:187
-msgid "From Name"
-msgstr "Nome do remetente"
-
-#: apprise/plugins/groupme.py:124
+#: apprise/plugins/groupme.py:126
 msgid "Bot ID"
 msgstr "Identificador do bot"
 
-#: apprise/plugins/amqp/base.py:194 apprise/plugins/growl.py:171
-#: apprise/plugins/max.py:209 apprise/plugins/mqtt.py:198
-#: apprise/plugins/nextcloud.py:163
+#: apprise/plugins/amqp/base.py:193 apprise/plugins/growl.py:171
+#: apprise/plugins/max.py:210 apprise/plugins/mqtt.py:197
+#: apprise/plugins/nextcloud.py:162
 msgid "Version"
 msgstr "Versão"
 
@@ -1258,30 +1323,34 @@ msgstr "Versão"
 msgid "Sticky"
 msgstr "Fixado"
 
-#: apprise/plugins/gupshup.py:119
+#: apprise/plugins/gupshup.py:121
 msgid "App Name"
 msgstr "Nome da aplicação"
 
-#: apprise/plugins/gupshup.py:130 apprise/plugins/kavenegar.py:123
-#: apprise/plugins/messagebird.py:86 apprise/plugins/notifyre.py:164
-#: apprise/plugins/plivo.py:104
+#: apprise/plugins/gupshup.py:132 apprise/plugins/kavenegar.py:123
+#: apprise/plugins/messagebird.py:86 apprise/plugins/notifyre.py:165
+#: apprise/plugins/plivo.py:106
 msgid "Source Phone No"
 msgstr "Número de telefone de origem"
 
-#: apprise/plugins/gupshup.py:168 apprise/plugins/kaleyra.py:232
-#: apprise/plugins/msg91.py:103 apprise/plugins/sendpulse.py:158
+#: apprise/plugins/gupshup.py:170 apprise/plugins/kaleyra.py:234
+#: apprise/plugins/msg91.py:103 apprise/plugins/sendpulse.py:166
 msgid "Template ID"
 msgstr "Identificador do modelo"
 
-#: apprise/plugins/home_assistant.py:143
+#: apprise/plugins/home_assistant.py:175
 msgid "Long-Lived Access Token"
 msgstr "Token de acesso de longa duração"
 
-#: apprise/plugins/home_assistant.py:183
+#: apprise/plugins/home_assistant.py:215
 msgid "Path Prefix"
 msgstr "Prefixo do caminho"
 
-#: apprise/plugins/humhub.py:128
+#: apprise/plugins/hook2push.py:134 apprise/plugins/notifyapp.py:139
+msgid "Time Sensitive"
+msgstr "Urgente"
+
+#: apprise/plugins/humhub.py:126
 msgid "Token or Username"
 msgstr "Token ou nome de utilizador"
 
@@ -1298,7 +1367,7 @@ msgid "Remove Tokens"
 msgstr "Remover tokens"
 
 #: apprise/plugins/ilert.py:136 apprise/plugins/pagerduty.py:165
-#: apprise/plugins/pushward.py:173 apprise/plugins/spike.py:69
+#: apprise/plugins/pushward.py:179 apprise/plugins/spike.py:68
 msgid "Integration Key"
 msgstr "Chave de integração"
 
@@ -1306,46 +1375,43 @@ msgstr "Chave de integração"
 msgid "Route"
 msgstr "Rota"
 
-#: apprise/plugins/incidentio.py:121
+#: apprise/plugins/incidentio.py:122
 msgid "Alert Source ID"
 msgstr "ID da fonte de alertas"
+
+#: apprise/plugins/instagram.py:152
+msgid "Target User IDs"
+msgstr "Identificadores dos utilizadores de destino"
 
 #: apprise/plugins/ipp.py:122
 msgid "IPP Printer"
 msgstr "Impressora IPP"
 
-#: apprise/plugins/jira.py:247 apprise/plugins/opsgenie.py:245
+#: apprise/plugins/jira.py:263 apprise/plugins/opsgenie.py:261
 msgid "Target Escalation"
 msgstr "Escalada de destino"
 
-#: apprise/plugins/jira.py:253 apprise/plugins/opsgenie.py:251
+#: apprise/plugins/jira.py:269 apprise/plugins/opsgenie.py:267
+#: apprise/plugins/teampager.py:156
 msgid "Target Schedule"
 msgstr "Horário de destino"
 
-#: apprise/plugins/jira.py:271 apprise/plugins/opsgenie.py:269
-msgid "Targets "
-msgstr "Destinos "
-
-#: apprise/plugins/jira.py:300 apprise/plugins/opsgenie.py:293
+#: apprise/plugins/jira.py:316 apprise/plugins/opsgenie.py:309
 msgid "Entity"
 msgstr "Entidade"
 
-#: apprise/plugins/jira.py:304 apprise/plugins/opsgenie.py:297
-msgid "Alias"
-msgstr "Alias"
-
-#: apprise/plugins/jira.py:326 apprise/plugins/opsgenie.py:324
+#: apprise/plugins/jira.py:342 apprise/plugins/opsgenie.py:340
 msgid "Details"
 msgstr "Detalhes"
 
-#: apprise/plugins/jira.py:330 apprise/plugins/opsgenie.py:328
+#: apprise/plugins/jira.py:346 apprise/plugins/opsgenie.py:344
 #: apprise/plugins/splunk.py:214
 msgid "Action Mapping"
 msgstr "Mapeamento das ações"
 
-#: apprise/plugins/join.py:148 apprise/plugins/notifyapp.py:104
-#: apprise/plugins/smstunnel.py:154 apprise/plugins/sparetext.py:261
-#: apprise/plugins/textbee.py:218
+#: apprise/plugins/join.py:148 apprise/plugins/notifyapp.py:106
+#: apprise/plugins/smstunnel.py:155 apprise/plugins/sparetext.py:262
+#: apprise/plugins/textbee.py:219
 msgid "Device ID"
 msgstr "Identificador do dispositivo"
 
@@ -1353,76 +1419,81 @@ msgstr "Identificador do dispositivo"
 msgid "Device Name"
 msgstr "Nome do dispositivo"
 
-#: apprise/plugins/kakaotalk.py:159 apprise/plugins/mqtt.py:204
-#: apprise/plugins/office365.py:270 apprise/plugins/ringcentral.py:198
-#: apprise/plugins/sendpulse.py:122
+#: apprise/plugins/kakaotalk.py:160 apprise/plugins/mqtt.py:203
+#: apprise/plugins/office365.py:281 apprise/plugins/ringcentral.py:199
+#: apprise/plugins/sendpulse.py:130
 msgid "Client ID"
 msgstr "Identificador do cliente"
 
-#: apprise/plugins/kakaotalk.py:166 apprise/plugins/office365.py:277
-#: apprise/plugins/ringcentral.py:205 apprise/plugins/sendpulse.py:129
+#: apprise/plugins/kakaotalk.py:167 apprise/plugins/office365.py:288
+#: apprise/plugins/ringcentral.py:206 apprise/plugins/sendpulse.py:137
 msgid "Client Secret"
 msgstr "Segredo do cliente"
 
-#: apprise/plugins/kakaotalk.py:172
+#: apprise/plugins/kakaotalk.py:173
 msgid "Refresh Token"
 msgstr "Token de atualização"
 
-#: apprise/plugins/kakaotalk.py:179 apprise/plugins/pingram.py:195
+#: apprise/plugins/kakaotalk.py:180 apprise/plugins/pingram.py:197
 #: apprise/plugins/vk.py:139 apprise/plugins/wirepusher.py:132
 msgid "Target ID"
 msgstr "Identificador de destino"
 
-#: apprise/plugins/kaleyra.py:226 apprise/plugins/matrix/base.py:385
-#: apprise/plugins/pingram.py:177 apprise/plugins/telesign.py:170
+#: apprise/plugins/kakaotalk.py:186 apprise/plugins/vk.py:145
+#: apprise/plugins/wirepusher.py:138
+msgid "Target IDs"
+msgstr "Identificadores de destino"
+
+#: apprise/plugins/kaleyra.py:228 apprise/plugins/matrix/base.py:395
+#: apprise/plugins/pingram.py:179 apprise/plugins/telesign.py:171
 #: apprise/plugins/wirepusher.py:153
 msgid "Message Type"
 msgstr "Tipo de mensagem"
 
-#: apprise/plugins/kaleyra.py:236 apprise/plugins/seven.py:114
+#: apprise/plugins/kaleyra.py:238 apprise/plugins/seven.py:115
 #: apprise/plugins/smseagle.py:205
 msgid "Flash"
 msgstr "Flash"
 
-#: apprise/plugins/kodi.py:122 apprise/plugins/streamlabs.py:144
+#: apprise/plugins/kodi.py:125 apprise/plugins/streamlabs.py:151
 #: apprise/plugins/windows.py:100
 msgid "Duration"
 msgstr "Duração"
 
-#: apprise/plugins/kumulos.py:100
+#: apprise/plugins/kumulos.py:101
 msgid "Server Key"
 msgstr "Chave do servidor"
 
-#: apprise/plugins/lametric.py:437
+#: apprise/plugins/lametric.py:444
 msgid "Device API Key"
 msgstr "Chave da API do dispositivo"
 
-#: apprise/plugins/lametric.py:443 apprise/plugins/one_signal.py:104
+#: apprise/plugins/lametric.py:450 apprise/plugins/one_signal.py:103
 #: apprise/plugins/parseplatform.py:106
 msgid "App ID"
 msgstr "Identificador da aplicação"
 
-#: apprise/plugins/lametric.py:449
+#: apprise/plugins/lametric.py:456
 msgid "App Version"
 msgstr "Versão da aplicação"
 
-#: apprise/plugins/lametric.py:456
+#: apprise/plugins/lametric.py:463
 msgid "App Access Token"
 msgstr "Token de acesso da aplicação"
 
-#: apprise/plugins/lametric.py:501
+#: apprise/plugins/lametric.py:509
 msgid "Custom Icon"
 msgstr "Ícone personalizado"
 
-#: apprise/plugins/lametric.py:505
+#: apprise/plugins/lametric.py:513
 msgid "Icon Type"
 msgstr "Tipo de ícone"
 
-#: apprise/plugins/lametric.py:522
+#: apprise/plugins/lametric.py:530
 msgid "Cycles"
 msgstr "Ciclos"
 
-#: apprise/plugins/lark.py:49
+#: apprise/plugins/lark.py:50
 msgid "Lark (Feishu)"
 msgstr "Lark (Feishu)"
 
@@ -1435,7 +1506,12 @@ msgstr "URL do clique"
 msgid "Color"
 msgstr "Cor"
 
-#: apprise/plugins/macosx.py:109
+#: apprise/plugins/line.py:94 apprise/plugins/nostr/base.py:246
+#: apprise/plugins/twitter.py:196
+msgid "Target Users"
+msgstr "Utilizadores de destino"
+
+#: apprise/plugins/macosx.py:105
 msgid ""
 "Only works with Mac OS X 10.8 and higher. Additionally  requires that /usr/"
 "local/bin/terminal-notifier is locally accessible."
@@ -1443,72 +1519,72 @@ msgstr ""
 "Só funciona com o Mac OS X 10.8 e versões posteriores. Também exige que o /"
 "usr/local/bin/terminal-notifier esteja acessível localmente."
 
-#: apprise/plugins/macosx.py:116
+#: apprise/plugins/macosx.py:112
 msgid "MacOSX Notification"
 msgstr "Notificação do MacOSX"
 
-#: apprise/plugins/macosx.py:170
+#: apprise/plugins/macosx.py:171
 msgid "Open/Click URL"
 msgstr "URL de abertura ou de clique"
 
-#: apprise/plugins/macosx.py:175
+#: apprise/plugins/macosx.py:176
 msgid "Terminal-Notifier Version"
 msgstr "Versão do Terminal-Notifier"
 
-#: apprise/plugins/macosx.py:181 apprise/plugins/octopush.py:143
+#: apprise/plugins/macosx.py:182 apprise/plugins/octopush.py:143
 msgid "Sender"
 msgstr "Remetente"
 
-#: apprise/plugins/email/base.py:159 apprise/plugins/mailgun.py:140
-#: apprise/plugins/sendpulse.py:117 apprise/plugins/smtp2go.py:114
-#: apprise/plugins/sparkpost.py:165
+#: apprise/plugins/email/base.py:173 apprise/plugins/mailgun.py:145
+#: apprise/plugins/sendpulse.py:125 apprise/plugins/smtp2go.py:121
+#: apprise/plugins/sparkpost.py:172
 msgid "Domain"
 msgstr "Domínio"
 
-#: apprise/plugins/email/base.py:259 apprise/plugins/mailgun.py:203
-#: apprise/plugins/smtp2go.py:162 apprise/plugins/sparkpost.py:220
+#: apprise/plugins/email/base.py:273 apprise/plugins/mailgun.py:208
+#: apprise/plugins/smtp2go.py:169 apprise/plugins/sparkpost.py:227
 msgid "Email Header"
 msgstr "Cabeçalho do correio eletrónico"
 
-#: apprise/plugins/mastodon.py:225 apprise/plugins/misskey.py:144
+#: apprise/plugins/mastodon.py:230 apprise/plugins/misskey.py:145
 msgid "Visibility"
 msgstr "Visibilidade"
 
-#: apprise/plugins/mastodon.py:231
+#: apprise/plugins/mastodon.py:236
 msgid "Spoiler Text"
 msgstr "Texto oculto"
 
-#: apprise/plugins/mastodon.py:235
+#: apprise/plugins/mastodon.py:240
 msgid "Idempotency-Key"
 msgstr "Idempotency-Key"
 
-#: apprise/plugins/mastodon.py:239
+#: apprise/plugins/mastodon.py:244
 msgid "Language Code"
 msgstr "Código do idioma"
 
-#: apprise/plugins/mastodon.py:243 apprise/plugins/twitter.py:211
+#: apprise/plugins/mastodon.py:248 apprise/plugins/twitter.py:213
 msgid "Cache Results"
 msgstr "Guardar os resultados em cache"
 
-#: apprise/plugins/mastodon.py:248
+#: apprise/plugins/mastodon.py:253
 msgid "Sensitive Attachments"
 msgstr "Anexos sensíveis"
 
-#: apprise/plugins/mastodon.py:264
+#: apprise/plugins/mastodon.py:269
 msgid "Ping Users/Tags"
 msgstr "Mencionar utilizadores ou etiquetas"
 
-#: apprise/plugins/irc/base.py:129 apprise/plugins/mattermost.py:158
-#: apprise/plugins/xmpp/base.py:113
+#: apprise/plugins/irc/base.py:127 apprise/plugins/mattermost.py:162
+#: apprise/plugins/xmpp/base.py:112
 msgid "User"
 msgstr "Utilizador"
 
-#: apprise/plugins/mattermost.py:190 apprise/plugins/twist.py:119
+#: apprise/plugins/mattermost.py:194 apprise/plugins/twist.py:118
 msgid "Target Channel ID"
 msgstr "Identificador do canal de destino"
 
-#: apprise/plugins/max.py:218 apprise/plugins/nextcloudtalk.py:148
-#: apprise/plugins/telegram.py:632
+#: apprise/plugins/max.py:219 apprise/plugins/nextcloudtalk.py:151
+#: apprise/plugins/telegram.py:635
 msgid "Silent Notification"
 msgstr "Notificação silenciosa"
 
@@ -1520,19 +1596,19 @@ msgstr "Número máximo de partes da mensagem"
 msgid "Custom Reference"
 msgstr "Referência personalizada"
 
-#: apprise/plugins/mqtt.py:174
+#: apprise/plugins/mqtt.py:173
 msgid "Target Queue"
 msgstr "Fila de destino"
 
-#: apprise/plugins/mqtt.py:191
+#: apprise/plugins/mqtt.py:190
 msgid "QOS"
 msgstr "QOS"
 
-#: apprise/plugins/mqtt.py:208
+#: apprise/plugins/mqtt.py:207
 msgid "Use Session"
 msgstr "Utilizar uma sessão"
 
-#: apprise/plugins/mqtt.py:213
+#: apprise/plugins/mqtt.py:212
 msgid "Retain Messages"
 msgstr "Manter as mensagens"
 
@@ -1544,7 +1620,7 @@ msgstr "Chave de autenticação"
 msgid "Short URL"
 msgstr "URL curto"
 
-#: apprise/plugins/nextcloud.py:169 apprise/plugins/nextcloudtalk.py:153
+#: apprise/plugins/nextcloud.py:168 apprise/plugins/nextcloudtalk.py:156
 msgid "URL Prefix"
 msgstr "Prefixo do URL"
 
@@ -1552,25 +1628,34 @@ msgstr "Prefixo do URL"
 msgid "Nextcloud Talk"
 msgstr "Nextcloud Talk"
 
-#: apprise/plugins/nextcloudtalk.py:130
+#: apprise/plugins/nextcloudtalk.py:133
 msgid "Room ID"
 msgstr "Identificador da sala"
+
+#: apprise/plugins/nextcloudtalk.py:138 apprise/plugins/webexteams.py:186
+msgid "Room IDs"
+msgstr "Identificadores das salas"
 
 #: apprise/plugins/nextmsg.py:139 apprise/plugins/pushplus.py:334
 #: apprise/plugins/wpush.py:183
 msgid "Channel"
 msgstr "Canal"
 
-#: apprise/plugins/notifiarr.py:126
+#: apprise/plugins/notifiarr.py:107 apprise/plugins/trigv.py:165
+msgid "Target Channels"
+msgstr "Canais de destino"
+
+#: apprise/plugins/notifiarr.py:125
 msgid "Discord Event ID"
 msgstr "Identificador do evento do Discord"
 
-#: apprise/plugins/notifiarr.py:136 apprise/plugins/pagerduty.py:172
+#: apprise/plugins/notifiarr.py:135 apprise/plugins/nowlark.py:155
+#: apprise/plugins/pagerduty.py:172 apprise/plugins/unlimitedmessaging.py:141
 msgid "Source"
 msgstr "Origem"
 
-#: apprise/plugins/fcm/__init__.py:154 apprise/plugins/notifico.py:188
-#: apprise/plugins/taskade.py:124
+#: apprise/plugins/fcm/__init__.py:151 apprise/plugins/notifico.py:188
+#: apprise/plugins/taskade.py:125
 msgid "Project ID"
 msgstr "Identificador do projeto"
 
@@ -1586,59 +1671,59 @@ msgstr "Cores do IRC"
 msgid "Prefix"
 msgstr "Prefixo"
 
-#: apprise/plugins/notifly.py:127
+#: apprise/plugins/notifly.py:128
 msgid "Workflow"
 msgstr "Fluxo de trabalho"
 
-#: apprise/plugins/notifly.py:132
+#: apprise/plugins/notifly.py:133
 msgid "Subscriber ID"
 msgstr "ID do assinante"
 
-#: apprise/plugins/notifly.py:137
+#: apprise/plugins/notifly.py:138
 msgid "Subscribers"
 msgstr "Assinantes"
 
-#: apprise/plugins/notifyapp.py:137
-msgid "Time Sensitive"
-msgstr "Urgente"
-
-#: apprise/plugins/notifyre.py:169
+#: apprise/plugins/notifyre.py:170
 msgid "Campaign Name"
 msgstr "Nome da campanha"
 
-#: apprise/plugins/notifyre.py:177
+#: apprise/plugins/notifyre.py:178
 msgid "Client Reference"
 msgstr "Referência do cliente"
 
-#: apprise/plugins/notifyre.py:181
+#: apprise/plugins/notifyre.py:182
 msgid "High Quality"
 msgstr "Alta qualidade"
 
-#: apprise/plugins/notifyre.py:186
+#: apprise/plugins/notifyre.py:187
 msgid "Fax Header"
 msgstr "Cabeçalho do fax"
 
-#: apprise/plugins/ntfy.py:252
+#: apprise/plugins/ntfy.py:254 apprise/plugins/wpush.py:167
+msgid "Topics"
+msgstr "Tópicos"
+
+#: apprise/plugins/ntfy.py:266
 msgid "Attach"
 msgstr "Anexar"
 
-#: apprise/plugins/ntfy.py:266
+#: apprise/plugins/ntfy.py:280
 msgid "Attach Filename"
 msgstr "Nome do ficheiro anexado"
 
-#: apprise/plugins/ntfy.py:274 apprise/plugins/textbee.py:229
+#: apprise/plugins/ntfy.py:288 apprise/plugins/textbee.py:230
 msgid "Delay"
 msgstr "Atraso"
 
-#: apprise/plugins/ntfy.py:278 apprise/plugins/twist.py:108
+#: apprise/plugins/ntfy.py:292 apprise/plugins/twist.py:107
 msgid "Email"
 msgstr "Correio eletrónico"
 
-#: apprise/plugins/ntfy.py:292
+#: apprise/plugins/ntfy.py:306
 msgid "Actions"
 msgstr "Ações"
 
-#: apprise/plugins/ntfy.py:305
+#: apprise/plugins/ntfy.py:319
 msgid "Authentication Type"
 msgstr "Tipo de autenticação"
 
@@ -1654,51 +1739,51 @@ msgstr "Aceitar respostas"
 msgid "Purpose"
 msgstr "Finalidade"
 
-#: apprise/plugins/office365.py:258
+#: apprise/plugins/office365.py:269
 msgid "Tenant Domain"
 msgstr "Domínio do inquilino"
 
-#: apprise/plugins/office365.py:265
+#: apprise/plugins/office365.py:276
 msgid "Account Email or Object ID"
 msgstr "Correio eletrónico da conta ou identificador do objeto"
 
-#: apprise/plugins/office365.py:326
+#: apprise/plugins/office365.py:337
 msgid "Save to Sent Items"
 msgstr "Guardar nos itens enviados"
 
-#: apprise/plugins/one_signal.py:110 apprise/plugins/pushplus.py:366
+#: apprise/plugins/one_signal.py:109 apprise/plugins/pushplus.py:366
 #: apprise/plugins/sendgrid.py:147
 msgid "Template"
 msgstr "Modelo"
 
-#: apprise/plugins/one_signal.py:121
+#: apprise/plugins/one_signal.py:120
 msgid "Target Player ID"
 msgstr "Identificador do jogador de destino"
 
-#: apprise/plugins/one_signal.py:137
+#: apprise/plugins/one_signal.py:136
 msgid "Include Segment"
 msgstr "Incluir o segmento"
 
-#: apprise/plugins/one_signal.py:175
+#: apprise/plugins/one_signal.py:174
 msgid "Enable Contents"
 msgstr "Ativar o conteúdo"
 
-#: apprise/plugins/one_signal.py:181
+#: apprise/plugins/one_signal.py:180
 msgid "Decode Template Args"
 msgstr "Descodificar os argumentos do modelo"
 
-#: apprise/plugins/one_signal.py:200
+#: apprise/plugins/one_signal.py:199
 msgid "Custom Data"
 msgstr "Dados personalizados"
 
-#: apprise/plugins/one_signal.py:204
+#: apprise/plugins/one_signal.py:203
 msgid "Postback Data"
 msgstr "Dados de retorno"
 
-#: apprise/plugins/onebot.py:160 apprise/plugins/serwersms.py:156
+#: apprise/plugins/onebot.py:161 apprise/plugins/serwersms.py:155
 #: apprise/plugins/signal_api.py:158 apprise/plugins/smseagle.py:160
-#: apprise/plugins/waha.py:183 apprise/plugins/whapi.py:169
-#: apprise/plugins/whatsapp.py:160
+#: apprise/plugins/waha.py:185 apprise/plugins/whapi.py:171
+#: apprise/plugins/whatsapp.py:161
 msgid "Target Group ID"
 msgstr "Identificador do grupo de destino"
 
@@ -1718,7 +1803,7 @@ msgstr "Classe"
 msgid "Custom Details"
 msgstr "Detalhes personalizados"
 
-#: apprise/plugins/pagertree.py:114 apprise/plugins/xmatters.py:149
+#: apprise/plugins/pagertree.py:114 apprise/plugins/xmatters.py:148
 msgid "Integration ID"
 msgstr "Identificador da integração"
 
@@ -1746,7 +1831,7 @@ msgstr "Espaço de nomes"
 msgid "Badges"
 msgstr "Insígnias"
 
-#: apprise/plugins/pingram.py:201
+#: apprise/plugins/pingram.py:203
 msgid "Target SMS"
 msgstr "SMS de destino"
 
@@ -1754,32 +1839,32 @@ msgstr "SMS de destino"
 msgid "Auth ID"
 msgstr "Identificador de autenticação"
 
-#: apprise/plugins/plivo.py:98 apprise/plugins/simplepush.py:235
-#: apprise/plugins/sinch.py:114 apprise/plugins/twilio.py:155
+#: apprise/plugins/plivo.py:99 apprise/plugins/simplepush.py:236
+#: apprise/plugins/sinch.py:115 apprise/plugins/twilio.py:155
 msgid "Auth Token"
 msgstr "Token de autenticação"
 
-#: apprise/plugins/prowl.py:129
+#: apprise/plugins/prowl.py:130
 msgid "Provider Key"
 msgstr "Chave do fornecedor"
 
-#: apprise/plugins/pushdeer.py:86
+#: apprise/plugins/pushdeer.py:88
 msgid "Pushkey"
 msgstr "Chave de notificação"
 
-#: apprise/plugins/pushed.py:84
+#: apprise/plugins/pushed.py:83
 msgid "Application Key"
 msgstr "Chave da aplicação"
 
-#: apprise/plugins/pushed.py:90 apprise/plugins/reddit.py:161
+#: apprise/plugins/pushed.py:89 apprise/plugins/reddit.py:161
 msgid "Application Secret"
 msgstr "Segredo da aplicação"
 
-#: apprise/plugins/nostr/base.py:236 apprise/plugins/pushjet.py:83
+#: apprise/plugins/nostr/base.py:235 apprise/plugins/pushjet.py:83
 msgid "Secret Key"
 msgstr "Chave secreta"
 
-#: apprise/plugins/pushme.py:82 apprise/plugins/signal_api.py:179
+#: apprise/plugins/pushme.py:89 apprise/plugins/signal_api.py:179
 #: apprise/plugins/smseagle.py:195
 msgid "Show Status"
 msgstr "Mostrar o estado"
@@ -1796,11 +1881,11 @@ msgstr "Título do URL"
 msgid "Emergency Retry Interval"
 msgstr "Intervalo de repetição de emergência"
 
-#: apprise/plugins/pushover.py:438 apprise/plugins/pushward.py:241
+#: apprise/plugins/pushover.py:438 apprise/plugins/pushward.py:247
 msgid "Expire"
 msgstr "Validade"
 
-#: apprise/plugins/pushover.py:455 apprise/plugins/pushward.py:281
+#: apprise/plugins/pushover.py:455 apprise/plugins/pushward.py:287
 msgid "E2EE"
 msgstr "E2EE"
 
@@ -1808,13 +1893,13 @@ msgstr "E2EE"
 msgid "Pushplus"
 msgstr "Pushplus"
 
-#: apprise/plugins/pushplus.py:289 apprise/plugins/qq.py:67
+#: apprise/plugins/pushplus.py:289 apprise/plugins/qq.py:66
 msgid "User Token"
 msgstr "Token do utilizador"
 
-#: apprise/plugins/fcm/__init__.py:163 apprise/plugins/pushplus.py:298
-#: apprise/plugins/pushy.py:92 apprise/plugins/simplepush.py:184
-#: apprise/plugins/sns.py:165 apprise/plugins/wxpusher.py:129
+#: apprise/plugins/fcm/__init__.py:160 apprise/plugins/pushplus.py:298
+#: apprise/plugins/pushy.py:92 apprise/plugins/simplepush.py:185
+#: apprise/plugins/sns.py:164 apprise/plugins/wxpusher.py:143
 msgid "Target Topic"
 msgstr "Tópico de destino"
 
@@ -1838,35 +1923,35 @@ msgstr "Chave privada"
 msgid "Vibration"
 msgstr "Vibração"
 
-#: apprise/plugins/pushward.py:197
+#: apprise/plugins/pushward.py:203
 msgid "Info Level"
 msgstr "Nível de informação"
 
-#: apprise/plugins/pushward.py:203
+#: apprise/plugins/pushward.py:209
 msgid "Success Level"
 msgstr "Nível de sucesso"
 
-#: apprise/plugins/pushward.py:209
+#: apprise/plugins/pushward.py:215
 msgid "Warning Level"
 msgstr "Nível de aviso"
 
-#: apprise/plugins/pushward.py:215
+#: apprise/plugins/pushward.py:221
 msgid "Failure Level"
 msgstr "Nível de falha"
 
-#: apprise/plugins/pushward.py:227
+#: apprise/plugins/pushward.py:233
 msgid "Acknowledge"
 msgstr "Confirmação"
 
-#: apprise/plugins/pushward.py:233
+#: apprise/plugins/pushward.py:239
 msgid "Repeat Interval"
 msgstr "Intervalo de repetição"
 
-#: apprise/plugins/pushward.py:262
+#: apprise/plugins/pushward.py:268
 msgid "Collapse ID"
 msgstr "ID de agrupamento"
 
-#: apprise/plugins/pushward.py:268
+#: apprise/plugins/pushward.py:274
 msgid "Snooze"
 msgstr "Adiar"
 
@@ -1874,7 +1959,7 @@ msgstr "Adiar"
 msgid "Secret API Key"
 msgstr "Chave secreta da API"
 
-#: apprise/plugins/qq.py:47
+#: apprise/plugins/qq.py:46
 msgid "QQ Push"
 msgstr "QQ Push"
 
@@ -1885,6 +1970,10 @@ msgstr "Identificador da aplicação"
 #: apprise/plugins/reddit.py:168
 msgid "Target Subreddit"
 msgstr "Subreddit de destino"
+
+#: apprise/plugins/reddit.py:173
+msgid "Target Subreddits"
+msgstr "Subreddits de destino"
 
 #: apprise/plugins/reddit.py:185
 msgid "Kind"
@@ -1918,40 +2007,44 @@ msgstr "Contém spoiler"
 msgid "Resubmit Flag"
 msgstr "Indicador de reenvio"
 
-#: apprise/plugins/revolt.py:161
+#: apprise/plugins/revolt.py:167 apprise/plugins/tdcomms.py:155
 msgid "Channel ID"
 msgstr "Identificador do canal"
 
-#: apprise/plugins/revolt.py:188
+#: apprise/plugins/revolt.py:175
+msgid "Channel IDs"
+msgstr "Identificadores dos canais"
+
+#: apprise/plugins/revolt.py:194
 msgid "Embed URL"
 msgstr "URL incorporado"
 
-#: apprise/plugins/ringcentral.py:192
+#: apprise/plugins/ringcentral.py:193
 msgid "Token / Password"
 msgstr "Token ou palavra-passe"
 
-#: apprise/plugins/ringcentral.py:245
+#: apprise/plugins/ringcentral.py:246
 msgid "Environment"
 msgstr "Ambiente"
 
-#: apprise/plugins/ringcentral.py:258
+#: apprise/plugins/ringcentral.py:259
 msgid "Authentication Mode"
 msgstr "Modo de autenticação"
 
-#: apprise/plugins/rocketchat.py:147
+#: apprise/plugins/rocketchat.py:149
 msgid "Webhook"
 msgstr "Webhook"
 
-#: apprise/plugins/matrix/base.py:328 apprise/plugins/rocketchat.py:163
+#: apprise/plugins/matrix/base.py:338 apprise/plugins/rocketchat.py:165
 msgid "Target Room ID"
 msgstr "Identificador da sala de destino"
 
-#: apprise/plugins/matrix/base.py:367 apprise/plugins/rocketchat.py:179
-#: apprise/plugins/ryver.py:119
+#: apprise/plugins/matrix/base.py:377 apprise/plugins/rocketchat.py:181
+#: apprise/plugins/ryver.py:120
 msgid "Webhook Mode"
 msgstr "Modo do webhook"
 
-#: apprise/plugins/rocketchat.py:184
+#: apprise/plugins/rocketchat.py:186
 msgid "Use Avatar"
 msgstr "Utilizar o avatar"
 
@@ -1963,24 +2056,20 @@ msgstr "Serviço"
 msgid "Log PID"
 msgstr "Registar o PID"
 
-#: apprise/plugins/ryver.py:94 apprise/plugins/zulip.py:134
+#: apprise/plugins/ryver.py:95 apprise/plugins/teampager.py:142
+#: apprise/plugins/zulip.py:134
 msgid "Organization"
 msgstr "Organização"
 
-#: apprise/plugins/sendgrid.py:167 apprise/plugins/sendpulse.py:184
+#: apprise/plugins/sendgrid.py:167 apprise/plugins/sendpulse.py:192
 msgid "Template Data"
 msgstr "Dados do modelo"
 
-#: apprise/plugins/serwersms.py:143 apprise/plugins/sfr.py:132
+#: apprise/plugins/serwersms.py:142 apprise/plugins/sfr.py:132
 msgid "Sender Name"
 msgstr "Nome do remetente"
 
-#: apprise/plugins/ses.py:189 apprise/plugins/smtp2go.py:125
-#: apprise/plugins/sparkpost.py:176
-msgid "Target Emails"
-msgstr "Correios eletrónicos de destino"
-
-#: apprise/plugins/seven.py:118
+#: apprise/plugins/seven.py:119 apprise/plugins/vapid/__init__.py:216
 msgid "Label"
 msgstr "Etiqueta"
 
@@ -2044,75 +2133,79 @@ msgstr "Identificador externo"
 msgid "Status"
 msgstr "Estado"
 
-#: apprise/plugins/simplepush.py:189
+#: apprise/plugins/simplepush.py:190
 msgid "Target Member"
 msgstr "Membro de destino"
 
-#: apprise/plugins/simplepush.py:211
+#: apprise/plugins/simplepush.py:212
 msgid "Shared"
 msgstr "Compartilhado"
 
-#: apprise/plugins/simplepush.py:227
+#: apprise/plugins/simplepush.py:228
 msgid "Tag"
 msgstr "Etiqueta"
 
-#: apprise/plugins/sinch.py:135 apprise/plugins/twilio.py:176
+#: apprise/plugins/sinch.py:108
+msgid "Service Plan ID"
+msgstr "Identificador do plano de serviço"
+
+#: apprise/plugins/sinch.py:136 apprise/plugins/twilio.py:176
 msgid "Target Short Code"
 msgstr "Código curto de destino"
 
-#: apprise/plugins/slack.py:250
+#: apprise/plugins/slack.py:252
 msgid "OAuth Access Token"
 msgstr "Token de acesso OAuth"
 
-#: apprise/plugins/slack.py:259
+#: apprise/plugins/slack.py:261
 msgid "Token A"
 msgstr "Token A"
 
-#: apprise/plugins/slack.py:268
+#: apprise/plugins/slack.py:270
 msgid "Token B"
 msgstr "Token B"
 
-#: apprise/plugins/slack.py:277
+#: apprise/plugins/slack.py:279
 msgid "Token C"
 msgstr "Token C"
 
-#: apprise/plugins/slack.py:284
+#: apprise/plugins/slack.py:286
 msgid "Target Encoded ID"
 msgstr "Identificador codificado de destino"
 
-#: apprise/plugins/slack.py:313
+#: apprise/plugins/slack.py:315
 msgid "Workflow Path"
 msgstr "Caminho do fluxo de trabalho"
 
-#: apprise/plugins/slack.py:331
+#: apprise/plugins/slack.py:333
 msgid "Include Footer"
 msgstr "Incluir o rodapé"
 
-#: apprise/plugins/slack.py:339
+#: apprise/plugins/slack.py:341
 msgid "Use Blocks"
 msgstr "Utilizar blocos"
 
-#: apprise/plugins/slack.py:345
+#: apprise/plugins/slack.py:347
 msgid "Include Timestamp"
 msgstr "Incluir a data e a hora"
 
-#: apprise/plugins/slack.py:351 apprise/plugins/twitter.py:205
+#: apprise/plugins/slack.py:353 apprise/plugins/twitter.py:207
 msgid "Message Mode"
 msgstr "Modo da mensagem"
 
-#: apprise/plugins/smpp.py:66
+#: apprise/plugins/smpp.py:64
 msgid "SMPP"
 msgstr "SMPP"
 
-#: apprise/plugins/smpp.py:108
+#: apprise/plugins/smpp.py:106
 msgid "Host"
 msgstr "Anfitrião"
 
-#: apprise/plugins/smsc.py:139
+#: apprise/plugins/smsc.py:138
 msgid "Login"
 msgstr "Utilizador"
 
-#: apprise/plugins/smsc.py:176
+#: apprise/plugins/smsc.py:175
 msgid "Transliterate"
 msgstr "Transliterar"
 
@@ -2128,19 +2221,19 @@ msgstr "Apenas teste"
 msgid "Gateway"
 msgstr "Gateway"
 
-#: apprise/plugins/sogs.py:221
+#: apprise/plugins/sogs.py:222
 msgid "Public Key"
 msgstr "Chave pública"
 
-#: apprise/plugins/sogs.py:228
+#: apprise/plugins/sogs.py:229
 msgid "Seed"
 msgstr "Semente"
 
-#: apprise/plugins/sogs.py:235
+#: apprise/plugins/sogs.py:236
 msgid "Rooms"
 msgstr "Salas"
 
-#: apprise/plugins/spike.py:49
+#: apprise/plugins/spike.py:48
 msgid "Spike.sh"
 msgstr "Spike.sh"
 
@@ -2156,41 +2249,73 @@ msgstr "Chave de encaminhamento de destino"
 msgid "Entity ID"
 msgstr "Identificador da entidade"
 
-#: apprise/plugins/spugpush.py:49
+#: apprise/plugins/spugpush.py:48
 msgid "SpugPush"
 msgstr "SpugPush"
 
-#: apprise/plugins/streamlabs.py:128
+#: apprise/plugins/streamlabs.py:135
 msgid "Alert Type"
 msgstr "Tipo de alerta"
 
-#: apprise/plugins/streamlabs.py:134
+#: apprise/plugins/streamlabs.py:141
 msgid "Image Link"
 msgstr "Ligação da imagem"
 
-#: apprise/plugins/streamlabs.py:139
+#: apprise/plugins/streamlabs.py:146
 msgid "Sound Link"
 msgstr "Ligação do som"
 
-#: apprise/plugins/streamlabs.py:150
+#: apprise/plugins/streamlabs.py:157
 msgid "Special Text Color"
 msgstr "Cor de texto especial"
 
-#: apprise/plugins/streamlabs.py:156
+#: apprise/plugins/streamlabs.py:163
 msgid "Amount"
 msgstr "Montante"
 
-#: apprise/plugins/streamlabs.py:162
+#: apprise/plugins/streamlabs.py:169
 msgid "Currency"
 msgstr "Moeda"
 
-#: apprise/plugins/streamlabs.py:168
+#: apprise/plugins/streamlabs.py:175
 msgid "Name"
 msgstr "Nome"
 
-#: apprise/plugins/streamlabs.py:174
+#: apprise/plugins/streamlabs.py:181
 msgid "Identifier"
 msgstr "Identificador"
+
+#: apprise/plugins/supabird.py:180
+msgid "Social Set"
+msgstr "Conjunto social"
+
+#: apprise/plugins/supabird.py:185
+msgid "Social Sets"
+msgstr "Conjuntos sociais"
+
+#: apprise/plugins/supabird.py:209
+msgid "Networks"
+msgstr "Redes"
+
+#: apprise/plugins/supabird.py:213
+msgid "Schedule"
+msgstr "Agendamento"
+
+#: apprise/plugins/swiftdialog.py:72
+msgid "swiftDialog"
+msgstr "swiftDialog"
+
+#: apprise/plugins/swiftdialog.py:99
+msgid "Requires macOS and swiftDialog at /usr/local/bin/dialog."
+msgstr "Requer macOS e swiftDialog em /usr/local/bin/dialog."
+
+#: apprise/plugins/swiftdialog.py:126
+msgid "Display Mode"
+msgstr "Modo de exibição"
+
+#: apprise/plugins/swiftdialog.py:132
+msgid "Dialog Timer (seconds)"
+msgstr "Temporizador da caixa de diálogo (segundos)"
 
 #: apprise/plugins/synology.py:128
 msgid "Upload"
@@ -2200,31 +2325,35 @@ msgstr "Enviar"
 msgid "Log to STDERR"
 msgstr "Registar no STDERR"
 
-#: apprise/plugins/telegram.py:626
+#: apprise/plugins/taskade.py:130
+msgid "Project IDs"
+msgstr "Identificadores dos projetos"
+
+#: apprise/plugins/telegram.py:629
 msgid "Detect Bot Owner"
 msgstr "Detetar o proprietário do bot"
 
-#: apprise/plugins/telegram.py:642
+#: apprise/plugins/telegram.py:645
 msgid "Group Photo/Video Attachments"
 msgstr "Agrupar anexos de foto/vídeo"
 
-#: apprise/plugins/telegram.py:647
+#: apprise/plugins/telegram.py:650
 msgid "Topic Thread ID"
 msgstr "Identificador do tópico do assunto"
 
-#: apprise/plugins/telegram.py:654
+#: apprise/plugins/telegram.py:657
 msgid "Markdown Version"
 msgstr "Versão do Markdown"
 
-#: apprise/plugins/telegram.py:663
+#: apprise/plugins/telegram.py:666
 msgid "Content Placement"
 msgstr "Colocação do conteúdo"
 
-#: apprise/plugins/telegram.py:669
+#: apprise/plugins/telegram.py:672
 msgid "Rich Message Template Path"
 msgstr "Caminho do modelo de mensagem formatada"
 
-#: apprise/plugins/telesign.py:130
+#: apprise/plugins/telesign.py:131
 msgid "Customer ID"
 msgstr "ID do cliente"
 
@@ -2232,35 +2361,35 @@ msgstr "ID do cliente"
 msgid "Messaging Profile ID"
 msgstr "Identificador do perfil de mensagens"
 
-#: apprise/plugins/teltonika.py:168
+#: apprise/plugins/teltonika.py:169
 msgid "Modem"
 msgstr "Modem"
 
-#: apprise/plugins/textbee.py:223
+#: apprise/plugins/textbee.py:224
 msgid "SIM Slot"
 msgstr "Slot do SIM"
 
-#: apprise/plugins/threema.py:86
+#: apprise/plugins/threema.py:88
 msgid "Gateway ID"
 msgstr "Identificador do gateway"
 
-#: apprise/plugins/threema.py:111
+#: apprise/plugins/threema.py:113
 msgid "Target Threema ID"
 msgstr "Identificador Threema de destino"
 
-#: apprise/plugins/trigv.py:166
+#: apprise/plugins/trigv.py:169
 msgid "API Hostname"
 msgstr "Nome do anfitrião da API"
 
-#: apprise/plugins/trigv.py:192 apprise/plugins/wirepusher.py:176
+#: apprise/plugins/trigv.py:195 apprise/plugins/wirepusher.py:176
 msgid "Image URL"
 msgstr "URL da imagem"
 
-#: apprise/plugins/trigv.py:202
+#: apprise/plugins/trigv.py:205
 msgid "Event type"
 msgstr "Tipo de evento"
 
-#: apprise/plugins/trigv.py:206
+#: apprise/plugins/trigv.py:209
 msgid "Priority (Pushover compatibility)"
 msgstr "Prioridade (compatibilidade com o Pushover)"
 
@@ -2268,15 +2397,15 @@ msgstr "Prioridade (compatibilidade com o Pushover)"
 msgid "Notification Method: sms or call"
 msgstr "Método de notificação: sms ou chamada"
 
-#: apprise/plugins/twitter.py:164
+#: apprise/plugins/twitter.py:166
 msgid "Consumer Key"
 msgstr "Chave do consumidor"
 
-#: apprise/plugins/twitter.py:170
+#: apprise/plugins/twitter.py:172
 msgid "Consumer Secret"
 msgstr "Segredo do consumidor"
 
-#: apprise/plugins/twitter.py:182
+#: apprise/plugins/twitter.py:184
 msgid "Access Secret"
 msgstr "Segredo de acesso"
 
@@ -2284,15 +2413,15 @@ msgstr "Segredo de acesso"
 msgid "Viber"
 msgstr "Viber"
 
-#: apprise/plugins/viber.py:82
+#: apprise/plugins/viber.py:81
 msgid "Authentication Token"
 msgstr "Token de autenticação"
 
-#: apprise/plugins/viber.py:88
+#: apprise/plugins/viber.py:87
 msgid "Receiver IDs"
 msgstr "Identificadores dos destinatários"
 
-#: apprise/plugins/viber.py:106
+#: apprise/plugins/viber.py:105
 msgid "Bot Avatar URL"
 msgstr "URL do avatar do bot"
 
@@ -2320,43 +2449,39 @@ msgstr "Lembrar em"
 msgid "User Email"
 msgstr "Correio eletrónico do utilizador"
 
-#: apprise/plugins/vapid/__init__.py:189 apprise/plugins/vonage.py:134
-msgid "ttl"
-msgstr "ttl"
+#: apprise/plugins/vonage.py:157
+msgid "Time To Live (ms)"
+msgstr "Tempo de vida (ms)"
 
-#: apprise/plugins/waha.py:210
+#: apprise/plugins/waha.py:212
 msgid "Session"
 msgstr "Sessão"
 
-#: apprise/plugins/webexteams.py:179
+#: apprise/plugins/webexteams.py:180
 msgid "Bot Access Token"
 msgstr "Token de acesso do bot"
 
-#: apprise/plugins/webexteams.py:185
-msgid "Room IDs"
-msgstr "Identificadores das salas"
-
-#: apprise/plugins/wechat.py:175
+#: apprise/plugins/wechat.py:176
 msgid "Corp ID"
 msgstr "Identificador da empresa"
 
-#: apprise/plugins/wechat.py:182
+#: apprise/plugins/wechat.py:183
 msgid "App Secret"
 msgstr "Segredo da aplicação"
 
-#: apprise/plugins/wechat.py:190
+#: apprise/plugins/wechat.py:191
 msgid "Agent ID"
 msgstr "Identificador do agente"
 
-#: apprise/plugins/wechat.py:206
+#: apprise/plugins/wechat.py:207
 msgid "Target Department"
 msgstr "Departamento de destino"
 
-#: apprise/plugins/wechat.py:213
+#: apprise/plugins/wechat.py:214
 msgid "Target Tag"
 msgstr "Etiqueta de destino"
 
-#: apprise/plugins/wecombot.py:103
+#: apprise/plugins/wecombot.py:108
 msgid "Bot Webhook Key"
 msgstr "Chave do webhook do bot"
 
@@ -2364,41 +2489,33 @@ msgstr "Chave do webhook do bot"
 msgid "A local Microsoft Windows environment is required."
 msgstr "É necessário um ambiente Microsoft Windows local."
 
-#: apprise/plugins/workflows.py:151
+#: apprise/plugins/workflows.py:152
 msgid "Workflow ID"
 msgstr "Identificador do fluxo de trabalho"
 
-#: apprise/plugins/workflows.py:159
+#: apprise/plugins/workflows.py:160
 msgid "Signature"
 msgstr "Assinatura"
 
-#: apprise/plugins/workflows.py:182
+#: apprise/plugins/workflows.py:183
 msgid "Use Power Automate URL"
 msgstr "Utilizar um URL do Power Automate"
 
-#: apprise/plugins/workflows.py:189
+#: apprise/plugins/workflows.py:190
 msgid "Power Automate Routing ID"
 msgstr "Identificador de encaminhamento do Power Automate"
 
-#: apprise/plugins/workflows.py:196
+#: apprise/plugins/workflows.py:197
 msgid "Wrap Text"
 msgstr "Ajustar o texto"
 
-#: apprise/plugins/workflows.py:211
+#: apprise/plugins/workflows.py:212
 msgid "API Version"
 msgstr "Versão da API"
-
-#: apprise/plugins/wpush.py:167
-msgid "Topics"
-msgstr "Tópicos"
 
 #: apprise/plugins/wpush.py:201
 msgid "Group / Option Code"
 msgstr "Código de grupo ou de opção"
-
-#: apprise/plugins/wxpusher.py:122
-msgid "App Token"
-msgstr "Token da aplicação"
 
 #: apprise/plugins/youlmk.py:149
 msgid "Token or Key"
@@ -2424,7 +2541,7 @@ msgstr "Prioridade das falhas"
 msgid "Link Label"
 msgstr "Etiqueta da ligação"
 
-#: apprise/plugins/zoom.py:146
+#: apprise/plugins/zoom.py:150
 msgid "Verification Token"
 msgstr "Token de verificação"
 
@@ -2432,186 +2549,174 @@ msgstr "Token de verificação"
 msgid "Target Stream"
 msgstr "Fluxo de destino"
 
-#: apprise/plugins/amqp/base.py:102
+#: apprise/plugins/amqp/base.py:101
 msgid "Install pika for AMQP 0.9.1, python-qpid-proton for AMQP 1.0, or both."
 msgstr ""
 "Instale pika para AMQP 0.9.1, python-qpid-proton para AMQP 1.0, ou ambos."
 
-#: apprise/plugins/amqp/base.py:204
+#: apprise/plugins/amqp/base.py:203
 msgid "Exchange"
 msgstr "Exchange"
 
-#: apprise/plugins/amqp/base.py:208
+#: apprise/plugins/amqp/base.py:207
 msgid "Virtual Host"
 msgstr "Host virtual"
 
-#: apprise/plugins/amqp/base.py:212
+#: apprise/plugins/amqp/base.py:211
 msgid "Persistent"
 msgstr "Persistente"
 
-#: apprise/plugins/amqp/base.py:217
+#: apprise/plugins/amqp/base.py:216
 msgid "Mandatory"
 msgstr "Obrigatório"
 
-#: apprise/plugins/amqp/base.py:243
+#: apprise/plugins/amqp/base.py:242
 msgid "Message Headers"
 msgstr "Cabeçalhos da mensagem"
 
-#: apprise/plugins/email/base.py:190
+#: apprise/plugins/email/base.py:204
 msgid "SMTP Server"
 msgstr "Servidor SMTP"
 
-#: apprise/plugins/email/base.py:195 apprise/plugins/xmpp/base.py:150
+#: apprise/plugins/email/base.py:209 apprise/plugins/xmpp/base.py:149
 msgid "Secure Mode"
 msgstr "Modo seguro"
 
-#: apprise/plugins/email/base.py:207
+#: apprise/plugins/email/base.py:221
 msgid "PGP Security Mode"
 msgstr "Modo de segurança do PGP"
 
-#: apprise/plugins/email/base.py:214
+#: apprise/plugins/email/base.py:228
 msgid "PGP Public Key Path"
 msgstr "Caminho da chave pública PGP"
 
-#: apprise/plugins/email/base.py:222
+#: apprise/plugins/email/base.py:236
 msgid "PGP Private Key Path"
 msgstr "Caminho da chave privada PGP"
 
-#: apprise/plugins/email/base.py:230
+#: apprise/plugins/email/base.py:244
 msgid "Web Key Directory"
 msgstr "Diretório de chaves web"
 
-#: apprise/plugins/email/base.py:236
+#: apprise/plugins/email/base.py:250
 msgid "Inline Attachments"
 msgstr "Anexos incorporados"
 
-#: apprise/plugins/email/base.py:241
+#: apprise/plugins/email/base.py:255
 msgid "To Email"
 msgstr "Correio eletrónico do destinatário"
 
-#: apprise/plugins/fcm/__init__.py:149
+#: apprise/plugins/fcm/__init__.py:146
 msgid "OAuth2 KeyFile"
 msgstr "Ficheiro de chave OAuth2"
 
-#: apprise/plugins/fcm/__init__.py:194
+#: apprise/plugins/fcm/__init__.py:191
 msgid "Custom Image URL"
 msgstr "URL de imagem personalizada"
 
-#: apprise/plugins/fcm/__init__.py:206
+#: apprise/plugins/fcm/__init__.py:197
 msgid "Notification Color"
 msgstr "Cor da notificação"
 
-#: apprise/plugins/irc/base.py:160
+#: apprise/plugins/irc/base.py:158
 msgid "Real Name"
 msgstr "Nome verdadeiro"
 
-#: apprise/plugins/irc/base.py:161
+#: apprise/plugins/irc/base.py:159
 msgid "Nickname"
 msgstr "Alcunha"
 
-#: apprise/plugins/irc/base.py:163
+#: apprise/plugins/irc/base.py:161
 msgid "Join Channels"
 msgstr "Entrar nos canais"
 
-#: apprise/plugins/irc/base.py:168
+#: apprise/plugins/irc/base.py:166
 msgid "Auth Mode"
 msgstr "Modo de autenticação"
 
-#: apprise/plugins/matrix/base.py:334
+#: apprise/plugins/matrix/base.py:344
 msgid "Target Room Alias"
 msgstr "Alias da sala de destino"
 
-#: apprise/plugins/matrix/base.py:357
+#: apprise/plugins/matrix/base.py:367
 msgid "Server Discovery"
 msgstr "Deteção do servidor"
 
-#: apprise/plugins/matrix/base.py:362
+#: apprise/plugins/matrix/base.py:372
 msgid "Force Home Server on Room IDs"
 msgstr "Forçar o servidor de origem nos identificadores de sala"
 
-#: apprise/plugins/matrix/base.py:379
+#: apprise/plugins/matrix/base.py:389
 msgid "Matrix API Version"
 msgstr "Versão da API do Matrix"
 
-#: apprise/plugins/matrix/base.py:391
+#: apprise/plugins/matrix/base.py:401
 msgid "End-to-End Encryption"
 msgstr "Cifragem de ponta a ponta"
 
-#: apprise/plugins/matrix/base.py:396
+#: apprise/plugins/matrix/base.py:406
 msgid "Automatic Device Verification"
 msgstr "Verificação automática do dispositivo"
 
-#: apprise/plugins/nostr/base.py:270
+#: apprise/plugins/nostr/base.py:269
 msgid "Relays"
 msgstr "Retransmissores"
 
-#: apprise/plugins/nostr/base.py:274
+#: apprise/plugins/nostr/base.py:273
 msgid "Blossom Server"
 msgstr "Servidor Blossom"
 
-#: apprise/plugins/vapid/__init__.py:203
-msgid "PEM Private KeyFile"
-msgstr "Ficheiro de chave privada PEM"
-
-#: apprise/plugins/vapid/__init__.py:209
-msgid "Subscripion File"
-msgstr "Ficheiro de subscrição"
-
-#: apprise/plugins/xmpp/base.py:145
-msgid "XMPP Server"
-msgstr "Servidor XMPP"
-
-#: apprise/plugins/xmpp/base.py:157
-msgid "Get Roster"
-msgstr "Obter a lista de contactos"
-
-#: apprise/plugins/xmpp/base.py:162
-msgid "Use Subject"
-msgstr "Utilizar o assunto"
-
-#: apprise/plugins/xmpp/base.py:167
-msgid "Keep Connection Alive"
-msgstr "Manter a ligação ativa"
-
-#: apprise/plugins/xmpp/base.py:173
-msgid "MUC Nickname"
-msgstr "Alcunha MUC"
-
-#: apprise/plugins/xmpp/base.py:177
-msgid "SCRAM-PLUS Channel Binding"
-msgstr "Vinculação de canal SCRAM-PLUS"
-
-#: apprise/plugins/vapid/__init__.py:190
+#: apprise/plugins/vapid/__init__.py:220
 msgid "Browser Public Key"
 msgstr "Chave pública do navegador"
 
-#: apprise/plugins/vapid/__init__.py:196
+#: apprise/plugins/vapid/__init__.py:226
 msgid "Browser Auth Secret"
 msgstr "Segredo de autenticação do navegador"
 
-#: apprise/plugins/vapid/__init__.py:202
+#: apprise/plugins/vapid/__init__.py:232
 msgid "Endpoint"
 msgstr "Endpoint"
 
-#: apprise/plugins/vapid/__init__.py:207
+#: apprise/plugins/vapid/__init__.py:237
 msgid "VAPID Private Key"
 msgstr "Chave privada VAPID"
 
-#: apprise/plugins/swiftdialog.py:64
-msgid "swiftDialog"
-msgstr "swiftDialog"
+#: apprise/plugins/vapid/__init__.py:260
+msgid "Time To Live (seconds)"
+msgstr "Tempo de vida (segundos)"
 
-#: apprise/plugins/swiftdialog.py:90
-msgid "Requires macOS and swiftDialog at /usr/local/bin/dialog."
-msgstr "Requer macOS e swiftDialog em /usr/local/bin/dialog."
+#: apprise/plugins/vapid/__init__.py:289
+msgid "PEM Private KeyFile"
+msgstr "Ficheiro de chave privada PEM"
 
-#: apprise/plugins/swiftdialog.py:116
-msgid "Display Mode"
-msgstr "Modo de exibição"
+#: apprise/plugins/vapid/__init__.py:295
+msgid "Subscripion File"
+msgstr "Ficheiro de subscrição"
 
-#: apprise/plugins/swiftdialog.py:122
-msgid "Dialog Timer (seconds)"
-msgstr "Temporizador da caixa de diálogo (segundos)"
+#: apprise/plugins/xmpp/base.py:144
+msgid "XMPP Server"
+msgstr "Servidor XMPP"
+
+#: apprise/plugins/xmpp/base.py:156
+msgid "Get Roster"
+msgstr "Obter a lista de contactos"
+
+#: apprise/plugins/xmpp/base.py:161
+msgid "Use Subject"
+msgstr "Utilizar o assunto"
+
+#: apprise/plugins/xmpp/base.py:166
+msgid "Keep Connection Alive"
+msgstr "Manter a ligação ativa"
+
+#: apprise/plugins/xmpp/base.py:172
+msgid "MUC Nickname"
+msgstr "Alcunha MUC"
+
+#: apprise/plugins/xmpp/base.py:176
+msgid "SCRAM-PLUS Channel Binding"
+msgstr "Vinculação de canal SCRAM-PLUS"
 
 #: apprise/plugins/wintoast.py:88 apprise/plugins/wintoast.py:174
 msgid "Progress"

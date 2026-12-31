@@ -39,7 +39,6 @@
 #
 # API is documented here:
 #   - https://www.bulksms.com/developer/json/v1/#tag/Message
-from itertools import chain
 import json
 import re
 
@@ -48,7 +47,6 @@ import requests
 from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
-from ..url import PrivacyMode
 from ..utils.parse import is_phone_no, parse_bool, parse_phone_no
 from .base import NotifyBase
 
@@ -118,13 +116,13 @@ class NotifyBulkSMS(NotifyBase):
         NotifyBase.template_tokens,
         **{
             "token_id": {
-                "name": _("Token"),
+                "name": _("Token ID"),
                 "type": "string",
                 "required": True,
                 "map_to": "user",
             },
             "token_secret": {
-                "name": _("Secret"),
+                "name": _("Token Secret"),
                 "type": "string",
                 "private": True,
                 "required": True,
@@ -448,28 +446,14 @@ class NotifyBulkSMS(NotifyBase):
         if self.source:
             params["from"] = self.source
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        return "{schema}://{user}:{password}@{targets}/?{params}".format(
-            schema=self.secure_protocol,
-            user=self.pprint(self.user, privacy, safe=""),
-            password=self.pprint(
-                self.password, privacy, mode=PrivacyMode.Secret, safe=""
-            ),
-            targets="/".join(
-                chain(
-                    [
-                        NotifyBulkSMS.quote(f"{x}", safe="+")
-                        for x in self.targets
-                    ],
-                    [
-                        NotifyBulkSMS.quote(f"@{x}", safe="@")
-                        for x in self.groups
-                    ],
-                )
-            ),
-            params=NotifyBulkSMS.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.pprint(self.user, privacy, quote=False),
+            password=self.password,
+            host="",
+            targets=[*self.targets, *(f"@{x}" for x in self.groups)],
+            params=params,
+            privacy=privacy,
         )
 
     @property
@@ -511,25 +495,24 @@ class NotifyBulkSMS(NotifyBase):
             # We're done early as we couldn't load the results
             return results
 
-        # Get our entries; split_path() looks after unquoting content for us
+        # Get our entries; split_path() decodes each one for us
         # by default
-        results["targets"] = [
-            NotifyBulkSMS.unquote(results["host"]),
-            *NotifyBulkSMS.split_path(results["fullpath"]),
-        ]
+        results["targets"] = NotifyBulkSMS.split_path(results["fullpath"])
+        if results["host"] != "_":
+            # Our first target is in place of the host; an older URL can have
+            # a _ there instead
+            results["targets"].insert(0, results["host"])
 
         # Support the 'from'  and 'source' variable so that we can support
         # targets this way too.
         # The 'from' makes it easier to use yaml configuration
         if "from" in results["qsd"] and len(results["qsd"]["from"]):
-            results["source"] = NotifyBulkSMS.unquote(results["qsd"]["from"])
+            results["source"] = results["qsd"]["from"]
 
         # Support the 'to' variable so that we can support targets this way too
         # The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifyBulkSMS.parse_phone_no(
-                results["qsd"]["to"]
-            )
+            results["targets"] += parse_phone_no(results["qsd"]["to"])
 
         # Unicode Characters
         results["unicode"] = parse_bool(
@@ -547,6 +530,6 @@ class NotifyBulkSMS(NotifyBase):
 
         # Allow one to define a route group
         if "route" in results["qsd"] and len(results["qsd"]["route"]):
-            results["route"] = NotifyBulkSMS.unquote(results["qsd"]["route"])
+            results["route"] = results["qsd"]["route"]
 
         return results

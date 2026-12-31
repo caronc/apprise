@@ -55,7 +55,7 @@
 
 from __future__ import annotations
 
-from json import dumps, loads
+from json import dumps
 import re
 from typing import Any, Optional
 
@@ -64,6 +64,8 @@ import requests
 from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..url import PrivacyMode
+from ..utils.json import requests_json_payload
 from ..utils.parse import is_phone_no, parse_phone_no, validate_regex
 from .base import NotifyBase
 
@@ -141,7 +143,7 @@ class NotifyGupshup(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Target Phone Numbers"),
                 "type": "list:string",
                 "required": True,
             },
@@ -384,21 +386,14 @@ class NotifyGupshup(NotifyBase):
                     allow_redirects=self.redirects,
                 )
 
-                try:
-                    content = loads(r.content)
-
-                except (AttributeError, TypeError, ValueError):
-                    # The response was not JSON; rely on the status code
-                    content = {}
+                # Extract JSON Payload
+                content = requests_json_payload(r)
 
                 # A successful response looks like:
                 # {"status": "submitted", "messageId": "ee4a68a0-..."}
                 #
                 # An error response looks like:
                 # {"status": "error", "message": "Authentication Failed"}
-                if not isinstance(content, dict):
-                    content = {}
-
                 if (
                     not 200 <= r.status_code < 300
                     or content.get("status") == "error"
@@ -470,22 +465,18 @@ class NotifyGupshup(NotifyBase):
         if self.template:
             params["template"] = self.template
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
         # Template placeholders are prefixed with a ':' sign
-        params.update({f":{k}": v for k, v in self.template_mapping.items()})
+        params.update(self.url_kwargs(":", self.template_mapping, privacy))
 
-        return "{schema}://{app}:{apikey}@{source}/{targets}?{params}".format(
-            schema=self.secure_protocol,
-            app=NotifyGupshup.quote(self.app, safe=""),
-            apikey=self.pprint(self.apikey, privacy, safe=""),
-            source=self.source,
-            targets="/".join(
-                NotifyGupshup.quote(x, safe="+")
-                for x in (self.targets + self.invalid_targets)
-            ),
-            params=NotifyGupshup.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.app,
+            password=self.apikey,
+            password_privacy=PrivacyMode.Outer,
+            host=self.source,
+            targets=[*self.targets, *self.invalid_targets],
+            params=params,
+            privacy=privacy,
         )
 
     @staticmethod
@@ -498,46 +489,39 @@ class NotifyGupshup(NotifyBase):
             return results
 
         # Our App Name and API Key
-        results["app"] = NotifyGupshup.unquote(results["user"])
-        results["apikey"] = NotifyGupshup.unquote(results["password"])
+        results["app"] = results["user"]
+        results["apikey"] = results["password"]
 
         # The host is the number we send from
-        results["source"] = NotifyGupshup.unquote(results["host"])
+        results["source"] = results["host"]
 
         # Our phone numbers are in the path
         results["targets"] = NotifyGupshup.split_path(results["fullpath"])
 
         # Allow the App Name to be given as ?app= instead
         if results["qsd"].get("app"):
-            results["app"] = NotifyGupshup.unquote(results["qsd"]["app"])
+            results["app"] = results["qsd"]["app"]
 
         # Allow the API Key to be given as ?key= instead
         if results["qsd"].get("key"):
-            results["apikey"] = NotifyGupshup.unquote(results["qsd"]["key"])
+            results["apikey"] = results["qsd"]["key"]
 
         # Support ?from= and ?source= for the sending number
         if results["qsd"].get("from"):
-            results["source"] = NotifyGupshup.unquote(results["qsd"]["from"])
+            results["source"] = results["qsd"]["from"]
 
         if results["qsd"].get("source"):
-            results["source"] = NotifyGupshup.unquote(results["qsd"]["source"])
+            results["source"] = results["qsd"]["source"]
 
         # Support ?template= for an approved template
         if results["qsd"].get("template"):
-            results["template"] = NotifyGupshup.unquote(
-                results["qsd"]["template"]
-            )
+            results["template"] = results["qsd"]["template"]
 
         # Support ?to= for targets
         if results["qsd"].get("to"):
-            results["targets"] += NotifyGupshup.parse_phone_no(
-                results["qsd"]["to"]
-            )
+            results["targets"] += parse_phone_no(results["qsd"]["to"])
 
         # Store our template placeholders
-        results["template_mapping"] = {
-            NotifyGupshup.unquote(x): NotifyGupshup.unquote(y)
-            for x, y in results["qsd:"].items()
-        }
+        results["template_mapping"] = results["qsd:"]
 
         return results

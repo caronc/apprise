@@ -454,18 +454,14 @@ class NotifyFireHydrant(NotifyBase):
         if self.event_tags:
             params["tags"] = ",".join(self.event_tags)
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
         # Our annotations are passed along as +key=value entries
-        params.update(
-            {"+{}".format(k): v for k, v in self.annotations.items()}
-        )
+        params.update(self.url_kwargs("+", self.annotations, privacy))
 
-        return "{schema}://{token}/?{params}".format(
-            schema=self.secure_protocol,
-            token=self.pprint(self.token, privacy, safe=""),
-            params=NotifyFireHydrant.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            host=self.pprint(self.token, privacy, quote=False),
+            params=params,
+            privacy=privacy,
         )
 
     @staticmethod
@@ -478,43 +474,29 @@ class NotifyFireHydrant(NotifyBase):
             return results
 
         # Our webhook token is kept in the host
-        results["token"] = NotifyFireHydrant.unquote(results["host"])
+        results["token"] = results["host"]
 
         # Support ?token= for an easier yaml configuration
         if "token" in results["qsd"] and results["qsd"]["token"]:
-            results["token"] = NotifyFireHydrant.unquote(
-                results["qsd"]["token"]
-            )
+            results["token"] = results["qsd"]["token"]
 
         if "action" in results["qsd"] and results["qsd"]["action"]:
-            results["action"] = NotifyFireHydrant.unquote(
-                results["qsd"]["action"]
-            )
+            results["action"] = results["qsd"]["action"]
 
         if "level" in results["qsd"] and results["qsd"]["level"]:
-            results["level"] = NotifyFireHydrant.unquote(
-                results["qsd"]["level"]
-            )
+            results["level"] = results["qsd"]["level"]
 
         if "priority" in results["qsd"] and results["qsd"]["priority"]:
-            results["priority"] = NotifyFireHydrant.unquote(
-                results["qsd"]["priority"]
-            )
+            results["priority"] = results["qsd"]["priority"]
 
         if "dedup" in results["qsd"] and results["qsd"]["dedup"]:
-            results["dedup"] = NotifyFireHydrant.unquote(
-                results["qsd"]["dedup"]
-            )
+            results["dedup"] = results["qsd"]["dedup"]
 
         if "click" in results["qsd"] and results["qsd"]["click"]:
-            results["click"] = NotifyFireHydrant.unquote(
-                results["qsd"]["click"]
-            )
+            results["click"] = results["qsd"]["click"]
 
         if "tags" in results["qsd"] and results["qsd"]["tags"]:
-            results["tags"] = parse_list(
-                NotifyFireHydrant.unquote(results["qsd"]["tags"])
-            )
+            results["tags"] = parse_list(results["qsd"]["tags"])
 
         # Include images with our message
         results["include_image"] = parse_bool(
@@ -522,10 +504,7 @@ class NotifyFireHydrant(NotifyBase):
         )
 
         # Store our +key=value annotation entries
-        results["annotations"] = {
-            NotifyFireHydrant.unquote(x): NotifyFireHydrant.unquote(y)
-            for x, y in results["qsd+"].items()
-        }
+        results["annotations"] = results["qsd+"]
 
         return results
 

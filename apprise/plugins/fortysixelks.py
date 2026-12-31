@@ -24,6 +24,7 @@
 # CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
 # ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 # POSSIBILITY OF SUCH DAMAGE.
+
 """
 46elks SMS Notification Service.
 
@@ -44,7 +45,6 @@ import requests
 from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
-from ..url import PrivacyMode
 from ..utils.parse import (
     is_phone_no,
     parse_phone_no,
@@ -109,7 +109,7 @@ class Notify46Elks(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Target Phone Numbers"),
                 "type": "list:string",
             },
         },
@@ -295,9 +295,6 @@ class Notify46Elks(NotifyBase):
     def url(self, privacy: bool = False, *args: Any, **kwargs: Any) -> str:
         """Returns the URL built dynamically based on specified arguments."""
 
-        # Initialize our parameters
-        params = self.url_parameters(privacy=privacy, *args, **kwargs)
-
         # Apprise URL can be condensed and target can be eliminated if its
         # our source phone no
         targets = (
@@ -306,22 +303,13 @@ class Notify46Elks(NotifyBase):
             else self.targets
         )
 
-        return "{schema}://{user}:{pw}@{source}/{targets}?{params}".format(
-            schema=self.secure_protocol[0],
-            user=self.quote(self.user, safe=""),
-            source=self.source if self.source else "",
-            pw=self.pprint(
-                self.password, privacy, mode=PrivacyMode.Secret, safe=""
-            ),
-            # Phone numbers that were dropped are written back too, so the
-            # URL never reads as having none (which sends to the source)
-            targets="/".join(
-                [
-                    Notify46Elks.quote(x, safe="+")
-                    for x in targets + self.invalid_targets
-                ]
-            ),
-            params=Notify46Elks.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.user,
+            password=self.password,
+            host=self.source or "",
+            targets=targets + self.invalid_targets,
+            privacy=privacy,
         )
 
     def __len__(self):
@@ -368,10 +356,10 @@ class Notify46Elks(NotifyBase):
 
         # The 'from' makes it easier to use yaml configuration
         if "from" in results["qsd"] and len(results["qsd"]["from"]):
-            results["source"] = Notify46Elks.unquote(results["qsd"]["from"])
+            results["source"] = results["qsd"]["from"]
 
         elif results["host"]:
-            results["source"] = Notify46Elks.unquote(results["host"])
+            results["source"] = results["host"]
 
         # Store our remaining targets found on path
         results["targets"].extend(Notify46Elks.split_path(results["fullpath"]))
@@ -379,8 +367,6 @@ class Notify46Elks(NotifyBase):
         # Support the 'to' variable so that we can support targets this way too
         # The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += Notify46Elks.parse_phone_no(
-                results["qsd"]["to"]
-            )
+            results["targets"] += parse_phone_no(results["qsd"]["to"])
 
         return results

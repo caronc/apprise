@@ -42,7 +42,7 @@ from .logger import logger
 from .manager_plugins import NotificationManager
 from .tag import AppriseTag
 from .utils.cwe312 import cwe312_word
-from .utils.parse import parse_list, url_assembly
+from .utils.parse import URLDecodedStr, parse_list, url_assembly
 from .utils.template import (
     MAX_RESOLVED_URL_LEN,
     TEMPLATE_NAME_PATTERN,
@@ -507,20 +507,19 @@ class NotifyTemplate:
                 ]
             )
 
+        def present_decoded(key: str, **kwargs) -> Any:
+            """Present a decoded field so that it is encoded once more."""
+            text = self._present(results.get(key), privacy, **kwargs)
+            return URLDecodedStr(text) if isinstance(text, str) else text
+
         # Assemble the familiar URL form, then restore readable markers.
         return ESCAPED_VAR_RE.sub(
             self._readable_var,
             url_assembly(
                 schema=schema,
-                user=self._present(
-                    results.get("user"), privacy, advanced=not http
-                ),
-                password=self._present(
-                    results.get("password"), privacy, force=True
-                ),
-                host=self._present(
-                    results.get("host"), privacy, advanced=not http
-                ),
+                user=present_decoded("user", advanced=not http),
+                password=present_decoded("password", force=True),
+                host=present_decoded("host", advanced=not http),
                 # A port can be waiting on a value too; show the marker
                 # rather than the internal token standing in for it.
                 port=self._present(results.get("port"), privacy),

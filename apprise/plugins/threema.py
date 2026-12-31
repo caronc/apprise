@@ -31,7 +31,6 @@
 # Read more about Threema Gateway API here:
 #   - https://gateway.threema.ch/en/developer/api
 
-from itertools import chain
 
 import requests
 
@@ -71,6 +70,9 @@ class NotifyThreema(NotifyBase):
 
     # The maximum length of the body
     body_maxlen = 3500
+
+    # Threema counts the message in bytes
+    maxlen_in_bytes = True
 
     # No title support
     title_maxlen = 0
@@ -322,29 +324,14 @@ class NotifyThreema(NotifyBase):
     def url(self, privacy=False, *args, **kwargs):
         """Returns the URL built dynamically based on specified arguments."""
 
-        # Define any URL parameters
-        params = self.url_parameters(privacy=privacy, *args, **kwargs)
-
-        schemaStr = "{schema}://{gatewayid}@{secret}/{targets}?{params}"
-        return schemaStr.format(
-            schema=self.secure_protocol,
-            gatewayid=NotifyThreema.quote(self.user),
-            secret=self.pprint(
-                self.secret, privacy, mode=PrivacyMode.Secret, safe=""
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.user,
+            host=self.pprint(
+                self.secret, privacy, mode=PrivacyMode.Secret, quote=False
             ),
-            targets="/".join(
-                chain(
-                    [
-                        NotifyThreema.quote(x[1], safe="@+")
-                        for x in self.targets
-                    ],
-                    [
-                        NotifyThreema.quote(x, safe="@+")
-                        for x in self.invalid_targets
-                    ],
-                )
-            ),
-            params=NotifyThreema.urlencode(params),
+            targets=[*(x[1] for x in self.targets), *self.invalid_targets],
+            privacy=privacy,
         )
 
     def __len__(self):
@@ -365,21 +352,21 @@ class NotifyThreema(NotifyBase):
         results["targets"] = []
 
         if "secret" in results["qsd"] and len(results["qsd"]["secret"]):
-            results["secret"] = NotifyThreema.unquote(results["qsd"]["secret"])
+            results["secret"] = results["qsd"]["secret"]
 
         else:
-            results["secret"] = NotifyThreema.unquote(results["host"])
+            results["secret"] = results["host"]
 
         results["targets"] += NotifyThreema.split_path(results["fullpath"])
 
         if "from" in results["qsd"] and len(results["qsd"]["from"]):
-            results["user"] = NotifyThreema.unquote(results["qsd"]["from"])
+            results["user"] = results["qsd"]["from"]
 
         elif "gwid" in results["qsd"] and len(results["qsd"]["gwid"]):
-            results["user"] = NotifyThreema.unquote(results["qsd"]["gwid"])
+            results["user"] = results["qsd"]["gwid"]
 
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifyThreema.parse_list(
+            results["targets"] += parse_list(
                 results["qsd"]["to"], allow_whitespace=False
             )
 

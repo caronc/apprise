@@ -333,3 +333,97 @@ def test_plugin_synology_token_without_path(mock_post):
     assert mock_post.call_args_list[1][0][0] == (
         "http://localhost//webapi/entry.cgi"
     )
+
+
+@mock.patch("requests.post")
+def test_plugin_synology_refused_message(mock_post):
+    """NotifySynology() reports a message the server refused."""
+
+    response = mock.Mock()
+    response.status_code = requests.codes.ok
+    mock_post.return_value = response
+
+    instance = NotifySynology(
+        **NotifySynology.parse_url("synology://localhost/token")
+    )
+
+    # Synology Chat answers HTTP 200 even when it refuses a message
+    for content in (
+        b'{"error":{"code":404,"errors":"invalid token"},"success":false}',
+        b'{"error":{"code":411,"errors":"create post too fast"},'
+        b'"success":false}',
+        # The reason is missing, or is not in the form we expect
+        b'{"success":false}',
+        b'{"error":"invalid token","success":false}',
+        b'{"error":[404],"success":false}',
+    ):
+        response.content = content
+        assert instance.send(body="body") is False
+
+    # An accepted message, or a reply we can't read, still counts as sent
+    # (the last one is nested too deeply to parse)
+    for content in (
+        b'{"success":true}',
+        b"",
+        b"ok",
+        b"[]",
+        None,
+        b"[" * 200000,
+    ):
+        response.content = content
+        assert instance.send(body="body") is True
+
+
+@mock.patch("requests.post")
+def test_plugin_synology_failure_warnings(mock_post, caplog):
+    """NotifySynology() warnings show the error code, not the reply text."""
+
+    response = mock.Mock()
+    mock_post.return_value = response
+
+    instance = NotifySynology(
+        **NotifySynology.parse_url("synology://localhost/mytoken")
+    )
+
+    def warnings(status_code, content):
+        """Return the warnings logged by one failed message."""
+        response.status_code = status_code
+        response.content = content
+        caplog.clear()
+        assert instance.send(body="body") is False
+        return [
+            r.getMessage() for r in caplog.records if r.levelname == "WARNING"
+        ]
+
+    # Logging is turned off for this file, so turn it on for this test
+    logging.disable(logging.NOTSET)
+    try:
+        with caplog.at_level(logging.DEBUG, logger="apprise"):
+            # The code is shown, and the full reply is left for debugging
+            assert warnings(
+                requests.codes.ok,
+                b'{"error":{"code":404,"errors":"bad mytoken"},'
+                b'"success":false}',
+            ) == ["Synology Chat refused the notification: error=404."]
+            assert "bad mytoken" in caplog.text
+
+            # A code that is not a number is never shown
+            assert warnings(
+                requests.codes.ok,
+                b'{"error":{"code":"mytoken"},"success":false}',
+            ) == ["Synology Chat refused the notification: error=None."]
+
+            # A status we have no description for leaves no gap
+            assert warnings(999, b"") == [
+                "Failed to send Synology Chat notification: error=999."
+            ]
+
+            # A known status is described after the service name
+            (warning,) = warnings(requests.codes.internal_server_error, b"")
+            assert warning.startswith(
+                "Failed to send Synology Chat notification: "
+            )
+            assert warning.endswith(", error=500.")
+
+    finally:
+        logging.disable(logging.CRITICAL)

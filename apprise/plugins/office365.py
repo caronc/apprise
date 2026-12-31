@@ -47,6 +47,8 @@
 from datetime import datetime, timedelta
 import json
 import logging
+import re
+from typing import Optional
 from uuid import uuid4
 
 import requests
@@ -56,7 +58,16 @@ from ..common import NotifyFormat, NotifyType, PersistentStoreMode
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
 from ..url import PrivacyMode
-from ..utils.parse import is_email, parse_bool, parse_emails, validate_regex
+from ..utils.json import requests_json_payload
+from ..utils.parse import (
+    format_email,
+    format_emails,
+    is_email,
+    parse_bool,
+    parse_emails,
+    parse_sender,
+    validate_regex,
+)
 from ..utils.sanitize import sanitize_payload
 from .base import NotifyBase
 
@@ -285,7 +296,7 @@ class NotifyOffice365(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Target Emails"),
                 "type": "list:string",
             },
         },
@@ -356,16 +367,20 @@ class NotifyOffice365(NotifyBase):
                 raise AppriseImproperlyConfigured(msg)
             self.mode = _mode
         else:
-            _src = is_email(source) if source else None
-            self.mode = (
-                Office365Mode.PERSONAL
-                if _src
-                and _src["domain"].lower() in OFFICE365_PERSONAL_DOMAINS
-                else Office365Mode.ORG
-            )
+            self.mode = self.detect_mode(source)
 
-        # Store our email/ObjectID Source
-        self.source = source
+        # Store our email/ObjectID Source; a name is kept apart from its
+        # address since only the address identifies the account
+        sender = parse_sender(source)
+        if not sender:
+            msg = f"An invalid Office 365 sender ({source!r}) was specified."
+            self.logger.warning(msg)
+            raise AppriseImproperlyConfigured(msg)
+
+        # Without an address, what was read is an ObjectID and not a name
+        sender_name, sender_addr = sender
+        self.source = sender_addr or sender_name
+        self.source_name = (sender_name or None) if sender_addr else None
 
         # Client Key (associated with generated OAuth2 Login)
         self.client_id = validate_regex(
@@ -438,7 +453,7 @@ class NotifyOffice365(NotifyBase):
                     continue
 
                 self.logger.warning(
-                    "Dropped invalid To email (%s) specified.", recipient
+                    "Dropped invalid To email (%r) specified.", recipient
                 )
                 self.invalid_targets.append(recipient)
 
@@ -465,7 +480,8 @@ class NotifyOffice365(NotifyBase):
                 continue
 
             self.logger.warning(
-                f"Dropped invalid Carbon Copy email ({recipient}) specified.",
+                "Dropped invalid Carbon Copy email (%r) specified.",
+                recipient,
             )
 
         # Validate recipients (bcc:) and drop bad ones:
@@ -482,7 +498,7 @@ class NotifyOffice365(NotifyBase):
 
             self.logger.warning(
                 "Dropped invalid Blind Carbon Copy email "
-                f"({recipient}) specified.",
+                f"({recipient!r}) specified.",
             )
 
         # Acquire Reply-To addresses
@@ -499,7 +515,8 @@ class NotifyOffice365(NotifyBase):
                 continue
 
             self.logger.warning(
-                f"Dropped invalid Reply-To email ({recipient}) specified.",
+                "Dropped invalid Reply-To email (%r) specified.",
+                recipient,
             )
 
         # Our access token is acquired upon a successful authentication
@@ -518,13 +535,13 @@ class NotifyOffice365(NotifyBase):
             if not result:
                 msg = (
                     "A valid source email address is required for personal "
-                    f"mode; got ({self.source})."
+                    f"mode; got ({self.source!r})."
                 )
                 self.logger.warning(msg)
                 raise AppriseImproperlyConfigured(msg)
 
             self.from_email = result["full_email"]
-            self.from_name = result["name"] or None
+            self.from_name = self.source_name
             self.source_is_object_id = False
 
         else:
@@ -532,7 +549,7 @@ class NotifyOffice365(NotifyBase):
             self.from_email = self.store.get("from")
             if result:
                 self.from_email = result["full_email"]
-                self.from_name = result["name"] or self.store.get("name")
+                self.from_name = self.source_name or self.store.get("name")
             else:
                 self.from_name = self.store.get("name")
 
@@ -573,7 +590,9 @@ class NotifyOffice365(NotifyBase):
                 return False
 
             # Acquire our from_email
-            url = f"https://graph.microsoft.com/v1.0/users/{self.source}"
+            url = (
+                f"https://graph.microsoft.com/v1.0/users/{self.quoted_source}"
+            )
             postokay, response = self._fetch(url=url, method="GET")
             if not postokay:
                 if getattr(self, "source_is_object_id", False):
@@ -658,13 +677,15 @@ class NotifyOffice365(NotifyBase):
         if self.mode == Office365Mode.PERSONAL:
             url = f"{self.graph_url}/v1.0/me/sendMail"
         else:
-            url = f"{self.graph_url}/v1.0/users/{self.source}/sendMail"
+            url = f"{self.graph_url}/v1.0/users/{self.quoted_source}/sendMail"
 
         # Prepare our Draft URL
         if self.mode == Office365Mode.PERSONAL:
             draft_url = f"{self.graph_url}/v1.0/me/messages"
         else:
-            draft_url = f"{self.graph_url}/v1.0/users/{self.source}/messages"
+            draft_url = (
+                f"{self.graph_url}/v1.0/users/{self.quoted_source}/messages"
+            )
 
         small_attachments = []
         large_attachments = []
@@ -755,6 +776,11 @@ class NotifyOffice365(NotifyBase):
             # Strip target out of bcc list if in To
             bcc = self.bcc - {to_addr}
 
+            # Clear the lists of the last delivery, as this one may not
+            # have any
+            payload["message"].pop("ccRecipients", None)
+            payload["message"].pop("bccRecipients", None)
+
             # Prepare our email
             payload["message"]["toRecipients"] = [
                 {"emailAddress": {"address": to_addr}}
@@ -788,17 +814,7 @@ class NotifyOffice365(NotifyBase):
                     "{}Email Cc: {}".format(
                         "Draft" if large_attachments else "",
                         ", ".join(
-                            [
-                                "{}{}".format(
-                                    (
-                                        ""
-                                        if self.names.get(e)
-                                        else f"{self.names[e]}: "
-                                    ),
-                                    e,
-                                )
-                                for e in cc
-                            ]
+                            [format_email(e, self.names.get(e)) for e in cc]
                         ),
                     )
                 )
@@ -820,17 +836,7 @@ class NotifyOffice365(NotifyBase):
                     "{}Email Bcc: {}".format(
                         "Draft" if large_attachments else "",
                         ", ".join(
-                            [
-                                "{}{}".format(
-                                    (
-                                        ""
-                                        if self.names.get(e)
-                                        else f"{self.names[e]}: "
-                                    ),
-                                    e,
-                                )
-                                for e in bcc
-                            ]
+                            [format_email(e, self.names.get(e)) for e in bcc]
                         ),
                     )
                 )
@@ -890,7 +896,7 @@ class NotifyOffice365(NotifyBase):
                 else:
                     attach_url = (
                         "https://graph.microsoft.com/v1.0/users"
-                        f"/{self.source}/messages/{message_id}/send"
+                        f"/{self.quoted_source}/messages/{message_id}/send"
                     )
 
                 # Trigger our send
@@ -932,7 +938,7 @@ class NotifyOffice365(NotifyBase):
             )
         else:
             url = (
-                f"{self.graph_url}/v1.0/users/{self.source}"
+                f"{self.graph_url}/v1.0/users/{self.quoted_source}"
                 f"/message/{message_id}"
                 "/attachments/createUploadSession"
             )
@@ -1249,16 +1255,11 @@ class NotifyOffice365(NotifyBase):
                 # Mark our failure
                 return (False, content)
 
-            try:
-                content = json.loads(r.content)
-
-            except (AttributeError, TypeError, ValueError):
-                # ValueError = r.content is Unparsable
-                # TypeError = r.content is None
-                # AttributeError = r is None
-                content = {}
+            # Extract JSON Payload
+            content = requests_json_payload(r)
+            if not content:
                 self.logger.debug(
-                    "Failed to parse Office365 JSON response; body: %r",
+                    "No usable JSON in Office365 response; body: %r",
                     (r.content or b"")[:2000],
                 )
 
@@ -1273,6 +1274,26 @@ class NotifyOffice365(NotifyBase):
             return (False, content)
 
         return (True, content)
+
+    @staticmethod
+    def detect_mode(source: Optional[str]) -> str:
+        """Returns the mode to use for a sender when none was specified."""
+        sender = parse_sender(source)
+        domain = sender[1].rpartition("@")[2].lower() if sender else ""
+        return (
+            Office365Mode.PERSONAL
+            if domain in OFFICE365_PERSONAL_DOMAINS
+            else Office365Mode.ORG
+        )
+
+    @property
+    def quoted_source(self) -> str:
+        """Returns the sender so that it can be placed in any URL.
+
+        An address can hold characters that mean something else in a URL,
+        such as the # that Microsoft puts in the name of a guest account.
+        """
+        return NotifyOffice365.quote(self.source, safe="@+'")
 
     @property
     def url_identifier(self):
@@ -1304,47 +1325,34 @@ class NotifyOffice365(NotifyBase):
             "savesent": "yes" if self.save_sent else "no",
         }
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
         # Include mode only for personal — org is the default and omitting
-        # it keeps existing org URLs clean
-        if self.mode == Office365Mode.PERSONAL:
+        # it keeps existing org URLs clean. The exception is an org sender
+        # that would be read back as a personal one
+        if Office365Mode.PERSONAL in (
+            self.mode,
+            self.detect_mode(self.source),
+        ):
             params["mode"] = self.mode
+
+        if self.source_name:
+            # The address alone is in the URL, so pass the name back here
+            params["from"] = format_email(self.source, self.source_name)
 
         if self.cc:
             # Handle our Carbon Copy Addresses
-            params["cc"] = ",".join(
-                [
-                    "{}{}".format(
-                        "" if not self.names.get(e) else f"{self.names[e]}:",
-                        e,
-                    )
-                    for e in sorted(self.cc)
-                ]
+            params["cc"] = format_emails(
+                sorted(self.cc), self.names, short=True
             )
 
         if self.bcc:
             # Handle our Blind Carbon Copy Addresses
-            params["bcc"] = ",".join(
-                [
-                    "{}{}".format(
-                        "" if not self.names.get(e) else f"{self.names[e]}:",
-                        e,
-                    )
-                    for e in sorted(self.bcc)
-                ]
+            params["bcc"] = format_emails(
+                sorted(self.bcc), self.names, short=True
             )
 
         if self.reply_to:
-            params["reply_to"] = ",".join(
-                [
-                    "{}{}".format(
-                        "" if not self.names.get(e) else f"{self.names[e]}:",
-                        e,
-                    )
-                    for e in sorted(self.reply_to)
-                ]
+            params["reply_to"] = format_emails(
+                sorted(self.reply_to), self.names, short=True
             )
 
         if self.invalid_targets:
@@ -1355,52 +1363,34 @@ class NotifyOffice365(NotifyBase):
             # there is taken to be part of the secret.
             params["to"] = ",".join(self.invalid_targets)
 
-        targets_str = "/".join(
-            [
-                NotifyOffice365.quote(
-                    "{}{}".format("" if not e[0] else f"{e[0]}:", e[1]),
-                    safe="@",
-                )
-                for e in self.targets
-            ]
-        )
+        # Our sender's address is where the user and host are; an Object ID
+        # has no user
+        user, _, host = self.source.rpartition("@")
 
         if self.mode == Office365Mode.PERSONAL:
-            # Emit the most current refresh token — prefer the stored
+            # Emit the most current refresh token -- prefer the stored
             # (rotated) value over the original seed so configs stay valid
-            current_secret = self.store.get("refresh_token") or self.secret
-            return (
-                "{schema}://{source}/{client_id}/{secret}"
-                "/{targets}/?{params}".format(
-                    schema=self.secure_protocol[0],
-                    source=self.source,
-                    client_id=self.pprint(self.client_id, privacy, safe=""),
-                    secret=self.pprint(
-                        current_secret,
-                        privacy,
-                        mode=PrivacyMode.Secret,
-                        safe="",
-                    ),
-                    targets=targets_str,
-                    params=NotifyOffice365.urlencode(params),
-                )
-            )
+            tenant = None
+            secret = self.store.get("refresh_token") or self.secret
 
-        return (
-            "{schema}://{source}/{tenant}/{client_id}/{secret}"
-            "/{targets}/?{params}".format(
-                schema=self.secure_protocol[0],
-                tenant=self.pprint(self.tenant, privacy, safe=""),
-                # email does not need to be escaped because it should
-                # already be a valid host and username at this point
-                source=self.source,
-                client_id=self.pprint(self.client_id, privacy, safe=""),
-                secret=self.pprint(
-                    self.secret, privacy, mode=PrivacyMode.Secret, safe=""
+        else:
+            tenant = self.pprint(self.tenant, privacy, quote=False)
+            secret = self.secret
+
+        # Return our constructed URL
+        return self.construct_url(
+            user=user,
+            host=host,
+            targets=[
+                tenant,
+                self.pprint(self.client_id, privacy, quote=False),
+                self.pprint(
+                    secret, privacy, mode=PrivacyMode.Secret, quote=False
                 ),
-                targets=targets_str,
-                params=NotifyOffice365.urlencode(params),
-            )
+                *(format_email(e[1], e[0], short=True) for e in self.targets),
+            ],
+            params=params,
+            privacy=privacy,
         )
 
     def __len__(self):
@@ -1435,18 +1425,18 @@ class NotifyOffice365(NotifyBase):
         # From Email
         if "from" in results["qsd"] and len(results["qsd"]["from"]):
             # Extract the sending account's information
-            results["source"] = NotifyOffice365.unquote(results["qsd"]["from"])
+            results["source"] = results["qsd"]["from"]
 
         # If tenant is occupied, then the user defined makes up our source
         elif results["user"]:
             results["source"] = "{}@{}".format(
-                NotifyOffice365.unquote(results["user"]),
-                NotifyOffice365.unquote(results["host"]),
+                results["user"] or "",
+                results["host"],
             )
 
         else:
             # Object ID instead of email
-            results["source"] = NotifyOffice365.unquote(results["host"])
+            results["source"] = results["host"]
 
         # Detect mode — explicit ?mode= wins, then auto-detect from domain
         results["mode"] = None
@@ -1456,79 +1446,89 @@ class NotifyOffice365(NotifyBase):
                 results["mode"] = _mode
 
         if results["mode"] is None:
-            _src = is_email(results.get("source", ""))
-            results["mode"] = (
-                Office365Mode.PERSONAL
-                if _src
-                and _src["domain"].lower() in OFFICE365_PERSONAL_DOMAINS
-                else Office365Mode.ORG
-            )
+            results["mode"] = NotifyOffice365.detect_mode(results["source"])
 
         if results["mode"] == Office365Mode.ORG:
             # Org mode: first path segment is the tenant
             # Tenant
             if "tenant" in results["qsd"] and len(results["qsd"]["tenant"]):
                 # Extract the Tenant from the argument
-                results["tenant"] = NotifyOffice365.unquote(
-                    results["qsd"]["tenant"]
-                )
+                results["tenant"] = results["qsd"]["tenant"]
 
             elif entries:
-                results["tenant"] = NotifyOffice365.unquote(entries.pop(0))
+                results["tenant"] = entries.pop(0)
 
         # OAuth2 ID (common to both modes; next path segment after tenant)
         if "oauth_id" in results["qsd"] and len(results["qsd"]["oauth_id"]):
             # Extract the API Key from an argument
-            results["client_id"] = NotifyOffice365.unquote(
-                results["qsd"]["oauth_id"]
-            )
+            results["client_id"] = results["qsd"]["oauth_id"]
 
         elif entries:
             # Get our client_id; it is the first entry on the path
-            results["client_id"] = NotifyOffice365.unquote(entries.pop(0))
+            results["client_id"] = entries.pop(0)
 
         #
         # Prepare our target listing
         #
         results["targets"] = []
+
+        # The path holds no part of the secret key if it was given on its own
+        has_secret = bool(results["qsd"].get("oauth_secret"))
+
+        # The number of path entries that could not be used
+        ignored = 0
         while entries:
             # Pop the last entry
-            entry = NotifyOffice365.unquote(entries.pop(-1))
+            entry = entries.pop(-1)
 
-            if is_email(entry):
-                # Store our email and move on
+            # A list has to hold emails and nothing else. Anything more is
+            # part of the secret key, which must never lose a character
+            found = parse_emails(entry) if has_secret else []
+            if (
+                is_email(entry)
+                or all(map(is_email, re.split(r"[,;\s]+", entry)))
+                or (found and all(map(is_email, found)))
+            ):
+                # Store our email (or a list of them) and move on
                 results["targets"].append(entry)
+                continue
+
+            if has_secret:
+                # This is not an email, so skip it
+                ignored += 1
                 continue
 
             # If we reach here, the entry we just popped is part of the
             # secret key, so put it back
-            entries.append(NotifyOffice365.quote(entry, safe=""))
+            entries.append(entry)
 
             # We're done
             break
 
-        # OAuth2 Secret / Refresh Token
-        if "oauth_secret" in results["qsd"] and len(
-            results["qsd"]["oauth_secret"]
-        ):
-            # Extract the API Secret from an argument
-            results["secret"] = NotifyOffice365.unquote(
-                results["qsd"]["oauth_secret"]
+        if ignored:
+            # The entries are never shown, as they could be an older secret
+            # key. They are reported once, so a long URL can't fill the log
+            NotifyOffice365.logger.warning(
+                "Ignored %d Office 365 URL path entries that are not emails",
+                ignored,
             )
+
+        # OAuth2 Secret / Refresh Token
+        if has_secret:
+            # Extract the API Secret from an argument
+            results["secret"] = results["qsd"]["oauth_secret"]
 
         else:
             # Assemble our secret key which is a combination of the host
             # followed by all entries in the full path that follow up until
             # the first email
-            results["secret"] = "/".join(
-                [NotifyOffice365.unquote(x) for x in entries]
-            )
+            results["secret"] = "/".join(entries)
 
         # Support the 'to' variable so that we can support targets this way
         # too. The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifyOffice365.parse_list(
-                results["qsd"]["to"]
+            results["targets"] += parse_emails(
+                results["qsd"]["to"], unique=True
             )
 
         # Handle Carbon Copy Addresses

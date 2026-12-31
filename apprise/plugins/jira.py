@@ -42,7 +42,7 @@
 #           service-desk-ops/rest/v1/api-group-integration-events/
 
 import hashlib
-from json import dumps, loads
+from json import dumps
 import re
 
 import requests
@@ -50,6 +50,7 @@ import requests
 from ..common import NotifyType, PersistentStoreMode
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..utils.json import requests_json_payload
 from ..utils.parse import (
     is_uuid,
     parse_bool,
@@ -283,7 +284,7 @@ class NotifyJira(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets "),
+                "name": _("Targets"),
                 "type": "list:string",
             },
         },
@@ -567,15 +568,8 @@ class NotifyJira(NotifyBase):
             #     "requestId": "43a29c5c-3dbf-4fa4-9c26-f4f71023e120"
             # }
 
-            try:
-                # Update our response object
-                content = loads(r.content)
-
-            except (AttributeError, TypeError, ValueError):
-                # ValueError = r.content is Unparsable
-                # TypeError = r.content is None
-                # AttributeError = r is None
-                content = {}
+            # Extract JSON Payload
+            content = requests_json_payload(r)
 
             if r.status_code not in (
                 requests.codes.accepted,
@@ -586,9 +580,10 @@ class NotifyJira(NotifyBase):
                 )
 
                 self.logger.warning(
-                    "Failed to send Jira notification:{}{}error={}.".format(
-                        status_str, ", " if status_str else "", r.status_code
-                    )
+                    "Failed to send Jira notification: %s%serror=%s.",
+                    status_str,
+                    ", " if status_str else "",
+                    r.status_code,
                 )
 
                 self.logger.debug("Response Details:\r\n{}".format(r.content))
@@ -809,15 +804,11 @@ class NotifyJira(NotifyBase):
             params["tags"] = ",".join(self.__tags)
 
         # Append our details into our parameters
-        params.update({"+{}".format(k): v for k, v in self.details.items()})
+        params.update(self.url_kwargs("+", self.details, privacy))
 
         # Append our assignment extra's into our parameters
-        params.update(
-            {":{}".format(k.value): v for k, v in self.mapping.items()}
-        )
-
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
+        mapping = {k.value: v for k, v in self.mapping.items()}
+        params.update(self.url_kwargs(":", mapping, privacy))
 
         # A map allows us to map our target types so they can be correctly
         # placed back into your URL below. Hence map the 'user' -> '@'
@@ -836,27 +827,19 @@ class NotifyJira(NotifyBase):
             ],
         }
 
-        return "{schema}://{user}{apikey}/{targets}/?{params}".format(
-            schema=self.secure_protocol,
-            user=(
-                "{}@".format(NotifyJira.quote(self.user, safe=""))
-                if self.user
-                else ""
-            ),
-            apikey=self.pprint(self.apikey, privacy, safe=""),
-            targets="/".join(
-                [
-                    NotifyJira.quote(
-                        "{}{}".format(
-                            __map[x["type"]],
-                            x.get("id", x.get("name", x.get("username"))),
-                        ),
-                        safe="",
-                    )
-                    for x in self.targets
-                ]
-            ),
-            params=NotifyJira.urlencode(params, safe=":"),
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.user,
+            host=self.pprint(self.apikey, privacy, quote=False),
+            targets=[
+                "{}{}".format(
+                    __map[x["type"]],
+                    x.get("id", x.get("name", x.get("username"))),
+                )
+                for x in self.targets
+            ],
+            params=params,
+            privacy=privacy,
         )
 
     def __len__(self):
@@ -887,22 +870,17 @@ class NotifyJira(NotifyBase):
             return results
 
         # The API Key is stored in the hostname
-        results["apikey"] = NotifyJira.unquote(results["host"])
+        results["apikey"] = results["host"]
 
         # Get our Targets
         results["targets"] = NotifyJira.split_path(results["fullpath"])
 
         # Add our Meta Detail keys
-        results["details"] = {
-            NotifyBase.unquote(x): NotifyBase.unquote(y)
-            for x, y in results["qsd+"].items()
-        }
+        results["details"] = results["qsd+"]
 
         # Set our priority
         if "priority" in results["qsd"] and len(results["qsd"]["priority"]):
-            results["priority"] = NotifyJira.unquote(
-                results["qsd"]["priority"]
-            )
+            results["priority"] = results["qsd"]["priority"]
 
         # Get Batch Boolean (if set)
         results["batch"] = parse_bool(
@@ -912,27 +890,23 @@ class NotifyJira(NotifyBase):
         )
 
         if "apikey" in results["qsd"] and len(results["qsd"]["apikey"]):
-            results["apikey"] = NotifyJira.unquote(results["qsd"]["apikey"])
+            results["apikey"] = results["qsd"]["apikey"]
 
         if "tags" in results["qsd"] and len(results["qsd"]["tags"]):
             # Extract our tags
-            results["tags"] = parse_list(
-                NotifyJira.unquote(results["qsd"]["tags"])
-            )
+            results["tags"] = parse_list(results["qsd"]["tags"])
 
         if "region" in results["qsd"] and len(results["qsd"]["region"]):
             # Extract our region
-            results["region_name"] = NotifyJira.unquote(
-                results["qsd"]["region"]
-            )
+            results["region_name"] = results["qsd"]["region"]
 
         if "entity" in results["qsd"] and len(results["qsd"]["entity"]):
             # Extract optional entity field
-            results["entity"] = NotifyJira.unquote(results["qsd"]["entity"])
+            results["entity"] = results["qsd"]["entity"]
 
         if "alias" in results["qsd"] and len(results["qsd"]["alias"]):
             # Extract optional alias field
-            results["alias"] = NotifyJira.unquote(results["qsd"]["alias"])
+            results["alias"] = results["qsd"]["alias"]
 
         # Handle 'to' email address
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
@@ -940,12 +914,9 @@ class NotifyJira(NotifyBase):
 
         # Store our action (if defined)
         if "action" in results["qsd"] and len(results["qsd"]["action"]):
-            results["action"] = NotifyJira.unquote(results["qsd"]["action"])
+            results["action"] = results["qsd"]["action"]
 
         # store any custom mapping defined
-        results["mapping"] = {
-            NotifyJira.unquote(x): NotifyJira.unquote(y)
-            for x, y in results["qsd:"].items()
-        }
+        results["mapping"] = results["qsd:"]
 
         return results

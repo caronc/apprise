@@ -53,7 +53,7 @@
 
 from __future__ import annotations
 
-from json import dumps, loads
+from json import dumps
 import re
 from typing import Any, Optional
 
@@ -63,6 +63,7 @@ from ..common import NotifyFormat, NotifyType
 from ..conversion.commonmark import commonmark_headings_to_bold
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..utils.json import requests_json_payload
 from ..utils.parse import parse_list, validate_regex
 from .base import NotifyBase
 
@@ -126,7 +127,7 @@ class NotifyTaskade(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Project IDs"),
                 "type": "list:string",
                 "required": True,
             },
@@ -358,17 +359,8 @@ class NotifyTaskade(NotifyBase):
                 allow_redirects=self.redirects,
             )
 
-            try:
-                content = loads(r.content)
-
-            except (AttributeError, TypeError, ValueError):
-                # ValueError = r.content is Unparsable
-                # TypeError = r.content is None
-                # AttributeError = r is None
-                content = None
-
-            if not isinstance(content, dict):
-                content = {}
+            # Extract JSON Payload
+            content = requests_json_payload(r)
 
             if r.status_code != requests.codes.ok:
                 # An error response looks like:
@@ -426,17 +418,11 @@ class NotifyTaskade(NotifyBase):
     def url(self, privacy: bool = False, *args: Any, **kwargs: Any) -> str:
         """Returns the URL built dynamically based on specified arguments."""
 
-        # Our URL parameters
-        params = self.url_parameters(privacy=privacy, *args, **kwargs)
-
-        return "{schema}://{token}/{targets}/?{params}".format(
-            schema=self.secure_protocol,
-            token=self.pprint(self.token, privacy, safe=""),
-            targets="/".join(
-                NotifyTaskade.quote(x, safe="")
-                for x in self.targets + self.invalid_targets
-            ),
-            params=NotifyTaskade.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            host=self.pprint(self.token, privacy, quote=False),
+            targets=[*self.targets, *self.invalid_targets],
+            privacy=privacy,
         )
 
     @staticmethod
@@ -454,20 +440,16 @@ class NotifyTaskade(NotifyBase):
         if results["qsd"].get("token"):
             # The token was given with ?token=, so what sits in the host
             # spot is a project
-            results["token"] = NotifyTaskade.unquote(results["qsd"]["token"])
+            results["token"] = results["qsd"]["token"]
             if results["host"]:
-                results["targets"].insert(
-                    0, NotifyTaskade.unquote(results["host"])
-                )
+                results["targets"].insert(0, results["host"])
 
         else:
             # Our token is the host
-            results["token"] = NotifyTaskade.unquote(results["host"])
+            results["token"] = results["host"]
 
         # Support ?to= for more projects
         if results["qsd"].get("to"):
-            results["targets"] += NotifyTaskade.parse_list(
-                results["qsd"]["to"]
-            )
+            results["targets"] += parse_list(results["qsd"]["to"])
 
         return results

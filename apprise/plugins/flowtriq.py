@@ -63,7 +63,7 @@ import requests
 from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
-from ..utils.parse import URL_ENCODED_PATH_SAFE_CHARS, validate_regex
+from ..utils.parse import validate_regex
 from .base import NotifyBase
 
 # Map Apprise notification types to Flowtriq severity levels
@@ -266,27 +266,12 @@ class NotifyFlowtriq(NotifyBase):
     def url(self, privacy=False, *args, **kwargs):
         """Returns the URL built dynamically based on specified arguments."""
 
-        # Define any URL parameters
-        params = {}
-
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        # Our default port
-        default_port = 443 if self.secure else 80
-        return "{schema}://{apikey}@{hostname}{port}/{path}/?{params}".format(
-            schema=(self.secure_protocol if self.secure else self.protocol),
-            apikey=self.pprint(self.apikey, privacy, safe=""),
-            hostname=self.host,
-            port=(
-                ""
-                if self.port is None or self.port == default_port
-                else ":{}".format(self.port)
-            ),
-            path=NotifyFlowtriq.quote(
-                self.webhook_path, safe=URL_ENCODED_PATH_SAFE_CHARS
-            ),
-            params=NotifyFlowtriq.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.pprint(self.apikey, privacy, quote=False),
+            # The path is still encoded
+            fullpath=f"/{self.webhook_path}/",
+            privacy=privacy,
         )
 
     @staticmethod
@@ -299,11 +284,7 @@ class NotifyFlowtriq(NotifyBase):
             return results
 
         # The API key is stored in the user field
-        results["apikey"] = (
-            NotifyFlowtriq.unquote(results["user"])
-            if results.get("user")
-            else None
-        )
+        results["apikey"] = results["user"] if results.get("user") else None
 
         # The full path (minus leading/trailing slashes) is the webhook path
         fullpath = results.get("fullpath", "")

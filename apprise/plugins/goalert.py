@@ -65,6 +65,7 @@ from ..common import NotifyFormat, NotifyType
 from ..conversion import commonmark_decode_backslash_escapes
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..url import PrivacyMode
 from ..utils.parse import URL_PATH_SAFE_CHARS, parse_choice, parse_list
 from .base import NotifyBase
 
@@ -437,33 +438,16 @@ class NotifyGoAlert(NotifyBase):
         if self.invalid_targets:
             params["to"] = ",".join(self.invalid_targets)
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
         # Metadata is prefixed with a '+' sign
-        params.update({f"+{k}": v for k, v in self.meta.items()})
+        params.update(self.url_kwargs("+", self.meta, privacy))
 
-        # Our default port
-        default_port = 443 if self.secure else 80
-
-        # Our sub-path entries come first, followed by our keys
-        entries = [
-            NotifyGoAlert.quote(e, safe="")
-            for e in NotifyGoAlert.split_path(self.fullpath)
-        ]
-        entries.extend(self.pprint(k, privacy, safe="") for k in self.targets)
-
-        return "{schema}://{host}{port}/{entries}?{params}".format(
-            schema=self.secure_protocol if self.secure else self.protocol,
-            # never encode hostname since we're expecting it to be a valid one
-            host=self.host,
-            port=(
-                ""
-                if self.port is None or self.port == default_port
-                else f":{self.port}"
-            ),
-            entries="".join(f"{e}/" for e in entries),
-            params=NotifyGoAlert.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            path=self.fullpath,
+            targets=self.targets,
+            target_privacy=PrivacyMode.Outer,
+            params=params,
+            privacy=privacy,
         )
 
     def __len__(self) -> int:
@@ -485,6 +469,7 @@ class NotifyGoAlert(NotifyBase):
         results["targets"] = []
         path = []
         for entry in NotifyGoAlert.split_path(results["fullpath"]):
+            entry = entry.strip("/")
             if IS_INTEGRATION_KEY.match(entry):
                 results["targets"].append(entry)
 
@@ -492,29 +477,22 @@ class NotifyGoAlert(NotifyBase):
                 path.append(entry)
 
         # Re-assemble our full path
-        results["fullpath"] = (
-            "/" if not path else "/{}/".format("/".join(path))
-        )
+        results["fullpath"] = NotifyGoAlert.join_path(path)
 
         # Support ?to= and ?token= for integration keys
         for key in ("to", "token"):
             if key in results["qsd"] and results["qsd"][key]:
-                results["targets"] += parse_list(
-                    NotifyGoAlert.unquote(results["qsd"][key])
-                )
+                results["targets"] += parse_list(results["qsd"][key])
 
         # Store our action (if defined)
         if "action" in results["qsd"] and results["qsd"]["action"]:
-            results["action"] = NotifyGoAlert.unquote(results["qsd"]["action"])
+            results["action"] = results["qsd"]["action"]
 
         # Store our deduplication key (if defined)
         if "dedup" in results["qsd"] and results["qsd"]["dedup"]:
-            results["dedup"] = NotifyGoAlert.unquote(results["qsd"]["dedup"])
+            results["dedup"] = results["qsd"]["dedup"]
 
         # Store any metadata defined
-        results["meta"] = {
-            NotifyGoAlert.unquote(x): NotifyGoAlert.unquote(y)
-            for x, y in results["qsd+"].items()
-        }
+        results["meta"] = results["qsd+"]
 
         return results
