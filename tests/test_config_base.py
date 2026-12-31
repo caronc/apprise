@@ -1414,6 +1414,67 @@ include:
     assert "http://localhost/apprise/cfg03" in config
 
 
+@pytest.mark.parametrize(
+    "include, expected",
+    [
+        # A folder or file name may hold spaces
+        ("- /srv/my config/home.yml", ["/srv/my config/home.yml"]),
+        ("- my config/home alerts.yml", ["my config/home alerts.yml"]),
+        (
+            "- C:\\Users\\Pat Doe\\home.yml",
+            ["C:\\Users\\Pat Doe\\home.yml"],
+        ),
+        ("/srv/my config/home.yml", ["/srv/my config/home.yml"]),
+        # Several paths may still share an entry
+        (
+            "- /srv/my config/a.yml, /srv/b.yml /srv/c d.yml",
+            ["/srv/my config/a.yml", "/srv/b.yml", "/srv/c d.yml"],
+        ),
+        ("- a.yml, b c.yml; d.yml", ["a.yml", "b c.yml", "d.yml"]),
+        (
+            "- a.yml b.YAML my config/c.conf",
+            ["a.yml", "b.YAML", "my config/c.conf"],
+        ),
+        ("a.yml\n  b.cfg\n  sub/c.txt", ["a.yml", "b.cfg", "sub/c.txt"]),
+        # URLs are split the same as before
+        (
+            "- http://localhost/a,b file:///srv/my config/c.yml",
+            ["http://localhost/a,b", "file:///srv/my config/c.yml"],
+        ),
+    ],
+)
+def test_yaml_include_keeps_spaces_in_paths(include, expected):
+    """A space inside an included path does not cut the path in two."""
+    _, configs = ConfigBase.config_parse_yaml(f"include:\n  {include}\n")
+    assert configs == expected
+
+
+@pytest.mark.parametrize(
+    "name, content",
+    [
+        ("main.cfg", "include {path}\n"),
+        ("main.yml", "include:\n  - {path}\n"),
+        ("main.yml", "include: {path}\n"),
+    ],
+)
+@pytest.mark.parametrize("relative", [True, False])
+def test_include_from_folder_with_spaces(tmp_path, name, content, relative):
+    """TEXT and YAML both load a file from a folder with a space in it."""
+    folder = tmp_path / "my config"
+    folder.mkdir()
+    child = folder / "home alerts.yml"
+    child.write_text("urls:\n  - json://localhost\n", encoding="utf-8")
+
+    path = child.relative_to(tmp_path) if relative else child
+    main = tmp_path / name
+    main.write_text(content.format(path=path), encoding="utf-8")
+
+    config = AppriseConfig(paths=str(main), recursion=1)
+    assert [s.url() for s in config.services()] == [
+        Apprise.instantiate("json://localhost").url()
+    ]
+
+
 def test_config_base_yaml_includes(
     requests_remote_config: Mock,
 ) -> None:
