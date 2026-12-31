@@ -121,6 +121,11 @@ class ConfigBase(URLBase):
     # thousands of groups would otherwise take minutes and gigabytes.
     max_group_memberships = 100000
 
+    # The most tags that may be assigned to groups in one configuration. One
+    # short line can assign thousands of tags to thousands of groups, which
+    # would otherwise take gigabytes.
+    max_group_assignments = 100000
+
     # the config path manages the handling of relative include
     config_path = os.getcwd()
 
@@ -406,6 +411,39 @@ class ConfigBase(URLBase):
         return True
 
     @staticmethod
+    def __tag_group_assign(
+        group_tags: dict[str, set[str]],
+    ) -> Callable[[str, set[str]], bool]:
+        """Return a function that adds tags to a group in ``group_tags``.
+
+        - It returns True once the tags are added.
+        - It returns False, and adds nothing, once the configuration has
+          assigned more than ``max_group_assignments`` tags.
+        - Assigning the same tag to a group again still counts.
+        """
+        # Every tag given to a group counts against one budget for the whole
+        # configuration
+        remaining = ConfigBase.max_group_assignments
+
+        def assign(group: str, tags: set[str]) -> bool:
+            # Add these tags to the group, or refuse once over budget
+            nonlocal remaining
+
+            remaining -= len(tags)
+            if remaining < 0:
+                ConfigBase.logger.error(
+                    "Tag groups assign more than %d tags in this"
+                    " configuration.",
+                    ConfigBase.max_group_assignments,
+                )
+                return False
+
+            group_tags.setdefault(group, set()).update(tags)
+            return True
+
+        return assign
+
+    @staticmethod
     def __tag_group_lookup(
         group_tags: dict[str, set[str]],
     ) -> Callable[[set[str]], set[str] | None]:
@@ -560,7 +598,8 @@ class ConfigBase(URLBase):
         #  - Detection begins on the first non-comment and non blank line
         #     matched.
         #  - If we find a string followed by a colon, we know we're dealing
-        #     with a YAML file.
+        #     with a YAML file. The exception is a tag with a priority, such
+        #     as "2:family=me", which is TEXT.
         #  - If we find a string that starts with a URL, or our tag
         #     definitions (accepting commas) followed by an equal sign we know
         #     we're dealing with a TEXT format.
@@ -579,14 +618,27 @@ class ConfigBase(URLBase):
         # Whitespace around the line is stripped before matching, the same as
         # when TEXT is parsed; matching it here is very slow on long runs of
         # spaces.
+        # Only spaces and tabs separate tags, but any whitespace may surround
+        # the equal sign. "[^\S \t]" is whitespace other than those two; it
+        # keeps each space matching in one place only.
         valid_line_re = re.compile(
             r"^(?P<line>([;#]+(?P<comment>.*))|"
             r"((-{3}|\.{3})(\s.*)?)|"
             r"(%[^\r\n]*)|"
-            r"(?P<text>((?P<tag>[ \t,a-z0-9_:-]*)=\s*)?[a-z0-9]+://.*|"
+            # The second choice allows other whitespace before the equal sign,
+            # except after a YAML key such as "tag: ".
+            r"(?P<text>(([ \t,a-z0-9_:-]*|"
+            r"(?![a-z0-9]+:\s)[ \t,a-z0-9_:-]*[^\S \t]\s*)=\s*)?"
+            r"[a-z0-9]+://.*|"
             r"include\s+[^\s:].*)|"
-            r"((?P<yaml>[a-z0-9]+):.*)|"
-            r"(?P<assign>[ \t,a-z0-9_:-]*=[a-z0-9, \t_-]+))?$",
+            # A "2:family=me" priority group is left to the assign group.
+            # A colon followed by a space is a YAML key, so it stays YAML.
+            # The whole line has to be an assignment; "1:a=b: c" is YAML too.
+            r"((?P<yaml>(?!\d+:[a-z0-9_-](?:[ \t,a-z0-9_-]|:(?!\s))*"
+            r"(?:[^\S \t]\s*)?=(?:\s*[^\S \t])?[ \t,a-z0-9_-]+$)"
+            r"[a-z0-9]+):.*)|"
+            r"(?P<assign>[ \t,a-z0-9_:-]*([^\S \t]\s*)?="
+            r"(\s*[^\S \t])?[ \t,a-z0-9_-]+))?$",
             re.I,
         )
 
@@ -728,6 +780,7 @@ class ConfigBase(URLBase):
 
         # Track all of the tags we want to assign later on
         group_tags = {}
+        assign_group = ConfigBase.__tag_group_assign(group_tags)
 
         # Track our entries to preload
         preloaded = []
@@ -829,11 +882,10 @@ class ConfigBase(URLBase):
 
                 # Update our tag group map
                 for tag_group in groups:
-                    if tag_group not in group_tags:
-                        group_tags[tag_group] = set()
-
                     # ensure our tag group is never included in the assignment
-                    group_tags[tag_group] |= tags - {tag_group}
+                    if not assign_group(tag_group, tags - {tag_group}):
+                        # Too many tags assigned; refuse the configuration
+                        return ([], [])
                 continue
 
             # Acquire our url tokens
@@ -967,6 +1019,7 @@ class ConfigBase(URLBase):
 
         # Group Assignments
         group_tags = {}
+        assign_group = ConfigBase.__tag_group_assign(group_tags)
 
         # Track our entries to preload
         preloaded = []
@@ -1268,66 +1321,43 @@ class ConfigBase(URLBase):
         groups = result.get("groups", None)
         if isinstance(groups, dict):
             #
-            # Dictionary
+            # Dictionary; handle it as a list with a single entry
             #
-            for groups_, tags in groups.items():
+            groups = [groups]
+
+        elif not isinstance(groups, (list, tuple)):
+            # Not a problem; we simply have no groups
+            groups = []
+
+        #
+        # List of Dictionaries
+        #
+
+        # Iterate over each group defined and store it
+        for no, entry in enumerate(groups):
+            if not isinstance(entry, dict):
+                # The entry itself is not shown since a misplaced URL
+                # may hold a password
+                ConfigBase.logger.warning(
+                    "No assignment for group entry #%d", no + 1
+                )
+                continue
+
+            for groups_, tags in entry.items():
+                # Read the tags once; every group listed gets the same ones.
+                # As with every YAML tag, a bare 0 means no tag was set; a tag
+                # named "0" has to be quoted. This is not the priority, which
+                # is the number before the colon in "0:family".
+                tags_ = set()
+                for e in tags if isinstance(tags, (list, tuple)) else [tags]:
+                    # A dictionary lists its tags as keys
+                    names = e if isinstance(e, dict) else [e]
+                    tags_.update(parse_list(*names, cast=str))
+
                 for group in parse_list(groups_, cast=str):
-                    if isinstance(tags, (list, tuple)):
-                        tags_ = set()
-                        for e in tags:
-                            if isinstance(e, dict):
-                                tags_ |= set(e.keys())
-                            else:
-                                tags_ |= set(parse_list(e, cast=str))
-
-                        # Final assignment
-                        tags = tags_
-
-                    else:
-                        tags = set(parse_list(tags, cast=str))
-
-                    if group not in group_tags:
-                        group_tags[group] = tags
-
-                    else:
-                        group_tags[group] |= tags
-
-        elif isinstance(groups, (list, tuple)):
-            #
-            # List of Dictionaries
-            #
-
-            # Iterate over each group defined and store it
-            for no, entry in enumerate(groups):
-                if not isinstance(entry, dict):
-                    # The entry itself is not shown since a misplaced URL
-                    # may hold a password
-                    ConfigBase.logger.warning(
-                        "No assignment for group entry #%d", no + 1
-                    )
-                    continue
-
-                for groups_, tags in entry.items():
-                    for group in parse_list(groups_, cast=str):
-                        if isinstance(tags, (list, tuple)):
-                            tags_ = set()
-                            for e in tags:
-                                if isinstance(e, dict):
-                                    tags_ |= set(e.keys())
-                                else:
-                                    tags_ |= set(parse_list(e, cast=str))
-
-                            # Final assignment
-                            tags = tags_
-
-                        else:
-                            tags = set(parse_list(tags, cast=str))
-
-                        if group not in group_tags:
-                            group_tags[group] = tags
-
-                        else:
-                            group_tags[group] |= tags
+                    if not assign_group(group, tags_):
+                        # Too many tags assigned; refuse the configuration
+                        return ([], [])
 
         # include root directive
         #
