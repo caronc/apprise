@@ -218,6 +218,34 @@ def test_plugin_blink1_device_open_failure():
         assert bool(obj.notify(body="test")) is False
 
 
+@pytest.mark.parametrize(
+    "url, serial",
+    [
+        ("blink1://ABCD1234/", "ABCD1234"),
+        ("blink1://", None),
+    ],
+)
+def test_plugin_blink1_device_open_serial_type(url, serial):
+    """NotifyBlink1() opens the device with a plain str serial number."""
+
+    pytest.importorskip("hid")
+
+    with (
+        mock.patch("apprise.plugins.blink1.blink1_hid") as mock_hid,
+        mock.patch("apprise.plugins.blink1.time"),
+    ):
+        mock_dev = _mk_device()
+        mock_hid.device.return_value = mock_dev
+
+        obj = Apprise.instantiate(url)
+        assert bool(obj.notify(body="test")) is True
+
+    # hidapi raises a TypeError when it is given a subclass of str
+    opened = mock_dev.open.call_args.args[2]
+    assert opened == serial
+    assert type(opened) is type(serial)
+
+
 def test_plugin_blink1_device_open_failure_no_serial():
     """NotifyBlink1() failure log omits serial when none is configured."""
 
