@@ -42,7 +42,7 @@ Apprise provides one consistent URL format and notification interface for your a
   </picture>
 </a>
 
-For example, one message to the `family` tag reaches everyone in the family, on the service each one already uses:
+For example, a message sent to the `family` tag goes to every service with that tag in your configuration:
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/caronc/apprise/master/Apprise-family-dark.svg">
