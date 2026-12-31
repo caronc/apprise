@@ -807,8 +807,8 @@ class NotifyVapid(NotifyBase):
         if self.key and not self.inline:
             # A key given as text is kept, so a rebuilt URL signs with the
             # same key. A subscription in the URL writes it in the path below
-            params["key"] = NotifyVapid.pprint(
-                self.key, privacy, mode=PrivacyMode.Secret, safe=""
+            params["key"] = self.pprint(
+                self.key, privacy, mode=PrivacyMode.Secret, quote=False
             )
 
         if self.subfile and self.subfile_specified:
@@ -965,7 +965,7 @@ class NotifyVapid(NotifyBase):
             if results["qsd"].get(name):
                 results[name] = results["qsd"][name]
 
-        # Our signing key; url() writes this one encoded twice
+        # Our signing key, which may be encoded once or twice
         if results["qsd"].get("key"):
             results["key"] = url_decode(results["qsd"]["key"], normalize=True)
 

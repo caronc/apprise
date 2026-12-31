@@ -2298,12 +2298,11 @@ class Apprise:
         self.locale = state["locale"]
         self.debug = state["debug"]
 
-        # The log callback is never pickled; older pickles have no log_level
+        # The log callback is never pickled; log_level may be missing
         self._log_callback = None
         self._log_level = state.get("log_level")
 
-        # Deprecated: remove once pickles holding a location are no longer
-        # read.  Older releases kept the location beside the asset; it can
+        # Deprecated: a pickle may hold a location beside its asset.  It can
         # only make the asset stricter, so a restriction is never lost.
         location = state.get("location")
         if location is not None:
@@ -2333,8 +2332,8 @@ class Apprise:
                 else ContentLocation.HOSTED
             )
 
-        # Local files may be named.  Older releases reported this as None,
-        # so "if apprise.location:" keeps meaning "restricted".
+        # Local files may be named.  This is reported as None, so that
+        # "if apprise.location:" means "restricted".
         return None
 
     @location.setter
