@@ -2629,7 +2629,7 @@ def test_plugin_vapid_key_kept_with_files():
     """A key given as text survives a rebuilt URL that uses files.
 
     - The key is written as ?key= and reads back the same.
-    - A privacy URL hides it.
+    - A privacy URL hides it, through the plugin's pprint.
     """
     obj = Apprise.instantiate(
         f"vapid://user@example.com/phone?key={INLINE_KEY}"
@@ -2643,6 +2643,11 @@ def test_plugin_vapid_key_kept_with_files():
     assert again.targets == ["phone"]
 
     assert INLINE_KEY not in obj.url(privacy=True)
+
+    # Masked by the instance's pprint, as every other value is
+    with mock.patch.object(obj, "pprint", wraps=obj.pprint) as pprint:
+        obj.url(privacy=True)
+    assert INLINE_KEY in [call.args[0] for call in pprint.call_args_list]
 
 
 @pytest.mark.skipif(

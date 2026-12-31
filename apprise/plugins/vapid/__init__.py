@@ -807,7 +807,7 @@ class NotifyVapid(NotifyBase):
         if self.key and not self.inline:
             # A key given as text is kept, so a rebuilt URL signs with the
             # same key. A subscription in the URL writes it in the path below
-            params["key"] = NotifyVapid.pprint(
+            params["key"] = self.pprint(
                 self.key, privacy, mode=PrivacyMode.Secret, safe=""
             )
 
