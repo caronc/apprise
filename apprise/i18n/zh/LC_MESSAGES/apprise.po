@@ -274,6 +274,14 @@ msgstr "模式"
 msgid "Paid Account"
 msgstr "付费账户"
 
+#: apprise/plugins/adafruitio.py:138
+msgid "Target Feed"
+msgstr "目标数据源"
+
+#: apprise/plugins/adafruitio.py:145
+msgid "Target Feeds"
+msgstr "目标数据源"
+
 #: apprise/plugins/africas_talking.py:143
 msgid "App User Name"
 msgstr "应用用户名"

@@ -275,6 +275,14 @@ msgstr "Режим"
 msgid "Paid Account"
 msgstr "Платный аккаунт"
 
+#: apprise/plugins/adafruitio.py:138
+msgid "Target Feed"
+msgstr "Фид получателя"
+
+#: apprise/plugins/adafruitio.py:145
+msgid "Target Feeds"
+msgstr "Фиды получателей"
+
 #: apprise/plugins/africas_talking.py:143
 msgid "App User Name"
 msgstr "Имя пользователя приложения"

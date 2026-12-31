@@ -135,14 +135,14 @@ class NotifyAdafruitIO(NotifyBase):
                 "regex": (r"^[A-Za-z0-9_-]{1,128}$", ""),
             },
             "target_feed": {
-                "name": _("Targets"),
+                "name": _("Target Feed"),
                 "type": "string",
                 # A feed key, with its group key in front when it has one
                 "regex": (r"^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)?$", ""),
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Target Feeds"),
                 "type": "list:string",
                 "required": True,
             },

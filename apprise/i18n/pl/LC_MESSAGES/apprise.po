@@ -275,6 +275,14 @@ msgstr "Tryb"
 msgid "Paid Account"
 msgstr "Płatne konto"
 
+#: apprise/plugins/adafruitio.py:138
+msgid "Target Feed"
+msgstr "Docelowy kanał danych"
+
+#: apprise/plugins/adafruitio.py:145
+msgid "Target Feeds"
+msgstr "Docelowe kanały danych"
+
 #: apprise/plugins/africas_talking.py:143
 msgid "App User Name"
 msgstr "Nazwa użytkownika aplikacji"

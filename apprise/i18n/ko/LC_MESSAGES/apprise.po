@@ -274,6 +274,14 @@ msgstr "모드"
 msgid "Paid Account"
 msgstr "유료 계정"
 
+#: apprise/plugins/adafruitio.py:138
+msgid "Target Feed"
+msgstr "대상 피드"
+
+#: apprise/plugins/adafruitio.py:145
+msgid "Target Feeds"
+msgstr "대상 피드 목록"
+
 #: apprise/plugins/africas_talking.py:143
 msgid "App User Name"
 msgstr "앱 사용자 이름"

@@ -274,6 +274,14 @@ msgstr "मोड"
 msgid "Paid Account"
 msgstr "सशुल्क खाता"
 
+#: apprise/plugins/adafruitio.py:138
+msgid "Target Feed"
+msgstr "लक्षित फ़ीड"
+
+#: apprise/plugins/adafruitio.py:145
+msgid "Target Feeds"
+msgstr "लक्षित फ़ीड"
+
 #: apprise/plugins/africas_talking.py:143
 msgid "App User Name"
 msgstr "ऐप का उपयोगकर्ता नाम"
