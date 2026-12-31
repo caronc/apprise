@@ -274,6 +274,14 @@ msgstr "โหมด"
 msgid "Paid Account"
 msgstr "บัญชีแบบชำระเงิน"
 
+#: apprise/plugins/adafruitio.py:138
+msgid "Target Feed"
+msgstr "ฟีดปลายทาง"
+
+#: apprise/plugins/adafruitio.py:145
+msgid "Target Feeds"
+msgstr "ฟีดปลายทาง"
+
 #: apprise/plugins/africas_talking.py:143
 msgid "App User Name"
 msgstr "ชื่อผู้ใช้ของแอป"

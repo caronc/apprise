@@ -274,6 +274,14 @@ msgstr "Modalità"
 msgid "Paid Account"
 msgstr "Account a pagamento"
 
+#: apprise/plugins/adafruitio.py:138
+msgid "Target Feed"
+msgstr "Feed di destinazione"
+
+#: apprise/plugins/adafruitio.py:145
+msgid "Target Feeds"
+msgstr "Feed di destinazione"
+
 #: apprise/plugins/africas_talking.py:143
 msgid "App User Name"
 msgstr "Nome utente dell'app"

@@ -275,6 +275,14 @@ msgstr "الوضع"
 msgid "Paid Account"
 msgstr "حساب مدفوع"
 
+#: apprise/plugins/adafruitio.py:138
+msgid "Target Feed"
+msgstr "الخلاصة المستهدفة"
+
+#: apprise/plugins/adafruitio.py:145
+msgid "Target Feeds"
+msgstr "الخلاصات المستهدفة"
+
 #: apprise/plugins/africas_talking.py:143
 msgid "App User Name"
 msgstr "اسم مستخدم التطبيق"

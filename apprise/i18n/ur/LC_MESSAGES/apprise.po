@@ -275,6 +275,14 @@ msgstr "موڈ"
 msgid "Paid Account"
 msgstr "بامعاوضہ اکاؤنٹ"
 
+#: apprise/plugins/adafruitio.py:138
+msgid "Target Feed"
+msgstr "ہدف فیڈ"
+
+#: apprise/plugins/adafruitio.py:145
+msgid "Target Feeds"
+msgstr "ہدف فیڈز"
+
 #: apprise/plugins/africas_talking.py:143
 msgid "App User Name"
 msgstr "ایپ صارف نام"
