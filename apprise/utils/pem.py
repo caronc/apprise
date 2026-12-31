@@ -69,6 +69,9 @@ except ImportError:
     # PEM Support disabled
     PEM_SUPPORT = False
 
+    # The key loaders name this error even without cryptography
+    UnsupportedAlgorithm = ValueError
+
 # A P-256 private key written as base64url text. Its 32-byte secret is
 # always 43 characters, with one optional padding character on the end.
 # The letters are spelled out in both cases rather than matched without
