@@ -277,7 +277,8 @@ class NotifyBlink1(NotifyBase):
             dev.open(
                 BLINK1_VENDOR_ID,
                 BLINK1_PRODUCT_ID,
-                self.serial,
+                # hidapi refuses a str subclass, such as what parse_url() gives
+                str(self.serial) if self.serial else None,
             )
             return dev
 
