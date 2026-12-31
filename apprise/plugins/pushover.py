@@ -29,6 +29,7 @@ import base64
 import contextlib
 import gzip
 from html import escape
+import mimetypes
 import os as _os
 import re
 from typing import Any, Optional
@@ -840,6 +841,8 @@ class NotifyPushover(NotifyBase):
                     if no or not body:
                         # To handle multiple attachments, clean up our message
                         name = attachment.name or ""
+
+                        # The filename is private too when encrypting
                         payload_["message"] = (
                             self._encrypt_field(name, key_bytes)
                             if do_encrypt
@@ -948,9 +951,18 @@ class NotifyPushover(NotifyBase):
         try:
             # Open our attachment path if required:
             if attach:
+                # An upload's filename is never encrypted, so an encrypted
+                # message only shows Pushover the type of file it is
+                filename = (
+                    "attachment"
+                    f"{mimetypes.guess_extension(attach.mimetype) or ''}"
+                    if payload.get("encrypted")
+                    else attach.name
+                )
+
                 files = {
                     "attachment": (
-                        attach.name,
+                        filename,
                         # file handle is safely closed in `finally`; inline
                         # open is intentional; attach.open() dispatches to
                         # BytesIO for memory attachments

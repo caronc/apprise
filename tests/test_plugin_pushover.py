@@ -1198,13 +1198,15 @@ def test_plugin_pushover_e2ee(mock_post):
 def test_plugin_pushover_e2ee_attachment_names(
     mock_post, tmp_path, body, expected
 ):
-    """The message that names an attachment is encrypted as well."""
+    """Attachment names are encrypted, and left out of the upload."""
     response = mock.Mock(status_code=requests.codes.ok, content=b"")
     payloads = []
+    filenames = []
 
     def post(*args, **kwargs):
         # The plugin changes the same payload for the next attachment
         payloads.append(dict(kwargs["data"]))
+        filenames.append(kwargs["files"]["attachment"][0])
         return response
 
     mock_post.side_effect = post
@@ -1225,6 +1227,13 @@ def test_plugin_pushover_e2ee_attachment_names(
 
     assert [p["message"] for p in payloads] == expected
     assert all(p["encrypted"] == 1 for p in payloads)
+    assert filenames == ["attachment.gif", "attachment.gif"]
+
+    # Without encryption, the upload keeps the name of each file
+    filenames.clear()
+    obj = NotifyPushover(user_key="u" * 30, token="a" * 30)
+    assert obj.send(body=body, attach=attach) is True
+    assert filenames == ["a.gif", "b.gif"]
 
 
 def test_plugin_pushover_e2ee_field_encrypt():
