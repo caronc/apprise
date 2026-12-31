@@ -110,36 +110,6 @@ def test_utils_pem_general(tmpdir):
     assert os.path.isfile(prv_keyfile)
     assert pem_c.public_keyfile() is not None
     assert pem_c.decrypt("garbage") is None
-
-    # A payload that is valid base64/JSON but whose fields are missing,
-    # not base64, or not usable keys/IVs is just as unparseable and must
-    # also return None instead of raising
-    for payload in (
-        {"ephemeral_pubkey": "a", "iv": "a", "tag": "a", "ciphertext": "a"},
-        {"ephemeral_pubkey": "AAAA"},
-        ["not", "a", "dict"],
-        {
-            "ephemeral_pubkey": 123,
-            "iv": "AAAA",
-            "tag": "AAAA",
-            "ciphertext": "AAAA",
-        },
-        {
-            "ephemeral_pubkey": "AAAA",
-            "iv": "AAAA",
-            "tag": "AAAA",
-            "ciphertext": "AAAA",
-        },
-        {
-            "ephemeral_pubkey": pem_c.x962_str,
-            "iv": "AA",
-            "tag": "AA",
-            "ciphertext": "AAAA",
-        },
-    ):
-        encoded = base64.b64encode(json.dumps(payload).encode()).decode()
-        assert pem_c.decrypt(encoded) is None
-
     assert pem_c.public_key() is not None
 
     # Keys used later on as ref
@@ -620,6 +590,54 @@ def test_utils_pem_without_cryptography(tmpdir):
 
     with pytest.raises(utils.pem.ApprisePEMException):
         pem_c.decrypt("abcd==")
+
+
+@pytest.mark.skipif(not PEM_SUPPORT, reason="Requires cryptography")
+def test_utils_pem_decrypt_corrupt(tmpdir):
+    """A corrupt payload decrypts to None instead of raising."""
+    pem_c = utils.pem.ApprisePEMController(path=str(tmpdir))
+    assert pem_c.keygen()
+
+    # A payload that decrypts, used as the base of each corrupt one
+    content = pem_c.encrypt("message")
+    assert pem_c.decrypt(content) == "message"
+    raw = base64.b64decode(content)
+    payload = json.loads(raw)
+
+    # The payload as a whole can not be read
+    for entry in (
+        # Empty
+        b"",
+        # Cut short
+        raw[:-20],
+        # Not JSON
+        b"plain text",
+        # Not UTF-8
+        b"\xff\xfe",
+        # Nested too deeply
+        b"[" * 200000,
+        # Not a dictionary
+        b"null",
+        b"5",
+        b'"text"',
+        b'["not", "a", "dict"]',
+    ):
+        assert pem_c.decrypt(base64.b64encode(entry)) is None
+
+    for field in payload:
+        # The field is missing
+        entry = {k: v for k, v in payload.items() if k != field}
+        assert (
+            pem_c.decrypt(base64.b64encode(json.dumps(entry).encode())) is None
+        )
+
+        # The field is not text, not base64, empty, or the wrong length
+        for value in (None, 123, [], {}, "a", "\u00e9", "", "AA", "A" * 400):
+            entry = {**payload, field: value}
+            assert (
+                pem_c.decrypt(base64.b64encode(json.dumps(entry).encode()))
+                is None
+            )
 
 
 @pytest.mark.skipif(not PEM_SUPPORT, reason="Requires cryptography")

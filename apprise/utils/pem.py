@@ -847,11 +847,7 @@ class ApprisePEMController:
         try:
             payload = json.loads(payload_bytes.decode("utf-8"))
 
-        except UnicodeDecodeError:
-            logger.debug("Unparseable encrypted content provided")
-            return None
-
-        try:
+            # Decode each field
             ephemeral_pubkey_bytes = base64_urldecode(
                 payload["ephemeral_pubkey"]
             )
@@ -859,24 +855,24 @@ class ApprisePEMController:
             tag = base64_urldecode(payload["tag"])
             ciphertext = base64_urldecode(payload["ciphertext"])
 
-            # base64_urldecode() returns None for values that are not
-            # strings at all; the fields must all be present and usable
+            # A field that is not text decodes to None
             if None in (ephemeral_pubkey_bytes, iv, tag, ciphertext):
                 raise ValueError("payload field is not base64 text")
 
-            # Load ephemeral public key from sender
+            # 2. Load ephemeral public key from sender
             ephemeral_pubkey = ec.EllipticCurvePublicKey.from_encoded_point(
                 ec.SECP256R1(), ephemeral_pubkey_bytes
             )
 
-        except (KeyError, TypeError, ValueError):
-            # A stored payload that is truncated or corrupted is no more
-            # usable than one that was never base64/JSON in the first
-            # place, which already returns None above
+        except (KeyError, RecursionError, TypeError, ValueError):
+            # KeyError = a field is missing
+            # RecursionError = the content is nested too deeply to read
+            # TypeError = the content is not a dictionary
+            # ValueError = not UTF-8, JSON or base64, or not a usable key
             logger.debug("Unparseable encrypted content provided")
             return None
 
-        # 2. Select private key
+        # 3. Select private key
         if private_key is None:
             private_key = self.private_key()
             if private_key is None:
@@ -906,6 +902,7 @@ class ApprisePEMController:
             plaintext = decryptor.update(ciphertext) + decryptor.finalize()
 
         except (InvalidTag, ValueError):
+            # ValueError = the iv or tag is not a usable length
             logger.debug("Decryption failed - Authentication Mismatch")
             # Reason for Error:
             #   - Mismatched or missing salt
