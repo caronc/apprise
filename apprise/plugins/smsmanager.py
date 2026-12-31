@@ -33,6 +33,8 @@
 #    1. Sign up and get test credit
 #    2. Generate an API key in web administration.
 
+import re
+
 import requests
 
 from ..common import NotifyType
@@ -63,6 +65,12 @@ SMS_MANAGER_GATEWAYS = (
     SMSManagerGateway.LOW,
     SMSManagerGateway.DIRECT,
 )
+
+
+# A refused message is answered with HTTP 200 too, e.g.
+#   ERROR|103|The username or password you entered is incorrect
+# An accepted one has a line per recipient: OK|<message id>|<phone no>
+SMS_MANAGER_REFUSED = re.compile(r"^ERROR\|", re.MULTILINE)
 
 
 class NotifySMSManager(NotifyBase):
@@ -331,10 +339,24 @@ class NotifySMSManager(NotifyBase):
                     has_error = True
                     continue
 
-                else:
-                    self.logger.info(
-                        f"Sent SMS Manager notification to {p_target}."
+                # Only a clear refusal is a failure.  Any other reply still
+                # counts as sent.
+                if SMS_MANAGER_REFUSED.search(r.text or ""):
+                    self.logger.warning(
+                        f"SMS Manager refused the notification to {p_target}."
                     )
+
+                    self.logger.debug(
+                        "Response Details:\r\n%r", (r.content or b"")[:2000]
+                    )
+
+                    # Mark our failure
+                    has_error = True
+                    continue
+
+                self.logger.info(
+                    f"Sent SMS Manager notification to {p_target}."
+                )
 
             except requests.RequestException as e:
                 self.logger.warning(

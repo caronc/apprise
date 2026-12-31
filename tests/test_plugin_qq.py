@@ -26,10 +26,12 @@
 # POSSIBILITY OF SUCH DAMAGE.
 
 import logging
+from unittest import mock
 
 from helpers import AppriseURLTester
 import requests
 
+from apprise import Apprise
 from apprise.exception import AppriseImproperlyConfigured
 from apprise.plugins.qq import NotifyQQ
 
@@ -97,3 +99,34 @@ apprise_url_tests = (
 def test_plugin_qq_urls():
 
     AppriseURLTester(tests=apprise_url_tests).run_all()
+
+
+@mock.patch("requests.post")
+def test_plugin_qq_refused_message(mock_request):
+    """NotifyQQ() reports a message that QQ Push refused."""
+
+    response = mock.Mock()
+    response.status_code = requests.codes.ok
+    mock_request.return_value = response
+
+    instance = Apprise.instantiate("qq://{}".format("a" * 32))
+    assert isinstance(instance, NotifyQQ)
+
+    # QQ Push answers HTTP 200 even when it refuses a message
+    for content in (
+        b'{"success": false, "code": 500, "reason": "key"}',
+        b'{"success": false}',
+    ):
+        response.content = content
+        assert instance.send(body="body") is False
+
+    # An accepted message, or a reply we can't read, still counts as sent
+    for content in (
+        b'{"success": true, "code": 0, "reason": ""}',
+        b"",
+        b"unknown",
+        b"[]",
+        None,
+    ):
+        response.content = content
+        assert instance.send(body="body") is True

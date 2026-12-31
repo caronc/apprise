@@ -241,3 +241,37 @@ def test_plugin_msg91_keywords(mock_post):
     assert "body" not in response["recipients"][0]
     assert "type" not in response["recipients"][0]
     assert response["recipients"][0]["cat"] == "info"
+
+
+@mock.patch("requests.post")
+def test_plugin_msg91_refused_message(mock_request):
+    """NotifyMSG91() reports a message that MSG91 refused."""
+
+    response = mock.Mock()
+    response.status_code = requests.codes.ok
+    mock_request.return_value = response
+
+    instance = Apprise.instantiate(
+        "msg91://{}@{}/15551232000".format("t" * 20, "a" * 23)
+    )
+    assert isinstance(instance, NotifyMSG91)
+
+    # MSG91 answers HTTP 200 even when it refuses a message
+    for content in (
+        b'{"message": "The provided flow ID or template ID is invalid.",'
+        b' "type": "error"}',
+        b'{"message": "template id missing", "type": "error"}',
+    ):
+        response.content = content
+        assert instance.send(body="body") is False
+
+    # An accepted message, or a reply we can't read, still counts as sent
+    for content in (
+        b'{"message": "5762846b4f8d285d378b4567", "type": "success"}',
+        b"",
+        b"unknown",
+        b"[]",
+        None,
+    ):
+        response.content = content
+        assert instance.send(body="body") is True

@@ -175,6 +175,7 @@ def test_plugin_smsmgr_edge_cases(mock_get):
     # Prepare our response
     response = requests.Request()
     response.status_code = requests.codes.ok
+    response.text = "OK|932125742|15551231234"
 
     # Prepare Mock
     mock_get.return_value = response
@@ -248,3 +249,48 @@ def test_plugin_smsmgr_edge_cases(mock_get):
     assert payload["gateway"] == "high"
     assert payload["number"] == "+15551231234;15555555555"
     assert payload["message"] == "title\r\nbody"
+
+
+@mock.patch("requests.get")
+def test_plugin_smsmgr_refused_message(mock_request):
+    """NotifySMSManager() reports a message that SMS Manager refused."""
+
+    response = mock.Mock()
+    response.status_code = requests.codes.ok
+    mock_request.return_value = response
+
+    instance = Apprise.instantiate("smsmgr://{}@15551231234".format("a" * 23))
+    assert isinstance(instance, NotifySMSManager)
+
+    # SMS Manager answers HTTP 200 even when it refuses a message
+    for content in (
+        "ERROR|102",
+        "ERROR|103|The username or password you entered is incorrect\n",
+        "OK|932125742|15551231234\nERROR|201",
+    ):
+        response.content = content.encode()
+        response.text = content
+        assert instance.send(body="body") is False
+
+    # An accepted message, or a reply we can't read, still counts as sent
+    for content in (
+        "OK|932125742|15551231234",
+        "",
+        "unknown",
+        "[]",
+    ):
+        response.content = content.encode()
+        response.text = content
+        assert instance.send(body="body") is True
+
+    # A refused target does not stop the ones after it
+    instance = Apprise.instantiate(
+        "smsmgr://{}@15551231234/15551231235".format("a" * 23)
+    )
+    mock_request.reset_mock()
+    mock_request.side_effect = (
+        mock.Mock(status_code=200, content=b"ERROR|102", text="ERROR|102"),
+        mock.Mock(status_code=200, text="OK|932125742|15551231235"),
+    )
+    assert instance.send(body="body") is False
+    assert mock_request.call_count == 2

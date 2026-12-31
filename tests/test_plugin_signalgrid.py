@@ -291,3 +291,36 @@ def test_plugin_signalgrid_attach_warning(mock_post):
     with mock.patch.object(obj, "logger") as mock_logger:
         assert obj.notify(title="Test", body="Test", attach=attach) is True
         assert mock_logger.warning.called
+
+
+@mock.patch("requests.post")
+def test_plugin_signalgrid_refused_message(mock_request):
+    """NotifySignalgrid() reports a message that Signalgrid refused."""
+
+    response = mock.Mock()
+    response.status_code = requests.codes.ok
+    mock_request.return_value = response
+
+    instance = apprise.Apprise.instantiate(
+        "signalgrid://{}/{}".format("a" * 32, "b" * 20)
+    )
+    assert isinstance(instance, NotifySignalgrid)
+
+    # Signalgrid answers HTTP 200 even when it refuses a message
+    for content in (
+        b'{"text": "Parameter error: client_key is invalid", "code": "400"}',
+        b'{"text": "error", "code": 500}',
+    ):
+        response.content = content
+        assert instance.send(body="body") is False
+
+    # An accepted message, or a reply we can't read, still counts as sent
+    for content in (
+        b'{"text": "OK", "code": "200"}',
+        b"",
+        b"unknown",
+        b"[]",
+        None,
+    ):
+        response.content = content
+        assert instance.send(body="body") is True

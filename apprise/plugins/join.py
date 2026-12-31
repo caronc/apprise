@@ -42,6 +42,7 @@ import requests
 from ..common import NotifyImageSize, NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..utils.json import requests_json_payload
 from ..utils.parse import parse_bool, parse_list, validate_regex
 from .base import NotifyBase
 
@@ -351,8 +352,24 @@ class NotifyJoin(NotifyBase):
                     has_error = True
                     continue
 
-                else:
-                    self.logger.info(f"Sent Join notification to {target}.")
+                # A refused message also comes back as HTTP 200, e.g.
+                # {"success": false, "errorMessage": "User Not Authenticated"}
+                # Only a clear refusal is a failure.  Any other reply still
+                # counts as sent.
+                if requests_json_payload(r).get("success") is False:
+                    self.logger.warning(
+                        f"Join refused the notification to {target}."
+                    )
+
+                    self.logger.debug(
+                        "Response Details:\r\n%r", (r.content or b"")[:2000]
+                    )
+
+                    # Mark our failure
+                    has_error = True
+                    continue
+
+                self.logger.info(f"Sent Join notification to {target}.")
 
             except requests.RequestException as e:
                 self.logger.warning(

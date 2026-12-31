@@ -35,6 +35,7 @@ from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
 from ..url import PrivacyMode
+from ..utils.json import requests_json_payload
 from ..utils.parse import validate_regex
 from .base import NotifyBase
 
@@ -131,6 +132,18 @@ class NotifyQQ(NotifyBase):
                     "QQ Push notification failed: %d - %s",
                     response.status_code,
                     response.text,
+                )
+                return False
+
+            # A refused message is answered with HTTP 200 too, e.g.
+            # {"success": false, "code": 500, "reason": "..."}
+            # Only a clear refusal is a failure.  Any other reply still
+            # counts as sent.
+            if requests_json_payload(response).get("success") is False:
+                self.logger.warning("QQ Push refused the notification.")
+                self.logger.debug(
+                    "Response Details:\r\n%r",
+                    (response.content or b"")[:2000],
                 )
                 return False
 
