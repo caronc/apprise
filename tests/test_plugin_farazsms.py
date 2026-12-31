@@ -224,7 +224,7 @@ def test_plugin_farazsms_payload_and_headers(mock_post):
 
     assert mock_post.call_count == 1
     args, kwargs = mock_post.call_args
-    assert args[0] == "https://api.iranpayamak.com/ws/v1/sms/simple"
+    assert args[0] == "https://api.farazsms.com/ws/v1/sms/simple"
 
     headers = kwargs["headers"]
     assert headers["Api-Key"] == "MySecretKey_123"

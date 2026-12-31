@@ -112,7 +112,7 @@ class NotifyFarazSMS(NotifyBase):
     setup_url = "https://appriseit.com/services/farazsms/"
 
     # Faraz SMS simple SMS REST endpoint
-    notify_url = "https://api.iranpayamak.com/ws/v1/sms/simple"
+    notify_url = "https://api.farazsms.com/ws/v1/sms/simple"
 
     # Faraz SMS does not publish a rate limit for sending; keep a small gap
     # between requests
