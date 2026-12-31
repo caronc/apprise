@@ -1335,7 +1335,7 @@ class ConfigBase(URLBase):
         if isinstance(includes, str):
             # Support a single inline string or multiple ones separated by a
             # comma and/or space
-            includes = ConfigBase._parse_include(includes)
+            includes = ConfigBase.split_includes(includes)
 
         elif not isinstance(includes, (list, tuple)):
             # Not a problem; we simply have no includes
@@ -1346,7 +1346,7 @@ class ConfigBase(URLBase):
             if isinstance(url, str):
                 # Support a single inline string or multiple ones separated by
                 # a comma and/or space
-                configs.extend(ConfigBase._parse_include(url))
+                configs.extend(ConfigBase.split_includes(url))
 
             elif isinstance(url, dict):
                 # Store the url and ignore arguments associated
@@ -2075,7 +2075,7 @@ class ConfigBase(URLBase):
         return total
 
     @staticmethod
-    def _parse_include(text: str) -> list[str]:
+    def split_includes(text: str) -> list[str]:
         """Return the URLs or file paths written in one YAML include.
 
         Folder and file names may hold spaces, so a space only ends a path
