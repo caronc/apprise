@@ -900,6 +900,7 @@ class PluginManager(metaclass=Singleton):
         for schema in p_schemas:
             # Final tidy
             del self._schema_map[schema]
+            self._disabled.discard(schema)
 
     def __getitem__(self, schema):
         """Returns the indexed plugin identified by the schema specified."""
