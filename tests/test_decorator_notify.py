@@ -31,6 +31,7 @@ from os.path import dirname, join
 from unittest import mock
 
 import pytest
+import yaml
 
 from apprise import (
     Apprise,
@@ -1295,3 +1296,55 @@ def test_notify_login_decoded(captured, url):
     )
 
     N_MGR.remove("decoded")
+
+
+@pytest.mark.parametrize("how", ["url", "decorator", "yaml"])
+def test_notify_meta_plain_strings(how):
+    """The function is given normal strings and never our own type."""
+    url = "plain://us%20er:p%40ss@my%20host/a%2Fb?key=a%2520b&+x=y&-z=1"
+    calls = []
+
+    @notify(on=url if how == "decorator" else "plain")
+    def my_func(body, title, notify_type, meta, *args, **kwargs):
+        calls.append(meta)
+
+    aobj = Apprise()
+    if how == "yaml":
+        # The same URL with an extra option set below it
+        config = AppriseConfig()
+        assert config.add_config(
+            f'urls:\n  - "{url}":\n     - tag: team\n       extra: a%20b\n',
+            format="yaml",
+        )
+        assert aobj.add(config)
+
+    else:
+        assert aobj.add("plain://" if how == "decorator" else url)
+
+    assert aobj.notify(body="test", tag="all")
+    meta = calls[0]
+
+    # The values were read correctly and were not decoded a second time
+    assert meta["user"] == "us er"
+    assert meta["password"] == "p@ss"
+    assert meta["host"] == "my host"
+    assert meta["qsd"]["key"] == "a%20b"
+
+    # Check the exact type of every name and value, however deep it is
+    pending = [meta]
+    while pending:
+        value = pending.pop()
+        if isinstance(value, dict):
+            pending.extend([*value.keys(), *value.values()])
+
+        elif isinstance(value, (list, tuple, set)):
+            pending.extend(value)
+
+        elif isinstance(value, str):
+            assert type(value) is str, value
+
+    # A strict tool can store what we were given
+    login = {key: meta[key] for key in ("user", "password", "host", "qsd")}
+    assert yaml.safe_load(yaml.safe_dump(login)) == login
+
+    N_MGR.remove("plain")

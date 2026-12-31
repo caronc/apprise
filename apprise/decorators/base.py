@@ -31,6 +31,7 @@ import inspect
 from typing import Any, Optional
 
 from .. import common
+from ..fields import to_plain
 from ..logger import logger
 from ..manager_plugins import NotificationManager
 from ..plugins.base import NotifyBase
@@ -193,6 +194,10 @@ class CustomNotifyPlugin(NotifyBase):
                 # Update our arguments (applying them to what we originally)
                 # initialized as
                 self._default_args["url"] = url_assembly(**self._default_args)
+
+                # Hand the function normal strings, since some tools (such
+                # as yaml.safe_dump()) refuse anything else
+                self._default_args = to_plain(self._default_args)
 
             def send(
                 self,
