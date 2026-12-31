@@ -471,3 +471,82 @@ def test_plugin_emby_refused_setup_cleans_up_quietly():
         gc.collect()
 
     assert hook.call_count == 0
+
+
+@pytest.mark.parametrize(
+    ("answer", "delivered"),
+    [
+        # The list of sessions could not be read
+        (mock.Mock(status_code=500, content=b""), False),
+        (mock.Mock(status_code=200, content=b"not json"), False),
+        (requests.RequestException("boom"), False),
+        # The reply is valid JSON, but it is not a list
+        (mock.Mock(status_code=200, content=b"{}"), False),
+        (mock.Mock(status_code=200, content=b"null"), False),
+        # The list was read, but there is nobody to notify
+        (mock.Mock(status_code=200, content=b"[]"), True),
+        # The list was read and holds one session
+        (mock.Mock(status_code=200, content=b'[{"Id": "abc"}]'), True),
+    ],
+)
+@mock.patch("requests.get")
+@mock.patch("requests.post")
+def test_plugin_emby_sessions_failure(mock_post, mock_get, answer, delivered):
+    """A list of sessions that can not be read is reported as a failure."""
+    # Every POST (login, message and logout) is accepted
+    mock_post.return_value = mock.Mock(
+        status_code=requests.codes.ok,
+        content=dumps({"Id": "123", "AccessToken": "abc"}).encode(),
+    )
+    mock_get.side_effect = [answer]
+
+    obj = Apprise.instantiate("emby://l2g:l2gpass@localhost")
+    assert isinstance(obj, NotifyEmby)
+    assert obj.notify(body="body") is delivered
+    assert mock_get.call_count == 1
+
+
+@mock.patch("apprise.apprise.time.sleep")
+@mock.patch("requests.get")
+@mock.patch("requests.post")
+def test_plugin_emby_expired_login(mock_post, mock_get, mock_sleep):
+    """A retry logs in again when the server refuses our login."""
+    # Every login hands out the next token
+    tokens = iter(("old", "new"))
+
+    def post(url, **kwargs):
+        """Accept every request, and answer a login with a token."""
+        content = (
+            dumps({"Id": "123", "AccessToken": next(tokens)}).encode()
+            if url.endswith("/Users/AuthenticateByName")
+            else b""
+        )
+        return mock.Mock(status_code=requests.codes.ok, content=content)
+
+    def get(url, headers, **kwargs):
+        """List one session, but only for the newest token."""
+        return (
+            mock.Mock(status_code=requests.codes.ok, content=b'[{"Id": "a"}]')
+            if headers["X-MediaBrowser-Token"] == "new"
+            else mock.Mock(
+                status_code=requests.codes.unauthorized, content=b""
+            )
+        )
+
+    mock_post.side_effect = post
+    mock_get.side_effect = get
+
+    aobj = Apprise()
+    assert aobj.add("emby://l2g:l2gpass@localhost?retry=1")
+    assert aobj.notify(body="body")
+
+    # The first list was refused, and the second one was read
+    assert mock_get.call_count == 2
+
+    # The message was sent once
+    sent = [
+        call
+        for call in mock_post.call_args_list
+        if call[0][0].endswith("/Sessions/a/Message")
+    ]
+    assert len(sent) == 1
