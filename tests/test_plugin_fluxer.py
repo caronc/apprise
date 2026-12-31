@@ -496,10 +496,10 @@ def test_plugin_fluxer_notifications(mock_post: mock.MagicMock) -> None:
     payload = loads(details[1]["data"])
     assert isinstance(payload, dict)
 
-    assert "allow_mentions" in payload
-    assert set(payload["allow_mentions"]["users"]) == {"123"}
-    assert set(payload["allow_mentions"]["roles"]) == {"456"}
-    assert set(payload["allow_mentions"]["parse"]) == {"everyone", "admin"}
+    assert "allowed_mentions" in payload
+    assert payload["allowed_mentions"] == {
+        "parse": ["everyone", "users", "roles"]
+    }
     assert payload["content"].startswith("👉 ")
 
     # Reset our object
@@ -516,7 +516,7 @@ def test_plugin_fluxer_notifications(mock_post: mock.MagicMock) -> None:
     payload = loads(mock_post.call_args_list[0][1]["data"])
 
     # text mode does not parse mentions from body
-    assert "allow_mentions" not in payload
+    assert "allowed_mentions" not in payload
 
     # Reset our object
     mock_post.reset_mock()
@@ -532,10 +532,10 @@ def test_plugin_fluxer_notifications(mock_post: mock.MagicMock) -> None:
     assert instance.send(body=body) is True
     payload = loads(mock_post.call_args_list[0][1]["data"])
 
-    assert "allow_mentions" in payload
-    assert set(payload["allow_mentions"]["users"]) == {"321"}
-    assert set(payload["allow_mentions"]["roles"]) == {"654"}
-    assert set(payload["allow_mentions"]["parse"]) == {"joe"}
+    assert "allowed_mentions" in payload
+    assert set(payload["allowed_mentions"]["users"]) == {"321"}
+    assert set(payload["allowed_mentions"]["roles"]) == {"654"}
+    assert "parse" not in payload["allowed_mentions"]
     assert "<@321>" in payload["content"]
     assert "<@&654>" in payload["content"]
     assert "@joe" in payload["content"]
@@ -562,10 +562,10 @@ def test_plugin_fluxer_notifications(mock_post: mock.MagicMock) -> None:
     payload = loads(mock_post.call_args_list[0][1]["data"])
 
     # Payload only includes elements on ping= line with text mode
-    assert "allow_mentions" in payload
-    assert set(payload["allow_mentions"]["users"]) == {"321"}
-    assert set(payload["allow_mentions"]["roles"]) == {"654"}
-    assert set(payload["allow_mentions"]["parse"]) == {"joe"}
+    assert "allowed_mentions" in payload
+    assert set(payload["allowed_mentions"]["users"]) == {"321"}
+    assert set(payload["allowed_mentions"]["roles"]) == {"654"}
+    assert "parse" not in payload["allowed_mentions"]
 
 
 @mock.patch("requests.post")
@@ -1313,11 +1313,13 @@ def test_plugin_fluxer_markdown_ping_is_additive(
 
     payload = loads(mock_post.call_args_list[0][1]["data"])
 
-    assert "allow_mentions" in payload
+    assert "allowed_mentions" in payload
     # union
-    assert set(payload["allow_mentions"]["users"]) == {"111", "333"}
-    assert set(payload["allow_mentions"]["roles"]) == {"222", "444"}
-    assert set(payload["allow_mentions"]["parse"]) == {"everyone", "joe"}
+    assert payload["allowed_mentions"] == {
+        "parse": ["everyone", "users", "roles"]
+    }
+    for mention in ("<@111>", "<@333>", "<@&222>", "<@&444>", "@joe"):
+        assert mention in payload["content"]
     assert payload["content"].startswith("👉 ")
 
 
@@ -1341,13 +1343,38 @@ def test_plugin_fluxer_html_ping_is_exclusive(
     assert obj.send(body=body) is True
     payload = loads(mock_post.call_args_list[0][1]["data"])
 
-    assert set(payload["allow_mentions"]["users"]) == {"333"}
-    assert set(payload["allow_mentions"]["roles"]) == {"444"}
-    assert set(payload["allow_mentions"]["parse"]) == {"joe"}
+    assert set(payload["allowed_mentions"]["users"]) == {"333"}
+    assert set(payload["allowed_mentions"]["roles"]) == {"444"}
+    assert "parse" not in payload["allowed_mentions"]
+
+
+@pytest.mark.parametrize(
+    ("ping", "expected"),
+    [
+        ("@here", {"parse": ["everyone"]}),
+        ("@here,<@333>", {"parse": ["everyone", "users"]}),
+        ("@everyone,<@%26444>", {"parse": ["everyone", "roles"]}),
+        ("<@333>", {"users": ["333"], "roles": []}),
+    ],
+)
+@mock.patch("requests.post")
+def test_plugin_fluxer_allowed_mentions(
+    mock_post: mock.MagicMock, ping: str, expected: dict[str, list[str]]
+) -> None:
+    """Fluxer refuses parse next to users or roles."""
+    mock_post.return_value = requests.Request()
+    mock_post.return_value.status_code = requests.codes.ok
+
+    obj = Apprise.instantiate(f"fluxer://{'0' * 10}/{'B' * 40}/?ping={ping}")
+    assert obj.notify(body="@everyone <@111>") is True
+
+    payload = loads(mock_post.call_args_list[0][1]["data"])
+    assert payload["allowed_mentions"] == expected
+    assert "allow_mentions" not in payload
 
 
 @mock.patch("requests.post")
-def test_plugin_fluxer_markdown_no_mentions_has_no_allow_mentions(
+def test_plugin_fluxer_markdown_no_mentions_has_no_allowed_mentions(
     mock_post: mock.MagicMock,
 ) -> None:
     webhook_id, webhook_token = _tokens()
@@ -1365,7 +1392,7 @@ def test_plugin_fluxer_markdown_no_mentions_has_no_allow_mentions(
     assert obj.send(body="Hello world") is True
     payload = loads(mock_post.call_args_list[0][1]["data"])
 
-    assert "allow_mentions" not in payload
+    assert "allowed_mentions" not in payload
     assert "content" not in payload
 
 

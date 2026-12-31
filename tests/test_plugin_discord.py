@@ -366,17 +366,15 @@ def test_plugin_discord_notifications(mock_post):
 
     payload = loads(details[1]["data"])
 
-    assert "allow_mentions" in payload
-    assert "users" in payload["allow_mentions"]
-    assert len(payload["allow_mentions"]["users"]) == 1
-    assert "123" in payload["allow_mentions"]["users"]
-    assert "roles" in payload["allow_mentions"]
-    assert len(payload["allow_mentions"]["roles"]) == 1
-    assert "456" in payload["allow_mentions"]["roles"]
-    assert "parse" in payload["allow_mentions"]
-    assert len(payload["allow_mentions"]["parse"]) == 2
-    assert "everyone" in payload["allow_mentions"]["parse"]
-    assert "admin" in payload["allow_mentions"]["parse"]
+    assert "allowed_mentions" in payload
+    assert "users" in payload["allowed_mentions"]
+    assert len(payload["allowed_mentions"]["users"]) == 1
+    assert "123" in payload["allowed_mentions"]["users"]
+    assert "roles" in payload["allowed_mentions"]
+    assert len(payload["allowed_mentions"]["roles"]) == 1
+    assert "456" in payload["allowed_mentions"]["roles"]
+    assert "parse" in payload["allowed_mentions"]
+    assert payload["allowed_mentions"]["parse"] == ["everyone"]
 
     # Reset our object
     mock_post.reset_mock()
@@ -414,7 +412,7 @@ def test_plugin_discord_notifications(mock_post):
     payload = loads(details[1]["data"])
 
     # text mode does not ping unless ping is explicitly set to someone
-    assert "allow_mentions" not in payload
+    assert "allowed_mentions" not in payload
 
     # Reset our object
     mock_post.reset_mock()
@@ -454,15 +452,14 @@ def test_plugin_discord_notifications(mock_post):
 
     payload = loads(details[1]["data"])
 
-    assert "allow_mentions" in payload
-    assert len(payload["allow_mentions"]["users"]) == 1
-    assert "321" in payload["allow_mentions"]["users"]
+    assert "allowed_mentions" in payload
+    assert len(payload["allowed_mentions"]["users"]) == 1
+    assert "321" in payload["allowed_mentions"]["users"]
     assert "<@321>" in payload["content"]
-    assert len(payload["allow_mentions"]["roles"]) == 1
-    assert "654" in payload["allow_mentions"]["roles"]
+    assert len(payload["allowed_mentions"]["roles"]) == 1
+    assert "654" in payload["allowed_mentions"]["roles"]
     assert "<@&654>" in payload["content"]
-    assert len(payload["allow_mentions"]["parse"]) == 1
-    assert "joe" in payload["allow_mentions"]["parse"]
+    assert payload["allowed_mentions"]["parse"] == []
     assert "@joe" in payload["content"]
 
     # Reset our object
@@ -509,16 +506,15 @@ def test_plugin_discord_notifications(mock_post):
     payload = loads(details[1]["data"])
 
     # Payload only includes elements on ping= line with text mode
-    assert "allow_mentions" in payload
-    assert "users" in payload["allow_mentions"]
-    assert len(payload["allow_mentions"]["users"]) == 1
-    assert "321" in payload["allow_mentions"]["users"]
-    assert "roles" in payload["allow_mentions"]
-    assert len(payload["allow_mentions"]["roles"]) == 1
-    assert "654" in payload["allow_mentions"]["roles"]
-    assert "parse" in payload["allow_mentions"]
-    assert len(payload["allow_mentions"]["parse"]) == 1
-    assert "joe" in payload["allow_mentions"]["parse"]
+    assert "allowed_mentions" in payload
+    assert "users" in payload["allowed_mentions"]
+    assert len(payload["allowed_mentions"]["users"]) == 1
+    assert "321" in payload["allowed_mentions"]["users"]
+    assert "roles" in payload["allowed_mentions"]
+    assert len(payload["allowed_mentions"]["roles"]) == 1
+    assert "654" in payload["allowed_mentions"]["roles"]
+    assert "parse" in payload["allowed_mentions"]
+    assert payload["allowed_mentions"]["parse"] == []
 
 
 @mock.patch("requests.post")
@@ -1186,11 +1182,11 @@ def test_plugin_discord_markdown_ping_is_additive(mock_post):
 
     payload = loads(mock_post.call_args_list[0][1]["data"])
 
-    assert "allow_mentions" in payload
+    assert "allowed_mentions" in payload
     # union
-    assert set(payload["allow_mentions"]["users"]) == {"111", "333"}
-    assert set(payload["allow_mentions"]["roles"]) == {"222", "444"}
-    assert set(payload["allow_mentions"]["parse"]) == {"everyone", "joe"}
+    assert set(payload["allowed_mentions"]["users"]) == {"111", "333"}
+    assert set(payload["allowed_mentions"]["roles"]) == {"222", "444"}
+    assert payload["allowed_mentions"]["parse"] == ["everyone"]
     assert payload["content"].startswith("👉 ")
 
 
@@ -1213,13 +1209,41 @@ def test_plugin_discord_html_ping_is_exclusive(mock_post):
     assert obj.send(body=body) is True
     payload = loads(mock_post.call_args_list[0][1]["data"])
 
-    assert set(payload["allow_mentions"]["users"]) == {"333"}
-    assert set(payload["allow_mentions"]["roles"]) == {"444"}
-    assert set(payload["allow_mentions"]["parse"]) == {"joe"}
+    assert set(payload["allowed_mentions"]["users"]) == {"333"}
+    assert set(payload["allowed_mentions"]["roles"]) == {"444"}
+    assert payload["allowed_mentions"]["parse"] == []
+
+
+@pytest.mark.parametrize(
+    ("ping", "expected"),
+    [
+        ("@here", {"parse": ["everyone"], "users": [], "roles": []}),
+        ("@everyone,@here", {"parse": ["everyone"], "users": [], "roles": []}),
+        (
+            "@here,<@333>",
+            {"parse": ["everyone"], "users": ["333"], "roles": []},
+        ),
+        ("<@%26444>", {"parse": [], "users": [], "roles": ["444"]}),
+    ],
+)
+@mock.patch("requests.post")
+def test_plugin_discord_allowed_mentions(mock_post, ping, expected):
+    """Discord refuses any parse value it does not know."""
+    mock_post.return_value = requests.Request()
+    mock_post.return_value.status_code = requests.codes.ok
+
+    obj = Apprise.instantiate(f"discord://{'A' * 24}/{'B' * 64}/?ping={ping}")
+    assert obj.notify(body="@everyone <@111>") is True
+
+    payload = loads(mock_post.call_args_list[0][1]["data"])
+    assert payload["allowed_mentions"] == expected
+    assert "allow_mentions" not in payload
 
 
 @mock.patch("requests.post")
-def test_plugin_discord_markdown_no_mentions_has_no_allow_mentions(mock_post):
+def test_plugin_discord_markdown_no_mentions_has_no_allowed_mentions(
+    mock_post,
+):
     webhook_id = "A" * 24
     webhook_token = "B" * 64
 
@@ -1238,7 +1262,7 @@ def test_plugin_discord_markdown_no_mentions_has_no_allow_mentions(mock_post):
     )
     payload = loads(mock_post.call_args_list[0][1]["data"])
 
-    assert "allow_mentions" not in payload
+    assert "allowed_mentions" not in payload
     assert "content" not in payload
 
 
@@ -2061,7 +2085,7 @@ def test_plugin_discord_markdown_content(mock_post):
     assert mock_post.call_count == 1
     payload = loads(mock_post.call_args_list[0][1]["data"])
     assert "embeds" not in payload
-    assert "allow_mentions" not in payload
+    assert "allowed_mentions" not in payload
     assert payload["content"] == f"Build\r\n{body}"
 
     # Asking for markdown (directly, or through ?url= or ?thread=)
@@ -2077,7 +2101,7 @@ def test_plugin_discord_markdown_content(mock_post):
         payload = loads(mock_post.call_args_list[0][1]["data"])
         assert payload["embeds"][0]["title"] == "Build"
         assert payload["embeds"][0]["fields"][0]["name"] == "Summary"
-        assert payload["allow_mentions"]["users"] == ["123"]
+        assert payload["allowed_mentions"]["users"] == ["123"]
 
 
 @mock.patch("requests.post")

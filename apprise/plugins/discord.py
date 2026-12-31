@@ -756,7 +756,7 @@ class NotifyDiscord(NotifyBase):
             #
             payload.pop("embeds", None)
             payload.pop("content", None)
-            payload.pop("allow_mentions", None)
+            payload.pop("allowed_mentions", None)
 
             #
             # Build attachment batches in strict serial order.
@@ -1248,7 +1248,7 @@ class NotifyDiscord(NotifyBase):
         pinging the users detected within.
 
         This returns a dict that may contain:
-          - allow_mentions
+          - allowed_mentions
           - content (starting with "👉 " and containing mention tokens)
         """
 
@@ -1278,8 +1278,10 @@ class NotifyDiscord(NotifyBase):
             # Nothing to add
             return payload
 
-        payload["allow_mentions"] = {
-            "parse": list(parse),
+        # Only those listed here are pinged.  Discord uses "everyone" for both
+        # @everyone and @here, and refuses any other name in parse.
+        payload["allowed_mentions"] = {
+            "parse": ["everyone"] if parse & {"everyone", "here"} else [],
             "users": list(users),
             "roles": list(roles),
         }

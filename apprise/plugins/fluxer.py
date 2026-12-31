@@ -623,7 +623,7 @@ class NotifyFluxer(NotifyBase):
             # Remove our text/title based content for attachment use
             #
             payload.pop("embeds", None)
-            payload.pop("allow_mentions", None)
+            payload.pop("allowed_mentions", None)
 
             #
             # Send our attachments
@@ -1125,7 +1125,7 @@ class NotifyFluxer(NotifyBase):
         return None
 
     def ping_payload(self, *args: str) -> dict[str, Any]:
-        """Build allow_mentions + mention content."""
+        """Build allowed_mentions + mention content."""
 
         payload: dict[str, Any] = {}
 
@@ -1153,11 +1153,19 @@ class NotifyFluxer(NotifyBase):
             # Nothing to add
             return payload
 
-        payload["allow_mentions"] = {
-            "parse": list(parse),
-            "users": list(users),
-            "roles": list(roles),
-        }
+        # Only those listed here are pinged.  Fluxer uses "everyone" for both
+        # @everyone and @here, and refuses parse next to users or roles.
+        payload["allowed_mentions"] = (
+            {
+                "parse": [
+                    "everyone",
+                    *(["users"] if users else []),
+                    *(["roles"] if roles else []),
+                ]
+            }
+            if parse & {"everyone", "here"}
+            else {"users": list(users), "roles": list(roles)}
+        )
 
         payload["content"] = "👉 " + " ".join(
             chain(
