@@ -483,12 +483,19 @@ class AppriseConfig:
         """Remove and return a service from the flattened configuration view.
 
         The configuration sources remain loaded. ``index`` addresses the
-        services discovered across them as one continuous sequence, and an
-        out-of-range index raises :class:`IndexError`.
+        services discovered across them as one continuous sequence. A negative
+        index counts back from the end, and an out-of-range index raises
+        :class:`IndexError`.
 
         A source that is not cached is read again on the next request, which
         brings the removed service back.
         """
+
+        if index < 0:
+            # Negative indexes count back from the end, as with a list
+            index += sum(len(e.services(cache=True)) for e in self.configs)
+            if index < 0:
+                raise IndexError("list index out of range")
 
         # Tracking variables
         prev_offset = -1

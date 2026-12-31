@@ -1769,3 +1769,52 @@ def test_config_content_is_not_logged():
 
     assert "Loading raw configuration (30 characters)." in logs
     assert "hunter22" not in logs
+
+
+def test_negative_index_counts_from_the_end(tmpdir):
+    """Negative indexes address the flattened service list."""
+    t = tmpdir.mkdir("negative").join("apprise")
+    t.write("json://c1\njson://c2\n")
+    a = Apprise(["json://h0", AppriseConfig(str(t)), "json://h3"])
+
+    # Every negative index matches the same position in a plain list
+    hosts = ["h0", "c1", "c2", "h3"]
+    for index in range(-len(hosts), 0):
+        assert a[index].host == hosts[index]
+
+    # Services are removed from the end, directly added or not
+    assert a.pop(-1).host == "h3"
+    assert a.pop(-1).host == "c2"
+
+    # Going past the start is refused and removes nothing
+    with pytest.raises(IndexError):
+        a[-3]
+    with pytest.raises(IndexError):
+        a.pop(-3)
+    assert [s.host for s in a] == ["h0", "c1"]
+
+    # The first service is reached by the lowest index
+    assert a.pop(-2).host == "h0"
+
+    # Services are counted across every configuration source
+    ac = AppriseConfig([str(t), str(t)])
+    assert ac.service_pop(-3).host == "c2"
+    assert ac.service_pop(-1).host == "c2"
+    with pytest.raises(IndexError):
+        ac.service_pop(-3)
+    assert [s.host for s in ac.services()] == ["c1", "c1"]
+
+    # There is nothing to reach when no services are loaded
+    a = Apprise()
+    with pytest.raises(IndexError):
+        a[-1]
+    with pytest.raises(IndexError):
+        a.pop(-1)
+
+
+def test_negative_index_without_config():
+    """Negative indexes work when every service was added directly."""
+    a = Apprise(["json://h0", "json://h1"])
+    assert a[-1].host == "h1"
+    assert a.pop(-2).host == "h0"
+    assert [s.host for s in a] == ["h1"]

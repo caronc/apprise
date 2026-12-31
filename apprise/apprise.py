@@ -2192,8 +2192,15 @@ class Apprise:
         sequence. Configuration containers are never popped by this method.
         When ``index`` identifies one of their services, that service is
         removed from the container while the configuration source remains
-        loaded. An out-of-range index raises :class:`IndexError`.
+        loaded. A negative index counts back from the end, and an
+        out-of-range index raises :class:`IndexError`.
         """
+
+        if index < 0:
+            # Negative indexes count back from the end, as with a list
+            index += len(self)
+            if index < 0:
+                raise IndexError("list index out of range")
 
         # Tracking variables
         prev_offset = -1
@@ -2236,8 +2243,15 @@ class Apprise:
 
         Configuration sources themselves are not addressable here. Their
         discovered services occupy positions in the same sequence as services
-        added directly. An out-of-range index raises :class:`IndexError`.
+        added directly. A negative index counts back from the end, and an
+        out-of-range index raises :class:`IndexError`.
         """
+        if index < 0:
+            # Negative indexes count back from the end, as with a list
+            index += len(self)
+            if index < 0:
+                raise IndexError("list index out of range")
+
         # Tracking variables
         prev_offset = -1
         offset = prev_offset
