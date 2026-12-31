@@ -3367,6 +3367,13 @@ def test_yaml_alias_depth_is_refused():
         ("  family = me, wife\u00a0\nme=json://localhost", 1, 0),
         # A priority does not make it YAML
         ("1:alerts = json://localhost", 1, 0),
+        ("2:family=me,wife\nme=json://localhost", 1, 0),
+        ("1:oncall = me\nme=json://localhost", 1, 0),
+        ("1:oncall, 2:team = me\nme=json://localhost", 1, 0),
+        # Any kind of space may surround the equal sign
+        ("2:family\u00a0=\u00a0me\nme=json://localhost", 1, 0),
+        ("family\u00a0=\u00a0me\nme=json://localhost", 1, 0),
+        ("alerts\u00a0=\u00a0json://localhost", 1, 0),
         # An include comes first
         ("include /etc/apprise.cfg", 0, 1),
         ("include\thttp://localhost/cfg\njson://localhost", 1, 1),
@@ -3487,6 +3494,10 @@ def test_config_text_whitespace_performance(content, detected):
         "include" + " " * 131000 + ":",
         "alerts =" + " " * 131000 + "json:/",
         "alerts = " + "json" * 32000 + ":/",
+        "family" + "\u00a0" * 131000 + "=" + "\u00a0" * 131000 + "!",
+        "family" + "\u00a0 " * 65000 + "=" + "\u00a0 " * 65000 + "!",
+        "family=" + " " * 131000 + "!",
+        "family" + "\u00a0" * 131000 + "=json:/",
     ),
 )
 def test_config_detection_performance(content):
@@ -3495,6 +3506,23 @@ def test_config_detection_performance(content):
     assert ConfigBase.detect_config_format(content) is None
 
     # The generous limit allows slower CI while catching nonlinear behavior.
+    assert time.time() - start < 5.0
+
+
+@pytest.mark.parametrize(
+    "content",
+    (
+        "1:" + "a:" * 65000 + "a=!",
+        "1:a" + " " * 131000 + "!",
+        "1:a=" + "b " * 65000 + "!",
+        "1:a" + "\u00a0" * 131000 + "=" + "\u00a0" * 131000 + "!",
+        "1:a" + "\u00a0 " * 65000 + "=" + "\u00a0 " * 65000 + "!",
+    ),
+)
+def test_config_detection_priority_performance(content):
+    """Ruling out a very long priority group stays fast."""
+    start = time.time()
+    assert ConfigBase.detect_config_format(content) is ConfigFormat.YAML
     assert time.time() - start < 5.0
 
 
@@ -3602,6 +3630,109 @@ def test_config_group_membership_limit(monkeypatch):
     result, config = ConfigBase.config_parse_yaml(yaml_config(4))
     assert result == []
     assert config == []
+
+
+@pytest.mark.parametrize(
+    "groups",
+    (
+        # TEXT
+        "a,b=x,y\nc={}\nx=json://localhost",
+        # YAML groups as a dictionary, then as a list
+        "groups:\n  a,b: x,y\n  c: {}\nurls:\n"
+        "  - json://localhost:\n    - tag: x\n",
+        "groups:\n  - a,b: [x, y]\n  - c: {}\nurls:\n"
+        "  - json://localhost:\n    - tag: x\n",
+    ),
+)
+def test_config_group_assignment_limit(monkeypatch, groups):
+    """Too many tags assigned to groups refuses the config."""
+    monkeypatch.setattr(ConfigBase, "max_group_assignments", 5)
+
+    # Two groups with two tags each, and a third with one, is 5
+    result, _ = ConfigBase.config_parse(groups.format("x"))
+    assert len(result) == 1
+    assert {"a", "b", "c"} <= result[0].tags
+
+    # One more tag makes 6, so nothing is loaded
+    assert ConfigBase.config_parse(groups.format("x,y")) == ([], [])
+
+
+def test_config_group_assignment_limit_counts_repeats(monkeypatch):
+    """Assigning the same tag to a group again counts towards the limit."""
+    monkeypatch.setattr(ConfigBase, "max_group_assignments", 3)
+    service = "x=json://localhost"
+
+    result, _ = ConfigBase.config_parse_text("a=x\n" * 3 + service)
+    assert len(result) == 1
+    assert ConfigBase.config_parse_text("a=x\n" * 4 + service) == ([], [])
+
+
+@pytest.mark.parametrize("prefix", ("  ", "  - "))
+@pytest.mark.parametrize("tag", ("x", "y", "z", "5"))
+def test_config_yaml_groups_share_tags(prefix, tag):
+    """YAML: every group in one entry is given the same tags."""
+    result, _ = ConfigBase.config_parse_yaml(
+        f"groups:\n{prefix}a,b:\n"
+        '      - "x, y": ignored\n        5: ignored\n      - z\n'
+        f"urls:\n  - json://localhost:\n    - tag: '{tag}'\n"
+    )
+    assert len(result) == 1
+    assert result[0].tags == {"a", "b", tag}
+
+
+@pytest.mark.parametrize(
+    "assigned, expected",
+    (
+        # Not quoted, so no tag was set
+        ("0", {"0"}),
+        ("[0]", {"0"}),
+        ("[{0: ignored}]", {"0"}),
+        # Quoted, so it is a tag named 0
+        ("'0'", {"0", "a"}),
+        ("['0']", {"0", "a"}),
+        ("[{'0': ignored}]", {"0", "a"}),
+    ),
+)
+def test_config_yaml_groups_zero(assigned, expected):
+    """YAML: a bare 0 is not a tag, but a quoted one is."""
+    result, _ = ConfigBase.config_parse_yaml(
+        f"groups:\n  a: {assigned}\n"
+        "urls:\n  - json://localhost:\n    - tag: '0'\n"
+    )
+    assert len(result) == 1
+    assert result[0].tags == expected
+
+
+@pytest.mark.parametrize(
+    "template",
+    (
+        "{}={}\nt0=json://localhost",
+        "groups:\n  ? {}\n  : {}\nurls:\n"
+        "  - json://localhost:\n    - tag: t0\n",
+    ),
+)
+def test_config_group_assignment_memory(template, caplog):
+    """A short config can not assign its way through all of the memory."""
+    # 2,000 groups that each list 2,000 tags is 4 million assignments
+    content = template.format(
+        ",".join(f"g{i}" for i in range(2000)),
+        ",".join(f"t{i}" for i in range(2000)),
+    )
+    logging.disable(logging.NOTSET)
+    tracemalloc.start()
+    try:
+        with caplog.at_level(logging.ERROR, logger="apprise"):
+            assert ConfigBase.config_parse(content) == ([], [])
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+        logging.disable(logging.CRITICAL)
+
+    # The limit is what refused it
+    assert "Tag groups assign more than" in caplog.text
+
+    # About 10MB normally; storing every assignment needs several hundred
+    assert peak < 64 * 1024 * 1024
 
 
 def test_config_group_cycles():
@@ -4187,7 +4318,39 @@ def test_config_text_invalid_line(caplog):
         logging.disable(logging.CRITICAL)
 
 
-def test_config_base_detect_priority_group():
-    """A group assignment with a priority prefix is TEXT, not YAML."""
-    content = "2:family=me,wife\nme=json://localhost\n"
-    assert ConfigBase.detect_config_format(content) is ConfigFormat.TEXT
+@pytest.mark.parametrize(
+    "group, expected",
+    (
+        ("2:family=me", {"family": 2, "me": 0}),
+        ("1:oncall, 2:team = me", {"oncall": 1, "team": 2, "me": 0}),
+    ),
+)
+def test_config_base_priority_group_loads(group, expected):
+    """A group keeps its priority when the format is detected."""
+    result, _ = ConfigBase.config_parse(f"{group}\nme=json://localhost")
+    assert len(result) == 1
+
+    priorities = {str(tag): tag.priority for tag in result[0].tags}
+    assert priorities == expected
+
+
+@pytest.mark.parametrize(
+    "entry",
+    (
+        "1: a=b",
+        "1:a: b=c",
+        "1:",
+        "1:a=b: c",
+        # TEXT only separates tags with spaces and tabs
+        "tag: ops\u00a0team=json://localhost",
+        "tag: ops\u00a0=json://localhost",
+        "tag: ops\u00a0 =json://localhost",
+    ),
+)
+def test_config_base_detect_yaml_key(entry):
+    """A YAML key is not mistaken for a tag assignment."""
+    content = f"{entry}\nurls:\n  - json://localhost\n"
+    assert ConfigBase.detect_config_format(content) is ConfigFormat.YAML
+
+    result, _ = ConfigBase.config_parse(content)
+    assert len(result) == 1
