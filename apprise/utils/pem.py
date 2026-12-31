@@ -26,7 +26,6 @@
 # POSSIBILITY OF SUCH DAMAGE.
 
 import base64
-import binascii
 import json
 import os
 import re
@@ -42,7 +41,7 @@ from ..utils.base64 import base64_urldecode, base64_urlencode
 from ..utils.cwe312 import cwe312_loggable
 
 try:
-    from cryptography.exceptions import InvalidTag
+    from cryptography.exceptions import InvalidTag, UnsupportedAlgorithm
     from cryptography.hazmat.backends import default_backend
     from cryptography.hazmat.primitives import hashes, serialization
     from cryptography.hazmat.primitives.asymmetric import ec
@@ -207,7 +206,9 @@ class ApprisePEMController:
                     backend=default_backend(),
                 )
 
-        except (ValueError, TypeError):
+        except (UnsupportedAlgorithm, ValueError, TypeError):
+            # UnsupportedAlgorithm = cryptography does not support this key
+            # type or curve
             logger.debug(
                 "PEM Private Key file specified is not supported (%s)",
                 type(path),
@@ -339,7 +340,9 @@ class ApprisePEMController:
                     key_file.read(), backend=default_backend()
                 )
 
-        except (ValueError, TypeError):
+        except (UnsupportedAlgorithm, ValueError, TypeError):
+            # UnsupportedAlgorithm = cryptography does not support this key
+            # type or curve
             logger.debug(
                 "PEM Public Key file specified is not supported (%s)",
                 type(path),
@@ -839,8 +842,8 @@ class ApprisePEMController:
             else:
                 payload_bytes = base64.b64decode(encrypted_payload)
 
-        except binascii.Error:
-            # Bad Padding
+        except ValueError:
+            # Bad padding, or text that can not be written as UTF-8
             logger.debug("Unparseable encrypted content provided")
             return None
 
@@ -879,6 +882,14 @@ class ApprisePEMController:
                 logger.debug("No private key available for decryption.")
                 return None
 
+        # Messages are always encrypted for a P-256 key
+        if not (
+            isinstance(private_key, ec.EllipticCurvePrivateKey)
+            and isinstance(private_key.curve, ec.SECP256R1)
+        ):
+            logger.debug("Decryption failed - Private key is not P-256")
+            return None
+
         # 4. ECDH shared secret
         shared_secret = private_key.exchange(ec.ECDH(), ephemeral_pubkey)
 
@@ -901,8 +912,12 @@ class ApprisePEMController:
 
             plaintext = decryptor.update(ciphertext) + decryptor.finalize()
 
-        except (InvalidTag, ValueError):
-            # ValueError = the iv or tag is not a usable length
+        except ValueError:
+            # The iv or tag is not a usable length
+            logger.debug("Decryption failed - Unusable iv or tag")
+            return None
+
+        except InvalidTag:
             logger.debug("Decryption failed - Authentication Mismatch")
             # Reason for Error:
             #   - Mismatched or missing salt
@@ -913,11 +928,17 @@ class ApprisePEMController:
             #     (truncated/corrupted)
 
             # Basically if we get here, we tried to decrypt encrypted content
-            # using the wrong key.
+            # using the wrong key, or the content was changed.
             return None
 
         # 7. Return decoded message
-        return plaintext.decode("utf-8")
+        try:
+            return plaintext.decode("utf-8")
+
+        except UnicodeDecodeError:
+            # encrypt() also accepts bytes, which may not be text
+            logger.debug("Decrypted content is not UTF-8 text")
+            return None
 
     def sign(self, content: bytes) -> Optional[bytes]:
         """Sign the message using ES256 (ECDSA w/ SHA256) via private key."""
