@@ -584,9 +584,9 @@ def test_plugin_opsimate_init():
     other = Apprise.instantiate("opsimates://{}@example.com/".format(TOKEN))
     assert obj.url_identifier != other.url_identifier
 
-    # The default port is left off the URL
+    # A port is written when there is one
     obj = NotifyOpsiMate(apikey=TOKEN, host="localhost", port=80)
-    assert obj.url().startswith("opsimate://{}@localhost/?".format(TOKEN))
+    assert obj.url().startswith("opsimate://{}@localhost:80/?".format(TOKEN))
 
     # A token supplied as an argument lands in the same place
     obj = Apprise.instantiate("opsimate://localhost?token={}".format(TOKEN))

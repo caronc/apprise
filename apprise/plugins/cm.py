@@ -53,7 +53,7 @@
 
 from __future__ import annotations
 
-from json import dumps, loads
+from json import dumps
 from typing import Any, Optional
 
 import requests
@@ -61,6 +61,7 @@ import requests
 from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..utils.json import requests_json_payload
 from ..utils.parse import (
     is_phone_no,
     parse_bool,
@@ -155,7 +156,7 @@ class NotifyCM(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Target Phone Numbers"),
                 "type": "list:string",
                 "required": True,
             },
@@ -353,21 +354,9 @@ class NotifyCM(NotifyBase):
                 has_error = True
                 continue
 
-            try:
-                content = loads(r.content)
-
-            except (AttributeError, TypeError, ValueError):
-                # The response was not JSON; rely on the status code
-                content = None
-
-            # Anything but an object leaves us nothing to inspect
-            content = content if isinstance(content, dict) else {}
-
             if r.status_code != requests.codes.ok:
                 # The whole request was refused
-                status_str = content.get(
-                    "details"
-                ) or NotifyCM.http_response_code_lookup(
+                status_str = NotifyCM.http_response_code_lookup(
                     r.status_code, CM_HTTP_ERROR_MAP
                 )
 
@@ -387,6 +376,9 @@ class NotifyCM(NotifyBase):
                 # Mark our failure
                 has_error = True
                 continue
+
+            # Extract JSON Payload
+            content = requests_json_payload(r)
 
             # The response might look like:
             # {
@@ -411,12 +403,18 @@ class NotifyCM(NotifyBase):
                 )
                 continue
 
-            # Some recipients were refused, so look at each one
+            # The reply holds the reason for each refusal
+            self.logger.debug(
+                "Response Details:\r\n%r", (r.content or b"")[:2000]
+            )
+
+            # Some recipients were refused, so look at each one.  An entry
+            # without a phone number to match is skipped.
             messages = content.get("messages")
             results = {
-                m.get("to"): m
+                m["to"]: m
                 for m in (messages if isinstance(messages, list) else [])
-                if isinstance(m, dict)
+                if isinstance(m, dict) and isinstance(m.get("to"), str)
             }
 
             for no, target in recipients.items():
@@ -429,12 +427,16 @@ class NotifyCM(NotifyBase):
                     self.logger.info("Sent CM.com notification to %s.", target)
                     continue
 
+                try:
+                    # Only a number is shown in our warning
+                    error = int(result.get("messageErrorCode"))
+
+                except (OverflowError, TypeError, ValueError):
+                    # Not a number; the debug output holds the reply
+                    error = None
+
                 self.logger.warning(
-                    "CM.com did not accept %s: %s",
-                    target,
-                    result.get("messageDetails")
-                    or content.get("details")
-                    or "no reason was given",
+                    "CM.com did not accept %s: error=%s.", target, error
                 )
 
                 # Mark our failure
@@ -473,22 +475,13 @@ class NotifyCM(NotifyBase):
             "batch": "yes" if self.batch else "no",
         }
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        return "{schema}://{source}{token}/{targets}?{params}".format(
-            schema=self.secure_protocol,
-            source=(
-                "{}@".format(NotifyCM.quote(self.source, safe=""))
-                if self.source
-                else ""
-            ),
-            token=self.pprint(self.token, privacy, safe=""),
-            targets="/".join(
-                NotifyCM.quote(x, safe="+")
-                for x in (self.targets + self.invalid_targets)
-            ),
-            params=NotifyCM.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.source,
+            host=self.pprint(self.token, privacy, quote=False),
+            targets=self.targets + self.invalid_targets,
+            params=params,
+            privacy=privacy,
         )
 
     @staticmethod
@@ -501,30 +494,30 @@ class NotifyCM(NotifyBase):
             return results
 
         # Our Product Token is the hostname
-        results["token"] = NotifyCM.unquote(results["host"])
+        results["token"] = results["host"]
 
         # Allow the Product Token to be given as ?token= instead
         if results["qsd"].get("token"):
-            results["token"] = NotifyCM.unquote(results["qsd"]["token"])
+            results["token"] = results["qsd"]["token"]
 
         # The sender sits before the Product Token
         if results["user"]:
-            results["source"] = NotifyCM.unquote(results["user"])
+            results["source"] = results["user"]
 
         # Support ?from= for the sender
         if results["qsd"].get("from"):
-            results["source"] = NotifyCM.unquote(results["qsd"]["from"])
+            results["source"] = results["qsd"]["from"]
 
         # Our phone numbers are in the path
         results["targets"] = NotifyCM.split_path(results["fullpath"])
 
         # Support ?to= for targets
         if results["qsd"].get("to"):
-            results["targets"] += NotifyCM.parse_phone_no(results["qsd"]["to"])
+            results["targets"] += parse_phone_no(results["qsd"]["to"])
 
         # Support ?channels= for the delivery channels
         if results["qsd"].get("channels"):
-            results["channels"] = NotifyCM.unquote(results["qsd"]["channels"])
+            results["channels"] = results["qsd"]["channels"]
 
         # Get Batch Mode Flag
         if results["qsd"].get("batch"):

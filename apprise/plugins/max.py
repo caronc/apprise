@@ -54,7 +54,7 @@
 
 from __future__ import annotations
 
-from json import dumps, loads
+from json import dumps
 import re
 from typing import Any, Optional
 
@@ -64,6 +64,7 @@ from ..attachment.base import AttachBase
 from ..common import NotifyFormat, NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..utils.json import requests_json_payload
 from ..utils.parse import parse_bool, parse_list, validate_regex
 from .base import NotifyBase
 
@@ -521,15 +522,8 @@ class NotifyMax(NotifyBase):
             )
             return None
 
-        try:
-            content = loads(r.content)
-
-        except (AttributeError, TypeError, ValueError):
-            # Audio and video uploads do not answer with JSON
-            content = {}
-
-        if not isinstance(content, dict):
-            content = {}
+        # Extract JSON Payload
+        content = requests_json_payload(r)
 
         # Files return their token here, while audio and video use the
         # one given with the upload address
@@ -609,15 +603,8 @@ class NotifyMax(NotifyBase):
                 allow_redirects=self.redirects,
             )
 
-            try:
-                content = loads(r.content)
-
-            except (AttributeError, TypeError, ValueError):
-                # The response was not JSON; rely on the status code
-                content = {}
-
-            if not isinstance(content, dict):
-                content = {}
+            # Extract JSON Payload
+            content = requests_json_payload(r)
 
             if (
                 r.status_code != requests.codes.ok
@@ -689,18 +676,12 @@ class NotifyMax(NotifyBase):
         if self.version != self.template_args["version"]["default"]:
             params["v"] = self.version
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        return "{schema}://{token}/{targets}?{params}".format(
-            schema=self.secure_protocol,
-            token=self.pprint(self.token, privacy, safe=""),
-            # Refused targets are written back after the valid ones
-            targets="/".join(
-                NotifyMax.quote(x, safe="@-")
-                for x in self.targets + self.invalid_targets
-            ),
-            params=NotifyMax.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            host=self.pprint(self.token, privacy, quote=False),
+            targets=[*self.targets, *self.invalid_targets],
+            params=params,
+            privacy=privacy,
         )
 
     @staticmethod
@@ -713,23 +694,23 @@ class NotifyMax(NotifyBase):
             return results
 
         # Our bot token is stored in the hostname
-        results["token"] = NotifyMax.unquote(results["host"])
+        results["token"] = results["host"]
 
-        # Get our entries; split_path() looks after unquoting content for us
+        # Get our entries; split_path() decodes each one for us
         # by default
         results["targets"] = NotifyMax.split_path(results["fullpath"])
 
         # Support the 'to' variable so that we can support targets this way
         # too.  The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifyMax.parse_list(results["qsd"]["to"])
+            results["targets"] += parse_list(results["qsd"]["to"])
 
         # Support both the long and short form of the API version
         if "version" in results["qsd"] and len(results["qsd"]["version"]):
-            results["version"] = NotifyMax.unquote(results["qsd"]["version"])
+            results["version"] = results["qsd"]["version"]
 
         elif "v" in results["qsd"] and len(results["qsd"]["v"]):
-            results["version"] = NotifyMax.unquote(results["qsd"]["v"])
+            results["version"] = results["qsd"]["v"]
 
         # Deliver without a notification sound
         if "silent" in results["qsd"] and len(results["qsd"]["silent"]):

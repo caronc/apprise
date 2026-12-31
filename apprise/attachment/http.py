@@ -31,7 +31,6 @@ import contextlib
 from email.message import Message
 import os
 from tempfile import NamedTemporaryFile
-import threading
 import time
 from typing import Any, Optional
 
@@ -40,7 +39,7 @@ import requests
 from ..common import ContentLocation
 from ..locale import gettext_lazy as _
 from ..utils.http import AppriseWatchdogUnavailable, TimedDownload
-from ..utils.parse import URL_ENCODED_PATH_SAFE_CHARS
+from ..utils.parse import url_decode
 from .base import AttachBase
 
 
@@ -62,6 +61,10 @@ class AttachHTTP(AttachBase):
     # Web based requests are remote/external to our current location
     location = ContentLocation.HOSTED
 
+    # A notification checks, names and opens a file, and may go to many
+    # services at once; this lets all of that share a single download.
+    min_cache_age = 5
+
     def __init__(
         self,
         headers: Optional[dict[str, str]] = None,
@@ -74,6 +77,10 @@ class AttachHTTP(AttachBase):
         ``headers`` adds request headers. ``download_dir`` selects the
         temporary-file directory and defaults to the system location.
         """
+        # Where our content is written to upon a call to download.  Set first,
+        # since __del__() needs it even when an argument below is refused.
+        self._temp_file = None
+
         super().__init__(**kwargs)
 
         self.schema = "https" if self.secure else "http"
@@ -96,15 +103,8 @@ class AttachHTTP(AttachBase):
         # Applications may store downloads outside the system temp directory.
         self.download_dir = download_dir
 
-        # Where our content is written to upon a call to download.
-        self._temp_file = None
-
         # Preserve storage failures for callers that need a detailed error.
         self.download_error = None
-
-        # thread safe loading; each attachment has its own lock so a slow
-        # download never holds up the download of another attachment
-        self._lock = threading.Lock()
 
         # Our Query String Dictionary; we use this to track arguments
         # specified that aren't otherwise part of this class
@@ -184,6 +184,10 @@ class AttachHTTP(AttachBase):
             )
 
             try:
+                if download.expired:
+                    # Our time was spent waiting for another thread
+                    raise requests.Timeout()
+
                 with (
                     download.track(),
                     download.session.get(
@@ -321,7 +325,11 @@ class AttachHTTP(AttachBase):
                     # call
                     self.download_path = self._temp_file.name
                     if not self.detected_name:
-                        self.detected_name = os.path.basename(self.fullpath)
+                        # The path is percent-encoded; decode it first so an
+                        # encoded slash can't leave a folder in the name
+                        self.detected_name = os.path.basename(
+                            url_decode(self.fullpath)
+                        )
 
             except requests.RequestException as e:
                 if download.expired:
@@ -397,21 +405,28 @@ class AttachHTTP(AttachBase):
 
     def invalidate(self):
         """Close our temporary file."""
-        if self._temp_file:
-            self.logger.trace("Attachment cleanup of %s", self._temp_file.name)
-            # Do not let temporary-file cleanup errors escape from __del__().
-            with contextlib.suppress(OSError):
-                self._temp_file.close()
+        # A download that is still running is left to finish first
+        with self._lock:
+            # Close everything reading the file first, since Windows can not
+            # remove a file that is still open
+            super().invalidate()
 
-            with contextlib.suppress(OSError):
-                # Ensure our file is removed (if it exists)
-                os.unlink(self._temp_file.name)
+            if self._temp_file:
+                self.logger.trace(
+                    "Attachment cleanup of %s", self._temp_file.name
+                )
+                # Do not let temporary-file cleanup errors escape from
+                # __del__().
+                with contextlib.suppress(OSError):
+                    self._temp_file.close()
 
-            # Reset our temporary file to prevent from entering
-            # this block again
-            self._temp_file = None
+                with contextlib.suppress(OSError):
+                    # Ensure our file is removed (if it exists)
+                    os.unlink(self._temp_file.name)
 
-        super().invalidate()
+                # Reset our temporary file to prevent from entering
+                # this block again
+                self._temp_file = None
 
     def __del__(self):
         """Tidy memory if open."""
@@ -421,7 +436,7 @@ class AttachHTTP(AttachBase):
         """Returns the URL built dynamically based on specified arguments."""
 
         # Our URL parameters
-        params = self.url_parameters(privacy=privacy, *args, **kwargs)
+        params = {}
 
         # Prepare our cache value
         if self.cache is not None:
@@ -448,23 +463,12 @@ class AttachHTTP(AttachBase):
         # token
         params.update(self.url_kwargs("", self.qsd, privacy))
 
-        # Determine Authentication
-        auth = self.url_auth(privacy)
-
-        default_port = 443 if self.secure else 80
-        return "{schema}://{auth}{hostname}{port}{fullpath}?{params}".format(
-            schema=self.secure_protocol if self.secure else self.protocol,
-            auth=auth,
-            hostname=self.quote(self.host, safe=""),
-            port=(
-                ""
-                if self.port is None or self.port == default_port
-                else f":{self.port}"
-            ),
-            fullpath=self.quote(
-                self.fullpath, safe=URL_ENCODED_PATH_SAFE_CHARS
-            ),
-            params=self.urlencode(params, safe="/"),
+        # Return our constructed URL
+        return self.construct_url(
+            # The path is still encoded, and is written as it is
+            fullpath=self.fullpath,
+            params=params,
+            privacy=privacy,
         )
 
     @staticmethod

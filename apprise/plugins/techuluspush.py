@@ -197,13 +197,10 @@ class NotifyTechulusPush(NotifyBase):
     def url(self, privacy=False, *args, **kwargs):
         """Returns the URL built dynamically based on specified arguments."""
 
-        # Our URL parameters
-        params = self.url_parameters(privacy=privacy, *args, **kwargs)
-
-        return "{schema}://{apikey}/?{params}".format(
-            schema=self.secure_protocol,
-            apikey=self.pprint(self.apikey, privacy, safe=""),
-            params=NotifyTechulusPush.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            host=self.pprint(self.apikey, privacy, quote=False),
+            privacy=privacy,
         )
 
     @staticmethod
@@ -216,6 +213,6 @@ class NotifyTechulusPush(NotifyBase):
             return results
 
         # The first apikey is stored in the hostname
-        results["apikey"] = NotifyTechulusPush.unquote(results["host"])
+        results["apikey"] = results["host"]
 
         return results

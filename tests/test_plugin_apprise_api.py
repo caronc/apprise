@@ -30,8 +30,10 @@ from json import loads
 import logging
 import os
 from unittest import mock
+from urllib.parse import quote
 
 from helpers import AppriseURLTester
+import pytest
 import requests
 
 from apprise import Apprise, AppriseAttachment, NotifyFormat, NotifyType
@@ -97,6 +99,29 @@ apprise_url_tests = (
             "instance": NotifyAppriseAPI,
             # Our expected url(privacy=True) startswith() response:
             "privacy_url": "apprise://localhost/a...a/",
+        },
+    ),
+    # A Token with letters from another language
+    (
+        "apprise://localhost/caf%C3%A9_1",
+        {
+            "instance": NotifyAppriseAPI,
+            # Our expected url(privacy=True) startswith() response:
+            "privacy_url": "apprise://localhost/c...1/",
+        },
+    ),
+    # A Token can not hold a space
+    (
+        "apprise://localhost/my%20token",
+        {
+            "instance": AppriseImproperlyConfigured,
+        },
+    ),
+    # A Token can not be longer than 128 characters
+    (
+        "apprise://localhost/%s" % ("a" * 129),
+        {
+            "instance": AppriseImproperlyConfigured,
         },
     ),
     # A valid URL with Token (using port)
@@ -380,6 +405,73 @@ def test_notify_apprise_api_payload_check(mock_post):
     assert "version=1" in obj.url(privacy=False)
 
 
+@pytest.mark.parametrize(
+    "token",
+    ["caf\u00e9", "\u65e5\u672c\u8a9e-1", "\u0434\u043e\u043c_2"],
+)
+@mock.patch("requests.post")
+def test_notify_apprise_api_any_language_token(mock_post, token):
+    """Tokens from any language are read and sent percent-encoded."""
+    mock_post.return_value = mock.Mock(
+        status_code=requests.codes.ok, content=b""
+    )
+    encoded = quote(token, safe="")
+
+    # The token may be typed as is, percent-encoded or as an argument
+    for url in (
+        f"apprise://localhost/path/{token}",
+        f"apprise://localhost/path/{encoded}",
+        f"apprise://localhost/path/?token={encoded}",
+    ):
+        obj = Apprise.instantiate(url)
+        assert isinstance(obj, NotifyAppriseAPI)
+        assert obj.token == token
+
+        # Our generated URL holds the same token
+        assert f"/path/{encoded}/" in obj.url()
+        assert Apprise.instantiate(obj.url()).token == token
+
+    # Version 2 sends it in a header
+    assert obj.notify(body="body") is True
+    details = mock_post.call_args_list[0]
+    assert details[0][0] == "http://localhost/path/notify"
+    assert details[1]["headers"]["X-Apprise-Config-ID"] == encoded
+
+    # Version 1 sends it in the path
+    mock_post.reset_mock()
+    obj = Apprise.instantiate(f"apprise://localhost/{encoded}?v=1")
+    assert obj.notify(body="body") is True
+    details = mock_post.call_args_list[0]
+    assert details[0][0] == f"http://localhost/notify/{encoded}"
+
+
+@pytest.mark.parametrize(
+    "char",
+    list(
+        " \t\n!#%&*+,./:;=?@[]^`{|}~\x00\x7f"
+        # Blank and hidden characters
+        "\u00a0\u200b\u202e\u2060\u3000\u3164\ufeff\uffa0\ufe0f"
+    ),
+)
+def test_notify_apprise_api_invalid_token(char):
+    """A space or symbol inside of a token is refused."""
+    with pytest.raises(AppriseImproperlyConfigured):
+        NotifyAppriseAPI(host="localhost", token=f"a{char}b")
+
+
+@pytest.mark.parametrize("letter", ["a", "\u00e9", "\u65e5", "\U00020bb7"])
+def test_notify_apprise_api_token_length(letter):
+    """The token limit is counted in bytes, as the server counts it."""
+    token = letter * (128 // len(letter.encode("utf-8")))
+    obj = NotifyAppriseAPI(host="localhost", token=token)
+    assert obj.token == token
+    assert Apprise.instantiate(obj.url()).token == token
+
+    # Too long
+    with pytest.raises(AppriseImproperlyConfigured):
+        NotifyAppriseAPI(host="localhost", token=token + letter)
+
+
 @mock.patch("requests.post")
 def test_notify_apprise_api_password_only_auth(mock_post):
     """Password-only Apprise API URLs send valid Basic Auth."""
@@ -570,6 +662,34 @@ def test_notify_apprise_api_json_with_tags(mock_post):
     data = loads(mock_post.call_args[1]["data"])
     assert sorted(data.pop("tag")) == ["admin", "team"]
     assert data == {"title": "title", "body": "body", "type": "info"}
+
+
+@mock.patch("requests.post")
+def test_notify_apprise_api_closes_files_on_failure(mock_post):
+    """Files already opened are closed when a later attachment fails."""
+
+    obj = Apprise.instantiate("apprise://localhost/mytoken1/?method=form")
+    path = os.path.join(TEST_VAR_DIR, "apprise-test.gif")
+
+    # The second attachment is missing
+    attach = AppriseAttachment([path, "/invalid/missing.gif"])
+    handle = attach[0].open()
+    with mock.patch.object(attach[0], "open", return_value=handle):
+        assert not obj.notify(body="body", attach=attach)
+    assert handle.closed
+
+    # The second attachment can not be opened
+    attach = AppriseAttachment([path, path])
+    handle = attach[0].open()
+    with (
+        mock.patch.object(attach[0], "open", return_value=handle),
+        mock.patch.object(attach[1], "open", side_effect=OSError()),
+    ):
+        assert not obj.notify(body="body", attach=attach)
+    assert handle.closed
+
+    # Nothing was sent
+    assert mock_post.call_count == 0
 
 
 @mock.patch("requests.post")

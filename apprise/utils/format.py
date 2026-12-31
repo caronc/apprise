@@ -27,9 +27,11 @@
 
 from __future__ import annotations
 
+from collections import deque
+from collections.abc import Iterator
 from html.entities import html5
 import re
-from typing import Optional
+from typing import Callable, Optional
 
 from apprise.common import NotifyFormat
 
@@ -45,6 +47,41 @@ HTML_ENTITY_MAXLEN = 1 + max(len(name) for name in html5)
 
 # Characters that end a tag or open a quoted attribute value
 HTML_TAG_STOP_RE = re.compile("[>\"']")
+
+# What matters while looking for Markdown links: escaped characters,
+# backticks that may start code, and the brackets of a label with the "!"
+# of an image
+MARKDOWN_LABEL_RE = re.compile(r"\\.|`+|!?\[|\]", re.DOTALL)
+
+# The start of a link address, which may be written as <address>
+MARKDOWN_ADDRESS_START_RE = re.compile(r"\s*(<(?:\\.|[^<>\\\n])*>)?")
+
+# What matters inside a link address: escaped characters, parentheses and
+# the space that ends it
+MARKDOWN_ADDRESS_RE = re.compile(r"\\\S|[()\s]")
+
+# The end of a link: an optional title, then the closing parenthesis
+MARKDOWN_ADDRESS_END_RE = re.compile(
+    r"(?:\s+(?:\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'"
+    r"|\((?:\\.|[^()\\])*\)))?\s*\)",
+    re.DOTALL,
+)
+
+# A blank line, which ends a paragraph
+MARKDOWN_BLANK_LINE_RE = re.compile(r"(?:\r\n|\r(?!\n)|\n)[ \t]*[\r\n]")
+
+# How deeply labels, and the parentheses in an address, may nest.  This keeps
+# a message full of brackets from being slow to split.
+MARKDOWN_MAX_DEPTH = 32
+
+# A line break in HTML
+HTML_BREAK_RE = re.compile(r"<br\s*/?>", re.IGNORECASE)
+
+# The spaces and tabs of plain text that was converted to HTML
+HTML_SPACE_RE = re.compile("&(?:nbsp|emsp);")
+
+# Everything that shows as blank at the start of an HTML message
+HTML_BLANK_RE = re.compile(r"(?:\s|&(?:nbsp|emsp);|<br\s*/?>)*", re.IGNORECASE)
 
 
 def html_tag_end(text: str, start: int, end: Optional[int] = None) -> int:
@@ -150,18 +187,172 @@ def html_tag_adjust(
     return gt_index + 1 if gt_index != -1 else split_at
 
 
+def markdown_address_end(text: str, start: int, end: int) -> int:
+    """Return where the link address opened at ``start`` closes, or -1.
+
+    ``start`` is the opening parenthesis and must come before ``end``. A
+    blank line ends the paragraph, so a link never holds one.
+    """
+    # Step over the opening parenthesis and an <address> if there is one
+    opening = MARKDOWN_ADDRESS_START_RE.match(text, start + 1, end)
+    idx = opening.end()
+    if not opening[1]:
+        if text.startswith("<", idx, end):
+            # An <address> that was never finished is not a link
+            return -1
+
+        # Parentheses may be part of the address, so count the open ones
+        depth = 0
+        for match in MARKDOWN_ADDRESS_RE.finditer(text, idx, end):
+            if match[0] == "(":
+                depth += 1
+                if depth > MARKDOWN_MAX_DEPTH:
+                    # Too deep to be a real address
+                    return -1
+
+            elif match[0] == ")":
+                if not depth:
+                    # This closes the link
+                    idx = match.start()
+                    break
+
+                depth -= 1
+
+            elif match[0].isspace():
+                # The address ends here; only a title may follow
+                idx = match.start()
+                break
+
+        else:
+            # The address never ends
+            return -1
+
+        if depth:
+            # A parenthesis was left open
+            return -1
+
+    # Step over the title to reach the closing parenthesis
+    closing = MARKDOWN_ADDRESS_END_RE.match(text, idx, end)
+    if not closing or MARKDOWN_BLANK_LINE_RE.search(
+        text, start, closing.end()
+    ):
+        return -1
+
+    return closing.end() - 1
+
+
+def markdown_link_adjust(
+    text: str,
+    window_start: int,
+    split_at: int,
+    end: int,
+    new_split: Callable[[int, int], int],
+) -> int:
+    """Return a split that keeps the link at ``split_at`` whole, or -1.
+
+    ``new_split`` is given the start and end of a link. It returns where to
+    split instead, or -1 when that link can not be kept whole.
+    """
+    if text.find("](", window_start, end) == -1:
+        # There are no links, so there is nothing to work out
+        return -1
+
+    ticks: dict = {}
+    paragraphs: Iterator[tuple[int, int]] = iter(())
+    if text.find("`", window_start, end) != -1:
+        # Imported here because the conversion code also uses this file
+        from ..conversion.commonmark.blocks import _commonmark_paragraphs
+        from ..conversion.commonmark.inline import (
+            commonmark_find_backtick_run,
+            commonmark_index_backtick_runs,
+        )
+
+        # Brackets inside `code` are plain text.  Code never goes past the
+        # end of its paragraph.
+        window = text[window_start:end]
+        ticks = commonmark_index_backtick_runs(window)
+        paragraphs = _commonmark_paragraphs(window, skip_blocks=False)
+
+    # Where the paragraph being read ends
+    paragraph_end = window_start
+
+    # Where each label that is still open starts.  The oldest is forgotten
+    # when there are too many.
+    labels: deque[int] = deque(maxlen=MARKDOWN_MAX_DEPTH)
+    found = -1
+    idx = window_start
+    while True:
+        match = MARKDOWN_LABEL_RE.search(text, idx, end)
+        if not match or (match.start() >= split_at and not labels):
+            # Nothing is left that the split could cut.
+            return found
+
+        idx = match.end()
+        if match[0][0] == "`":
+            # Move on to the paragraph these backticks are in.  There always
+            # is one, as only blank lines are left out.
+            while paragraph_end <= match.start():
+                paragraph_end = window_start + next(paragraphs)[1]
+
+            # Step over the code, or only the backticks if it never ends.
+            # Those in an address were passed already, so they are not used.
+            width = len(match[0])
+            close = commonmark_find_backtick_run(
+                ticks, idx - window_start, width
+            )
+            if close is not None and window_start + close < paragraph_end:
+                idx = window_start + close + width
+
+        elif match[0] in ("[", "!["):
+            # Keep an image's "!" together with its label.
+            labels.append(match.start())
+
+        elif match[0] == "]" and labels:
+            start = labels.pop()
+            if not text.startswith("(", idx, end):
+                # Only text in brackets; a link has its address right here
+                continue
+
+            link_end = markdown_address_end(text, idx, end)
+            if link_end == -1:
+                continue
+
+            idx = link_end + 1
+
+            # A split at the closing parenthesis leaves it in the next chunk.
+            # A blank line in the label means that this is not a link.
+            if (
+                start < split_at <= link_end
+                and not MARKDOWN_BLANK_LINE_RE.search(text, start, link_end)
+            ):
+                # An image may sit inside a link, so the outer one is used
+                # when both can be kept whole.
+                adjusted = new_split(start, link_end)
+                if adjusted != -1:
+                    found = adjusted
+
+
 def markdown_adjust(
     text: str,
     window_start: int,
     split_at: int,
+    limit: Optional[int] = None,
+    in_bytes: bool = False,
+    next_limit: Optional[int] = None,
 ) -> int:
-    """Move a split left when it cuts a Markdown or Chat link.
+    """Move a split when it cuts a Markdown or Chat link.
 
     Protected forms are ``[label](url)``, ``![alt](url)``, and
-    ``<url|label>``. The scan looks backward for an opener and at most one
-    window forward for its closer, keeping adjustment work linear.
+    ``<url|label>``. The scan looks at the current chunk and at most one
+    more past the split, keeping adjustment work linear.
 
-    Returns the original split or the construct's opening position.
+    - ``limit`` is the room in this chunk, and ``next_limit`` in the next
+      one if it differs. A link too long for them is cut either way.
+    - Without a ``limit``, the distance to the split is used and the length
+      of the link is not checked.
+
+    Returns the original split or the construct's opening position. A
+    construct that opens the chunk ends it instead.
     """
     if split_at <= window_start or split_at > len(text):
         return split_at
@@ -169,46 +360,59 @@ def markdown_adjust(
     # Search the entire current chunk for a construct opener.
     search_start = window_start
 
-    # Cap the forward scan to one window to avoid quadratic work.
+    # Cap the forward scan to one window to avoid quadratic work.  A link
+    # that ends any later is too long for one chunk anyway.
+    next_limit = next_limit or limit
     forward_end = min(
         len(text),
-        split_at + (split_at - window_start) + 1,
+        split_at + (next_limit or split_at - window_start + 1),
     )
 
-    # Find a possible CommonMark link or image opener.
-    link_start_idx = text.rfind("[", search_start, split_at)
-    if link_start_idx > search_start and text[link_start_idx - 1] == "!":
-        # Keep an image's "!" together with its label.
-        link_start_idx -= 1
+    # Find the first character of this chunk that is not blank.
+    chunk = text[window_start:split_at]
+    visible = split_at - len(chunk.lstrip())
 
-    elif link_start_idx == -1:
-        # Accept ``!`` only when it begins an image label.
-        bang = text.rfind("!", search_start, split_at)
-        if bang != -1 and bang + 1 < len(text) and text[bang + 1] == "[":
-            link_start_idx = bang
+    def fits(start: int, end: int, room: int) -> bool:
+        """Return True if ``start`` up to and including ``end`` fits."""
+        # Bytes are only counted when there are few enough characters
+        return end - start < room and (
+            not in_bytes or text_size(text[start : end + 1], True) <= room
+        )
 
-    if link_start_idx != -1:
-        # A split at the closing parenthesis leaves it in the next chunk.
-        link_end_idx = text.find(")", link_start_idx, forward_end)
-        if link_end_idx != -1 and link_start_idx < split_at <= link_end_idx:
-            # Move the split back to before the opening "[" or "!".
-            return link_start_idx
+    def new_split(start: int, end: int) -> int:
+        """Return where to split to keep this construct whole, or -1."""
+        if limit is None:
+            # The length does not matter
+            return start
+
+        if start <= visible:
+            # Nothing but blanks come before it.  Moving the split there
+            # would send an empty message, so end the chunk after it.
+            return end + 1 if fits(window_start, end, limit) else -1
+
+        # Move the split back to before the opening "[", "!" or "<".
+        return start if fits(start, end, next_limit) else -1
+
+    # Find a CommonMark link or image that the split would cut.
+    adjusted = markdown_link_adjust(
+        text, search_start, split_at, forward_end, new_split
+    )
+    if adjusted != -1:
+        return adjusted
 
     # Find a possible Slack or Chat ``<URL|label>`` opener.
     angle_start_idx = text.rfind("<", search_start, split_at)
     if angle_start_idx != -1:
-        # Locate the separator even when the split falls inside the URL.
-        pipe_idx = text.find("|", angle_start_idx + 1, forward_end)
-        if pipe_idx != -1:
+        # Find where it ends, even when the split falls inside the URL.
+        angle_end_idx = text.find(">", angle_start_idx, forward_end)
+        if (
+            split_at <= angle_end_idx
+            and text.find("|", angle_start_idx, angle_end_idx) != -1
+        ):
             # Move splits inside the complete construct before ``<``.
-            angle_end_idx = text.find(">", pipe_idx, forward_end)
-            if (
-                angle_end_idx != -1
-                and angle_start_idx < split_at <= angle_end_idx
-            ):
-                return angle_start_idx
+            adjusted = new_split(angle_start_idx, angle_end_idx)
 
-    return split_at
+    return split_at if adjusted == -1 else adjusted
 
 
 def text_size(text: str, in_bytes: bool = False) -> int:
@@ -256,15 +460,18 @@ def smart_split(
     limit: int,
     body_format: NotifyFormat,
     in_bytes: bool = False,
+    first_limit: Optional[int] = None,
 ) -> list[str]:
     """Split text within ``limit``, preferring natural boundaries.
 
     ``limit`` counts characters, or UTF-8 bytes if ``in_bytes`` is set.
+    ``first_limit`` replaces it for the first chunk, which may have less
+    room when it shares its message with a title.
 
     Priority             Boundary
     -------------------  ---------------------------------------
-    1                    Newline
-    2                    Space or tab
+    1                    Newline (or <br/> in HTML)
+    2                    Space or tab (or &nbsp;/&emsp; in HTML)
     3                    Punctuation followed by whitespace
     4                    Hard character limit
 
@@ -275,13 +482,18 @@ def smart_split(
     if not text or limit <= 0:
         return [""]
 
+    is_html = body_format is NotifyFormat.HTML
+
     result: list[str] = []
     start = 0
     length = len(text)
 
+    # The room in the current chunk, which always takes one character or more
+    room = limit if first_limit is None else max(1, first_limit)
+
     while start < length:  # pragma: no branch
         # Find the most text this chunk can hold
-        window_end = text_chunk_end(text, start, limit, in_bytes)
+        window_end = text_chunk_end(text, start, room, in_bytes)
         if window_end >= length:
             result.append(text[start:])
             break
@@ -290,8 +502,13 @@ def smart_split(
         # whitespace that opens this window would produce an empty message.
         # Only look for boundaries after the first visible character.
         visible = start
-        while visible < window_end and text[visible].isspace():
-            visible += 1
+        if is_html:
+            # Blanks may also be written as tags and entities
+            visible = HTML_BLANK_RE.match(text, start, window_end).end()
+
+        else:
+            while visible < window_end and text[visible].isspace():
+                visible += 1
 
         #
         # Priority 1: Search for newline
@@ -301,6 +518,10 @@ def smart_split(
             text.rfind("\r", visible, window_end),
         )
         split_nl = last_nl_idx + 1 if last_nl_idx != -1 else -1
+        if is_html:
+            # A line break is written as a tag
+            for match in HTML_BREAK_RE.finditer(text, visible, window_end):
+                split_nl = max(split_nl, match.end())
 
         #
         # Priority 2: Search for ending Space and/or Tab
@@ -312,6 +533,10 @@ def smart_split(
         split_space_tab = (
             last_space_tab_idx + 1 if last_space_tab_idx != -1 else -1
         )
+        if is_html:
+            # Text converted to HTML has its spaces written as entities
+            for match in HTML_SPACE_RE.finditer(text, visible, window_end):
+                split_space_tab = max(split_space_tab, match.end())
 
         #
         # Priority 3: Last punctuation + whitespace
@@ -340,7 +565,7 @@ def smart_split(
         # Conditional Content-specific adjustments
         #
         orig_split = split_at
-        if body_format is NotifyFormat.HTML:
+        if is_html:
             split_at = html_adjust(text, start, split_at)
 
             # Never cut a tag such as <a href="..."> in two
@@ -349,7 +574,9 @@ def smart_split(
         elif body_format is NotifyFormat.MARKDOWN:
             # Markdown may also contain HTML entities.
             split_at = html_adjust(text, start, split_at)
-            split_at = markdown_adjust(text, start, split_at)
+            split_at = markdown_adjust(
+                text, start, split_at, room, in_bytes, limit
+            )
 
             # Never separate an escaping backslash from the character it
             # escapes. An odd run of backslashes right before the split
@@ -364,5 +591,6 @@ def smart_split(
 
         result.append(text[start:split_at])
         start = split_at
+        room = limit
 
     return result

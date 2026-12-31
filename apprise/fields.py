@@ -47,9 +47,12 @@ from .plugins import details
 from .url import PrivacyMode, URLBase
 from .utils.parse import (
     GET_SCHEMA_RE,
+    URLDecodedStr,
     is_ipaddr,
+    is_valid_text,
     parse_bool,
     quote_path,
+    url_decode,
 )
 
 # Grant access to our Notification Manager Singleton
@@ -63,7 +66,7 @@ TEMPLATE_TOKEN_RE = re.compile(r"\{(?P<name>[^}]+)\}")
 HOST_DELIMITER_RE = re.compile(r"[:/?#@]")
 
 
-def _service(schema: Any) -> Optional[Any]:
+def find_service(schema: Any) -> Optional[Any]:
     """Return the plugin ``schema`` names, or ``None`` if unknown or off."""
     # Only a known service that is turned on can be used
     if not isinstance(schema, str) or schema.lower() not in N_MGR:
@@ -73,7 +76,7 @@ def _service(schema: Any) -> Optional[Any]:
     return plugin if plugin.enabled else None
 
 
-def _empty(value: Any) -> bool:
+def is_empty(value: Any) -> bool:
     """Return whether a value holds nothing worth keeping."""
     # Empty text and empty collections count as nothing, while 0 and
     # False are real values
@@ -84,7 +87,7 @@ def _empty(value: Any) -> bool:
     )
 
 
-def _typed(value: Any, meta: dict[str, Any]) -> Any:
+def to_field_type(value: Any, meta: dict[str, Any]) -> Any:
     """Return a value as the type its template entry describes.
 
     - Lists come back as lists; text is split on commas.
@@ -104,7 +107,7 @@ def _typed(value: Any, meta: dict[str, Any]) -> Any:
         elif isinstance(value, (str, int, float)):
             # Text is split on commas, and a single number (such as topic
             # 123) is a list of one
-            value = _as_list(value)
+            value = to_list(value)
 
         elif not isinstance(value, (list, tuple)):
             # Objects a plugin keeps for itself are not fields
@@ -112,18 +115,18 @@ def _typed(value: Any, meta: dict[str, Any]) -> Any:
 
         # Each entry is read as the list's own type
         item = {"type": kind.split(":", 1)[1] if ":" in kind else "string"}
-        found = [_typed(entry, item) for entry in value]
+        found = [to_field_type(entry, item) for entry in value]
         return [
             entry
             for entry in found
-            if not _empty(entry)
+            if not is_empty(entry)
             and not (isinstance(entry, str) and not entry.strip())
         ]
 
     if isinstance(value, (list, tuple, set)):
         # A list read for a text entry is written the way a URL writes it.
         # A set has no order of its own, so it is sorted first
-        value = _text(
+        value = to_url_text(
             sorted(value, key=str) if isinstance(value, set) else value
         )
 
@@ -138,7 +141,7 @@ def _typed(value: Any, meta: dict[str, Any]) -> Any:
         # A fraction is not a whole number, and int() would cut 8080.7 down
         # to 8080. It is passed on as text, the way a URL holds it. NaN and
         # infinity (which JSON can carry) land here too
-        return _text(value)
+        return to_url_text(value)
 
     for convert, suffix in ((int, "int"), (float, "float")):
         if kind.endswith(suffix) and not isinstance(value, bool):
@@ -152,12 +155,12 @@ def _typed(value: Any, meta: dict[str, Any]) -> Any:
             except OverflowError:
                 # A whole number too large to hold as a decimal is passed
                 # on as text, which the plugin reads the way a URL holds it
-                return _text(value)
+                return to_url_text(value)
 
     return value if isinstance(value, str) else str(value)
 
 
-def _fits(name: str, value: Any, info: dict[str, Any]) -> bool:
+def has_valid_shape(name: str, value: Any, info: dict[str, Any]) -> bool:
     """Return whether a field value has the shape its template entry allows.
 
     - A key/value option is a map of names to plain values.
@@ -169,15 +172,9 @@ def _fits(name: str, value: Any, info: dict[str, Any]) -> bool:
     def plain(entry: Any) -> bool:
         """Whether a value is text, a number or True/False."""
         if isinstance(entry, str):
-            try:
-                # Text a URL can't hold, such as half of a surrogate pair
-                # (which JSON can carry), would fail when quoted
-                entry.encode("utf-8")
-
-            except UnicodeEncodeError:
-                return False
-
-            return True
+            # Text a URL can't hold, such as half of a surrogate pair
+            # (which JSON can carry), would fail when quoted
+            return is_valid_text(entry)
 
         if isinstance(entry, int) and not isinstance(entry, bool):
             try:
@@ -199,12 +196,12 @@ def _fits(name: str, value: Any, info: dict[str, Any]) -> bool:
             for key, entry in value.items()
         )
 
-    meta = _entry(name, info)
-    targets = _alias_targets(meta)
+    meta = field_metadata(name, info)
+    targets = alias_targets(meta)
     if targets:
         # An alias takes a list when any entry it stands for is a list
         listed = any(
-            _entry(target, info).get("type", "").startswith("list")
+            field_metadata(target, info).get("type", "").startswith("list")
             for target in targets
         )
         meta = {"type": "list:string" if listed else "string"}
@@ -226,14 +223,33 @@ def _fits(name: str, value: Any, info: dict[str, Any]) -> bool:
     return plain(value)
 
 
-def _hidden(value: Any) -> Any:
+def to_plain(value: Any) -> Any:
+    """Return a value with every URLDecodedStr in it turned into a str.
+
+    A URLDecodedStr is only useful while Apprise reads a URL. Callers get a
+    normal string instead, since some tools (such as yaml.safe_dump()) refuse
+    anything else. Numbers, True/False and None are returned as they are.
+    """
+    if isinstance(value, list):
+        # Convert each entry, such as a list of targets
+        return [to_plain(entry) for entry in value]
+
+    if isinstance(value, dict):
+        # Convert the names as well as the values, such as a set of headers
+        return {to_plain(key): to_plain(entry) for key, entry in value.items()}
+
+    # Only our own type is converted; anything else is left alone
+    return str(value) if isinstance(value, URLDecodedStr) else value
+
+
+def mask_value(value: Any) -> Any:
     """Return a value with its text masked."""
     if isinstance(value, list):
-        return [_hidden(entry) for entry in value]
+        return [mask_value(entry) for entry in value]
 
     if isinstance(value, dict):
         # A key/value map keeps its keys
-        return {key: _hidden(entry) for key, entry in value.items()}
+        return {key: mask_value(entry) for key, entry in value.items()}
 
     # Numbers and on/off switches hold no secrets
     return (
@@ -255,7 +271,7 @@ def url_fields(plugin: Any, privacy: bool = False) -> dict[str, Any]:
     """
     # Read our own URL back; aliases and defaults are folded in by now
     results = plugin.parse_url(plugin.url().replace("/#", "/%23")) or {}
-    fields = _fields(type(plugin), results)
+    fields = results_to_fields(type(plugin), results)
     return hide_fields(plugin, fields) if privacy else fields
 
 
@@ -279,7 +295,7 @@ def hide_fields(plugin: Any, fields: dict[str, Any]) -> dict[str, Any]:
             shown.partition("?")[2], keep_blank_values=True
         )
     }
-    shown = (shown, URLBase.unquote(shown))
+    shown = (shown, url_decode(shown))
 
     def hide(value: Any) -> Any:
         """Return a value masked wherever the privacy URL hides it."""
@@ -295,7 +311,7 @@ def hide_fields(plugin: Any, fields: dict[str, Any]) -> dict[str, Any]:
         ):
             return value
 
-        return _hidden(value)
+        return mask_value(value)
 
     # A value is private when any token that sets it is (a private
     # channel token makes the list of targets it belongs to private)
@@ -307,12 +323,12 @@ def hide_fields(plugin: Any, fields: dict[str, Any]) -> dict[str, Any]:
 
     hidden: dict[str, Any] = {}
     for name, value in fields.items():
-        meta = _entry(name, info)
+        meta = field_metadata(name, info)
         if name == "schema":
             hidden[name] = value
 
         elif meta.get("private") or meta.get("map_to") in secret:
-            hidden[name] = _hidden(value)
+            hidden[name] = mask_value(value)
 
         elif isinstance(value, dict):
             # A value is only kept when it is shown under its own name; the
@@ -321,7 +337,7 @@ def hide_fields(plugin: Any, fields: dict[str, Any]) -> dict[str, Any]:
             hidden[name] = {
                 key: entry
                 if (f"{prefix}{key}", entry) in pairs
-                else _hidden(entry)
+                else mask_value(entry)
                 for key, entry in value.items()
             }
 
@@ -343,15 +359,15 @@ def parse_fields(url: str, privacy: bool = False) -> dict[str, Any]:
     """
     # Only a known service that is turned on can read the URL
     found = GET_SCHEMA_RE.match(url) if isinstance(url, str) else None
-    plugin = _service(found.group("schema") if found else None)
+    plugin = find_service(found.group("schema") if found else None)
     if plugin is None:
         return {}
 
     results = plugin.parse_url(url.replace("/#", "/%23")) or {}
-    return _fields(plugin, results, privacy)
+    return results_to_fields(plugin, results, privacy)
 
 
-def _fields(
+def results_to_fields(
     plugin: Any, results: dict, privacy: bool = False
 ) -> dict[str, Any]:
     """Return parse_url() results as fields named the way details() does."""
@@ -361,11 +377,6 @@ def _fields(
 
     info = details(plugin)
     tokens, args, kwargs = info["tokens"], info["args"], info["kwargs"]
-
-    # The user and password are still quoted; plugins unquote them later
-    for key in ("user", "password"):
-        if isinstance(results.get(key), str):
-            results[key] = URLBase.unquote(results[key])
 
     # Several tokens can set the same value (target_user and target_channel
     # both feed targets); the list that groups them speaks for all of them
@@ -386,7 +397,7 @@ def _fields(
         meta = tokens[name]
         value = results.get(key)
         if (
-            _empty(value)
+            is_empty(value)
             and meta["type"] == "email"
             and results.get("user")
             and results.get("host")
@@ -398,8 +409,8 @@ def _fields(
             # A lone slash is no path at all
             value = None
 
-        value = _typed(value, meta)
-        if not _empty(value):
+        value = to_field_type(value, meta)
+        if not is_empty(value):
             fields[name], entries[name] = value, meta
 
     # The values the tokens above already hold
@@ -410,8 +421,8 @@ def _fields(
         if "alias_of" in meta or name in fields or meta["map_to"] in held:
             continue
 
-        value = _typed(results.get(meta["map_to"]), meta)
-        if not _empty(value):
+        value = to_field_type(results.get(meta["map_to"]), meta)
+        if not is_empty(value):
             fields[name], entries[name] = value, meta
             held.add(meta["map_to"])
 
@@ -421,16 +432,19 @@ def _fields(
         if found:
             fields[name], entries[name] = dict(found), meta
 
+    # Hand back normal strings; URLDecodedStr is for our own use only
+    fields = {name: to_plain(value) for name, value in fields.items()}
+
     if privacy:
         # Only a value picked from a fixed list of choices is safe to show
         for name, meta in entries.items():
             if not meta.get("type", "").startswith("choice"):
-                fields[name] = _hidden(fields[name])
+                fields[name] = mask_value(fields[name])
 
     return fields
 
 
-def _text(value: Any) -> str:
+def to_url_text(value: Any) -> str:
     """Return a value as it is written in a URL, before quoting."""
     if isinstance(value, bool):
         return "yes" if value else "no"
@@ -440,12 +454,12 @@ def _text(value: Any) -> str:
         return str(int(value))
 
     if isinstance(value, (list, tuple, set)):
-        return ",".join(_text(entry) for entry in value)
+        return ",".join(to_url_text(entry) for entry in value)
 
     return str(value)
 
 
-def _alias_targets(entry: dict[str, Any]) -> tuple[str, ...]:
+def alias_targets(entry: dict[str, Any]) -> tuple[str, ...]:
     """Return the names referenced by an alias entry."""
     targets = entry.get("alias_of")
     if isinstance(targets, str):
@@ -461,7 +475,7 @@ def _alias_targets(entry: dict[str, Any]) -> tuple[str, ...]:
     return ()
 
 
-def _entry(name: str, info: dict[str, Any]) -> dict[str, Any]:
+def field_metadata(name: str, info: dict[str, Any]) -> dict[str, Any]:
     """Return a field's metadata."""
     # A name is looked up as a token first, then an argument, then a
     # key/value option; an unknown name has no metadata at all
@@ -473,7 +487,7 @@ def _entry(name: str, info: dict[str, Any]) -> dict[str, Any]:
     )
 
 
-def _parsed(
+def parse_options(
     plugin: Any, schema: str, options: list[tuple[str, Any]], url: str = ""
 ) -> dict[str, Any]:
     """Return what the plugin reads from a URL holding these options.
@@ -485,7 +499,8 @@ def _parsed(
     # would type them after the ?
     query = "&".join(
         "{}={}".format(
-            URLBase.quote(name, safe=""), URLBase.quote(_text(value), safe="")
+            URLBase.quote(name, safe=""),
+            URLBase.quote(to_url_text(value), safe=""),
         )
         for name, value in options
     )
@@ -506,7 +521,7 @@ def _parsed(
         )
 
 
-def _aliased(
+def resolve_alias(
     name: str, value: Any, plugin: Any, schema: str, info: dict[str, Any]
 ) -> dict[str, Any]:
     """Map a field value to its destination names.
@@ -514,7 +529,7 @@ def _aliased(
     - Direct fields and single aliases map without parsing.
     - The plugin parser resolves aliases with several destinations.
     """
-    targets = _alias_targets(_entry(name, info))
+    targets = alias_targets(field_metadata(name, info))
     if not targets:
         # Not an alias; the value stays under its own name
         return {name: value}
@@ -525,18 +540,18 @@ def _aliased(
 
     # An alias for several entries: let the plugin read it, then keep each
     # entry the plugin filled in
-    results = _parsed(plugin, schema, [(name, value)])
+    results = parse_options(plugin, schema, [(name, value)])
     filled = {}
     for target in targets:
-        found = results.get(_entry(target, info).get("map_to", target))
-        if not _empty(found):
+        found = results.get(field_metadata(target, info).get("map_to", target))
+        if not is_empty(found):
             filled[target] = found
 
     # When the plugin could not read it, the first entry takes the value
     return filled or {targets[0]: value}
 
 
-def _as_list(value: Any) -> list[Any]:
+def to_list(value: Any) -> list[Any]:
     """Return a value as a list of entries (text is split on commas).
 
     - A comma inside double quotes is part of its entry, so
@@ -574,7 +589,7 @@ def _as_list(value: Any) -> list[Any]:
     return [value]
 
 
-def _defaults(plugin: Any) -> dict[str, None]:
+def required_arguments(plugin: Any) -> dict[str, None]:
     """Return required constructor arguments initialized to ``None``.
 
     - A plugin may require an argument its URL always provides; giving it
@@ -606,7 +621,7 @@ def fields_to_url(fields: dict[str, Any]) -> Optional[str]:
     - Return ``None`` when the plugin rejects the values.
     """
     schema = fields.get("schema") if isinstance(fields, dict) else None
-    plugin = _service(schema)
+    plugin = find_service(schema)
     if plugin is None:
         logger.warning("Fields must name a supported schema")
         return None
@@ -618,7 +633,7 @@ def fields_to_url(fields: dict[str, Any]) -> Optional[str]:
     given = {
         name: value
         for name, value in fields.items()
-        if name != "schema" and not _empty(value)
+        if name != "schema" and not is_empty(value)
     }
     for name, value in given.items():
         if not isinstance(name, str) or (
@@ -634,7 +649,7 @@ def fields_to_url(fields: dict[str, Any]) -> Optional[str]:
             )
             return None
 
-        if not _fits(name, value, info):
+        if not has_valid_shape(name, value, info):
             logger.warning(
                 "The %s:// field %s has a value of the wrong type",
                 schema,
@@ -667,26 +682,29 @@ def fields_to_url(fields: dict[str, Any]) -> Optional[str]:
     in_path = [item for item in given.items() if item[0] not in args]
     in_query = [item for item in given.items() if item[0] in args]
     for name, value in in_path + in_query:
-        for target, part in _aliased(
+        for target, part in resolve_alias(
             name, value, plugin, schema, info
         ).items():
-            entry = _entry(target, info)
+            entry = field_metadata(target, info)
             key = entry.get("map_to", target)
             if name not in kwargs or name in args:
                 # Give the plugin the type its entry declares, the way
                 # parse_url() would: text for text and True/False for a
                 # switch (a form may send "no", or a number for text)
-                part = _typed(part, entry)
+                part = to_field_type(part, entry)
 
             else:
                 # Each key/value option is text, the way a URL writes it
                 # (False is written no, and 15.0 is written 15)
-                part = {option: _text(text) for option, text in part.items()}
+                part = {
+                    option: to_url_text(text) for option, text in part.items()
+                }
 
             if key in ("user", "password") and isinstance(part, str):
-                # The user and password are given as typed (see _fields()),
-                # but the plugin unquotes them as it would from a URL, so
-                # they are quoted here; a literal p%2F then stays p%2F
+                # The user and password are given as typed (see
+                # results_to_fields()), but the plugin unquotes them as it
+                # would from a URL, so they are quoted here; a literal p%2F
+                # then stays p%2F
                 part = URLBase.quote(part, safe="")
 
             elif key == "host" and isinstance(part, str):
@@ -705,9 +723,7 @@ def fields_to_url(fields: dict[str, Any]) -> Optional[str]:
                 # check it themselves.  Only text that would change the URL
                 # is refused.  A service that needs a real hostname refuses
                 # anything else when its URL is read back below
-                if not ipv6 and HOST_DELIMITER_RE.search(
-                    URLBase.unquote(part)
-                ):
+                if not ipv6 and HOST_DELIMITER_RE.search(url_decode(part)):
                     # Text such as example.org/hook or a@example.org would
                     # spill into the path, query or login of the URL the
                     # plugin writes. The plugin unquotes its host, so %2F
@@ -741,7 +757,7 @@ def fields_to_url(fields: dict[str, Any]) -> Optional[str]:
             if key in lists:
                 # Each entry is given as text, the way a URL path holds it
                 # (a topic number such as 123 would otherwise be dropped)
-                texts = [_text(item) for item in _as_list(part)]
+                texts = [to_url_text(item) for item in to_list(part)]
 
                 prefix = entry.get("prefix")
                 if prefix and not entry.get("type", "").startswith("list"):
@@ -774,13 +790,13 @@ def fields_to_url(fields: dict[str, Any]) -> Optional[str]:
         if len(options) > 1:
             # Several options make up this one value; the plugin puts them
             # together the way it does when reading a URL
-            found = _parsed(plugin, schema, options).get(key)
-            if not _empty(found):
+            found = parse_options(plugin, schema, options).get(key)
+            if not is_empty(found):
                 # A list keeps its path values ahead of what the plugin
                 # read from the query, just as a URL holds them
                 arguments[key] = (
                     from_path.get(key, [])
-                    + [_text(item) for item in _as_list(found)]
+                    + [to_url_text(item) for item in to_list(found)]
                     if key in lists
                     else found
                 )
@@ -801,7 +817,7 @@ def fields_to_url(fields: dict[str, Any]) -> Optional[str]:
     )
 
     # Arguments the plugin can't do without, but nobody filled in
-    for name, empty in _defaults(plugin).items():
+    for name, empty in required_arguments(plugin).items():
         arguments.setdefault(name, empty)
 
     # Keep validation quiet, and keep anything Apprise would store in
@@ -825,14 +841,14 @@ def fields_to_url(fields: dict[str, Any]) -> Optional[str]:
             # there is kept, unless a field already gives it
             found = {}
             if aliases and implied:
-                read = before = _parsed(plugin, schema, [], url)
+                read = before = parse_options(plugin, schema, [], url)
                 for option in aliases:
-                    after = _parsed(plugin, schema, [option], url)
+                    after = parse_options(plugin, schema, [option], url)
                     found.update(
                         {
                             key: after[key]
                             for key in implied
-                            if not _empty(after.get(key))
+                            if not is_empty(after.get(key))
                             and after[key] != before.get(key)
                         }
                     )
@@ -881,7 +897,7 @@ def missing_fields(fields: dict[str, Any]) -> list[str]:
     """
     # Only a known service that is turned on can be filled in
     schema = fields.get("schema") if isinstance(fields, dict) else None
-    plugin = _service(schema)
+    plugin = find_service(schema)
     if plugin is None:
         return []
 
@@ -899,8 +915,8 @@ def missing_fields(fields: dict[str, Any]) -> list[str]:
         if (
             name == "schema"
             or not isinstance(name, str)
-            or _empty(value)
-            or not _fits(name, value, info)
+            or is_empty(value)
+            or not has_valid_shape(name, value, info)
         ):
             # Nothing to fill in, not a field name at all, or a value that
             # fields_to_url() would refuse (such as a list inside a list)
@@ -912,12 +928,12 @@ def missing_fields(fields: dict[str, Any]) -> list[str]:
 
         if name in info["args"]:
             # An alias sets the option it stands for
-            for target in _alias_targets(info["args"][name]) or (name,):
-                chosen[target] = _text(value).lower()
+            for target in alias_targets(info["args"][name]) or (name,):
+                chosen[target] = to_url_text(value).lower()
 
         # An alias fills in the value it stands for
-        for target in _aliased(name, value, plugin, schema, info):
-            given.add(_entry(target, info).get("map_to", target))
+        for target in resolve_alias(name, value, plugin, schema, info):
+            given.add(field_metadata(target, info).get("map_to", target))
 
     # The fields of each template, so a template can be compared with others
     slots = [

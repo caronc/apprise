@@ -61,10 +61,10 @@
 Apprise is a Python package that simplifies access to many popular \
 notification services. It supports sending alerts to platforms such as: \
 \
-`46elks`, `800.com`, `AfricasTalking`, `Amonit`, `AMQP`, \
+`46elks`, `800.com`, `Adafruit IO`, `AfricasTalking`, `Amonit`, `AMQP`, \
 `anypush`, `Apprise API`, `APRS`, `ArabyBot`, \
 `AWS End User Messaging Social`, `AWS SES`, `AWS SNS`, `Bale`, \
-`Azure Communication Services`, `Bark`, \
+`Azure Communication Services`, `Bark`, `Beepo`, \
 `Better Stack`, `Blink(1)`, `BlueSky`, \
 `Brevo`, `Burst SMS`, `BulkSMS`, `BulkVS`, `CallMeBot`, \
 `CallMeMCP`, \
@@ -73,8 +73,8 @@ notification services. It supports sending alerts to platforms such as: \
 `Dot. (Quote/0)`, `E-Mail`, `EasySendSMS`, `EchoNotify`, `Emby`, \
 `Evolution API`, `Exotel`, \
 `Faraz SMS`, `FCM`, `Feishu`, `FireHydrant`, `Flock`, `Flowtriq`, `Fluxer`, \
-`Free Mobile`, `GitHub`, `GoAlert`, `Google Chat`, `Gorush`, `Gotify`, \
-`Groundmail`, `GroupMe`, \
+`Free Mobile`, `GatewayAPI`, `GitHub`, `GoAlert`, `Google Chat`, `Gorush`, \
+`Gotify`, `Groundmail`, `GroupMe`, \
 `Growl`, `Guilded`, `Gupshup`, `Home Assistant`, `hook2push`, \
 `httpSMS`, \
 `HumHub`, `IBM Notifier`, \
@@ -92,7 +92,8 @@ notification services. It supports sending alerts to platforms such as: \
 `Notifly`, `Notify!`, `Notifyre`, `Nowlark`, \
 `ntfy`, `Octopush`, `Office365`, `OneBot`, `OneSignal`, \
 `Opsgenie`, `OpsiMate`, `Opush`, `PagerDuty`, \
-`PagerTree`, `ParsePlatform`, `Pinglet`, `Pingram`, `Plivo`, `Prowl`, \
+`PagerTree`, `ParsePlatform`, `pingaling`, `Pinglet`, `Pingram`, \
+`Plivo`, `Prowl`, \
 `Postmark`, `Pushalot`, `PushBullet`, \
 `Pushjet`, `PushMe`, `Pushover`, `Pushplus`, `PushSafer`, `PushWard`, \
 `Pushy`, `PushDeer`, \
@@ -105,9 +106,9 @@ notification services. It supports sending alerts to platforms such as: \
 `SMTP2Go`, \
 `Sparetext`, `SparkPost`, `Splunk`, `Spike`, `Spug Push`, `Squadcast`, \
 `Stackfield`, `Stoat`, `Super Toasty`, \
-`Streamlabs`, `Stride`, `swiftDialog`, \
-`Synology Chat`, `Syslog`, `Taskade`, `TeamPager`, `Techulus Push`, \
-`Telegram`, \
+`Streamlabs`, `Stride`, `SupaBird`, \
+`swiftDialog`, `Synology Chat`, `Syslog`, `Taskade`, `TeamPager`, \
+`Techulus Push`, `Telegram`, \
 `Telesign`, `Telnyx`, `Teltonika`, `textbee`, \
 `Threema Gateway`, `Todoist Comms`, `Trigv`, `Twilio`, `Twitter`, \
 `Twist`, `Unlimited Messaging`, `Vapid`, \
@@ -118,7 +119,7 @@ notification services. It supports sending alerts to platforms such as: \
 `Zoom`, and `Zulip`.}
 
 Name:           python-%{pypi_name}
-Version:        2.4.0
+Version:        2.5.0
 Release:        1%{?dist}
 Summary:        A simple wrapper to many popular notification services used today
 License:        BSD-2-Clause
@@ -319,6 +320,9 @@ LANG=C.UTF-8 PYTHONPATH=%{buildroot}%{python3_sitelib}:%{_builddir}/%{name}-%{ve
 %{python3_sitelib}/%{pypi_name}/__pycache__/cli*.py?
 
 %changelog
+* Wed Dec 30 2026 Chris Caron <lead2gold@gmail.com> - 2.5.0-1
+- Updated to v2.5.0
+
 * Sat Dec  5 2026 Chris Caron <lead2gold@gmail.com> - 2.4.0-1
 - Updated to v2.4.0
 

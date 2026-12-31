@@ -41,6 +41,7 @@ import requests
 from ..common import NotifyImageSize, NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..url import PrivacyMode
 from ..utils.parse import parse_bool, validate_regex
 from .base import NotifyBase
 
@@ -298,22 +299,14 @@ class NotifyRyver(NotifyBase):
             "mode": self.mode,
         }
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        # Determine if there is a botname present
-        botname = ""
-        if self.user:
-            botname = "{botname}@".format(
-                botname=NotifyRyver.quote(self.user, safe=""),
-            )
-
-        return "{schema}://{botname}{organization}/{token}/?{params}".format(
-            schema=self.secure_protocol,
-            botname=botname,
-            organization=NotifyRyver.quote(self.organization, safe=""),
-            token=self.pprint(self.token, privacy, safe=""),
-            params=NotifyRyver.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.user,
+            host=self.organization,
+            targets=self.token,
+            target_privacy=PrivacyMode.Outer,
+            params=params,
+            privacy=privacy,
         )
 
     @staticmethod
@@ -327,7 +320,7 @@ class NotifyRyver(NotifyBase):
             return results
 
         # The first token is stored in the hostname
-        results["organization"] = NotifyRyver.unquote(results["host"])
+        results["organization"] = results["host"]
 
         # Now fetch the remaining tokens
         try:

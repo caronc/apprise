@@ -476,9 +476,9 @@ def test_plugin_amqp_url_round_trip(amqp_stub):
 
 def test_plugin_amqp_url_details(amqp_stub):
     """NotifyAMQP() builds its URL and identity as expected."""
-    # Default ports are left out
+    # A port is written when there is one
     obj = Apprise.instantiate("amqps://user:pass@localhost:5671/q")
-    assert obj.url().startswith("amqps://user:pass@localhost/q?")
+    assert obj.url().startswith("amqps://user:pass@localhost:5671/q/?")
     assert (
         obj.url_identifier
         == Apprise.instantiate("amqps://user:pass@localhost/q").url_identifier
@@ -493,8 +493,8 @@ def test_plugin_amqp_url_details(amqp_stub):
         "amqp://localhost/plain?ver=1&to=/queues/a,back\\slash"
     )
     url = obj.url()
-    assert url.startswith("amqp://localhost/plain?")
-    assert "to=%2Fqueues%2Fa%2Cback%5Cslash" in url
+    assert url.startswith("amqp://localhost/plain/?")
+    assert "to=/queues/a%2Cback%5Cslash" in url
 
     # Identity changes with the things that pick a connection
     base = Apprise.instantiate("amqp://localhost/q")

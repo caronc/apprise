@@ -36,6 +36,7 @@ from .. import exception
 from ..common import ContentLocation
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..utils.parse import url_decode
 from .base import AttachBase
 
 
@@ -54,12 +55,12 @@ class AttachMemory(AttachBase):
 
     def __init__(
         self,
-        content=None,
-        name=None,
-        mimetype=None,
-        encoding="utf-8",
-        **kwargs,
-    ):
+        content: Optional[Union[str, bytes, bytearray, memoryview]] = None,
+        name: Optional[str] = None,
+        mimetype: Optional[str] = None,
+        encoding: str = "utf-8",
+        **kwargs: Any,
+    ) -> None:
         """Initialize Memory Based Attachment Object."""
         # Create our BytesIO object
         self._data = io.BytesIO()
@@ -77,14 +78,38 @@ class AttachMemory(AttachBase):
                 # Generate a unique filename
                 name = str(uuid.uuid4()) + ".txt"
 
+        elif isinstance(content, (bytearray, memoryview)):
+            try:
+                # Look at the data without copying it
+                view = memoryview(content)
+
+            except ValueError as e:
+                # The caller already released their memoryview
+                raise AppriseImproperlyConfigured(
+                    "Provided content for memory attachment is invalid"
+                ) from e
+
+            # Our view is released when this block ends
+            with view:
+                # Refuse content that is too large before copying it
+                if 0 < self.max_file_size < view.nbytes:
+                    raise AppriseImproperlyConfigured(
+                        "Provided content for memory attachment is too large"
+                    )
+
+                # Take our own copy so the attachment stays the same if the
+                # caller changes their data afterwards
+                content = view.tobytes()
+
         elif not isinstance(content, bytes):
             raise AppriseImproperlyConfigured(
                 "Provided content for memory attachment is invalid"
             )
 
-        # Store our content
+        # Store our content.  Python normally shares the bytes a BytesIO is
+        # created with, where writing them to it would make another copy.
         if content:
-            self._data.write(content)
+            self._data = io.BytesIO(content)
 
         if mimetype is None:
             # Default mimetype
@@ -121,8 +146,11 @@ class AttachMemory(AttachBase):
         """Support with clause."""
         if len(self):
             # Return our own copy so services sending in parallel never
-            # share one read position
-            return self.open()
+            # share one read position.  It is closed when the block ends.
+            return super().__enter__()
+
+        # What is written has to stay, so there is nothing to close afterwards
+        self.remember_entered(None)
 
         # Return our object
         self._data.seek(0, 0)
@@ -201,7 +229,7 @@ class AttachMemory(AttachBase):
             if match:
                 # Store our filename only (ignore any defined paths)
                 results["name"] = os.path.basename(
-                    AttachMemory.unquote(match.group("path"))
+                    url_decode(match.group("path"))
                 )
         return results
 
@@ -214,9 +242,11 @@ class AttachMemory(AttachBase):
 
         return self._name
 
-    def __len__(self):
-        """Returns the size of he memory attachment."""
-        return self._data.getbuffer().nbytes
+    def __len__(self) -> int:
+        """Returns the size of the memory attachment."""
+        # getbuffer() can copy the content when a handle is open, which
+        # getvalue() normally avoids
+        return len(self._data.getvalue())
 
     def __bool__(self):
         """Allows the Apprise object to be wrapped in an based 'if statement'.

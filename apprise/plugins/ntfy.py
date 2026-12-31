@@ -34,6 +34,7 @@
 #   ntfy://ntfy.local.domain/my-topic
 #   ntfys://ntfy.local.domain:8080/my-topic
 #   ntfy://ntfy.local.domain/?priority=max
+from base64 import b64encode
 from json import dumps, loads
 from os.path import basename
 import re
@@ -41,18 +42,18 @@ from urllib.parse import quote
 
 import requests
 
-from ..attachment.base import AttachBase
-from ..attachment.memory import AttachMemory
-from ..common import NotifyFormat, NotifyImageSize, NotifyType
+from ..common import NotifyFormat, NotifyImageSize, NotifyType, OverflowMode
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
-from ..utils.format import text_size
 from ..utils.parse import (
+    URL_ENCODED_PATH_SAFE_CHARS,
     is_hostname,
     parse_bool,
     parse_list,
+    url_decode,
     validate_regex,
 )
+from ..utils.urlfilter import INVALID_PERCENT_ESCAPE
 from .base import NotifyBase
 
 
@@ -74,6 +75,15 @@ NTFY_MODES = (
 # A Simple regular expression used to auto detect Auth mode if it isn't
 # otherwise specified:
 NTFY_AUTH_DETECT_RE = re.compile(r"tk_[^ \t]+", re.IGNORECASE)
+
+# Finds text already encoded for a header, such as =?UTF-8?B?w6k=?=
+# See https://www.rfc-editor.org/rfc/rfc2047#section-2
+#
+# Only the character sets ntfy can read are listed. It gives up on the whole
+# header when it finds another one, so those are treated as plain text.
+NTFY_ENCODED_RE = re.compile(
+    r"(=\?(?:utf-8|iso-8859-1|us-ascii)\?[BQ]\?[!->@-~]*\?=)", re.IGNORECASE
+)
 
 
 class NtfyAuth:
@@ -166,8 +176,8 @@ class NotifyNtfy(NotifyBase):
     # Support attachments
     attachment_support = True
 
-    # Maximum title length
-    title_maxlen = 200
+    # Maximum title length; ntfy refuses a longer one
+    title_maxlen = 1024
 
     # Maximum body length; ntfy turns a longer message into an attachment, or
     # refuses it when the server does not accept attachments
@@ -180,13 +190,8 @@ class NotifyNtfy(NotifyBase):
     # ntfy counts the title and message in bytes
     maxlen_in_bytes = True
 
-    # Message size calculates title and body together
-    overflow_amalgamate_title = True
-
-    # Defines the number of bytes our JSON object can not exceed in size or we
-    # know the upstream server will reject it.  We convert these into
-    # attachments
-    ntfy_json_upstream_size_limit = 8000
+    # Send a longer message as a file by default, so it is not refused
+    overflow_mode = OverflowMode.ATTACH
 
     # Allows the user to specify the NotifyImageSize object
     image_size = NotifyImageSize.XY_256
@@ -246,7 +251,7 @@ class NotifyNtfy(NotifyBase):
                 "regex": (r"^[a-z0-9_-]{1,64}$", "i"),
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Topics"),
                 "type": "list:string",
                 "required": True,
             },
@@ -389,16 +394,7 @@ class NotifyNtfy(NotifyBase):
         self.filename = filename
 
         # A clickthrough option for notifications
-        # Support Internationalized URLs
-        self.click = (
-            None
-            if not isinstance(click, str)
-            else (
-                click
-                if not any(ord(char) > 127 for char in click)
-                else quote(click, safe=":/?&=[]")
-            )
-        )
+        self.click = click if isinstance(click, str) else None
 
         # Time delay for notifications (various string formats)
         self.delay = delay
@@ -476,6 +472,10 @@ class NotifyNtfy(NotifyBase):
         else:
             image_url = None
 
+        # A split message carries the attach= URL on its first piece only, the
+        # same as any other attachment
+        link = bool(self.attach) and not kwargs.get("index")
+
         # Create a copy of the topics
         topics = list(self.topics)
         while len(topics) > 0:
@@ -541,10 +541,23 @@ class NotifyNtfy(NotifyBase):
                     # Leave this topic unmarked so a retry tries again
                     continue
 
+                if link:
+                    # ntfy accepts one attachment per message, so the attach=
+                    # URL is sent in a message of its own
+                    okay, _response = self._send(topic, image_url=image_url)
+                    if not okay:
+                        # Mark our failure, but continue to move on
+                        has_error = True
+                        continue
+
             else:
                 # Send our Notification Message
                 okay, _response = self._send(
-                    topic, body=body, title=title, image_url=image_url
+                    topic,
+                    body=body,
+                    title=title,
+                    image_url=image_url,
+                    link=link,
                 )
                 if not okay:
                     # Mark our failure, but contiue to move on
@@ -563,9 +576,13 @@ class NotifyNtfy(NotifyBase):
         title=None,
         attach=None,
         image_url=None,
+        link=True,
         **kwargs,
     ):
-        """Wrapper to the requests (post) object."""
+        """Wrapper to the requests (post) object.
+
+        Set ``link`` to False to leave out the attach= URL.
+        """
 
         # Prepare our headers
         headers = {
@@ -603,13 +620,15 @@ class NotifyNtfy(NotifyBase):
             if isinstance(self.port, int):
                 notify_url += f":{self.port}"
 
-        if not attach:
+        # Only look at whether we were given an attachment. Asking it if its
+        # content is still there could change the answer part way through.
+        if attach is None:
             headers["Content-Type"] = "application/json"
 
             data["topic"] = topic
             virt_payload = data
 
-            if self.attach:
+            if self.attach and link:
                 virt_payload["attach"] = self.attach
 
                 if self.filename:
@@ -623,17 +642,39 @@ class NotifyNtfy(NotifyBase):
             # Prepare our Header
             virt_payload["filename"] = attach.name
 
-            with attach as fp:
-                data = fp.read()
+            try:
+                with attach as fp:
+                    data = fp.read()
+
+            except OSError as e:
+                # The file was removed, or could not be retrieved again
+                self.logger.warning(
+                    "Could not read ntfy attachment"
+                    f" {attach.url(privacy=True)}."
+                )
+                self.logger.debug(f"I/O Exception: {e!s}")
+                return False, None
 
         if image_url:
-            headers["X-Icon"] = image_url
+            # The address may hold letters from any language
+            headers["X-Icon"] = self.http_header_encode(
+                image_url, keep_encoded=True
+            )
 
-        if title:
+        if title and attach is None:
             virt_payload["title"] = title
 
-        if body:
+        elif title:
+            # A file's other details go in the URL, which servers often log,
+            # so the title is sent as a header instead
+            headers["X-Title"] = self.http_header_encode(title)
+
+        if body and attach is None:
             virt_payload["message"] = body
+
+        elif body:
+            # Keep the message out of access logs that record request URLs.
+            headers["X-Message"] = self.http_header_encode(body)
 
         if self.notify_format == NotifyFormat.MARKDOWN:
             # Support Markdown
@@ -643,19 +684,37 @@ class NotifyNtfy(NotifyBase):
             headers["X-Priority"] = self.priority
 
         if self.delay is not None:
-            headers["X-Delay"] = self.delay
+            # The delay may be written in any language
+            headers["X-Delay"] = self.http_header_encode(
+                self.delay, keep_encoded=True
+            )
 
         if self.click is not None:
-            headers["X-Click"] = quote(self.click, safe=":/?@&=#")
+            # Support Internationalized URLs
+            # Escapes already in the link (such as %20) are kept as they are.
+            # A % that is not part of an escape is sent as %25.
+            headers["X-Click"] = quote(
+                INVALID_PERCENT_ESCAPE.sub("%25", self.click),
+                safe=URL_ENCODED_PATH_SAFE_CHARS + "?#[],;",
+            )
 
         if self.email is not None:
-            headers["X-Email"] = self.email
+            # The address may hold letters from any language
+            headers["X-Email"] = self.http_header_encode(
+                self.email, keep_encoded=True
+            )
 
         if self.__tags:
-            headers["X-Tags"] = ",".join(self.__tags)
+            # Tags may be written in any language
+            headers["X-Tags"] = self.http_header_encode(
+                ",".join(self.__tags), keep_encoded=True
+            )
 
         if self.__actions:
-            headers["X-Actions"] = self.__actions
+            # Button labels and links may be written in any language
+            headers["X-Actions"] = self.http_header_encode(
+                self.__actions, keep_encoded=True
+            )
 
         self.logger.debug(
             "ntfy POST URL:"
@@ -665,46 +724,11 @@ class NotifyNtfy(NotifyBase):
         # Default response type
         response = None
 
-        if not attach:
-            data = dumps(virt_payload)
-            if (
-                len(data) > self.ntfy_json_upstream_size_limit
-                and text_size(body or "", True) <= self.body_maxlen
-            ):
-                # The message fits, but writing its letters as \uXXXX made
-                # the JSON too big. Send the letters as they are instead.
-                data = dumps(virt_payload, ensure_ascii=False).encode(
-                    "utf-8", "replace"
-                )
-
-            if len(data) > self.ntfy_json_upstream_size_limit:
-                # Convert to an attachment
-
-                if self.notify_format == NotifyFormat.MARKDOWN:
-                    mimetype = "text/markdown"
-
-                elif self.notify_format == NotifyFormat.TEXT:
-                    mimetype = "text/plain"
-
-                else:  # self.notify_format == NotifyFormat.HTML:
-                    mimetype = "text/html"
-
-                attach = AttachMemory(
-                    mimetype=mimetype,
-                    content="{title}{body}".format(
-                        title=title + "\n" if title else "", body=body
-                    ),
-                )
-
-                # Recursively send the message body as an attachment instead
-                return self._send(
-                    topic=topic,
-                    body="",
-                    title="",
-                    attach=attach,
-                    image_url=image_url,
-                    **kwargs,
-                )
+        if attach is None:
+            # ntfy also limits the size of the whole JSON. Send letters as they
+            # are, since writing them as \uXXXX could push a message that fits
+            # over that limit.
+            data = dumps(data, ensure_ascii=False).encode("utf-8", "replace")
 
         self.logger.debug(f"ntfy Payload: {virt_payload!s}")
         self.logger.debug(f"ntfy Headers: {headers!s}")
@@ -738,10 +762,11 @@ class NotifyNtfy(NotifyBase):
                     status_str = response.get("error", status_str)
                     status_code = int(response.get("code", status_code))
 
-                except (AttributeError, TypeError, ValueError):
+                except (AttributeError, RecursionError, TypeError, ValueError):
                     # ValueError = r.content is Unparsable
                     # TypeError = r.content is None
                     # AttributeError = r is None
+                    # RecursionError = r.content is nested too deeply
 
                     # We could not parse JSON response.
                     # We will just use the status we already have.
@@ -780,16 +805,50 @@ class NotifyNtfy(NotifyBase):
             self.logger.debug(f"Socket Exception: {e!s}")
 
         except OSError as e:
+            # The message and its attach= URL can be private, so they are only
+            # shown when debugging
             self.logger.warning(
-                "An I/O error occurred while handling {}.".format(
-                    attach.name
-                    if isinstance(attach, AttachBase)
-                    else virt_payload
-                )
+                "An I/O error occurred while sending to ntfy topic '%s'.",
+                topic,
             )
             self.logger.debug(f"I/O Exception: {e!s}")
 
         return False, response
+
+    @staticmethod
+    def http_header_encode(text: str, keep_encoded: bool = False) -> str:
+        """Return text in a form that is safe to send as a header.
+
+        Plain English text is left as it is. Anything else is encoded in a
+        way ntfy can read: https://docs.ntfy.sh/publish/
+
+        Set ``keep_encoded`` to leave text that is already encoded alone.
+        """
+        # YAML can give a number or a yes/no value in place of text
+        text = str(text).strip()
+
+        # Separate what is already encoded from the plain text around it
+        parts = NTFY_ENCODED_RE.split(text) if keep_encoded else [text]
+
+        result = ""
+        for index, part in enumerate(parts):
+            # Every second part is one that was already encoded
+            if index % 2 or (
+                part.isascii()
+                and part.isprintable()
+                # ntfy takes =? as the start of encoded text, so plain text
+                # with it is encoded to be shown exactly as it was typed
+                and "=?" not in part
+            ):
+                result += part
+                continue
+
+            # Spaces are encoded with the text, since ntfy drops those found
+            # between two encoded parts
+            encoded = b64encode(part.encode("utf-8", "replace"))
+            result += "=?UTF-8?B?{}?=".format(encoded.decode("ascii"))
+
+        return result
 
     @property
     def request_rate_per_sec(self) -> float:
@@ -837,8 +896,6 @@ class NotifyNtfy(NotifyBase):
     def url(self, privacy=False, *args, **kwargs):
         """Returns the URL built dynamically based on specified arguments."""
 
-        default_port = 443 if self.secure else 80
-
         params = {
             "priority": self.priority,
             "mode": self.mode,
@@ -871,43 +928,27 @@ class NotifyNtfy(NotifyBase):
         if self.__actions:
             params["actions"] = self.__actions
 
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
         # Determine Authentication
-        auth = ""
+        user, password = "", None
         if self.auth == NtfyAuth.BASIC:
-            auth = self.url_auth(privacy)
+            user, password = self.user or "", self.password
 
         elif self.token:  # NtfyAuth.TOKEN also
-            auth = "{token}@".format(
-                token=self.pprint(self.token, privacy, safe=""),
-            )
+            user = self.pprint(self.token, privacy, quote=False)
 
-        if self.mode == NtfyMode.PRIVATE:
-            return "{schema}://{auth}{host}{port}/{targets}?{params}".format(
-                schema=self.secure_protocol if self.secure else self.protocol,
-                auth=auth,
-                host=self.host,
-                port=(
-                    ""
-                    if self.port is None or self.port == default_port
-                    else f":{self.port}"
-                ),
-                targets="/".join(
-                    [NotifyNtfy.quote(x, safe="") for x in self.topics]
-                ),
-                params=NotifyNtfy.urlencode(params),
-            )
+        private = self.mode == NtfyMode.PRIVATE
 
-        else:  # Cloud mode
-            return "{schema}://{auth}{targets}?{params}".format(
-                schema=self.secure_protocol,
-                auth=auth,
-                targets="/".join(
-                    [NotifyNtfy.quote(x, safe="") for x in self.topics]
-                ),
-                params=NotifyNtfy.urlencode(params),
-            )
+        # Return our constructed URL
+        return self.construct_url(
+            schema=None if private else self.secure_protocol,
+            user=user,
+            password=password,
+            # The first topic takes the place of the host in cloud mode
+            host=None if private else "",
+            targets=self.topics,
+            params=params,
+            privacy=privacy,
+        )
 
     def __len__(self):
         """Returns the number of targets associated with this notification."""
@@ -924,35 +965,36 @@ class NotifyNtfy(NotifyBase):
 
         # Set our priority
         if "priority" in results["qsd"] and len(results["qsd"]["priority"]):
-            results["priority"] = NotifyNtfy.unquote(
-                results["qsd"]["priority"]
-            )
+            results["priority"] = results["qsd"]["priority"]
 
         if "attach" in results["qsd"] and len(results["qsd"]["attach"]):
-            results["attach"] = NotifyNtfy.unquote(results["qsd"]["attach"])
+            results["attach"] = results["qsd"]["attach"]
             results_ = NotifyBase.parse_url(results["attach"])
             if results_:
                 # Use the last element of the attachment path as our
-                # filename.
+                # filename.  The path is percent-encoded, so decode it
+                # to get the name a person would recognize.
                 results["filename"] = (
-                    basename(results_["fullpath"] or "") or None
+                    basename(url_decode(results_["fullpath"])) or None
                 )
 
             if "filename" in results["qsd"] and len(
                 results["qsd"]["filename"]
             ):
-                results["filename"] = basename(
-                    NotifyNtfy.unquote(results["qsd"]["filename"])
+                results["filename"] = (
+                    basename(results["qsd"]["filename"])
+                    # Not set when the attachment is not a web address
+                    or results.get("filename")
                 )
 
         if "click" in results["qsd"] and len(results["qsd"]["click"]):
-            results["click"] = NotifyNtfy.unquote(results["qsd"]["click"])
+            results["click"] = results["qsd"]["click"]
 
         if "delay" in results["qsd"] and len(results["qsd"]["delay"]):
-            results["delay"] = NotifyNtfy.unquote(results["qsd"]["delay"])
+            results["delay"] = results["qsd"]["delay"]
 
         if "email" in results["qsd"] and len(results["qsd"]["email"]):
-            results["email"] = NotifyNtfy.unquote(results["qsd"]["email"])
+            results["email"] = results["qsd"]["email"]
 
         # Support both 'xtags' (canonical) and legacy 'tags'.
         # Storing as 'xtags' prevents the config/base parser from
@@ -967,10 +1009,10 @@ class NotifyNtfy(NotifyBase):
             results["qsd"].get("xtags") or results["qsd"].get("tags") or ""
         )
         if raw_xtags:
-            results["xtags"] = parse_list(NotifyNtfy.unquote(raw_xtags))
+            results["xtags"] = parse_list(raw_xtags)
 
         if "actions" in results["qsd"] and len(results["qsd"]["actions"]):
-            results["actions"] = NotifyNtfy.unquote(results["qsd"]["actions"])
+            results["actions"] = results["qsd"]["actions"]
 
         # Boolean to include an image or not
         results["include_image"] = parse_bool(
@@ -981,9 +1023,7 @@ class NotifyNtfy(NotifyBase):
 
         # Extract avatar url if it was specified
         if "avatar_url" in results["qsd"]:
-            results["avatar_url"] = NotifyNtfy.unquote(
-                results["qsd"]["avatar_url"]
-            )
+            results["avatar_url"] = results["qsd"]["avatar_url"]
 
         # Acquire our targets/topics
         results["targets"] = NotifyNtfy.split_path(results["fullpath"])
@@ -997,19 +1037,17 @@ class NotifyNtfy(NotifyBase):
 
         # The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifyNtfy.parse_list(results["qsd"]["to"])
+            results["targets"] += parse_list(results["qsd"]["to"])
 
         # Token Specified
         if "token" in results["qsd"] and len(results["qsd"]["token"]):
             # Token presumed to be the one in use
             results["auth"] = NtfyAuth.TOKEN
-            results["token"] = NotifyNtfy.unquote(results["qsd"]["token"])
+            results["token"] = results["qsd"]["token"]
 
         # Auth override
         if "auth" in results["qsd"] and results["qsd"]["auth"]:
-            results["auth"] = NotifyNtfy.unquote(
-                results["qsd"]["auth"].strip().lower()
-            )
+            results["auth"] = results["qsd"]["auth"].strip().lower()
 
         if (
             not results.get("auth")
@@ -1032,19 +1070,17 @@ class NotifyNtfy(NotifyBase):
             # written as is not kept as well (it would read twice)
             if results["user"] and not results["password"]:
                 # Make sure we properly set our token
-                results["token"] = NotifyNtfy.unquote(results["user"])
+                results["token"] = results["user"]
                 results["user"] = None
 
             elif results["password"]:
                 # Make sure we properly set our token
-                results["token"] = NotifyNtfy.unquote(results["password"])
+                results["token"] = results["password"]
                 results["password"] = None
 
         # Mode override
         if "mode" in results["qsd"] and results["qsd"]["mode"]:
-            results["mode"] = NotifyNtfy.unquote(
-                results["qsd"]["mode"].strip().lower()
-            )
+            results["mode"] = results["qsd"]["mode"].strip().lower()
 
         else:
             # We can try to detect the mode based on the validity of the

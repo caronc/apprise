@@ -55,8 +55,8 @@ from ...common import (
 from ...conversion import html_to_text, markdown_to_html
 from ...exception import AppriseImproperlyConfigured, ApprisePluginException
 from ...locale import gettext_lazy as _
-from ...url import PrivacyMode
 from ...utils.http import is_secure_http_url, read_bounded_response
+from ...utils.json import requests_json_payload
 from ...utils.parse import (
     is_hostname,
     parse_bool,
@@ -2067,7 +2067,7 @@ class NotifyMatrix(NotifyBase):
                 url += MATRIX_V2_MEDIA_PATH + path
 
             params.update({"filename": attachment.name})
-            with open(attachment.path, "rb") as fp:
+            with attachment.open() as fp:
                 payload = fp.read()
 
             # Update our content type
@@ -3215,7 +3215,7 @@ class NotifyMatrix(NotifyBase):
         """
         # Read file bytes
         try:
-            with open(attachment.path, "rb") as fh:
+            with attachment.open() as fh:
                 file_data = fh.read()
         except OSError as e:
             self.logger.warning(
@@ -3280,10 +3280,8 @@ class NotifyMatrix(NotifyBase):
             self.logger.debug(f"Socket Exception: {e!s}")
             return False
 
-        try:
-            upload_resp = loads(r.content)
-        except Exception:
-            upload_resp = {}
+        # Extract JSON Payload
+        upload_resp = requests_json_payload(r)
 
         self.logger.debug(
             "Matrix E2EE: upload response HTTP %d body=%r.",
@@ -3565,55 +3563,28 @@ class NotifyMatrix(NotifyBase):
         if self.autoverify:
             params["autoverify"] = "yes"
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
+        # Determine Authentication
+        user, password, host = self.user, self.password, self.host
+        if self.mode == MatrixWebhookMode.T2BOT:
+            # The user is the display name of the message; the token is our
+            # hostname
+            password = None
+            host = self.pprint(self.access_token, privacy, quote=False)
 
-        auth = ""
-        if self.mode != MatrixWebhookMode.T2BOT:
-            # Determine Authentication
-            if self.user and self.password:
-                auth = "{user}:{password}@".format(
-                    user=NotifyMatrix.quote(self.user, safe=""),
-                    password=self.pprint(
-                        self.password,
-                        privacy,
-                        mode=PrivacyMode.Secret,
-                        safe="",
-                    ),
-                )
+        elif password and not user:
+            # Access token provided on its own
+            user = self.pprint(password, privacy, quote=False)
+            password = None
 
-            elif self.password:
-                # Access token provided on its own
-                auth = "{token}@".format(
-                    token=self.pprint(self.password, privacy, safe=""),
-                )
-
-            elif self.user:
-                auth = "{user}@".format(
-                    user=NotifyMatrix.quote(self.user, safe=""),
-                )
-
-        elif self.user:
-            # The display name of the message; the token is our hostname
-            auth = "{user}@".format(
-                user=NotifyMatrix.quote(self.user, safe=""),
-            )
-
-        return "{schema}://{auth}{hostname}{port}/{rooms}?{params}".format(
-            schema=(self.secure_protocol if self.secure else self.protocol),
-            auth=auth,
-            hostname=(
-                NotifyMatrix.quote(self.host, safe="")
-                if self.mode != MatrixWebhookMode.T2BOT
-                else self.pprint(self.access_token, privacy, safe="")
-            ),
-            port=("" if not self.port else f":{self.port}"),
-            # Each room and user is quoted as one path segment, so a name
-            # such as team/red is not read back as team and red
-            rooms="/".join(
-                NotifyMatrix.quote(x, safe="") for x in self.rooms + self.users
-            ),
-            params=NotifyMatrix.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            user=user,
+            password=password,
+            host=host,
+            port=self.port,
+            targets=self.rooms + self.users,
+            params=params,
+            privacy=privacy,
         )
 
     def __len__(self):
@@ -3640,7 +3611,7 @@ class NotifyMatrix(NotifyBase):
         # Support the 'to' variable so that we can support rooms this
         # way too.  The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifyMatrix.parse_list(results["qsd"]["to"])
+            results["targets"] += parse_list(results["qsd"]["to"])
 
         # Boolean to include an image or not
         results["include_image"] = parse_bool(
@@ -3667,9 +3638,7 @@ class NotifyMatrix(NotifyBase):
         )
 
         if "path" in results["qsd"]:
-            results["webhook_path"] = NotifyMatrix.unquote(
-                results["qsd"]["path"]
-            )
+            results["webhook_path"] = results["qsd"]["path"]
 
         # E2EE flag
         if "e2ee" in results["qsd"]:
@@ -3697,8 +3666,8 @@ class NotifyMatrix(NotifyBase):
             results["mode"]
             and results["mode"].lower() == MatrixWebhookMode.T2BOT
         ):
-            # unquote our hostname and pass it in as the password/token
-            results["password"] = NotifyMatrix.unquote(results["host"])
+            # pass our hostname in as the password/token
+            results["password"] = results["host"]
 
             # t2bot has no host of our own; reporting one would read the
             # webhook token twice
@@ -3706,13 +3675,11 @@ class NotifyMatrix(NotifyBase):
 
         # Support the message type keyword
         if "msgtype" in results["qsd"] and len(results["qsd"]["msgtype"]):
-            results["msgtype"] = NotifyMatrix.unquote(
-                results["qsd"]["msgtype"]
-            )
+            results["msgtype"] = results["qsd"]["msgtype"]
 
         # Support the use of the token= keyword
         if "token" in results["qsd"] and len(results["qsd"]["token"]):
-            results["password"] = NotifyMatrix.unquote(results["qsd"]["token"])
+            results["password"] = results["qsd"]["token"]
 
         elif not results["password"] and results["user"]:
             # swap
@@ -3721,12 +3688,10 @@ class NotifyMatrix(NotifyBase):
 
         # Support the use of the version= or v= keyword
         if "version" in results["qsd"] and len(results["qsd"]["version"]):
-            results["version"] = NotifyMatrix.unquote(
-                results["qsd"]["version"]
-            )
+            results["version"] = results["qsd"]["version"]
 
         elif "v" in results["qsd"] and len(results["qsd"]["v"]):
-            results["version"] = NotifyMatrix.unquote(results["qsd"]["v"])
+            results["version"] = results["qsd"]["v"]
 
         return results
 

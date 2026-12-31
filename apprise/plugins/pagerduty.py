@@ -567,28 +567,23 @@ class NotifyPagerDuty(NotifyBase):
             params["dedup"] = self.dedup
 
         # Append our custom entries our parameters
-        params.update({f"+{k}": v for k, v in self.details.items()})
+        params.update(self.url_kwargs("+", self.details, privacy))
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        url = (
-            "{schema}://{integration_key}@{apikey}/"
-            "{source}/{component}?{params}"
-        )
-
-        return url.format(
-            schema=self.secure_protocol,
-            # never encode hostname since we're expecting it to be a valid one
-            integration_key=self.pprint(
-                self.integration_key, privacy, mode=PrivacyMode.Secret, safe=""
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.pprint(
+                self.integration_key,
+                privacy,
+                mode=PrivacyMode.Secret,
+                quote=False,
             ),
-            apikey=self.pprint(
-                self.apikey, privacy, mode=PrivacyMode.Secret, safe=""
+            host=self.pprint(
+                self.apikey, privacy, mode=PrivacyMode.Secret, quote=False
             ),
-            source=self.pprint(self.source, privacy, safe=""),
-            component=self.pprint(self.component, privacy, safe=""),
-            params=NotifyPagerDuty.urlencode(params),
+            targets=[self.source, self.component],
+            target_privacy=PrivacyMode.Outer,
+            params=params,
+            privacy=privacy,
         )
 
     @staticmethod
@@ -603,80 +598,58 @@ class NotifyPagerDuty(NotifyBase):
 
         # The 'apikey' makes it easier to use yaml configuration
         if "apikey" in results["qsd"] and len(results["qsd"]["apikey"]):
-            results["apikey"] = NotifyPagerDuty.unquote(
-                results["qsd"]["apikey"]
-            )
+            results["apikey"] = results["qsd"]["apikey"]
         else:
-            results["apikey"] = NotifyPagerDuty.unquote(results["host"])
+            results["apikey"] = results["host"]
 
         # The 'integrationkey' makes it easier to use yaml configuration
         if "integrationkey" in results["qsd"] and len(
             results["qsd"]["integrationkey"]
         ):
-            results["integrationkey"] = NotifyPagerDuty.unquote(
-                results["qsd"]["integrationkey"]
-            )
+            results["integrationkey"] = results["qsd"]["integrationkey"]
         else:
-            results["integrationkey"] = NotifyPagerDuty.unquote(
-                results["user"]
-            )
+            results["integrationkey"] = results["user"]
 
         if "click" in results["qsd"] and len(results["qsd"]["click"]):
-            results["click"] = NotifyPagerDuty.unquote(results["qsd"]["click"])
+            results["click"] = results["qsd"]["click"]
 
         if "group" in results["qsd"] and len(results["qsd"]["group"]):
-            results["group"] = NotifyPagerDuty.unquote(results["qsd"]["group"])
+            results["group"] = results["qsd"]["group"]
 
         if "class" in results["qsd"] and len(results["qsd"]["class"]):
-            results["class_id"] = NotifyPagerDuty.unquote(
-                results["qsd"]["class"]
-            )
+            results["class_id"] = results["qsd"]["class"]
 
         if "severity" in results["qsd"] and len(results["qsd"]["severity"]):
-            results["severity"] = NotifyPagerDuty.unquote(
-                results["qsd"]["severity"]
-            )
+            results["severity"] = results["qsd"]["severity"]
 
         if "action" in results["qsd"] and results["qsd"]["action"]:
-            results["action"] = NotifyPagerDuty.unquote(
-                results["qsd"]["action"]
-            )
+            results["action"] = results["qsd"]["action"]
 
         if "dedup" in results["qsd"] and results["qsd"]["dedup"]:
-            results["dedup"] = NotifyPagerDuty.unquote(results["qsd"]["dedup"])
+            results["dedup"] = results["qsd"]["dedup"]
 
         # Acquire our full path
         fullpath = NotifyPagerDuty.split_path(results["fullpath"])
 
         # Get our source
         if "source" in results["qsd"] and len(results["qsd"]["source"]):
-            results["source"] = NotifyPagerDuty.unquote(
-                results["qsd"]["source"]
-            )
+            results["source"] = results["qsd"]["source"]
         else:
             results["source"] = fullpath.pop(0) if fullpath else None
 
         # Get our component
         if "component" in results["qsd"] and len(results["qsd"]["component"]):
-            results["component"] = NotifyPagerDuty.unquote(
-                results["qsd"]["component"]
-            )
+            results["component"] = results["qsd"]["component"]
         else:
             results["component"] = fullpath.pop(0) if fullpath else None
 
         # Add our custom details key/value pairs that the user can potentially
-        # over-ride if they wish to to our returned result set and tidy
-        # entries by unquoting them
-        results["details"] = {
-            NotifyPagerDuty.unquote(x): NotifyPagerDuty.unquote(y)
-            for x, y in results["qsd+"].items()
-        }
+        # over-ride if they wish to our returned result set
+        results["details"] = results["qsd+"]
 
         if "region" in results["qsd"] and len(results["qsd"]["region"]):
             # Extract from name to associate with from address
-            results["region_name"] = NotifyPagerDuty.unquote(
-                results["qsd"]["region"]
-            )
+            results["region_name"] = results["qsd"]["region"]
 
         # Include images with our message
         results["include_image"] = parse_bool(

@@ -86,6 +86,9 @@ class NotifyNextcloudTalk(NotifyBase):
     # properly
     overflow_amalgamate_title = True
 
+    # A line break joins the title and body
+    overflow_buffer = 2
+
     # Define object templates
     templates = (
         "{schema}://{user}:{password}@{host}/{targets}",
@@ -132,7 +135,7 @@ class NotifyNextcloudTalk(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Room IDs"),
                 "type": "list:string",
                 "required": True,
             },
@@ -386,7 +389,6 @@ class NotifyNextcloudTalk(NotifyBase):
         params = {
             "silent": "yes" if self.silent else "no",
         }
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
 
         # Append our headers into our parameters
         params.update(self.url_kwargs("+", self.headers, privacy))
@@ -399,34 +401,13 @@ class NotifyNextcloudTalk(NotifyBase):
                 self.secret, privacy, mode=PrivacyMode.Secret, quote=False
             )
 
-        # Determine Authentication
-        auth = (
-            ""
-            if self.secret
-            else "{user}:{password}@".format(
-                user=NotifyNextcloudTalk.quote(self.user, safe=""),
-                password=self.pprint(
-                    self.password, privacy, mode=PrivacyMode.Secret, safe=""
-                ),
-            )
-        )
-
-        default_port = 443 if self.secure else 80
-        return "{schema}://{auth}{hostname}{port}/{targets}?{params}".format(
-            schema=self.secure_protocol if self.secure else self.protocol,
-            auth=auth,
-            # never encode hostname since we're expecting it to be a
-            # valid one
-            hostname=self.host,
-            port=(
-                ""
-                if self.port is None or self.port == default_port
-                else f":{self.port}"
-            ),
-            targets="/".join(
-                [NotifyNextcloudTalk.quote(x) for x in self.targets]
-            ),
-            params=NotifyNextcloudTalk.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            # Our bot secret is used in place of a login
+            user="" if self.secret else None,
+            targets=self.targets,
+            params=params,
+            privacy=privacy,
         )
 
     def __len__(self):
@@ -449,7 +430,7 @@ class NotifyNextcloudTalk(NotifyBase):
             results["fullpath"]
         )
 
-        # Support the bot secret; query values arrive already unquoted
+        # Support the bot secret
         if "secret" in results["qsd"]:
             results["secret"] = results["qsd"]["secret"]
 
@@ -460,15 +441,10 @@ class NotifyNextcloudTalk(NotifyBase):
         if "url_prefix" in results["qsd"] and len(
             results["qsd"]["url_prefix"]
         ):
-            results["url_prefix"] = NotifyNextcloudTalk.unquote(
-                results["qsd"]["url_prefix"]
-            )
+            results["url_prefix"] = results["qsd"]["url_prefix"]
 
         # Add our headers that the user can potentially over-ride if they wish
-        # to to our returned result set and tidy entries by unquoting them
-        results["headers"] = {
-            NotifyNextcloudTalk.unquote(x): NotifyNextcloudTalk.unquote(y)
-            for x, y in results["qsd+"].items()
-        }
+        # to our returned result set
+        results["headers"] = results["qsd+"]
 
         return results

@@ -45,7 +45,7 @@
 from __future__ import annotations
 
 import hmac
-from json import dumps, loads
+from json import dumps
 import time
 from typing import Any, Optional
 
@@ -55,7 +55,8 @@ from ..common import NotifyType, OverflowMode
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
 from ..url import PrivacyMode
-from ..utils.parse import validate_regex
+from ..utils.json import requests_json_payload
+from ..utils.parse import url_decode, validate_regex
 from .base import NotifyBase
 
 # Extend HTTP Error Messages
@@ -257,18 +258,8 @@ class NotifyEchoNotify(NotifyBase):
                 )
                 return False
 
-            try:
-                content = loads(r.content)
-
-            except (AttributeError, TypeError, ValueError):
-                # ValueError = r.content is unparsable
-                # TypeError  = r.content is None
-                # AttributeError = r is None
-                content = {}
-
-            # Anything other than a JSON object has nothing to check
-            if not isinstance(content, dict):
-                content = {}
+            # Extract JSON Payload
+            content = requests_json_payload(r)
 
             # A queued message always comes back with a message id
             result = content.get("result")
@@ -312,7 +303,7 @@ class NotifyEchoNotify(NotifyBase):
         """Returns the URL built dynamically based on specified arguments."""
 
         # Keep the URL options (verify=, overflow=, ...)
-        params = self.url_parameters(privacy=privacy, *args, **kwargs)
+        params = {}
 
         # Only signed channels carry a signing key
         if self.secret:
@@ -320,12 +311,13 @@ class NotifyEchoNotify(NotifyBase):
                 self.secret, privacy, mode=PrivacyMode.Secret, safe=""
             )
 
-        return "{schema}://{push_id}/?{params}".format(
-            schema=self.secure_protocol,
-            push_id=self.pprint(
-                self.push_id, privacy, mode=PrivacyMode.Secret, safe=""
+        # Return our constructed URL
+        return self.construct_url(
+            host=self.pprint(
+                self.push_id, privacy, mode=PrivacyMode.Secret, quote=False
             ),
-            params=NotifyEchoNotify.urlencode(params),
+            params=params,
+            privacy=privacy,
         )
 
     @staticmethod
@@ -347,15 +339,15 @@ class NotifyEchoNotify(NotifyBase):
             return None
 
         # The Push ID is the host, keeping its case
-        results["push_id"] = NotifyEchoNotify.unquote(results["host"])
+        results["push_id"] = results["host"]
 
         # Clear host so url_fields() does not report the Push ID twice
         results["host"] = None
 
         # Get our signing key if one was given
         if "secret" in results["qsd"]:
-            results["secret"] = NotifyEchoNotify.unquote(
-                results["qsd"]["secret"]
+            results["secret"] = url_decode(
+                results["qsd"]["secret"], normalize=True
             )
 
         return results

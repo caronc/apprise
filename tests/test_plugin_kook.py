@@ -954,3 +954,17 @@ def test_plugin_kook_len():
 
     obj = Apprise.instantiate(f"kook://{WEBHOOK_KEY}/?mode=webhook")
     assert len(obj) == 1
+
+
+@pytest.mark.parametrize("data", [None, [], "text"])
+@mock.patch("requests.post")
+def test_plugin_kook_upload_without_url(mock_post, data):
+    """An upload reply without usable data fails cleanly."""
+    mock_post.return_value = mock.Mock(
+        status_code=requests.codes.ok,
+        content=dumps({"code": 0, "data": data}).encode(),
+    )
+
+    obj = NotifyKook(token=BOT_TOKEN, targets=[CHANNEL_ID])
+    attach = AppriseAttachment(os.path.join(TEST_VAR_DIR, "apprise-test.png"))
+    assert obj.notify(body="Test", attach=attach) is False

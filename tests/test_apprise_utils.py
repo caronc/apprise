@@ -40,6 +40,7 @@ import re
 import sys
 import tempfile
 import time
+import unicodedata
 from unittest import mock
 from urllib.parse import unquote
 
@@ -914,10 +915,21 @@ def test_parse_url_whitespace_no_redos():
     assert utils.parse.parse_url(" " * 5000 + "json://h/?a\n!") is None
     assert utils.parse.parse_url("json://h/?a=" + " " * 50000 + "\n!") is None
     assert utils.parse.parse_url("json://" + " " * 50000 + "\n?") is None
+    # An empty ? after a long run of slashes is dropped
+    assert utils.parse.parse_url("json:" + "/" * 50000 + "?") is None
+    # A long run of slashes is not retried one slash at a time; the line
+    # break stops the URL from matching, which is what forces a retry
+    assert utils.parse.parse_url("json:" + "/" * 50000 + "?a\n!") is None
     elapsed = time.time() - start
 
     # The generous limit allows slower CI while catching nonlinear behavior.
     assert elapsed < 5.0
+
+    # The slashes before a ? still allow for a URL without a host
+    result = utils.parse.parse_url("json:///?to=a", verify_host=False)
+    assert result["schema"] == "json"
+    assert result["host"] == ""
+    assert result["qsd"] == {"to": "a"}
 
     # Surrounding whitespace is still ignored
     result = utils.parse.parse_url("  \t json://host/path?to=a \r\n")
@@ -926,10 +938,13 @@ def test_parse_url_whitespace_no_redos():
     assert result["fullpath"] == "/path"
     assert result["qsd"] == {"to": "a"}
 
-    # A trailing ? with nothing after it is unparseable, with or without
+    # A trailing ? with nothing after it is ignored, with or without
     # trailing whitespace
-    assert utils.parse.parse_url("json://host/?") is None
-    assert utils.parse.parse_url("json://host/? ") is None
+    for url in ("json://host/?", "json://host/? "):
+        result = utils.parse.parse_url(url)
+        assert result["host"] == "host"
+        assert result["fullpath"] == "/"
+        assert result["qsd"] == {}
 
 
 def test_parse_url_simple():
@@ -1659,6 +1674,43 @@ def test_is_uuid():
     assert utils.parse.is_uuid(" " + valid) is False
 
 
+def test_is_config_id():
+    """A Config ID holds letters of any language, within its byte limit."""
+    is_config_id = utils.parse.is_config_id
+    for entry in ("a", "Team_1-b", "caf\u00e9", "\u65e5\u672c", "\u0664"):
+        assert is_config_id(entry) is True
+
+    for entry in ("", " ", "a b", "a\n", "a.b", "../a", "a%20", "\U0001f642"):
+        assert is_config_id(entry) is False
+
+    # Not text at all, or not a whole character
+    for entry in (None, 5, b"a", "\ud800"):
+        assert is_config_id(entry) is False
+
+    # Nothing blank or hidden is accepted, wherever it sits in the ID
+    for code in range(sys.maxunicode + 1):
+        char = chr(code)
+        if utils.parse.IS_CONFIG_ID.match(char):
+            assert char.isprintable()
+            assert not char.isspace()
+            assert unicodedata.category(char)[0] in "LN" or char in "_-"
+
+    for char in (
+        "\u115f\u1160\u3164\uffa0"  # Hangul fillers
+        "\u200b\u200c\u200d\u2060\ufeff"  # zero width
+        "\u200e\u202e\u00ad\ufe0f\u0301"  # direction, hyphen, marks
+        "\u00a0\u2003\u3000\u2028\u2800"  # spaces and blanks
+    ):
+        for entry in (char, f"a{char}b", f"{char}ab", f"ab{char}"):
+            assert is_config_id(entry) is False
+
+    # Each letter counts for the bytes it takes
+    for letter in ("a", "\u00e9", "\u65e5", "\U00020bb7"):
+        longest = utils.parse.CONFIG_ID_MAXLEN // len(letter.encode("utf-8"))
+        assert is_config_id(letter * longest) is True
+        assert is_config_id(letter * (longest + 1)) is False
+
+
 def test_is_hostname():
     """
     API: is_hostname() function
@@ -1981,6 +2033,56 @@ def test_parse_url_ipv6_round_trip():
         assert second["url"] == first["url"]
 
 
+def test_parse_url_semicolon():
+    """A semicolon ahead of an email address divides values, not options."""
+    result = utils.parse.parse_url(
+        "http://host/a@b.ca;c@d.ca?to=a@b.ca;c%40d.ca;e@f.ca&cc=g@h.ca"
+    )
+    assert result["fullpath"] == "/a@b.ca%3Bc@d.ca"
+    assert result["qsd"] == {"to": "a@b.ca;c@d.ca;e@f.ca", "cc": "g@h.ca"}
+
+    # Everything else is still an option of its own
+    result = utils.parse.parse_qsd("a=1;b=2;flag;to=a@b.ca;cc=c@d.ca")
+    assert result["qsd"] == {
+        "a": "1",
+        "b": "2",
+        "flag": "",
+        "to": "a@b.ca",
+        "cc": "c@d.ca",
+    }
+
+    # Repeated semicolons, and what sits between two addresses, are kept
+    for value in (
+        "a@b.ca;;c@d.ca",
+        "a@b.ca; ;c@d.ca",
+        ";;a@b.ca",
+        "a@b;x;c@d",
+    ):
+        result = utils.parse.parse_qsd(f"to={value};;b=1;")
+        assert result["qsd"] == {"to": value, "b": "1", "": ""}
+
+    # Other services keep the path they always had
+    for option in ("v=1", "owner=ops@example.com"):
+        result = utils.parse.parse_url(f"json://host/path;{option}?a=1")
+        assert result["fullpath"] == "/path"
+
+    # An address ahead of an option is still kept
+    for path, expected in (
+        ("a@b.ca;c@d.ca;v=1", "/a@b.ca%3Bc@d.ca"),
+        (";a@b.ca;v=1;w=2", "/%3Ba@b.ca"),
+        ("a@b.ca;c%40d.ca;v=e@f.ca", "/a@b.ca%3Bc@d.ca"),
+    ):
+        result = utils.parse.parse_url(f"http://host/{path}")
+        assert result["fullpath"] == expected
+
+    # Long runs are split in moments
+    started = time.monotonic()
+    for text in ("a=1" + ";b" * 50000, ";" * 50000, ";@" * 50000 + "="):
+        utils.parse.parse_qsd(text)
+
+    assert time.monotonic() - started < 10.0
+
+
 def test_is_email_never_reads_part_of_an_address():
     """An address must be read whole, or it is no address at all."""
     # A letter the address can't hold would otherwise cut the domain short
@@ -2004,6 +2106,12 @@ def test_is_email_never_reads_part_of_an_address():
     # Spaces after the address are fine
     results = utils.parse.is_email("Me <me@test.example>  ")
     assert results["full_email"] == "me@test.example"
+
+
+@pytest.mark.parametrize("value", (42, 4.2, True, b"me@test.example", ["a"]))
+def test_is_email_only_reads_text(value):
+    """Anything that isn't text is not an address."""
+    assert utils.parse.is_email(value) is False
 
 
 def test_is_email():
@@ -2137,6 +2245,126 @@ def test_is_email():
     assert results["full_email"] == "a-z0-9_!#$%&*/=?%`{|}~^.-@gmail.com"
     assert results["domain"] == "gmail.com"
     assert results["user"] == "a-z0-9_!#$%&*/=?%`{|}~^.-"
+
+
+@pytest.mark.parametrize(
+    "entry, name, address",
+    (
+        # Anywhere in the address, including its first character
+        ("o'brien@example.com", "", "o'brien@example.com"),
+        ("<o'brien@example.com>", "", "o'brien@example.com"),
+        ("o''brien@example.com", "", "o''brien@example.com"),
+        ("a.'b@example.com", "", "a.'b@example.com"),
+        ("'alice@example.com", "", "'alice@example.com"),
+        ("<'alice@example.com>", "", "'alice@example.com"),
+        ("Pat <'alice@example.com>", "Pat", "'alice@example.com"),
+        ("'Pat'@example.com", "", "'Pat'@example.com"),
+        ("'Pat'pat@example.com", "", "'Pat'pat@example.com"),
+        # Quotes around the whole address are removed
+        ("'alice@example.com'", "", "alice@example.com"),
+        ("'o'brien@example.com'", "", "o'brien@example.com"),
+        ("'Pat': 'pat@example.com'", "Pat", "pat@example.com"),
+        # Anywhere in the name
+        ("Pat O'Brien <o'b@example.com>", "Pat O'Brien", "o'b@example.com"),
+        ("James' Phone <pat@example.com>", "James' Phone", "pat@example.com"),
+        ("James' Phone: pat@example.com", "James' Phone", "pat@example.com"),
+        ("James' O'Brien <p@example.com>", "James' O'Brien", "p@example.com"),
+        ("O''Brien pat@example.com", "O''Brien", "pat@example.com"),
+        ("James' <pat@example.com>", "James'", "pat@example.com"),
+        ("'James'' <pat@example.com>", "James'", "pat@example.com"),
+        ('"James\'" <pat@example.com>', "James'", "pat@example.com"),
+        # Quotes around the name are removed
+        ("'Pat' <pat@example.com>", "Pat", "pat@example.com"),
+        ("'Pat':pat@example.com", "Pat", "pat@example.com"),
+        ("'Pat O'Brien' <p@example.com>", "Pat O'Brien", "p@example.com"),
+        ("'\"Pat\"' <pat@example.com>", "Pat", "pat@example.com"),
+    ),
+)
+def test_is_email_apostrophe(entry, name, address):
+    """An apostrophe is kept unless it is a quote around the entry."""
+    # The same entry is read out of a list of recipients
+    assert utils.parse.parse_emails(f"{entry}, b@example.com") == [
+        entry,
+        "b@example.com",
+    ]
+
+    result = utils.parse.is_email(entry)
+    assert result["name"] == name
+    assert result["full_email"] == address
+    assert result["user"] == address.split("@")[0]
+
+
+@pytest.mark.parametrize(
+    "entry, label, user",
+    (
+        ("user+travel@gmail.com", "user", "travel"),
+        ("us.er+tra.vel-1@gmail.com", "us.er", "tra.vel-1"),
+        # Only the first + ends the label
+        ("user+a+b@gmail.com", "user", "a+b"),
+        ("user+a.b+c@gmail.com", "user", "a.b+c"),
+        ("user++b@gmail.com", "user", "+b"),
+        ("o'brien+o'x@gmail.com", "o'brien", "o'x"),
+    ),
+)
+def test_is_email_tags(entry, label, user):
+    """Tags after a + are kept in the address mail is sent to."""
+    # On its own, next to a name and in a list
+    for text in (entry, f"Pat <{entry}>", f"C@k3MiX <{entry}>"):
+        assert utils.parse.parse_emails(f"{text}; a@b.ca") == [text, "a@b.ca"]
+
+        result = utils.parse.is_email(text)
+        assert result["full_email"] == entry
+        assert result["label"] == label
+        assert result["user"] == user
+
+
+def test_is_email_apostrophe_label():
+    """An apostrophe is kept on either side of a label's plus sign."""
+    result = utils.parse.is_email("o'brien+'tag@example.com")
+    assert result["full_email"] == "o'brien+'tag@example.com"
+    assert result["label"] == "o'brien"
+    assert result["user"] == "'tag"
+
+    # A label never holds a second address
+    for entry in (
+        "me@b.ca,tag+you@b.ca",
+        "me@b.ca;tag+you@b.ca",
+        "me@b.ca+you@b.ca",
+    ):
+        assert utils.parse.is_email(entry) is False
+
+    # A quote that was never opened is ignored, since no domain can hold it
+    result = utils.parse.is_email("o'brien@example.com'")
+    assert result["full_email"] == "o'brien@example.com"
+
+
+@pytest.mark.parametrize(
+    "entry",
+    (
+        "'" * 40000,
+        "a'" * 40000,
+        "' " * 40000,
+        "'" + " " * 40000 + "x",
+        "'" * 60 + "a" * 40000,
+        "a'" * 40000 + "@",
+        "'a@" + "a." * 5000 + "!",
+        " '" * 130 + "a." * 20000,
+        # A quoted name, a label and a domain that never ends well
+        "'" + "a " * 60 + "' <" + "a" * 100 + "+a@" + "a." * 5000 + "!",
+        "a@b.ca" + "!" * 40000,
+        "a@b.ca!" * 5000,
+        "a@b.ca, " * 5000 + "!",
+        "a" * 40000 + "@",
+    ),
+)
+def test_long_apostrophe_entry_is_fast(entry):
+    """Long text holding apostrophes is refused in moments."""
+    started = time.monotonic()
+    assert utils.parse.is_email(entry) is False
+    utils.parse.parse_emails(entry)
+
+    # This takes about a second at most; a slow pattern needs far longer
+    assert time.monotonic() - started < 10.0
 
 
 def test_is_domain_service_target():
@@ -2321,6 +2549,11 @@ def test_is_phone_no():
     assert utils.parse.is_phone_no("", min_len=1) is False
     assert utils.parse.is_phone_no("abc", min_len=0) is False
     assert utils.parse.is_phone_no("", min_len=0) is False
+
+    # The largest length accepted can be changed
+    assert utils.parse.is_phone_no("1" * 15) is False
+    assert utils.parse.is_phone_no("1" * 15, max_len=15)["full"] == "1" * 15
+    assert utils.parse.is_phone_no("1" * 16, max_len=15) is False
 
     # Ambigious, but will document it here in this test as such
     results = utils.parse.is_phone_no("+((()))--+", min_len=0)
@@ -2838,6 +3071,472 @@ def test_parse_emails():
     assert "Bob Jones <bob@example.com>" in results
 
 
+@pytest.mark.parametrize(
+    "entry",
+    (
+        "me@test.exämple",
+        # The same letter with its accent stored on its own
+        "me@test.exa\u0308mple",
+        "o'brien@test.exämple",
+        "me@mail.example.c0é",
+        "o'brien@example.com@evil.com",
+        # Other characters that may join two parts of a domain
+        "me@example.com\u3002org",
+        "me@example.com\u2013test.org",
+        "'alice@example.com'@other.com",
+        "'alice@example.com.'",
+        # Too long to be an address
+        "x" * 300 + "@example.com",
+        "<" + "x" * 300 + "@example.com>",
+    ),
+)
+def test_parse_emails_never_shortens_an_address(entry):
+    """An unusable address is returned whole so it can be refused."""
+    results = utils.parse.parse_emails(f"a@example.com, {entry}, b@b.ca")
+    assert results == ["a@example.com", entry, "b@b.ca"]
+    assert utils.parse.is_email(entry) is False
+
+
+# The ways to write an address
+EMAIL_STYLES = (
+    "{}",
+    "'{}'",
+    '"{}"',
+    "<{}>",
+    "Pat <{}>",
+    '"Pat" <{}>',
+    "Pat: {}",
+    "Pat: <{}>",
+)
+
+
+@pytest.mark.parametrize("separator", (",", ", ", " , ", ";", "; ", "\n", " "))
+@pytest.mark.parametrize("first", EMAIL_STYLES)
+@pytest.mark.parametrize("second", EMAIL_STYLES)
+def test_parse_emails_two_addresses(first, second, separator):
+    """Two addresses are always read as two, however they are written."""
+    addresses = ["o'brien@b.ca", "you@b.ca"]
+    if (
+        separator == " "
+        and second == "<{}>"
+        and first in ("{}", "'{}'", '"{}"')
+    ):
+        # This is a name and its address instead
+        addresses = addresses[1:]
+
+    entry = separator.join(
+        (first.format("o'brien@b.ca"), second.format("you@b.ca"))
+    )
+
+    results = utils.parse.parse_emails(entry)
+    if separator == " " and first == '"{}"' and "Pat" in second:
+        # The first may only be a part of the name, so neither is used
+        assert results == [entry]
+        assert utils.parse.is_email(entry) is False
+        return
+
+    assert [
+        utils.parse.is_email(result)["full_email"] for result in results
+    ] == addresses
+
+
+@pytest.mark.parametrize(
+    "separator",
+    (
+        ",",
+        " , ",
+        "  ,\t",
+        ",,",
+        ", ,",
+        "\t",
+        "\r\n",
+        "   ",
+        "\u00a0",
+        " ; ",
+        ";;",
+    ),
+)
+def test_parse_emails_spacing(separator):
+    """Any mix of spaces, commas and semicolons divides recipients."""
+    entries = ["a@b.ca", "Pat O'Brien <o'b@b.ca>", "<c@b.ca>", "'d@b.ca'"]
+    entry = f"  {separator.join(entries)} , "
+
+    results = utils.parse.parse_emails(entry)
+    assert [
+        utils.parse.is_email(result)["full_email"] for result in results
+    ] == ["a@b.ca", "o'b@b.ca", "c@b.ca", "d@b.ca"]
+
+
+@pytest.mark.parametrize(
+    "name",
+    (
+        "Chris C",
+        "C@k3MiX",
+        "DJ C@k3MiX Jr",
+        "C@k3.mix",
+        "@chris",
+        "Ops @ Home",
+        "me@b.ca",
+        "Pat me@b.ca",
+    ),
+)
+@pytest.mark.parametrize(
+    "style", ("{} <you@b.ca>", "{}: you@b.ca", "{}:you@b.ca")
+)
+def test_parse_emails_at_in_name(name, style):
+    """Text ahead of an address is a name, even when it holds an @."""
+    entry = style.format(name)
+    results = utils.parse.parse_emails(f"a@b.ca, {entry}; {entry}, c@b.ca")
+    assert results == ["a@b.ca", entry, entry, "c@b.ca"]
+
+    result = utils.parse.is_email(entry)
+    assert result["name"] == name
+    assert result["full_email"] == "you@b.ca"
+
+
+@pytest.mark.parametrize(
+    "address, valid",
+    (
+        ("you@localhost", True),
+        ("you@example.co1", True),
+        ("you@example.xn--p1ai", True),
+        ("you@test.exämple", False),
+        ("you@b.ca-", False),
+        ("you@", False),
+        ("@b.ca", False),
+        ("bad", False),
+        ("", False),
+        (" ", False),
+        ("x" * 300 + "@b.ca", False),
+    ),
+)
+@pytest.mark.parametrize(
+    "name", ("me@b.ca", "me@localhost", '"me@b.ca, Team"', "Pat")
+)
+@pytest.mark.parametrize("ending", (">", ""))
+def test_parse_emails_name_never_used(name, address, valid, ending):
+    """A name is never read as the address, whatever the address is."""
+    entry = f"{name} <{address}{ending}"
+    results = utils.parse.parse_emails(entry)
+    found = [
+        result["full_email"]
+        for result in map(utils.parse.is_email, results)
+        if result
+    ]
+    assert found == ([address] if valid else [])
+
+
+@pytest.mark.parametrize(
+    "name",
+    (
+        "me@b.ca",
+        "me@localhost",
+        '"me@b.ca, Al"',
+        '"Al, me@b.ca"',
+        '"Pat" me@b.ca',
+        'Pat "me@b.ca"',
+        '"Pat" "PJ" me@b.ca',
+    ),
+)
+@pytest.mark.parametrize("colon", (":", ": ", " : "))
+def test_parse_emails_name_before_colon(name, colon):
+    """A name ahead of a colon is never read as the address."""
+    for address in ("bad", "@b.ca", "you@", "you@test.exämple"):
+        entry = f"{name}{colon}{address}"
+        results = utils.parse.parse_emails(f"{entry}, x@b.ca")
+        assert results == [entry, "x@b.ca"]
+        assert utils.parse.is_email(entry) is False
+
+    # Quotes around the address are fine.  A name that is only partly in
+    # quotes is not supported
+    supported = '"' not in name or name[0] + name[-1] == '""'
+    for address in ("you@b.ca", "'you@b.ca'", '"you@b.ca"'):
+        results = utils.parse.parse_emails(f"{name}{colon}{address}")
+        assert [bool(utils.parse.is_email(r)) for r in results] == [supported]
+        if supported:
+            result = utils.parse.is_email(results[0])
+            assert result["full_email"] == "you@b.ca"
+
+    # A colon needs an address after it
+    results = utils.parse.parse_emails("me@b.ca: , x@b.ca")
+    assert results == ["me@b.ca:", "x@b.ca"]
+    assert utils.parse.is_email("me@b.ca:") is False
+
+
+def test_parse_emails_unfinished_bracket():
+    """An unfinished entry never takes the next one with it."""
+    for separator in (",", ";"):
+        results = utils.parse.parse_emails(f"Pat <bad{separator} good@b.ca")
+        assert results == ["Pat <bad", "good@b.ca"]
+
+
+def test_parse_emails_starts_at_a_word():
+    """An address is never taken from the middle of other text."""
+    for entry in (
+        "bad@o'b@c.ca",
+        "me@localhost@o'b@c.ca",
+        "x@(o'b@c.ca",
+        "a@b.ca?cc=c@b.ca",
+        "a@b.ca/c@b.ca",
+        "Pat: a@b.ca?cc=c@b.ca",
+        "mailto:a@b.ca?cc=c@b.ca",
+        "<a@b.ca>?cc=c@b.ca",
+        "Pat <a@b.ca>?cc=c@b.ca",
+        "Pat <bad>?cc=c@b.ca",
+        '"a@b.ca"?cc=c@b.ca',
+        "'a@b.ca'?cc=c@b.ca",
+        'Pat: "a@b.ca"?cc=c@b.ca',
+        '"a@b.ca"@c.ca',
+    ):
+        assert utils.parse.parse_emails(entry) == [entry]
+        assert utils.parse.is_email(entry) is False
+
+    # A symbol may still start an address in quotes
+    for entry in ('"#team@b.ca"', 'Pat: "#team@b.ca"'):
+        (result,) = utils.parse.parse_emails(entry)
+        assert utils.parse.is_email(result)["full_email"] == "#team@b.ca"
+
+    # Two addresses need something between them
+    for entry in ("<a@b.ca><c@b.ca>", "<a@b.ca>c@b.ca", '"a@b.ca""c@b.ca"'):
+        assert utils.parse.parse_emails(entry) == [entry]
+        assert utils.parse.is_email(entry) is False
+
+    results = utils.parse.parse_emails('"a@b.ca" me@b.ca <bad>')
+    assert results == ['"a@b.ca"', "me@b.ca <bad>"]
+
+
+def test_parse_emails_name_with_bracket():
+    """A name followed by a bracket or colon needs an address after it."""
+    for entry in (
+        "C@k3MiX <3",
+        "Pat <user@>",
+        "C@k3MiX: the best",
+        "me@b.ca <3",
+        "me@b.ca: bad",
+    ):
+        assert utils.parse.parse_emails(entry, store_unparseable=False) == []
+
+
+def test_parse_emails_address_ahead_of_name():
+    """An address followed by a name, or a new line, is its own entry."""
+    results = utils.parse.parse_emails("a@b.ca Pat <c@b.ca>")
+    assert results == ["a@b.ca", "Pat <c@b.ca>"]
+
+    results = utils.parse.parse_emails("a@b.ca\n<c@b.ca>")
+    assert results == ["a@b.ca", "<c@b.ca>"]
+
+
+def test_parse_emails_single_quotes():
+    """A single quote belongs to the entry it is typed in."""
+    for entries in (
+        ["'a@b.ca", "c@b.ca'"],
+        ["'a@b.ca", "Bob <b@b.ca>'"],
+        ["'alice@b.ca", "Bob 'bob@b.ca'"],
+        ["'alice@b.ca", "'bob@b.ca'"],
+        ["'alice@b.ca'", "bob@b.ca'"],
+        ["'Pat' <pat@b.ca>", "bob@b.ca'"],
+        ["'alice@b.ca", "Bob <bob@b.ca>"],
+    ):
+        assert utils.parse.parse_emails(", ".join(entries)) == entries
+
+    # One after the > is not closing anything
+    for entry in ("Bob <b@b.ca>'", "'Pat <pat@b.ca>'"):
+        assert utils.parse.is_email(entry) is False
+
+
+@pytest.mark.parametrize(
+    "entry",
+    (
+        "me@b.ca",
+        "me@localhost",
+        "o'brien@b.ca",
+        "user+tag@b.ca",
+        "<me@b.ca>",
+        "'me@b.ca'",
+        "Pat O'Brien <o'brien@b.ca>",
+        "\"O'Brien, Pat\" <o'brien@b.ca>",
+        "Pat O'Brien: o'brien@b.ca",
+        "Pat O'Brien o'brien@b.ca",
+        "C@k3MiX <me@b.ca>",
+        "C@k3MiX: me@b.ca",
+        "me@b.ca <you@b.ca>",
+        "me@b.ca <bad>",
+        "me@b.ca: bad",
+        "bad@",
+    ),
+)
+def test_parse_emails_agrees_with_is_email(entry):
+    """Both functions read an entry the same way, alone or in a list."""
+    others = ["a@b.ca", "Bob <c@b.ca>"]
+    assert utils.parse.parse_emails(entry) == [entry]
+    assert utils.parse.parse_emails(", ".join([entry, *others])) == [
+        entry,
+        *others,
+    ]
+    assert utils.parse.parse_emails(", ".join([*others, entry])) == [
+        *others,
+        entry,
+    ]
+
+    # Only the entries that can't be used are refused
+    usable = "bad" not in entry
+    assert bool(utils.parse.is_email(entry)) is usable
+
+
+@pytest.mark.parametrize(
+    "entry, name",
+    (
+        ('"Pat" <pat@b.ca>', "Pat"),
+        ("'Pat' <pat@b.ca>", "Pat"),
+        ("\"'Pat'\" <pat@b.ca>", "Pat"),
+        ("'\"Pat\"' <pat@b.ca>", "Pat"),
+        ('"\\"Pat\\"" <pat@b.ca>', "Pat"),
+        ("'Pat': pat@b.ca", "Pat"),
+        ('"Pat <pat@b.ca>"', "Pat"),
+        ("'O'Brien' <pat@b.ca>", "O'Brien"),
+        ("\"'O'Brien'\" <pat@b.ca>", "O'Brien"),
+        # These do not surround the name
+        ("James' <pat@b.ca>", "James'"),
+        ('"\\"PJ\\" Doe" <pat@b.ca>', '"PJ" Doe'),
+        ('"\\"A\\" and \\"B\\"" <pat@b.ca>', '"A" and "B"'),
+    ),
+)
+def test_parse_emails_drops_surrounding_quotes(entry, name):
+    """Quotes around a name are not part of it."""
+    (result,) = utils.parse.parse_emails(entry)
+    result = utils.parse.is_email(result)
+    assert (result["name"], result["full_email"]) == (name, "pat@b.ca")
+
+
+def test_parse_emails_comments():
+    """An address inside a comment is never used."""
+    for comment in (
+        "(formerly old@b.ca)",
+        "(was <old@b.ca>)",
+        "(old@b.ca)",
+        "(sales, old@b.ca)",
+        "(formerly old@b.ca",
+    ):
+        entries = [f"Pat <pat@b.ca> {comment}", "a@b.ca"]
+        results = utils.parse.parse_emails("\n".join(entries))
+        assert results == ["Pat <pat@b.ca>", comment, "a@b.ca"]
+        assert utils.parse.is_email(comment) is False
+
+    # The words of any other comment are reported as well
+    results = utils.parse.parse_emails("Pat <pat@b.ca> (at work), a@b.ca")
+    assert results == ["Pat <pat@b.ca>", "(at", "work)", "a@b.ca"]
+
+
+@pytest.mark.parametrize(
+    "entry, name",
+    (
+        ('"Pat \\"PJ\\" Doe" <pat@b.ca>', 'Pat "PJ" Doe'),
+        (
+            '"Ops \\"old, old@b.ca, new\\" team" <pat@b.ca>',
+            'Ops "old, old@b.ca, new" team',
+        ),
+        ('"Support: Billing" <pat@b.ca>', "Support: Billing"),
+        ('"Support: me@b.ca" <pat@b.ca>', "Support: me@b.ca"),
+        ('"Support: Billing": pat@b.ca', "Support: Billing"),
+        ('"a < b" <pat@b.ca>', "a < b"),
+        ('"\'t Hooft" <pat@b.ca>', "'t Hooft"),
+        ("'t Hooft <pat@b.ca>", "'t Hooft"),
+        ("'t Hooft: pat@b.ca", "'t Hooft"),
+    ),
+)
+def test_parse_emails_quoted_names(entry, name):
+    """A name in double quotes is kept exactly as it is written."""
+    assert utils.parse.parse_emails(f"a@b.ca, {entry}; c@b.ca") == [
+        "a@b.ca",
+        entry,
+        "c@b.ca",
+    ]
+    result = utils.parse.is_email(entry)
+    assert result["name"] == name
+    assert result["full_email"] == "pat@b.ca"
+
+    # The address is still checked
+    assert utils.parse.is_email(entry.replace("pat@", "pat")) is False
+
+
+def test_is_email_two_addresses():
+    """Two addresses side by side are never read as one."""
+    for entry in ("a@b.ca c@b.ca", '"a@b.ca" c@b.ca', "a@b.ca, c@b.ca"):
+        assert utils.parse.is_email(entry) is False
+
+
+def test_parse_emails_keeps_every_entry():
+    """An entry is never dropped from a list without a trace."""
+    entry = "me@localhost, a@b.ca, bad@, @b.ca, b@b.ca, Pat <it@localhost>"
+    assert utils.parse.parse_emails(entry) == entry.split(", ")
+
+    # Only the emails that can be used are asked for
+    results = utils.parse.parse_emails(entry, store_unparseable=False)
+    assert results == [
+        "me@localhost",
+        "a@b.ca",
+        "b@b.ca",
+        "Pat <it@localhost>",
+    ]
+
+
+@pytest.mark.parametrize(
+    "part",
+    (
+        '"' + "a" * 250 + '"',
+        "a" * 250 + '"',
+        '"\\"' + "a" * 60,
+        '"a a a a a a a a "',
+        '"\\',
+        "<a@",
+        "'a@b.c!",
+        "@a.a.a.a.a.a.a ",
+        "@ ",
+        "@" + "a" * 250 + " ",
+        "a+" * 100 + "@",
+        ": ",
+        "a: ",
+        "<",
+        "<a",
+        '"a@b.ca" ',
+        "a@b.ca' ",
+        "' ",
+        "a@b.c: ",
+        "<a@b.ca?",
+        "a " * 120 + "<" + "b" * 2000,
+    ),
+)
+def test_parse_emails_long_text_is_fast(part):
+    """Repeated names and quotes are read in moments."""
+    entry = "@" + part * (40000 // len(part)) + "!"
+    started = time.monotonic()
+    for result in utils.parse.parse_emails(entry):
+        utils.parse.is_email(result)
+
+    # This takes about a second at most; a slow pattern needs far longer
+    assert time.monotonic() - started < 15.0
+
+
+def test_parse_emails_domain_endings():
+    """A domain ending in digits or dashes is read to its end."""
+    for entry in ("me@example.co1", "me@example.xn--p1ai"):
+        assert utils.parse.parse_emails(entry) == [entry]
+        assert utils.parse.is_email(entry)["full_email"] == entry
+
+    # A long label and address are read whole
+    entry = "l" * 100 + "+" + "x" * 200 + "@example.com"
+    assert utils.parse.parse_emails(entry) == [entry]
+    assert utils.parse.is_email(entry)["full_email"] == entry
+
+    # An address with punctuation after it is refused as it was typed
+    for entry in ("me@example.com.", "me@example.com)", "me@example.com:"):
+        assert utils.parse.parse_emails(entry) == [entry]
+        assert utils.parse.is_email(entry) is False
+
+    # Punctuation on its own is ignored
+    assert utils.parse.parse_emails("me@example.com -") == ["me@example.com"]
+
+
 def test_parse_urls():
     """utils: parse_urls() testing"""
     # A simple single array entry (As str)
@@ -3068,8 +3767,8 @@ def test_parse_urls_nested_urls():
 
 
 def test_find_urls_matches_regex():
-    """utils: _find_urls() finds exactly what URL_DETECTION_RE finds"""
-    # The expression as it was before _find_urls() replaced it. Every
+    """utils: find_urls() finds exactly what URL_DETECTION_RE finds"""
+    # The expression as it was before find_urls() replaced it. Every
     # change to how URLs are split must still agree with it.
     original = re.compile(
         r"([a-z0-9]+?:\/\/.*?)(?=$|[\s,;]{1,32}[a-z0-9]{1,32}?:\/\/)", re.I
@@ -3113,7 +3812,7 @@ def test_find_urls_matches_regex():
             # Around the 32 character schema limit
             text += "a" * rng.randint(30, 34) + "://x"
 
-        found = utils.parse._find_urls(text)
+        found = utils.parse.find_urls(text)
         assert found == utils.parse.URL_DETECTION_RE.findall(text), repr(text)
         assert found == original.findall(text), repr(text)
 

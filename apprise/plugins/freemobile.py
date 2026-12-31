@@ -114,14 +114,12 @@ class NotifyFreeMobile(NotifyBase):
     def url(self, privacy=False, *args, **kwargs):
         """Returns the URL built dynamically based on specified arguments."""
 
-        # Prepare our parameters
-        params = self.url_parameters(privacy=privacy, *args, **kwargs)
-
-        return "{schema}://{user}@{password}/?{params}".format(
-            schema=self.secure_protocol,
+        # Return our constructed URL
+        return self.construct_url(
             user=self.user,
-            password=self.pprint(self.password, privacy, safe=""),
-            params=NotifyFreeMobile.urlencode(params),
+            # The password is in place of the host
+            host=self.pprint(self.password, privacy, quote=False),
+            privacy=privacy,
         )
 
     def send(self, body, title="", notify_type=NotifyType.INFO, **kwargs):
@@ -203,6 +201,6 @@ class NotifyFreeMobile(NotifyBase):
         # The hostname can act as the password if specified and a password
         # was otherwise not (specified):
         if not results.get("password"):
-            results["password"] = NotifyFreeMobile.unquote(results["host"])
+            results["password"] = results["host"]
 
         return results

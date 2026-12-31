@@ -7568,6 +7568,9 @@ def test_plugin_matrix_e2ee_send_attachment_errors(
             name = "f.txt"
             mimetype = "text/plain"
 
+            def open(self):
+                return open(self.path, "rb")
+
             def __len__(self):
                 return 0
 
@@ -7674,6 +7677,9 @@ def test_plugin_matrix_e2ee_send_attachment_errors(
             path = tmp_path
             name = "photo.png"
             mimetype = "image/png"
+
+            def open(self):
+                return open(self.path, "rb")
 
             def __len__(self):
                 return 4
@@ -7979,7 +7985,7 @@ def test_plugin_matrix_dm_url_roundtrip():
     )
     url = obj.url()
     # @ is URL-encoded to %40 inside the path segment
-    assert "%40alice" in url
+    assert "/@alice/" in url
 
     result = NotifyMatrix.parse_url(url)
     assert result is not None
@@ -10247,7 +10253,7 @@ def test_plugin_matrix_target_with_slash_kept_whole():
         "matrix://user:pass@localhost/%23team%2Fred/%40ops%2Fbot:localhost"
     )
     url = obj.url(privacy=False)
-    assert "%23team%2Fred" in url
+    assert "/#team%2Fred/" in url
 
     again = Apprise.instantiate(url)
     assert again.rooms == ["#team/red"]

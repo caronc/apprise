@@ -95,7 +95,7 @@ class NotifyHttpSMS(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Target Phone Numbers"),
                 "type": "list:string",
                 "required": True,
             },
@@ -284,9 +284,6 @@ class NotifyHttpSMS(NotifyBase):
     def url(self, privacy=False, *args, **kwargs):
         """Returns the URL built dynamically based on specified arguments."""
 
-        # Prepare our parameters
-        params = self.url_parameters(privacy=privacy, *args, **kwargs)
-
         # A nice way of cleaning up the URL length a bit
         # Refused phone numbers are written back after the valid ones
         # so that loading this URL again still has nobody to notify
@@ -296,14 +293,12 @@ class NotifyHttpSMS(NotifyBase):
             else self.targets + self.invalid_targets
         )
 
-        return "{schema}://{apikey}@{source}/{targets}?{params}".format(
-            schema=self.secure_protocol,
-            source=self.source,
-            apikey=self.pprint(self.apikey, privacy, safe=""),
-            targets="/".join(
-                [NotifyHttpSMS.quote(f"{x}", safe="+") for x in targets]
-            ),
-            params=NotifyHttpSMS.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.pprint(self.apikey, privacy, quote=False),
+            host=self.source,
+            targets=targets,
+            privacy=privacy,
         )
 
     def __len__(self):
@@ -322,23 +317,23 @@ class NotifyHttpSMS(NotifyBase):
             return results
 
         # Get our API Key
-        results["apikey"] = NotifyHttpSMS.unquote(results["user"])
+        results["apikey"] = results["user"]
 
         # Support the 'from'  and 'source' variable so that we can support
         # targets this way too.
         # The 'from' makes it easier to use yaml configuration
         if "from" in results["qsd"] and len(results["qsd"]["from"]):
-            results["source"] = NotifyHttpSMS.unquote(results["qsd"]["from"])
+            results["source"] = results["qsd"]["from"]
 
             # hostname will also be a target in this case
             results["targets"] = [
-                *NotifyHttpSMS.parse_phone_no(results["host"]),
+                *parse_phone_no(results["host"]),
                 *NotifyHttpSMS.split_path(results["fullpath"]),
             ]
 
         else:
             # store our source
-            results["source"] = NotifyHttpSMS.unquote(results["host"])
+            results["source"] = results["host"]
 
             # store targets
             results["targets"] = NotifyHttpSMS.split_path(results["fullpath"])
@@ -346,11 +341,9 @@ class NotifyHttpSMS(NotifyBase):
         # Support the 'to' variable so that we can support targets this way too
         # The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifyHttpSMS.parse_phone_no(
-                results["qsd"]["to"]
-            )
+            results["targets"] += parse_phone_no(results["qsd"]["to"])
 
         if "key" in results["qsd"] and len(results["qsd"]["key"]):
-            results["apikey"] = NotifyHttpSMS.unquote(results["qsd"]["key"])
+            results["apikey"] = results["qsd"]["key"]
 
         return results

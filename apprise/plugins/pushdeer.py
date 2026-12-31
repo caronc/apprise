@@ -30,6 +30,8 @@ import requests
 from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..url import PrivacyMode
+from ..utils.json import requests_json_payload
 from ..utils.parse import validate_regex
 from .base import NotifyBase
 
@@ -172,6 +174,38 @@ class NotifyPushDeer(NotifyBase):
                 return False
 
             else:
+                # Extract JSON Payload
+                content = requests_json_payload(r)
+
+                # PushDeer answers a refused message with HTTP 200 and a
+                # non-zero code, so the response body needs inspecting:
+                # {"code": 80501, "error": "..."}
+                # An unreadable reply has no code to check
+                code = content.get("code")
+
+                # A code of 0 is a success.  PushDeer always sends one, so a
+                # reply without it is not a confirmed delivery.  Python
+                # treats false as 0, so that is ruled out too.
+                if isinstance(code, bool) or code not in (0, "0"):
+                    try:
+                        # Only a number is shown in our warning
+                        error = int(code)
+
+                    except (OverflowError, TypeError, ValueError):
+                        # Not a number; the debug output holds the reply
+                        error = None
+
+                    self.logger.warning(
+                        "PushDeer refused the notification: error=%s.", error
+                    )
+
+                    self.logger.debug(
+                        "Response Details:\r\n%r", (r.content or b"")[:2000]
+                    )
+
+                    # Return; we're done
+                    return False
+
                 self.logger.info("Sent PushDeer notification.")
 
         except requests.RequestException as e:
@@ -200,20 +234,11 @@ class NotifyPushDeer(NotifyBase):
     def url(self, privacy=False, *args, **kwargs):
         """Returns the URL built dynamically based on specified arguments."""
 
-        # Prepare our parameters
-        params = self.url_parameters(privacy=privacy, *args, **kwargs)
-
-        if self.host:
-            url = "{schema}://{host}{port}/{pushkey}/?{params}"
-        else:
-            url = "{schema}://{pushkey}/?{params}"
-
-        return url.format(
-            schema=self.secure_protocol if self.secure else self.protocol,
-            host=self.host,
-            port="" if not self.port else f":{self.port}",
-            pushkey=self.pprint(self.push_key, privacy, safe=""),
-            params=self.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            targets=self.push_key,
+            target_privacy=PrivacyMode.Outer,
+            privacy=privacy,
         )
 
     @staticmethod

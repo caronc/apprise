@@ -338,3 +338,73 @@ def test_plugin_clawdcall_secrets_never_logged(mock_post):
     assert mock_logger.mock_calls
     for entry in mock_logger.mock_calls:
         assert APIKEY not in str(entry)
+
+
+@mock.patch("requests.post")
+def test_plugin_clawdcall_refused_log(mock_post, caplog):
+    """NotifyClawdCall() keeps a refused reply out of warnings."""
+
+    # A reply that repeats our key and tries to start a new log line
+    mock_post.return_value = response(
+        {"status": False, "message": f"{APIKEY}\nfake"}
+    )
+
+    obj = NotifyClawdCall(apikey=APIKEY, targets="+15551234567")
+    logging.disable(logging.NOTSET)
+    try:
+        with caplog.at_level(logging.DEBUG, logger="apprise"):
+            assert obj.send(body="test") is False
+
+    finally:
+        logging.disable(logging.CRITICAL)
+
+    # One warning, holding only the phone number
+    warnings = [
+        r.getMessage() for r in caplog.records if r.levelno == logging.WARNING
+    ]
+    assert warnings == [f"ClawdCall refused the call to {obj.targets[0]}."]
+
+    # The reply is still there for those who need to debug
+    assert "Response Details" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "code,expected",
+    [
+        # Nothing says that the call was refused
+        (requests.codes.ok, True),
+        (requests.codes.internal_server_error, False),
+    ],
+)
+@mock.patch("requests.post")
+def test_plugin_clawdcall_deep_reply(mock_post, code, expected):
+    """NotifyClawdCall() calls every number when a reply is too deep."""
+
+    mock_post.return_value = mock.Mock(content=b"[" * 200000, status_code=code)
+
+    obj = NotifyClawdCall(
+        apikey=APIKEY, targets=["+15551234567", "+15557654321"]
+    )
+    assert obj.send(body="test") is expected
+    assert mock_post.call_count == 2
+
+
+@mock.patch("requests.post")
+def test_plugin_clawdcall_id_log(mock_post, caplog):
+    """NotifyClawdCall() keeps the call id on a single log line."""
+
+    mock_post.return_value = response({"callId": "call_123\nfake"})
+
+    obj = NotifyClawdCall(apikey=APIKEY, targets="+15551234567")
+    logging.disable(logging.NOTSET)
+    try:
+        with caplog.at_level(logging.INFO, logger="apprise"):
+            assert obj.send(body="test") is True
+
+    finally:
+        logging.disable(logging.CRITICAL)
+
+    messages = [r.getMessage() for r in caplog.records]
+    assert len(messages) == 1
+    assert "call_123" in messages[0]
+    assert "\n" not in messages[0]

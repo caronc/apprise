@@ -215,7 +215,7 @@ def test_plugin_zalo_round_trip():
         token=TOKEN, targets=["chat1", "bad!id"], format=NotifyFormat.TEXT
     )
     url = obj.url()
-    assert url.startswith(f"zalo://{TOKEN}/chat1/bad%21id?")
+    assert url.startswith(f"zalo://{TOKEN}/chat1/bad!id/?")
     assert "format=text" in url
 
     result = NotifyZalo.parse_url(url)

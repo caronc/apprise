@@ -554,6 +554,54 @@ def test_plugin_bluesky_attachments_basic(
         == "https://example.pds.io/xrpc/com.atproto.repo.createRecord"
     )
 
+    # The uploaded file is closed again
+    assert mock_post.call_args_list[1][1]["data"].closed
+
+
+@patch("requests.post")
+@patch("requests.get")
+def test_plugin_bluesky_attachment_type(
+    mock_get,
+    mock_post,
+    bluesky_url,
+    good_message_response,
+    good_media_response,
+    tmp_path,
+):
+    """The type sent matches the file, even if it changed while waiting."""
+    mock_get.return_value = good_message_response
+    mock_post.side_effect = [
+        good_message_response,
+        good_media_response,
+        good_message_response,
+    ]
+
+    # Two versions of the same attachment
+    versions = {"image/png": b"first", "image/jpeg": b"second"}
+    for no, content in enumerate(versions.values()):
+        (tmp_path / str(no)).write_bytes(content)
+
+    attach = AppriseAttachment(str(tmp_path / "0"))
+    attach[0].detected_mimetype = "image/png"
+    original_open = attach[0].open
+
+    def replaced():
+        # The first version expired, so opening it retrieves the second
+        attach[0].dirty_path = str(tmp_path / "1")
+        attach[0].invalidate()
+        handle = original_open()
+        attach[0].detected_mimetype = "image/jpeg"
+        return handle
+
+    obj = Apprise.instantiate(bluesky_url)
+    with patch.object(attach[0], "open", side_effect=replaced) as mock_open:
+        assert obj.notify(body="body", attach=attach)
+        assert mock_open.call_count == 1
+
+    upload = mock_post.call_args_list[1][1]
+    assert upload["data"].name == str(tmp_path / "1")
+    assert upload["headers"]["Content-Type"] == "image/jpeg"
+
 
 @patch("requests.post")
 @patch("requests.get")

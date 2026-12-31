@@ -72,7 +72,7 @@ from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
 from ..url import PrivacyMode
-from ..utils.parse import parse_choice, parse_list, validate_regex
+from ..utils.parse import parse_choice, parse_list, url_decode, validate_regex
 from .base import NotifyBase
 
 # WirePusher IDs: letters and digits (a seed prefix may be included)
@@ -135,7 +135,7 @@ class NotifyWirePusher(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Target IDs"),
                 "type": "list:string",
                 "required": True,
             },
@@ -396,7 +396,7 @@ class NotifyWirePusher(NotifyBase):
                     results = content.get("results")
                     emergency = content.get("emergency")
 
-                except (AttributeError, TypeError, ValueError):
+                except (AttributeError, RecursionError, TypeError, ValueError):
                     # ValueError = r.content is not JSON
                     # TypeError / AttributeError = unexpected structure
                     self.logger.warning(
@@ -505,18 +505,14 @@ class NotifyWirePusher(NotifyBase):
                 self.password, privacy, mode=PrivacyMode.Secret, safe=""
             )
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        return "{schema}://{targets}/?{params}".format(
-            schema=self.secure_protocol,
-            targets="/".join(
-                [
-                    self.pprint(x, privacy, safe="")
-                    for x in (self.targets + self.invalid_targets)
-                ]
-            ),
-            params=NotifyWirePusher.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            # Our first target takes the place of the host
+            host="",
+            targets=[*self.targets, *self.invalid_targets],
+            target_privacy=PrivacyMode.Outer,
+            params=params,
+            privacy=privacy,
         )
 
     def __len__(self) -> int:
@@ -540,36 +536,32 @@ class NotifyWirePusher(NotifyBase):
             return results
 
         # The first ID is our host; any others are in the path
-        results["targets"] = (
-            [NotifyWirePusher.unquote(results["host"])]
-            if results["host"]
-            else []
-        )
+        results["targets"] = [results["host"]] if results["host"] else []
         results["targets"] += NotifyWirePusher.split_path(results["fullpath"])
 
         # Support the 'to' variable for YAML configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifyWirePusher.parse_list(
-                results["qsd"]["to"]
-            )
+            results["targets"] += parse_list(results["qsd"]["to"])
 
         # The notification type configured in the app
         if "type" in results["qsd"] and results["qsd"]["type"]:
-            results["wp_type"] = NotifyWirePusher.unquote(
-                results["qsd"]["type"]
-            )
+            results["wp_type"] = results["qsd"]["type"]
 
         # click= is the name other plugins use for a tap link; read it
         # first so action= (WirePusher's own name) wins when both are set
         if "click" in results["qsd"] and results["qsd"]["click"]:
-            results["action"] = NotifyWirePusher.unquote(
-                results["qsd"]["click"]
-            )
+            results["action"] = results["qsd"]["click"]
 
         # The remaining options are passed through as given
-        for key in ("priority", "callback", "action", "image_url", "password"):
+        for key in ("priority", "callback", "action", "image_url"):
             if key in results["qsd"] and results["qsd"][key]:
-                results[key] = NotifyWirePusher.unquote(results["qsd"][key])
+                results[key] = results["qsd"][key]
+
+        # Our password; url() writes this one encoded twice. ?password= is
+        # used first when ?pass= is given too
+        password = results["qsd"].get("password") or results["qsd"].get("pass")
+        if password:
+            results["password"] = url_decode(password, normalize=True)
 
         return results
 

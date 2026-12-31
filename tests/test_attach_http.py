@@ -26,8 +26,13 @@
 # POSSIBILITY OF SUCH DAMAGE.
 
 # Disable logging for a cleaner testing output
+from concurrent.futures import (
+    ThreadPoolExecutor,
+    TimeoutError as FutureTimeoutError,
+)
 import contextlib
 import errno
+import gc
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import logging
 import mimetypes
@@ -99,7 +104,7 @@ def test_attach_http_encoded_path():
     assert attach.fullpath == "/api/v4/projects/my%2Frepo/files/a%2Fb.txt"
 
     # url() does not encode the path a second time
-    assert attach.url().startswith(url + "?")
+    assert attach.url().split("?")[0] == url
 
 
 def test_attach_http_query_string_dictionary():
@@ -686,6 +691,35 @@ def test_attach_http_content_disposition(mock_get, disposition, expected):
     assert attachment.name == expected
 
 
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        ("report.pdf", "report.pdf"),
+        ("my%20report.pdf", "my report.pdf"),
+        ("my report.pdf", "my report.pdf"),
+        ("r%C3%A9sum%C3%A9.pdf", "r\u00e9sum\u00e9.pdf"),
+        ("100%25.pdf", "100%.pdf"),
+        ("folder%2Freport.pdf", "report.pdf"),
+    ],
+)
+@mock.patch("requests.Session.get")
+def test_attach_http_name_from_url(mock_get, path, expected):
+    """AttachHTTP decodes the filename it takes from the URL."""
+
+    mock_get.return_value = SizedResponse()
+
+    results = AttachHTTP.parse_url(f"http://localhost/{path}")
+    assert isinstance(results, dict)
+    attachment = AttachHTTP(**results)
+    assert attachment
+    assert attachment.name == expected
+
+    # The address itself stays encoded
+    assert mock_get.call_args[0][0] == "http://localhost/{}".format(
+        path.replace(" ", "%20")
+    )
+
+
 @mock.patch("requests.Session.get")
 def test_attach_http_size_limit(mock_get):
     """AttachHTTP never writes more than max_file_size bytes."""
@@ -1218,3 +1252,369 @@ def test_attach_http_refusal_is_logged(url, reject):
 
     assert "refused by the download address rules" in logs
     assert "Connection error" not in logs
+
+
+def fake_download(*bodies):
+    """Return a fake server that sends the next body on each download."""
+    remaining = iter(bodies)
+    response = mock.MagicMock(status_code=200)
+    response.__enter__.return_value = response
+    response.headers = {"Content-Type": "text/plain"}
+    response.iter_content.side_effect = lambda **kwargs: iter(
+        [next(remaining)]
+    )
+    return mock.patch("requests.Session.get", return_value=response)
+
+
+def expire(attach):
+    """Make the downloaded copy look too old to be used again."""
+    os.utime(attach.download_path, (0, 0))
+
+
+@pytest.mark.parametrize("cache", [False, 0, 1])
+def test_attach_http_without_cache(cache):
+    """With no cache, a copy is only shared for a few seconds."""
+    with fake_download(b"one", b"three") as get:
+        attach = AttachHTTP(host="localhost", fullpath="/a.txt", cache=cache)
+
+        # Checking, naming and sending the file takes a single download, no
+        # matter how many services do so
+        for _ in range(3):
+            assert attach
+            assert attach.name == "a.txt"
+            assert attach.mimetype == "text/plain"
+            assert len(attach) == 3
+            with attach.open() as fp:
+                assert fp.read() == b"one"
+
+        assert get.call_count == 1
+
+        # The details still come from the copy we have once it is too old
+        expire(attach)
+        assert attach.name == "a.txt"
+        assert attach.mimetype == "text/plain"
+        assert len(attach) == 3
+        assert get.call_count == 1
+
+        # Using it gets a new copy, and the details follow
+        assert attach.base64() == "dGhyZWU="
+        assert len(attach) == 5
+        assert get.call_count == 2
+
+
+def test_attach_http_min_cache_age():
+    """An application can ask for a new copy on every use."""
+    with fake_download(b"one", b"two", b"three") as get:
+        attach = AttachHTTP(host="localhost", cache=False)
+        attach.min_cache_age = 0
+        for no, body in enumerate((b"one", b"two", b"three"), start=1):
+            with attach.open() as fp:
+                assert fp.read() == body
+
+            assert get.call_count == no
+
+
+@pytest.mark.parametrize(
+    "query,cache,expected",
+    [
+        # Content is kept unless something else is asked for
+        ("", None, True),
+        # The URL can choose
+        ("?cache=no", None, False),
+        ("?cache=0", None, 0),
+        ("?cache=30", None, 30),
+        ("?cache=yes", None, True),
+        # The program's own choice wins
+        ("?cache=no", True, True),
+        ("?cache=yes", False, False),
+    ],
+)
+def test_attach_http_cache_in_the_url(query, cache, expected):
+    """A ?cache= in the URL works the same as the cache argument."""
+    url = f"http://localhost/a.txt{query}"
+    attach = AppriseAttachment(url, cache=cache)
+    assert attach[0].cache == expected
+
+    # It is the same when it is added later
+    attach = AppriseAttachment(cache=cache)
+    assert attach.add(url)
+    assert attach[0].cache == expected
+
+    with fake_download(*[b"hello"] * 3) as get:
+        for _ in range(3):
+            with attach[0] as fp:
+                assert fp.read() == b"hello"
+
+            # Let more than a few seconds go by
+            expire(attach[0])
+
+        assert get.call_count == (1 if expected is True else 3)
+
+
+def test_attach_http_open_file_is_not_replaced():
+    """A file being read is kept until it is closed."""
+    with fake_download(b"one", b"two") as get:
+        attach = AttachHTTP(host="localhost", cache=False)
+        fp = attach.open()
+        expire(attach)
+
+        # It is still being sent, so nothing downloads the file again
+        assert attach
+        assert attach.mimetype == "text/plain"
+        assert attach.name
+        assert len(attach) == 3
+        assert get.call_count == 1
+        assert fp.read() == b"one"
+        fp.close()
+
+        # The next use does
+        with attach.open() as fp:
+            assert fp.read() == b"two"
+
+        assert get.call_count == 2
+
+        # Letting go of the content closes a file that is still open
+        fp = attach._temp_file
+        attach.invalidate()
+        assert fp.closed
+
+
+def test_attach_http_with_statement_closes_the_file():
+    """A with statement closes its file, so the next one is a new copy."""
+    with fake_download(b"one", b"two"):
+        attach = AttachHTTP(host="localhost", cache=False)
+        attach.min_cache_age = 0
+        with attach as first:
+            # The same copy is shared until everyone is done with it
+            with attach as second:
+                assert second.read() == b"one"
+
+            assert second.closed
+            assert first.read() == b"one"
+
+        assert first.closed
+        with attach as fp:
+            assert fp.read() == b"two"
+
+
+def test_attach_http_expired_file_is_kept_while_open():
+    """A cache that runs out during an upload does not close the file."""
+    with fake_download(b"one") as get:
+        attach = AttachHTTP(host="localhost", cache=5)
+        with attach.open() as fp:
+            os.utime(attach.path, (0, 0))
+            assert attach.mimetype == "text/plain"
+            assert fp.read() == b"one"
+
+        assert get.call_count == 1
+
+
+def test_attach_http_invalidate_closes_before_removing():
+    """Files are closed before removal, which Windows requires."""
+    with fake_download(b"one"):
+        attach = AttachHTTP(host="localhost")
+        fp = attach.open()
+        path = attach.path
+        remove = os.unlink
+
+        def windows_unlink(name):
+            """Refuse to remove a file that is still open."""
+            if not fp.closed:
+                raise PermissionError()
+            remove(name)
+
+        with mock.patch("os.unlink", side_effect=windows_unlink):
+            attach.invalidate()
+
+        assert fp.closed
+        assert not os.path.exists(path)
+
+
+@pytest.mark.parametrize("cache", [-10, "invalid"])
+def test_attach_http_refused_cache_cleans_up(cache):
+    """A refused cache value causes no second error during cleanup."""
+    with mock.patch("sys.unraisablehook") as hook:
+        with pytest.raises(exception.AppriseImproperlyConfigured):
+            AttachHTTP(host="localhost", cache=cache)
+        gc.collect()
+
+    assert hook.call_count == 0
+
+
+def test_attach_http_invalidate_waits():
+    """Content is not removed while it is being downloaded."""
+    downloading = threading.Event()
+    finish = threading.Event()
+
+    def body(**kwargs):
+        # Pause part way through the download
+        downloading.set()
+        assert finish.wait(10)
+        yield b"hello"
+
+    with fake_download() as get, ThreadPoolExecutor() as pool:
+        get.return_value.iter_content.side_effect = body
+        attach = AttachHTTP(host="localhost", cache=False)
+        download = pool.submit(attach.download)
+        assert downloading.wait(10)
+
+        # Another thread asks for the content to be removed
+        removal = pool.submit(attach.invalidate)
+        with pytest.raises(FutureTimeoutError):
+            removal.result(timeout=0.5)
+
+        # The download finishes normally, then its content is removed
+        finish.set()
+        assert download.result(timeout=10) is True
+        removal.result(timeout=10)
+        assert attach.download_path is None
+
+
+@pytest.mark.parametrize(
+    "use, expected",
+    [
+        (bool, False),
+        (len, 0),
+        (lambda attach: attach.path, None),
+        (lambda attach: attach.name, None),
+        (lambda attach: attach.mimetype, None),
+        (lambda attach: attach.open(), exception.AppriseFileNotFound),
+    ],
+    ids=["bool", "len", "path", "name", "mimetype", "open"],
+)
+def test_attach_http_waiting_uses_the_time_limit(use, expected):
+    """Time spent waiting on another download counts toward the limit."""
+    asset = AppriseAsset(service_timeout=0.2)
+    counting = threading.Event()
+    with fake_download(b"hello") as get, ThreadPoolExecutor() as pool:
+        attach = AttachHTTP(host="localhost", asset=asset)
+
+        # This is called once the time limit has started
+        attach.throttle = counting.set
+
+        # Act as a download that takes longer than the limit, then fails
+        with attach._lock:
+            waiting = pool.submit(use, attach)
+            assert counting.wait(10)
+            time.sleep(0.3)
+
+        # The waiting service has no time left to try again
+        if expected is exception.AppriseFileNotFound:
+            with pytest.raises(expected):
+                waiting.result(timeout=10)
+
+        else:
+            assert waiting.result(timeout=10) == expected
+
+        # The server is not contacted at all
+        assert get.call_count == 0
+
+
+def test_attach_http_parallel_without_cache():
+    """Services sending at the same time never lose the file."""
+
+    def send(_):
+        for _ in range(25):
+            assert attach
+            assert attach.name == "a.txt"
+            with attach.open() as fp:
+                assert fp.read() == b"hello"
+
+    with (
+        fake_download(*[b"hello"] * 500),
+        ThreadPoolExecutor(max_workers=8) as pool,
+    ):
+        attach = AttachHTTP(host="localhost", fullpath="/a.txt", cache=False)
+
+        # Replace the file as often as possible
+        attach.min_cache_age = 0
+
+        # Reading the results raises anything that went wrong
+        list(pool.map(send, range(8)))
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "discord://" + "a" * 24 + "/" + "b" * 64,
+        "kook://1/" + "a" * 20 + "==/123456",
+        "spush://token123/alerts",
+        "wxteams://" + "a" * 80 + "/roomid",
+    ],
+)
+def test_plugins_upload_a_file_without_cache(url):
+    """Plugins that open a file before reading its type still send it."""
+    sent = []
+
+    def drain(value):
+        # Read each file the way a real upload does
+        if hasattr(value, "read"):
+            sent.append(value.read())
+
+        elif isinstance(value, dict):
+            drain(list(value.values()))
+
+        elif isinstance(value, (list, tuple)):
+            for entry in value:
+                drain(entry)
+
+    def upload(*args, **kwargs):
+        drain(kwargs.get("files"))
+        drain(kwargs.get("data"))
+        return mock.Mock(
+            status_code=200,
+            content=b'{"code": 0, "data": {"url": "http://localhost/f"},'
+            b' "attachments": [{"id": "1"}],'
+            b' "presignedPutUrl": "http://localhost/put"}',
+        )
+
+    obj = Apprise.instantiate(url)
+    attach = AppriseAttachment("http://localhost/a.txt", cache=False)
+    with (
+        fake_download(*[b"hello"] * 50) as get,
+        mock.patch("requests.post", side_effect=upload),
+        mock.patch("requests.put", side_effect=upload) as mock_put,
+        mock.patch.object(NotifyBase, "throttle"),
+    ):
+        assert obj.notify(body="body", attach=attach) is True
+
+    # Checking, naming and sending the file took a single download
+    assert get.call_count == 1
+
+    # Simplepush uploads the content itself
+    sent.extend(call[1]["data"] for call in mock_put.call_args_list)
+    assert sent == [b"hello"]
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "form://localhost",
+        "apprise://localhost/token1234?method=form",
+        "mailgun://user@localhost.localdomain/"
+        + "-".join(("a" * 32, "b" * 8, "c" * 8)),
+    ],
+)
+def test_plugins_upload_the_same_file_twice(url):
+    """One attachment listed twice is sent in full both times."""
+    sent = []
+
+    def upload(*args, **kwargs):
+        # Read each file the way a real upload does
+        files = kwargs["files"]
+        files = files.items() if isinstance(files, dict) else files
+        sent.extend(entry[1].read() for _, entry in files)
+        return mock.Mock(status_code=200, content=b"{}")
+
+    obj = Apprise.instantiate(url)
+    same = AttachHTTP(host="localhost", cache=False)
+    with (
+        fake_download(*[b"hello"] * 50),
+        mock.patch("requests.post", side_effect=upload),
+        mock.patch("requests.request", side_effect=upload),
+        mock.patch.object(NotifyBase, "throttle"),
+    ):
+        attach = AppriseAttachment([same, same])
+        assert obj.notify(body="body", attach=attach) is True
+
+    assert sent == [b"hello", b"hello"]

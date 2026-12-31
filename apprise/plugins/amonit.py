@@ -48,7 +48,7 @@ from typing import Any, Optional, Union
 
 import requests
 
-from ..common import NotifyType
+from ..common import NotifyType, OverflowMode
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
 from ..utils.parse import validate_regex
@@ -96,6 +96,9 @@ class NotifyAmonit(NotifyBase):
 
     # Amonit refuses messages that are longer than this
     body_maxlen = 1000
+
+    # Shorten long messages by default, so the alert is not refused
+    overflow_mode = OverflowMode.TRUNCATE
 
     # Define object URL templates
     templates = ("{schema}://{token}@{instance}",)
@@ -217,10 +220,9 @@ class NotifyAmonit(NotifyBase):
                 "alias; only one with the same message is resolved."
             )
 
-        # Prepare our payload.  A message that is too long is cut, as
-        # Amonit would otherwise refuse the alert and page nobody.
+        # Prepare our payload
         payload = {
-            "message": body[: self.body_maxlen],
+            "message": body,
             "action": "resolve" if resolve else "trigger",
             "details": {"source": self.app_id},
         }
@@ -318,14 +320,12 @@ class NotifyAmonit(NotifyBase):
         if self.alias:
             params["alias"] = self.alias
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        return "{schema}://{token}@{instance}/?{params}".format(
-            schema=self.secure_protocol,
-            token=self.pprint(self.token, privacy, safe=""),
-            instance=self.instance,
-            params=NotifyAmonit.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.pprint(self.token, privacy, quote=False),
+            host=self.instance,
+            params=params,
+            privacy=privacy,
         )
 
     @staticmethod
@@ -338,25 +338,21 @@ class NotifyAmonit(NotifyBase):
             return results
 
         # Our token is kept in front of the instance
-        results["token"] = NotifyAmonit.unquote(results["user"])
-        results["instance"] = NotifyAmonit.unquote(results["host"])
+        results["token"] = results["user"]
+        results["instance"] = results["host"]
 
         # Support ?token= and ?instance= for an easier yaml configuration
         if "token" in results["qsd"] and results["qsd"]["token"]:
-            results["token"] = NotifyAmonit.unquote(results["qsd"]["token"])
+            results["token"] = results["qsd"]["token"]
 
         if "instance" in results["qsd"] and results["qsd"]["instance"]:
-            results["instance"] = NotifyAmonit.unquote(
-                results["qsd"]["instance"]
-            )
+            results["instance"] = results["qsd"]["instance"]
 
         if "priority" in results["qsd"] and results["qsd"]["priority"]:
-            results["priority"] = NotifyAmonit.unquote(
-                results["qsd"]["priority"]
-            )
+            results["priority"] = results["qsd"]["priority"]
 
         if "alias" in results["qsd"] and results["qsd"]["alias"]:
-            results["alias"] = NotifyAmonit.unquote(results["qsd"]["alias"])
+            results["alias"] = results["qsd"]["alias"]
 
         return results
 

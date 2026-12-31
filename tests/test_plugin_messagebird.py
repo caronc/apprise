@@ -183,3 +183,25 @@ def test_plugin_messagebird_invalid_recipients_kept(mock_post):
     assert obj.targets == []
     assert obj.notify("body") is False
     assert mock_post.call_count == 0
+
+
+@mock.patch("requests.post")
+def test_plugin_messagebird_error_log(mock_post, caplog):
+    """NotifyMessageBird() names the phone number that failed."""
+
+    mock_post.return_value = mock.Mock(
+        content=b"", status_code=requests.codes.internal_server_error
+    )
+
+    obj = NotifyMessageBird(
+        apikey="a" * 25, source="15551232000", targets="15551231234"
+    )
+    logging.disable(logging.NOTSET)
+    try:
+        with caplog.at_level(logging.WARNING, logger="apprise"):
+            assert obj.send(body="test") is False
+
+    finally:
+        logging.disable(logging.CRITICAL)
+
+    assert "notification to 15551231234: " in caplog.text

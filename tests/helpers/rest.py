@@ -47,8 +47,213 @@ from apprise import (
 )
 from apprise.common import OverflowMode
 from apprise.fields import fields_to_url
+from apprise.manager_plugins import NotificationManager
+from apprise.utils.parse import GET_SCHEMA_RE, parse_url, url_decode
 
 logging.disable(logging.CRITICAL)
+
+# Grant access to our Notification Manager Singleton
+N_MGR = NotificationManager()
+
+
+def damaged_urls(url):
+    """Return copies of a URL that are cut short or end badly."""
+    base = url.split("?")[0]
+    return [
+        # A stray separator at the end, which may or may not mean something
+        *(base + end for end in ("?", "/?", "?&", "?=", "#", "@", ":", "/%")),
+        # Text that can not be written as UTF-8
+        base + "/\udcff",
+        # Cut on either side of everything that separates two values
+        *(url[: m.start()] for m in re.finditer(r"[:/@?&=#]", url)),
+        *(url[: m.end()] for m in re.finditer(r"[:/@?&=#]", url)),
+    ]
+
+
+def assert_damaged_urls_refused(url):
+    """A plugin must read a damaged URL or refuse it, but never raise.
+
+    The plugins are called directly, since Apprise hides what they raise.
+    """
+    # Different cuts can leave the same text, so each is only tried once
+    for damaged in dict.fromkeys(damaged_urls(url)):
+        match = GET_SCHEMA_RE.match(damaged)
+        if match is None:
+            # Apprise refuses this before any plugin sees it
+            continue
+
+        schema = match.group("schema").lower()
+        parsers = (
+            [N_MGR[schema].parse_url]
+            if schema in N_MGR
+            else [plugin.parse_native_url for plugin in N_MGR.plugins()]
+        )
+        for parser in parsers:
+            try:
+                results = parser(damaged)
+
+            except Exception as e:
+                raise AssertionError(
+                    f"{parser.__qualname__}() raised {e!r} for {damaged!r}"
+                ) from e
+
+            assert not results or isinstance(results, dict)
+
+
+# The host, login, path entries and option values of a URL, but not the port
+URL_TEXT_RE = re.compile(
+    r"(?<==)[^&;=]+|(?!(?<=:)\d+(?:[/?]|$))(?<=[/:@])[^/:@?&;=]+"
+)
+
+
+def read_values(plugin, url):
+    """Return what a service reads from a URL, or None if it is refused."""
+
+    def plain(value):
+        """Return a value as the plugin would hold it once loaded."""
+        if isinstance(value, dict):
+            return {str(k): plain(v) for k, v in value.items()}
+
+        if isinstance(value, (list, tuple)):
+            return [plain(v) for v in value]
+
+        if isinstance(value, (set, frozenset)):
+            return sorted(plain(v) for v in value)
+
+        return str(value) if isinstance(value, str) else value
+
+    results = plugin.parse_url(url.replace("/#", "/%23"))
+    if not results:
+        return None
+
+    # URLBase decodes these when it is loaded, unless they already were
+    for key in ("host", "user", "password", "fullpath"):
+        if isinstance(results.get(key), str):
+            results[key] = url_decode(results[key])
+
+    # Leave out what only repeats the URL itself
+    return {
+        k: plain(v)
+        for k, v in results.items()
+        if k not in ("url", "path", "query") and not k.startswith("qsd")
+    }
+
+
+def assert_decoded_once(plugin, url, encoded_lists=()):
+    """Check that every part of a URL is decoded once, and only once.
+
+    The last letter of each part is written three other ways:
+      - as another letter; if nothing changes, the part is not used
+      - encoded once (%63); this has to read the same as the letter
+      - encoded twice (%2563); this must not read the same as the letter
+
+    ``encoded_lists`` names options holding entries that are each encoded on
+    their own, such as a list split on a slash its entries may also hold.
+    """
+    schema, _, rest = url.partition("://")
+    if not rest or schema.lower() in ("http", "https"):
+        # A native URL is matched as it is written
+        return
+
+    expected = read_values(plugin, url)
+    if expected is None or expected != read_values(plugin, url):
+        # Refused, or it holds something different each time it is read
+        return
+
+    for part in URL_TEXT_RE.finditer(f"/{rest}"):
+        text = part.group()
+        found = re.search(r"[A-Za-z0-9](?=[^A-Za-z0-9%]*$)", text)
+        if not found or "%" in text or "$" in text:
+            # Nothing to write differently, or it holds an escape already
+            continue
+
+        start = part.start() + found.start()
+        letter = found.group()
+
+        # The name of the option this value belongs to, if it is one
+        option = re.search(r"[?&;](\w+)=$", f"/{rest}"[: part.start()])
+
+        def written(as_text, start=start):
+            """Return the URL with the letter written another way."""
+            full = f"/{rest}"
+            full = full[:start] + as_text + full[start + 1 :]
+            return f"{schema}://{full[1:]}"
+
+        code = f"{ord(letter):02X}"
+        other = "7" if letter.isdigit() and letter != "7" else "8"
+        if not letter.isdigit():
+            other = "b" if letter.lower() != "b" else "c"
+
+        if read_values(plugin, written(other)) == expected:
+            continue
+
+        # Only a host name that holds a % may be refused
+        once = read_values(plugin, written(f"%{code}"))
+        refused = once is None and (
+            re.search(r"[^/]@$", f"/{rest}"[: part.start()])
+            or not parse_url(written(f"%{code}"))
+        )
+        if once != expected and not refused:
+            raise AssertionError(
+                f"URL: {written(f'%{code}')} does not read the same as"
+                f" {url}. A value was used before it was decoded in"
+                " parse_url()."
+            )
+
+        if option and option[1] in encoded_lists:
+            continue
+
+        if read_values(plugin, written(f"%25{code}")) == expected:
+            raise AssertionError(
+                f"URL: {written(f'%25{code}')} reads the same as {url}, so"
+                " a value is decoded twice. Everything parse_url() returns"
+                " is decoded already, except for the path; use"
+                " split_path() for that one."
+            )
+
+
+def assert_written_encoded(url):
+    """Check that url() encodes what it writes, so it reads back the same.
+
+    Each character with a meaning in a URL is placed inside each part of it.
+    The plugin may refuse the result, but must not lose or change it.
+    """
+
+    def content(plugin):
+        """Return what a plugin holds, no matter the order it is in."""
+        return (
+            sorted(re.split(r"[/?&=,]|%2C", plugin.url())),
+            plugin.url_identifier,
+            len(plugin),
+        )
+
+    schema, _, rest = url.partition("://")
+    if not rest or schema.lower() in ("http", "https"):
+        # A native URL is not what url() writes
+        return
+
+    for part in URL_TEXT_RE.finditer(f"/{rest}"):
+        if re.fullmatch(r"[\d+,]+", part.group()):
+            # A phone number holding anything else is no longer one
+            continue
+
+        # Place it ahead of the last character of this part
+        last = re.search(r"(?:%[0-9A-Fa-f]{2}|.)$", part.group())
+        at = part.start() + last.start() - 1
+        for char in "@#?/%:":
+            changed = f"{schema}://{rest[:at]}%{ord(char):02X}{rest[at:]}"
+            first = Apprise.instantiate(changed)
+            if first is None:
+                continue
+
+            written = first.url()
+            second = Apprise.instantiate(written)
+            if second is None or content(second) != content(first):
+                raise AssertionError(
+                    f"URL: {changed} is written by url() as {written}, which"
+                    f" reads back as {second and second.url()}. Encode each"
+                    " value in url(), which construct_url() does for you."
+                )
 
 
 def ordered(fields):
@@ -228,11 +433,15 @@ class AppriseURLTester:
         mock_request.return_value = robj
 
         if pdb:
-            # Makes it easier to debug with this peice of code
+            # Makes it easier to debug with this piece of code
             # just add `pdb': True to the call that is failing
             import pdb
 
             pdb.set_trace()
+
+        if isinstance(url, str):
+            # A mistyped URL must never crash the plugin
+            assert_damaged_urls_refused(url)
 
         try:
             # We can now instantiate our object:
@@ -373,7 +582,7 @@ class AppriseURLTester:
             # value into another field (a host that is really a topic or a
             # token) has to clear the original, or a form built from the
             # fields shows it twice and puts it back together twice.
-            written = NotifyBase.unquote(obj.url())
+            written = url_decode(obj.url())
             read_as = {}
             for name, value in fields.items():
                 if name == "schema" or name not in obj.template_tokens:
@@ -391,7 +600,7 @@ class AppriseURLTester:
 
             # The privacy fields show no text the privacy URL hides
             shown = obj.url(privacy=True)
-            shown = (shown, NotifyBase.unquote(shown))
+            shown = (shown, url_decode(shown))
             for name, value in obj.url_fields(privacy=True).items():
                 for text in leaves(value):
                     if text != "****" and not any(
@@ -404,6 +613,12 @@ class AppriseURLTester:
                             f" showing '{text}', which its privacy URL"
                             f" {shown[0]} hides."
                         )
+
+            # Every part of the URL is decoded once, and only once
+            assert_decoded_once(obj, url, meta.get("encoded_lists", ()))
+
+            # What url() writes is read back the same
+            assert_written_encoded(url)
 
             # Tidy our object
             del obj_cmp

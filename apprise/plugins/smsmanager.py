@@ -117,7 +117,7 @@ class NotifySMSManager(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Target Phone Numbers"),
                 "type": "list:string",
                 "required": True,
             },
@@ -374,19 +374,13 @@ class NotifySMSManager(NotifyBase):
             # Set our sender if it was set
             params["from"] = self.sender
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        return "{schema}://{apikey}@{targets}?{params}".format(
-            schema=self.secure_protocol[0],
-            apikey=self.pprint(self.apikey, privacy, safe=""),
-            targets="/".join(
-                [
-                    NotifySMSManager.quote(f"{x}", safe="+")
-                    for x in self.targets
-                ]
-            ),
-            params=NotifySMSManager.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.pprint(self.apikey, privacy, quote=False),
+            host="",
+            targets=self.targets,
+            params=params,
+            privacy=privacy,
         )
 
     def __len__(self):
@@ -417,35 +411,29 @@ class NotifySMSManager(NotifyBase):
             return results
 
         # Get our API Key
-        results["apikey"] = NotifySMSManager.unquote(results["user"])
+        results["apikey"] = results["user"]
 
         # Store our targets
         results["targets"] = [
-            *NotifySMSManager.parse_phone_no(results["host"]),
+            *parse_phone_no(results["host"]),
             *NotifySMSManager.split_path(results["fullpath"]),
         ]
 
         # The 'from' makes it easier to use yaml configuration
         if "from" in results["qsd"] and len(results["qsd"]["from"]):
-            results["sender"] = NotifySMSManager.unquote(
-                results["qsd"]["from"]
-            )
+            results["sender"] = results["qsd"]["from"]
 
         elif "sender" in results["qsd"] and len(results["qsd"]["sender"]):
             # Support sender= value as well to align with SMS Manager API
-            results["sender"] = NotifySMSManager.unquote(
-                results["qsd"]["sender"]
-            )
+            results["sender"] = results["qsd"]["sender"]
 
         # Support the 'to' variable so that we can support targets this way too
         # The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifySMSManager.parse_phone_no(
-                results["qsd"]["to"]
-            )
+            results["targets"] += parse_phone_no(results["qsd"]["to"])
 
         if "key" in results["qsd"] and len(results["qsd"]["key"]):
-            results["apikey"] = NotifySMSManager.unquote(results["qsd"]["key"])
+            results["apikey"] = results["qsd"]["key"]
 
         # Get Batch Mode Flag
         results["batch"] = parse_bool(
@@ -456,8 +444,6 @@ class NotifySMSManager(NotifyBase):
 
         # Define our gateway
         if "gateway" in results["qsd"] and len(results["qsd"]["gateway"]):
-            results["gateway"] = NotifySMSManager.unquote(
-                results["qsd"]["gateway"]
-            )
+            results["gateway"] = results["qsd"]["gateway"]
 
         return results

@@ -9,9 +9,9 @@
 # 1. Redistributions of source code must retain the above copyright notice,
 #    this list of conditions and the following disclaimer.
 #
-# 2. Redistributions in binary form must reproduce the above copyright
-#    notice, this list of conditions and the following disclaimer in the
-#    documentation and/or other materials provided with the distribution.
+# 2. Redistributions in binary form must reproduce the above copyright notice,
+#    this list of conditions and the following disclaimer in the documentation
+#    and/or other materials provided with the distribution.
 #
 # THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
 # AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
@@ -49,8 +49,7 @@
 #
 # API Reference: https://api2.serwersms.pl/
 
-from itertools import chain
-from json import dumps, loads
+from json import dumps
 import re
 
 import requests
@@ -58,7 +57,7 @@ import requests
 from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
-from ..url import PrivacyMode
+from ..utils.json import requests_json_payload
 from ..utils.parse import (
     is_phone_no,
     parse_list,
@@ -344,23 +343,18 @@ class NotifySerwerSMS(NotifyBase):
                     has_error = True
                     continue
 
-                # Parse JSON response body
-                try:
-                    content = loads(r.content)
-                    if not isinstance(content, dict):
-                        content = {}
-
-                except (AttributeError, TypeError, ValueError):
-                    content = {}
+                # Extract JSON Payload
+                content = requests_json_payload(r)
+                if not content:
                     self.logger.debug(
-                        "Failed to parse SerwerSMS JSON response; body: %r",
+                        "No usable JSON in SerwerSMS response; body: %r",
                         (r.content or b"")[:2000],
                     )
 
                 if not content.get("success"):
                     # API-level failure reported in the response body
-                    error = content.get("error", {})
-                    if error:
+                    error = content.get("error")
+                    if error and isinstance(error, dict):
                         self.logger.warning(
                             "Failed to send SerwerSMS notification to {}: "
                             "API error {} - {}.".format(
@@ -474,24 +468,18 @@ class NotifySerwerSMS(NotifyBase):
                     )
                     return False
 
-                # Parse JSON response body
-                try:
-                    content = loads(r.content)
-                    if not isinstance(content, dict):
-                        content = {}
-
-                except (AttributeError, TypeError, ValueError):
-                    content = {}
+                # Extract JSON Payload
+                content = requests_json_payload(r)
+                if not content:
                     self.logger.debug(
-                        "Failed to parse SerwerSMS MMS JSON response; "
-                        "body: %r",
+                        "No usable JSON in SerwerSMS MMS response; body: %r",
                         (r.content or b"")[:2000],
                     )
 
                 if not content.get("success"):
                     # API-level failure reported in the response body
-                    error = content.get("error", {})
-                    if error:
+                    error = content.get("error")
+                    if error and isinstance(error, dict):
                         self.logger.warning(
                             "Failed to send SerwerSMS MMS notification "
                             "to {}: API error {} - {}.".format(
@@ -540,38 +528,18 @@ class NotifySerwerSMS(NotifyBase):
     def url(self, privacy=False, *args, **kwargs):
         """Returns the URL built dynamically based on specified arguments."""
 
-        # Prepare our parameters
-        params = self.url_parameters(privacy=privacy, *args, **kwargs)
-
-        return (
-            "{schema}://{user}:{password}@{sender}/{targets}?{params}".format(
-                schema=self.secure_protocol,
-                user=self.pprint(self.user, privacy, safe=""),
-                password=self.pprint(
-                    self.password,
-                    privacy,
-                    mode=PrivacyMode.Secret,
-                    safe="",
-                ),
-                sender=NotifySerwerSMS.quote(self.sender, safe=""),
-                targets="/".join(
-                    [
-                        # + is safe so phone numbers are human-readable;
-                        # # is not safe so group IDs become %23 and survive
-                        # re-parsing by parse_url()
-                        NotifySerwerSMS.quote(t, safe="+")
-                        for t in chain(
-                            # Phone targets
-                            ["+{}".format(p) for p in self.target_phones],
-                            # Group targets -- # encoded as %23
-                            ["#{}".format(g) for g in self.target_groups],
-                            # Preserve invalid entries for round-trip fidelity
-                            self.invalid_targets,
-                        )
-                    ]
-                ),
-                params=NotifySerwerSMS.urlencode(params),
-            )
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.pprint(self.user, privacy, quote=False),
+            password=self.password,
+            host=self.sender,
+            # Phone numbers start with a +, and groups with a #
+            targets=[
+                *("+{}".format(p) for p in self.target_phones),
+                *("#{}".format(g) for g in self.target_groups),
+                *self.invalid_targets,
+            ],
+            privacy=privacy,
         )
 
     def __len__(self):
@@ -589,25 +557,21 @@ class NotifySerwerSMS(NotifyBase):
             return results
 
         # The sender name occupies the host position in the URL
-        results["sender"] = NotifySerwerSMS.unquote(results["host"])
+        results["sender"] = results["host"]
 
         # Gather targets from the URL path
         results["targets"] = NotifySerwerSMS.split_path(results["fullpath"])
 
         # Support ?to= as a comma-separated target override
         if "to" in results["qsd"] and results["qsd"]["to"]:
-            results["targets"] += NotifySerwerSMS.parse_list(
-                results["qsd"]["to"]
-            )
+            results["targets"] += parse_list(results["qsd"]["to"])
 
         # Support ?from= as a sender name override (lower priority than
         # ?sender= so ?sender= wins when both appear)
         if "from" in results["qsd"] and results["qsd"]["from"]:
-            results["sender"] = NotifySerwerSMS.unquote(results["qsd"]["from"])
+            results["sender"] = results["qsd"]["from"]
 
         if "sender" in results["qsd"] and results["qsd"]["sender"]:
-            results["sender"] = NotifySerwerSMS.unquote(
-                results["qsd"]["sender"]
-            )
+            results["sender"] = results["qsd"]["sender"]
 
         return results

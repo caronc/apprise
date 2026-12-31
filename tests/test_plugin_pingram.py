@@ -888,7 +888,7 @@ def test_plugin_pingram_invalid_targets_kept(mock_post):
     # Refused targets are written back after the valid ones
     obj = Apprise.instantiate(f"pingram://{apikey}/+123/+15551234567/!!")
     assert obj.targets == [{"number": "+15551234567"}]
-    assert "/%2B15551234567/%2B123/%21%21?" in obj.url()
+    assert "/+15551234567/+123/!!/?" in obj.url()
 
     # They are refused again when the URL is loaded
     obj2 = Apprise.instantiate(obj.url())
@@ -898,7 +898,7 @@ def test_plugin_pingram_invalid_targets_kept(mock_post):
     # With nobody left to notify, the send fails without a request
     obj = Apprise.instantiate(f"pingram://{apikey}/+123")
     assert obj.targets == []
-    assert "/%2B123?" in obj.url()
+    assert "/+123/?" in obj.url()
     assert obj.notify(body="body") is False
     assert mock_post.call_count == 0
 
@@ -1004,6 +1004,25 @@ def test_pingram_email_copies_per_recipient(mock_post):
     assert first["ccAddresses"] == ["b@example.org"]
     assert second["to"] == "b@example.org"
     assert "ccAddresses" not in second
+
+
+@pytest.mark.parametrize("target", ("@user1", "+15551234567", "a@b.ca"))
+@mock.patch("requests.post")
+def test_pingram_bcc_is_never_in_cc(mock_post, target):
+    """A blind copy stays hidden for every type of recipient."""
+    mock_post.return_value = mock.Mock(
+        status_code=200, content=PINGRAM_GOOD_RESPONSE
+    )
+    obj = Apprise.instantiate(
+        f"pingram://pingram_sk_demo/{target}?channels=email,inapp"
+        "&cc=copy@c.ca,both@c.ca&bcc=both@c.ca"
+    )
+    assert obj.notify(title="Status", body="Ready")
+    mock_post.assert_called_once()
+
+    payload = loads(mock_post.call_args.kwargs["data"])
+    assert payload["options"]["email"]["ccAddresses"] == ["copy@c.ca"]
+    assert payload["options"]["email"]["bccAddresses"] == ["both@c.ca"]
 
 
 @mock.patch("requests.post")

@@ -55,7 +55,7 @@
 
 from __future__ import annotations
 
-from json import dumps, loads
+from json import dumps
 import re
 from typing import Any, Optional
 
@@ -64,6 +64,7 @@ import requests
 from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..utils.json import requests_json_payload
 from ..utils.parse import is_phone_no, parse_phone_no, validate_regex
 from .base import NotifyBase
 
@@ -133,7 +134,7 @@ class NotifySMSTunnel(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Target Phone Numbers"),
                 "type": "list:string",
                 "required": True,
             },
@@ -319,12 +320,8 @@ class NotifySMSTunnel(NotifyBase):
                     allow_redirects=self.redirects,
                 )
 
-                try:
-                    content = loads(r.content)
-
-                except (AttributeError, TypeError, ValueError):
-                    # The response was not JSON; rely on the status code
-                    content = {}
+                # Extract JSON Payload
+                content = requests_json_payload(r)
 
                 # A successful response looks like:
                 # {"success": true, "messageId": "...",
@@ -334,9 +331,6 @@ class NotifySMSTunnel(NotifyBase):
                 # An error response looks like:
                 # {"message": "Invalid or expired API key",
                 #  "error": "Unauthorized", "statusCode": 401}
-                if not isinstance(content, dict):
-                    content = {}
-
                 if (
                     r.status_code != requests.codes.ok
                     or content.get("success") is False
@@ -427,23 +421,12 @@ class NotifySMSTunnel(NotifyBase):
         if self.country:
             params["country"] = self.country
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        return "{schema}://{apikey}/{targets}?{params}".format(
-            schema=self.secure_protocol,
-            apikey=self.pprint(self.apikey, privacy, safe=""),
-            targets="/".join(
-                [
-                    NotifySMSTunnel.quote(f"+{x}", safe="+")
-                    for x in self.targets
-                ]
-                + [
-                    NotifySMSTunnel.quote(x, safe="+")
-                    for x in self.invalid_targets
-                ]
-            ),
-            params=NotifySMSTunnel.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            host=self.pprint(self.apikey, privacy, quote=False),
+            targets=[*(f"+{x}" for x in self.targets), *self.invalid_targets],
+            params=params,
+            privacy=privacy,
         )
 
     def __len__(self) -> int:
@@ -466,35 +449,27 @@ class NotifySMSTunnel(NotifyBase):
         if "key" in results["qsd"] and len(results["qsd"]["key"]):
             # Allow the API Key to be given as ?key= instead; the host is
             # then a phone number to notify too
-            results["apikey"] = NotifySMSTunnel.unquote(results["qsd"]["key"])
+            results["apikey"] = results["qsd"]["key"]
             results["targets"] = [
-                *NotifySMSTunnel.parse_phone_no(
-                    NotifySMSTunnel.unquote(results["host"])
-                ),
+                *parse_phone_no(results["host"]),
                 *results["targets"],
             ]
 
         else:
             # The host is our API Key
-            results["apikey"] = NotifySMSTunnel.unquote(results["host"])
+            results["apikey"] = results["host"]
 
         # Support the 'to' variable so that we can support targets this way too
         # The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifySMSTunnel.parse_phone_no(
-                results["qsd"]["to"]
-            )
+            results["targets"] += parse_phone_no(results["qsd"]["to"])
 
         # The phone (device) that sends
         if "device" in results["qsd"] and len(results["qsd"]["device"]):
-            results["device"] = NotifySMSTunnel.unquote(
-                results["qsd"]["device"]
-            )
+            results["device"] = results["qsd"]["device"]
 
         # The country code that completes local phone numbers
         if "country" in results["qsd"] and len(results["qsd"]["country"]):
-            results["country"] = NotifySMSTunnel.unquote(
-                results["qsd"]["country"]
-            )
+            results["country"] = results["qsd"]["country"]
 
         return results

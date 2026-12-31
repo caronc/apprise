@@ -397,15 +397,15 @@ class NotifyTeamPager(NotifyBase):
         if self.dedup:
             params["dedup"] = self.dedup
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        return "{schema}://{org_id}/{secret}/{board}?{params}".format(
-            schema=self.secure_protocol,
-            org_id=self.org_id,
-            secret=self.pprint(self.secret, privacy, safe=""),
-            board=f"{self.board}/" if self.board else "",
-            params=NotifyTeamPager.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            host=self.org_id,
+            targets=[
+                self.pprint(self.secret, privacy, quote=False),
+                self.board,
+            ],
+            params=params,
+            privacy=privacy,
         )
 
     @staticmethod
@@ -418,7 +418,7 @@ class NotifyTeamPager(NotifyBase):
             return results
 
         # Our organization ID is kept in the host
-        results["org_id"] = NotifyTeamPager.unquote(results["host"])
+        results["org_id"] = results["host"]
 
         # The secret and the optional board follow in the path
         entries = NotifyTeamPager.split_path(results["fullpath"])
@@ -427,20 +427,16 @@ class NotifyTeamPager(NotifyBase):
 
         # Support ?secret= for an easier yaml configuration
         if "secret" in results["qsd"] and results["qsd"]["secret"]:
-            results["secret"] = NotifyTeamPager.unquote(
-                results["qsd"]["secret"]
-            )
+            results["secret"] = results["qsd"]["secret"]
 
         # Support ?board= as well
         if "board" in results["qsd"] and results["qsd"]["board"]:
-            results["board"] = NotifyTeamPager.unquote(results["qsd"]["board"])
+            results["board"] = results["qsd"]["board"]
 
         if "action" in results["qsd"] and results["qsd"]["action"]:
-            results["action"] = NotifyTeamPager.unquote(
-                results["qsd"]["action"]
-            )
+            results["action"] = results["qsd"]["action"]
 
         if "dedup" in results["qsd"] and results["qsd"]["dedup"]:
-            results["dedup"] = NotifyTeamPager.unquote(results["qsd"]["dedup"])
+            results["dedup"] = results["qsd"]["dedup"]
 
         return results

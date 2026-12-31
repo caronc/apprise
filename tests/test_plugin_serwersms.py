@@ -25,7 +25,7 @@
 # ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 # POSSIBILITY OF SUCH DAMAGE.
 
-from json import loads
+from json import dumps, loads
 
 # Disable logging for a cleaner testing output
 import logging
@@ -103,7 +103,7 @@ apprise_url_tests = (
         {
             # Single phone number target
             "instance": NotifySerwerSMS,
-            "privacy_url": "serwersms://u...r:****@SenderA/+48123456789?",
+            "privacy_url": "serwersms://u...r:****@SenderA/+48123456789/?",
             "requests_response_text": SUCCESS_RESPONSE,
         },
     ),
@@ -112,7 +112,7 @@ apprise_url_tests = (
         {
             # Single group ID target (# encoded as %23)
             "instance": NotifySerwerSMS,
-            "privacy_url": "serwersms://u...r:****@SenderA/%23456?",
+            "privacy_url": "serwersms://u...r:****@SenderA/#456/?",
             "requests_response_text": SUCCESS_RESPONSE,
         },
     ),
@@ -917,3 +917,25 @@ def test_plugin_serwersms_mms_request_exception(mock_post):
         os.path.join(TEST_VAR_DIR, "apprise-test.gif")
     )
     assert bool(obj.notify(body="Test", attach=attach)) is False
+
+
+@pytest.mark.parametrize("error", ["text", ["text"], None])
+@mock.patch("requests.post")
+def test_plugin_serwersms_unusable_error(mock_post, error):
+    """An error that is not an object is still a failure."""
+    mock_post.return_value = mock.Mock(
+        status_code=requests.codes.ok,
+        content=dumps({"success": False, "error": error}),
+    )
+
+    obj = NotifySerwerSMS(
+        user="user",
+        password="pass",
+        sender="SenderA",
+        targets=["+48123456789"],
+    )
+    assert obj.notify(body="test") is False
+
+    # The same applies when sending an attachment
+    attach = AppriseAttachment(os.path.join(TEST_VAR_DIR, "apprise-test.png"))
+    assert obj.notify(body="test", attach=attach) is False

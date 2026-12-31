@@ -122,7 +122,7 @@ apprise_url_tests = (
             "notify_type": NotifyType.FAILURE,
             # Our response expected server response
             "requests_response_text": OPSGENIE_GOOD_RESPONSE,
-            "privacy_url": "opsgenie://a...y/%40user",
+            "privacy_url": "opsgenie://a...y/@user",
         },
     ),
     (
@@ -716,3 +716,14 @@ def test_plugin_opsgenie_user_round_trip():
     assert obj2.user == "joe@example.com"
     assert obj2.apikey == "apikey"
     assert obj2.url_identifier == obj.url_identifier
+
+
+@mock.patch("requests.post")
+def test_plugin_opsgenie_list_reply(mock_post):
+    """A reply that is a list holds no request id, so the send fails."""
+    mock_post.return_value = requests.Request()
+    mock_post.return_value.status_code = requests.codes.accepted
+    mock_post.return_value.content = b"[]"
+
+    obj = apprise.Apprise.instantiate(f"opsgenie://{UUID4}")
+    assert obj.notify(body="test", notify_type=NotifyType.FAILURE) is False

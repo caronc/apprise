@@ -104,7 +104,7 @@ apprise_url_tests = (
         {
             "instance": NotifyNextMsg,
             "notify_response": False,
-            "privacy_url": "nextmsg://n...f/bad%21chan",
+            "privacy_url": "nextmsg://n...f/bad!chan",
         },
     ),
     (
@@ -385,6 +385,26 @@ def test_plugin_nextmsg_formats(mock_post):
     assert obj.notify(body="v1\\.2 \\# raw")
     payload = loads(mock_post.call_args[1]["data"])
     assert payload["message"] == "v1\\.2 \\# raw"
+
+
+@pytest.mark.parametrize("overflow", ["split", "truncate"])
+@mock.patch("requests.post")
+def test_plugin_nextmsg_body_only_limit(mock_post, overflow):
+    """NotifyNextMsg() uses the whole limit when there is no title."""
+
+    mock_post.return_value = requests.Response()
+    mock_post.return_value.status_code = requests.codes.ok
+
+    obj = NotifyNextMsg(apikey=SEND_KEY, overflow=overflow)
+    assert obj.notify(body="a" * 640)
+    assert mock_post.call_count == 1
+    assert "a" * 640 in mock_post.call_args.kwargs["data"]
+
+    # One more character no longer fits
+    mock_post.reset_mock()
+    assert obj.notify(body="a" * 641)
+    assert mock_post.call_count == (2 if overflow == "split" else 1)
+    assert "a" * 641 not in mock_post.call_args_list[0].kwargs["data"]
 
 
 @mock.patch("requests.post")

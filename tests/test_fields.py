@@ -24,6 +24,7 @@
 # CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
 # ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 # POSSIBILITY OF SUCH DAMAGE.
+
 """Tests for turning URLs into their fields and back."""
 
 from importlib.util import find_spec
@@ -35,12 +36,12 @@ import pytest
 
 from apprise import Apprise
 from apprise.fields import (
-    _hidden,
-    _typed,
     fields_to_url,
     hide_fields,
+    mask_value,
     missing_fields,
     parse_fields,
+    to_field_type,
 )
 from apprise.manager_plugins import NotificationManager
 from apprise.plugins import details
@@ -176,7 +177,7 @@ def test_private_fields_are_hidden():
     assert obj.url_fields(privacy=True)["targets"] == ["****"]
 
     # Text inside lists and maps is masked too; keys and numbers are not
-    assert _hidden(["a", 1, {"key": "b"}]) == ["****", 1, {"key": "****"}]
+    assert mask_value(["a", 1, {"key": "b"}]) == ["****", 1, {"key": "****"}]
 
 
 @pytest.mark.parametrize(
@@ -250,9 +251,9 @@ def test_hide_fields_value_in_name():
     assert hidden["payload"] == {"key": "****", "mode": "fast"}
 
     # A value the privacy URL shows is kept, even one that needs quoting
-    obj = Apprise.instantiate("ifttt://WebHookID@EventID/?+Value3=a%20b%26c")
+    obj = Apprise.instantiate("ifttt://WebHookID@EventID/?+Value3=%26")
     hidden = obj.url_fields(privacy=True)
-    assert hidden["add_tokens"] == {"Value3": "a b&c"}
+    assert hidden["add_tokens"] == {"Value3": "&"}
 
 
 def test_privacy_fields_unloadable_url():
@@ -672,24 +673,24 @@ def test_unreadable_own_url():
 def test_typed_values():
     """Values are converted to the type their entry describes."""
     # Sets have no order, so they come back sorted
-    assert _typed({"b", "a"}, {"type": "list:string"}) == ["a", "b"]
+    assert to_field_type({"b", "a"}, {"type": "list:string"}) == ["a", "b"]
 
     # A set read as text is sorted too, even when it mixes types
-    assert _typed({"b", 2, "a"}, {"type": "string"}) == "2,a,b"
+    assert to_field_type({"b", 2, "a"}, {"type": "string"}) == "2,a,b"
 
     # Lists split text on commas and drop empty entries
-    assert _typed("a, ,b", {"type": "list:string"}) == ["a", "b"]
+    assert to_field_type("a, ,b", {"type": "list:string"}) == ["a", "b"]
 
     # Anything that is not plain data is left out
-    assert _typed(object(), {"type": "list:string"}) is None
-    assert _typed(object(), {"type": "string"}) is None
+    assert to_field_type(object(), {"type": "list:string"}) is None
+    assert to_field_type(object(), {"type": "string"}) is None
 
     # Text that is not a number is kept as written
-    assert _typed("abc", {"type": "int"}) == "abc"
-    assert _typed(8080.7, {"type": "int"}) == "8080.7"
-    assert _typed("1.5", {"type": "float"}) == 1.5
-    assert _typed(5, {"type": "string"}) == "5"
-    assert _typed("yes", {"type": "bool"}) is True
+    assert to_field_type("abc", {"type": "int"}) == "abc"
+    assert to_field_type(8080.7, {"type": "int"}) == "8080.7"
+    assert to_field_type("1.5", {"type": "float"}) == 1.5
+    assert to_field_type(5, {"type": "string"}) == "5"
+    assert to_field_type("yes", {"type": "bool"}) is True
 
 
 def test_ntfy_topics_without_host():
@@ -901,7 +902,7 @@ def test_multi_token_alias(token, filled):
 
 def test_unread_alias_fills_first():
     """When the plugin reads none of the tokens, the first one gets it."""
-    from apprise.fields import _aliased
+    from apprise.fields import resolve_alias
 
     info = {
         "tokens": {"a": {"map_to": "a"}, "b": {"map_to": "b"}},
@@ -909,7 +910,7 @@ def test_unread_alias_fills_first():
         "kwargs": {},
     }
     plugin = mock.Mock(parse_url=mock.Mock(return_value=None))
-    assert _aliased("both", "x", plugin, "test", info) == {"a": "x"}
+    assert resolve_alias("both", "x", plugin, "test", info) == {"a": "x"}
     plugin.parse_url.assert_called_once_with("test://?both=x")
 
 
@@ -1185,16 +1186,16 @@ def test_invalid_recipients_not_sender(recipients, targets):
 
 def test_list_split_keeps_quotes_and_is_fast():
     """Text lists split on commas outside quotes, in linear time."""
-    from apprise.fields import _as_list
+    from apprise.fields import to_list
 
-    assert _as_list('"Doe, Jane" <j@x.ca>,bob@x.ca,,') == [
+    assert to_list('"Doe, Jane" <j@x.ca>,bob@x.ca,,') == [
         '"Doe, Jane" <j@x.ca>',
         "bob@x.ca",
     ]
 
     # One very long entry is cut out once, not rebuilt for each character
     start = time.monotonic()
-    assert _as_list("x" * 2_000_000) == ["x" * 2_000_000]
+    assert to_list("x" * 2_000_000) == ["x" * 2_000_000]
     assert time.monotonic() - start < 3.0
 
 
@@ -1626,7 +1627,7 @@ def test_unjoined_options_keep_last():
         "name": "reply@example.net",
         "targets": ["to@example.org"],
     }
-    with mock.patch("apprise.fields._parsed", return_value={}):
+    with mock.patch("apprise.fields.parse_options", return_value={}):
         url = fields_to_url(fields)
     assert parse_fields(url)["from_addr"] == "reply@example.net"
 

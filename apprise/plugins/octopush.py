@@ -151,7 +151,7 @@ class NotifyOctopush(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Target Phone Numbers"),
                 "type": "list:string",
             },
         },
@@ -479,27 +479,23 @@ class NotifyOctopush(NotifyBase):
         tokens = NotifyOctopush.split_path(results["fullpath"])
 
         if "key" in results["qsd"] and len(results["qsd"]["key"]):
-            results["api_key"] = NotifyOctopush.unquote(results["qsd"]["key"])
+            results["api_key"] = results["qsd"]["key"]
         elif tokens:
-            results["api_key"] = NotifyOctopush.unquote(tokens.pop(0))
+            results["api_key"] = tokens.pop(0)
 
         # The remaining elements are the phone numbers we want to contact
         results["targets"] = tokens
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifyOctopush.parse_phone_no(
-                results["qsd"]["to"]
-            )
+            results["targets"] += parse_phone_no(results["qsd"]["to"])
 
         if "login" in results["qsd"] and len(results["qsd"]["login"]):
-            results["api_login"] = NotifyOctopush.unquote(
-                results["qsd"]["login"]
-            )
+            results["api_login"] = results["qsd"]["login"]
         elif results["user"] or results["password"]:
             results["api_login"] = "{}@{}".format(
-                NotifyOctopush.unquote(results["user"])
+                results["user"]
                 if not results["password"]
-                else NotifyOctopush.unquote(results["password"]),
-                NotifyOctopush.unquote(results["host"]),
+                else results["password"],
+                results["host"],
             )
 
         results["batch"] = parse_bool(
@@ -515,18 +511,14 @@ class NotifyOctopush(NotifyBase):
         )
 
         if "type" in results["qsd"] and len(results["qsd"]["type"]):
-            results["mtype"] = NotifyOctopush.unquote(results["qsd"]["type"])
+            results["mtype"] = results["qsd"]["type"]
 
         if "purpose" in results["qsd"] and len(results["qsd"]["purpose"]):
-            results["purpose"] = NotifyOctopush.unquote(
-                results["qsd"]["purpose"]
-            )
+            results["purpose"] = results["qsd"]["purpose"]
 
         if "sender" in results["qsd"] and len(results["qsd"]["sender"]):
-            results["sender"] = NotifyOctopush.unquote(
-                results["qsd"]["sender"]
-            )
+            results["sender"] = results["qsd"]["sender"]
         elif results["user"] and results["password"]:
-            results["sender"] = NotifyOctopush.unquote(results["user"])
+            results["sender"] = results["user"]
 
         return results

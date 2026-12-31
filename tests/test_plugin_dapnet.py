@@ -94,7 +94,7 @@ apprise_url_tests = (
             "requests_response_code": requests.codes.created,
             # Our expected url(privacy=True) startswith() response:
             # Note that only 1 entry is saved (as other 2 are duplicates)
-            "privacy_url": "dapnet://user:****@D...C?",
+            "privacy_url": "dapnet://user:****@D...C/?",
         },
     ),
     (

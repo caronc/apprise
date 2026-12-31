@@ -34,13 +34,13 @@
 # This provider does not accept +1 (for example) as a country code. You need
 # to specify 001 instead.
 #
-from json import loads
 
 import requests
 
 from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..utils.json import requests_json_payload
 from ..utils.parse import is_phone_no, parse_phone_no, validate_regex
 from .base import NotifyBase
 
@@ -133,7 +133,7 @@ class NotifyKavenegar(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Target Phone Numbers"),
                 "type": "list:string",
                 "required": True,
             },
@@ -264,24 +264,18 @@ class NotifyKavenegar(NotifyBase):
                         r.status_code, KAVENEGAR_HTTP_ERROR_MAP
                     )
 
-                    try:
-                        # Update our status response if we can
-                        json_response = loads(r.content)
-                        status_str = json_response.get("message", status_str)
+                    # Extract JSON Payload
+                    json_response = requests_json_payload(r)
 
-                    except (AttributeError, TypeError, ValueError):
-                        # ValueError = r.content is Unparsable
-                        # TypeError = r.content is None
-                        # AttributeError = r is None
-
-                        # We could not parse JSON response.
+                    if not json_response:
                         # We will just use the status we already have.
                         self.logger.debug(
-                            "Failed to parse Kavenegar JSON response; "
-                            "body: %r",
+                            "No usable JSON in Kavenegar response; body: %r",
                             (r.content or b"")[:2000],
                         )
-                        pass
+
+                    # Update our status response if we can
+                    status_str = json_response.get("message", status_str)
 
                     self.logger.warning(
                         "Failed to send Kavenegar SMS notification to {}: "
@@ -337,17 +331,12 @@ class NotifyKavenegar(NotifyBase):
     def url(self, privacy=False, *args, **kwargs):
         """Returns the URL built dynamically based on specified arguments."""
 
-        # Our URL parameters
-        params = self.url_parameters(privacy=privacy, *args, **kwargs)
-
-        return "{schema}://{source}{apikey}/{targets}?{params}".format(
-            schema=self.secure_protocol,
-            source="" if not self.source else f"{self.source}@",
-            apikey=self.pprint(self.apikey, privacy, safe=""),
-            targets="/".join(
-                [NotifyKavenegar.quote(x, safe="") for x in self.targets]
-            ),
-            params=NotifyKavenegar.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.source,
+            host=self.pprint(self.apikey, privacy, quote=False),
+            targets=self.targets,
+            privacy=privacy,
         )
 
     def __len__(self):
@@ -367,21 +356,19 @@ class NotifyKavenegar(NotifyBase):
         if results.get("user", None):
             results["source"] = results["user"]
 
-        # Get our entries; split_path() looks after unquoting content for us
+        # Get our entries; split_path() decodes each one for us
         # by default
         results["targets"] = NotifyKavenegar.split_path(results["fullpath"])
 
         # The hostname is our authentication key
-        results["apikey"] = NotifyKavenegar.unquote(results["host"])
+        results["apikey"] = results["host"]
 
         # Support the 'to' variable so that we can support targets this way too
         # The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifyKavenegar.parse_phone_no(
-                results["qsd"]["to"]
-            )
+            results["targets"] += parse_phone_no(results["qsd"]["to"])
 
         if "from" in results["qsd"] and len(results["qsd"]["from"]):
-            results["source"] = NotifyKavenegar.unquote(results["qsd"]["from"])
+            results["source"] = results["qsd"]["from"]
 
         return results

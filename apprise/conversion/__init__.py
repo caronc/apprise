@@ -30,6 +30,7 @@
 from .commonmark import (
     COMMONMARK_ESCAPABLE,
     MAX_LINK_DEPTH,
+    commonmark_bullet_start,
     commonmark_can_close_emphasis,
     commonmark_can_open_emphasis,
     commonmark_decode_backslash_escapes,
@@ -83,6 +84,7 @@ __all__ = [
     "HTMLConverter",
     "HTMLMarkdownConverter",
     "HTMLTagReducer",
+    "commonmark_bullet_start",
     "commonmark_can_close_emphasis",
     "commonmark_can_open_emphasis",
     "commonmark_decode_backslash_escapes",

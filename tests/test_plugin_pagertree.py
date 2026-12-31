@@ -65,7 +65,7 @@ apprise_url_tests = (
         {
             "instance": NotifyPagerTree,
             # Our expected url(privacy=True) startswith() response:
-            "privacy_url": "pagertree://i...x?",
+            "privacy_url": "pagertree://i...x/?",
         },
     ),
     # change the integration id
@@ -74,7 +74,7 @@ apprise_url_tests = (
         {
             "instance": NotifyPagerTree,
             # Our expected url(privacy=True) startswith() response:
-            "privacy_url": "pagertree://i...y?",
+            "privacy_url": "pagertree://i...y/?",
         },
     ),
     # entries specified on the URL will over-ride the host (integration id)
@@ -83,7 +83,7 @@ apprise_url_tests = (
         {
             "instance": NotifyPagerTree,
             # Our expected url(privacy=True) startswith() response:
-            "privacy_url": "pagertree://i...z?",
+            "privacy_url": "pagertree://i...z/?",
         },
     ),
     # Integration ID + bad url

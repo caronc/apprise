@@ -219,7 +219,10 @@ class NotifyNotica(NotifyBase):
             if isinstance(self.port, int):
                 notify_url += f":{self.port}"
 
-            notify_url += f"{self.fullpath}?token={self.token}"
+            notify_url += NotifyNotica.quote(
+                self.fullpath, safe=URL_PATH_SAFE_CHARS
+            )
+            notify_url += f"?token={self.token}"
 
         self.logger.debug(
             "Notica POST URL:"
@@ -232,7 +235,7 @@ class NotifyNotica(NotifyBase):
 
         try:
             r = requests.post(
-                notify_url.format(token=self.token),
+                notify_url,
                 data=payload,
                 headers=headers,
                 auth=auth,
@@ -247,9 +250,10 @@ class NotifyNotica(NotifyBase):
                 )
 
                 self.logger.warning(
-                    "Failed to send Notica notification:{}{}error={}.".format(
-                        status_str, ", " if status_str else "", r.status_code
-                    )
+                    "Failed to send Notica notification: %s%serror=%s.",
+                    status_str,
+                    ", " if status_str else "",
+                    r.status_code,
                 )
 
                 self.logger.debug(
@@ -293,42 +297,27 @@ class NotifyNotica(NotifyBase):
     def url(self, privacy=False, *args, **kwargs):
         """Returns the URL built dynamically based on specified arguments."""
 
-        # Our URL parameters
-        params = self.url_parameters(privacy=privacy, *args, **kwargs)
+        # Prepare our token
+        token = self.pprint(self.token, privacy, quote=False)
 
         if self.mode == NoticaMode.OFFICIAL:
             # Official URLs are easy to assemble
-            return "{schema}://{token}/?{params}".format(
-                schema=self.protocol,
-                token=self.pprint(self.token, privacy, safe=""),
-                params=NotifyNotica.urlencode(params),
+            # Return our constructed URL
+            return self.construct_url(
+                schema=self.protocol, host=token, privacy=privacy
             )
 
         # If we reach here then we are assembling a self hosted URL
 
-        # Append URL parameters from our headers
-        params.update(self.url_kwargs("+", self.headers, privacy))
-
-        # Authorization can be used for self-hosted sollutions
-
-        # Determine Authentication
-        auth = self.url_auth(privacy)
-
-        default_port = 443 if self.secure else 80
-        return "{schema}://{auth}{hostname}{port}{fullpath}{token}/?{params}".format(
-            schema=self.secure_protocol if self.secure else self.protocol,
-            auth=auth,
-            hostname=NotifyNotica.quote(self.host, safe=""),
-            port=(
-                ""
-                if self.port is None or self.port == default_port
-                else f":{self.port}"
-            ),
-            fullpath=NotifyNotica.quote(
-                self.fullpath, safe=URL_PATH_SAFE_CHARS
-            ),
-            token=self.pprint(self.token, privacy, safe=""),
-            params=NotifyNotica.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            # Authorization can be used for self-hosted solutions; our user,
+            # password, host and port are added for us
+            path=self.fullpath,
+            targets=token,
+            # Append URL parameters from our headers
+            params=self.url_kwargs("+", self.headers, privacy),
+            privacy=privacy,
         )
 
     @staticmethod
@@ -340,7 +329,7 @@ class NotifyNotica(NotifyBase):
             # We're done early as we couldn't load the results
             return results
 
-        # Get unquoted entries
+        # Get our path entries
         entries = NotifyNotica.split_path(results["fullpath"])
         if not entries:
             # If there are no path entries, then we're only dealing with the
@@ -348,7 +337,7 @@ class NotifyNotica(NotifyBase):
             results["mode"] = NoticaMode.OFFICIAL
 
             # Store our token using the host
-            results["token"] = NotifyNotica.unquote(results["host"])
+            results["token"] = results["host"]
 
             # Unset our host
             results["host"] = None
@@ -361,17 +350,11 @@ class NotifyNotica(NotifyBase):
             results["token"] = entries.pop()
 
             # Re-assemble our full path
-            results["fullpath"] = (
-                "/" if not entries else "/{}/".format("/".join(entries))
-            )
+            results["fullpath"] = NotifyNotica.join_path(entries)
 
             # Add our headers that the user can potentially over-ride if they
-            # wish to to our returned result set and tidy entries by unquoting
-            # them
-            results["headers"] = {
-                NotifyNotica.unquote(x): NotifyNotica.unquote(y)
-                for x, y in results["qsd+"].items()
-            }
+            # wish to our returned result set
+            results["headers"] = results["qsd+"]
 
         return results
 

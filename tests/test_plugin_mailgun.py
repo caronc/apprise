@@ -463,6 +463,34 @@ def test_plugin_mailgun_attachments(mock_post):
 
 
 @mock.patch("requests.post")
+def test_plugin_mailgun_closes_files_on_failure(mock_post):
+    """Files already opened are closed when a later attachment fails."""
+
+    obj = Apprise.instantiate("mailgun://user@localhost.localdomain/abc123")
+    path = os.path.join(TEST_VAR_DIR, "apprise-test.gif")
+
+    # The second attachment is missing
+    attach = AppriseAttachment([path, "/invalid/missing.gif"])
+    handle = attach[0].open()
+    with mock.patch.object(attach[0], "open", return_value=handle):
+        assert not obj.notify(body="body", attach=attach)
+    assert handle.closed
+
+    # The second attachment can not be opened
+    attach = AppriseAttachment([path, path])
+    handle = attach[0].open()
+    with (
+        mock.patch.object(attach[0], "open", return_value=handle),
+        mock.patch.object(attach[1], "open", side_effect=OSError()),
+    ):
+        assert not obj.notify(body="body", attach=attach)
+    assert handle.closed
+
+    # Nothing was sent
+    assert mock_post.call_count == 0
+
+
+@mock.patch("requests.post")
 def test_plugin_mailgun_header_check(mock_post):
     """NotifyMailgun() Test Header Prep."""
 
@@ -712,7 +740,7 @@ def test_plugin_mailgun_cc_names():
     assert obj.names["plain@example.com"] is False
 
     url = obj.url()
-    assert "Chris%3Al2g%40nuxref.com" in url
+    assert "Chris:l2g%40nuxref.com" in url
 
     # The names survive a round trip through url()
     obj2 = Apprise.instantiate(url)

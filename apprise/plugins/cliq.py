@@ -641,25 +641,14 @@ class NotifyCliq(NotifyBase):
         if self.company:
             params["company"] = self.company
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        # Our bot name is placed in front of the token
-        botname = (
-            "{}@".format(NotifyCliq.quote(self.botname, safe=""))
-            if self.botname
-            else ""
-        )
-
-        return "{schema}://{botname}{token}/{targets}?{params}".format(
-            schema=self.secure_protocol[0],
-            botname=botname,
-            token=self.pprint(self.token, privacy, safe=""),
-            targets="/".join(
-                NotifyCliq.quote(x, safe="@")
-                for x in (self.targets + self.invalid_targets)
-            ),
-            params=NotifyCliq.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            # Our bot name is placed in front of the token
+            user=self.botname,
+            host=self.pprint(self.token, privacy, quote=False),
+            targets=self.targets + self.invalid_targets,
+            params=params,
+            privacy=privacy,
         )
 
     @staticmethod
@@ -672,32 +661,28 @@ class NotifyCliq(NotifyBase):
             return results
 
         # The token is our host unless ?token= says otherwise
-        results["token"] = NotifyCliq.unquote(
-            results["qsd"]["token"]
-            if results["qsd"].get("token")
-            else results["host"]
-        )
+        results["token"] = results["qsd"].get("token") or results["host"]
 
         # Our channels and bots are in the path
         results["targets"] = NotifyCliq.split_path(results["fullpath"])
 
         # Support ?to= for targets
         if results["qsd"].get("to"):
-            results["targets"] += NotifyCliq.parse_list(results["qsd"]["to"])
+            results["targets"] += parse_list(results["qsd"]["to"])
 
         # The bot name sits in front of the token
         if results["user"]:
-            results["botname"] = NotifyCliq.unquote(results["user"])
+            results["botname"] = results["user"]
 
         # Support ?botname= as an override
         if results["qsd"].get("botname"):
-            results["botname"] = NotifyCliq.unquote(results["qsd"]["botname"])
+            results["botname"] = results["qsd"]["botname"]
 
         if results["qsd"].get("region"):
-            results["region"] = NotifyCliq.unquote(results["qsd"]["region"])
+            results["region"] = results["qsd"]["region"]
 
         if results["qsd"].get("company"):
-            results["company"] = NotifyCliq.unquote(results["qsd"]["company"])
+            results["company"] = results["qsd"]["company"]
 
         # Include our image unless told not to
         results["include_image"] = parse_bool(

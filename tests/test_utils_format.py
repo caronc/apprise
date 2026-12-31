@@ -24,9 +24,13 @@
 # CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
 # ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 # POSSIBILITY OF SUCH DAMAGE.
-from timeit import default_timer
 
-from apprise import NotifyFormat
+from html import unescape
+from time import process_time
+
+import pytest
+
+from apprise import Apprise, NotifyBase, NotifyFormat
 from apprise.utils.format import (
     html_adjust,
     html_tag_adjust,
@@ -138,6 +142,88 @@ def test_smart_split_avoids_splitting_inside_html_entity() -> None:
         assert semi != -1, f"Chunk ends inside HTML entity: {chunk!r}"
 
 
+def test_smart_split_html_uses_converted_spaces_and_breaks() -> None:
+    """Text converted to HTML is split between words and lines.
+
+    The conversion writes spaces, tabs and new lines as ``&nbsp;``,
+    ``&emsp;`` and ``<br/>``, so none of them are left to split at.
+    """
+    chunks = smart_split(
+        "disk&nbsp;is&emsp;almost&nbsp;full",
+        24,
+        body_format=NotifyFormat.HTML,
+    )
+    assert chunks == ["disk&nbsp;is&emsp;", "almost&nbsp;full"]
+
+    # The last one that fits is used
+    chunks = smart_split(
+        "disk&nbsp;is almost&nbsp;full", 24, body_format=NotifyFormat.HTML
+    )
+    assert chunks == ["disk&nbsp;is ", "almost&nbsp;full"]
+
+    # A line break is preferred over a space
+    for br in ("<br/>", "<br>", "<BR />"):
+        chunks = smart_split(
+            f"line&nbsp;1{br}line&nbsp;2",
+            24,
+            body_format=NotifyFormat.HTML,
+        )
+        assert chunks == [f"line&nbsp;1{br}", "line&nbsp;2"]
+
+    # Never produce a chunk made of leading blanks only
+    chunks = smart_split(
+        "<br/>&nbsp;abcdefghijklmnopqrst", 20, body_format=NotifyFormat.HTML
+    )
+    assert chunks == ["<br/>&nbsp;abcdefghi", "jklmnopqrst"]
+
+    # They have no special meaning outside of HTML
+    chunks = smart_split("disk&nbsp;is", 11, body_format=NotifyFormat.TEXT)
+    assert chunks == ["disk&nbsp;i", "s"]
+
+
+def test_smart_split_html_blanks_in_attribute() -> None:
+    """A tag stays whole when a quoted value holds a break or a space."""
+    tag = '<i title="one<br/>two&nbsp;three">'
+    chunks = smart_split(
+        f"some text {tag}end</i>", 41, body_format=NotifyFormat.HTML
+    )
+    assert chunks == ["some text ", f"{tag}end</i>"]
+
+
+def test_split_text_sent_as_html() -> None:
+    """Plain text sent to an HTML service keeps its words whole."""
+    sent = []
+
+    class HtmlNotification(NotifyBase):
+        title_maxlen = 0
+        body_maxlen = 60
+        request_rate_per_sec = 0
+        notify_format = NotifyFormat.HTML
+
+        def url(self, *args, **kwargs):
+            return "html://"
+
+        def send(self, body, title="", **kwargs):
+            sent.append(body)
+            return True
+
+    body = "Backup of photos failed: disk <sda1> is full\nCheck the server"
+    aobj = Apprise()
+    aobj.add(HtmlNotification(overflow="split"))
+    assert aobj.notify(body=body, body_format=NotifyFormat.TEXT)
+
+    assert len(sent) > 1
+    assert all(len(chunk) <= 60 for chunk in sent)
+
+    # No word is shared between two messages
+    words = [
+        word
+        for chunk in sent
+        for word in unescape(chunk.replace("<br/>", " ")).split()
+    ]
+    assert words == body.split()
+
+
 def test_smart_split_avoids_splitting_inside_markdown_link() -> None:
     """
     In MARKDOWN mode, do not split inside [text](url).
@@ -231,6 +317,287 @@ def test_smart_split_before_markdown_link_closer() -> None:
     chunks = smart_split(text, limit, body_format=NotifyFormat.MARKDOWN)
 
     assert chunks == [prefix, link]
+
+
+@pytest.mark.parametrize(
+    "link",
+    [
+        # Brackets inside the label
+        "[a[b]c](https://example.com/x_(v))",
+        r"[a\[b](https://example.com/x_(v))",
+        "[a`[`b](https://example.com/x_(v))",
+        "[`` [ ` ``](https://example.com/x)",
+        # An image used as the label
+        "[![i](https://example.com/i.png)](https://example.com/x)",
+        # Spaces in the label, before the title and around the address
+        "[a b](https://example.com/ACME_(tool))",
+        "![a b](https://example.com/x.png (My title))",
+        "[a b]( https://example.com/x )",
+        # A "<" further into the address is allowed
+        "[a](https://example.com/x<y)",
+    ],
+)
+def test_smart_split_keeps_whole_link(link) -> None:
+    """A link that fits in one message is never cut."""
+    text = "Build:" + link
+    for limit in range(len(link), len(text)):
+        chunks = smart_split(text, limit, body_format=NotifyFormat.MARKDOWN)
+        assert chunks == ["Build:", link]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # The address has a space, an open parenthesis or no end
+        "Hi:[x](some text here)",
+        "Hi:[x](a(b )",
+        "Hi:[x](abcdefghijkl",
+        "Hi:[x](a 'title' b)",
+        # The <address> is never finished
+        "Hi:[x](<unfinished)",
+    ],
+)
+def test_smart_split_ignores_broken_link(text) -> None:
+    """Text that only looks like a link is split like any other text."""
+    # There is room for all of it after "Hi:", so only its syntax matters
+    limit = len(text) - len("Hi:")
+    chunks = smart_split(text, limit, body_format=NotifyFormat.MARKDOWN)
+    assert chunks[0] != "Hi:"
+    assert "".join(chunks) == text
+
+
+@pytest.mark.parametrize(("depth", "kept"), [(32, True), (33, False)])
+def test_smart_split_address_depth(depth, kept) -> None:
+    """An address may nest 32 parentheses, and no more."""
+    link = "[x](" + "(" * depth + ")" * depth + ")"
+    chunks = smart_split(
+        "Hi:" + link, len(link), body_format=NotifyFormat.MARKDOWN
+    )
+    assert (chunks == ["Hi:", link]) is kept
+
+
+@pytest.mark.parametrize(
+    "link", ["[a b](u_(v))", "![a b](u_(v))", "<http://u|a b>"]
+)
+def test_smart_split_link_opens_message(link) -> None:
+    """A link that opens a message and fits is not cut at its space."""
+    chunks = smart_split(
+        link + "more", len(link), body_format=NotifyFormat.MARKDOWN
+    )
+    assert chunks == [link, "more"]
+
+
+def test_smart_split_link_after_blanks() -> None:
+    """A link that follows only blanks does not leave an empty message."""
+    text = "  [a b](u)more"
+    chunks = smart_split(text, 10, body_format=NotifyFormat.MARKDOWN)
+    assert chunks == ["  [a b](u)", "more"]
+
+    # Without room for the blanks and the link, there is still some text
+    chunks = smart_split(text, 9, body_format=NotifyFormat.MARKDOWN)
+    assert all(chunk.strip() for chunk in chunks)
+    assert "".join(chunks) == text
+
+
+@pytest.mark.parametrize("first", ["[a](<u`>)", "[a](u`)", '[a](u"`")'])
+def test_smart_split_backtick_in_address(first) -> None:
+    """A backtick in an address is not paired with one in the next label."""
+    link = "[b`[`c](v)"
+    text = first + link
+    for limit in range(len(link), len(text)):
+        chunks = smart_split(text, limit, body_format=NotifyFormat.MARKDOWN)
+        assert chunks == [first, link]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "`",
+        "\t`",
+        "\r`",
+        "\x0b`\x0c",
+        "\x1c`",
+        "\u2028`",
+        "# `",
+        "- `",
+        "> `",
+        "    `",
+    ],
+)
+@pytest.mark.parametrize("newline", ["\n", "\r\n", "\r", "\n\n", " \n \n"])
+def test_smart_split_backtick_on_any_line(newline, line) -> None:
+    """A lone backtick is handled on any kind of line, and no text is lost."""
+    text = newline.join([line, "[a b](u)", line, "", line, "[c d](v)"])
+    for limit in range(1, len(text) + 1):
+        chunks = smart_split(text, limit, body_format=NotifyFormat.MARKDOWN)
+        assert "".join(chunks) == text
+        assert all(0 < len(chunk) <= limit for chunk in chunks)
+
+
+def test_smart_split_link_ends_with_paragraph() -> None:
+    """A blank line ends a link, but a single line break does not."""
+    link = '[x](u\n"T")'
+    chunks = smart_split(
+        link + "more", len(link), body_format=NotifyFormat.MARKDOWN
+    )
+    assert chunks == [link, "more"]
+
+    for blank in ("\n\n", "\n \n", "\r\n\r\n"):
+        text = f'[x](u{blank}"T")more'
+        chunks = smart_split(
+            text, len(text) - 4, body_format=NotifyFormat.MARKDOWN
+        )
+        assert chunks == [f"[x](u{blank}", '"T")more']
+
+        # The same goes for a blank line in the label
+        text = f"Hi:[a{blank}b](url)"
+        chunks = smart_split(
+            text, len(text) - 3, body_format=NotifyFormat.MARKDOWN
+        )
+        assert chunks == [f"Hi:[a{blank}", "b](url)"]
+
+    # Windows line endings do not make a line break look like a blank line
+    link = '[x](u\r\n"T")'
+    chunks = smart_split(
+        link + "more", len(link), body_format=NotifyFormat.MARKDOWN
+    )
+    assert chunks == [link, "more"]
+
+
+def test_smart_split_autolink_before_chat_link() -> None:
+    """A closed autolink is not joined to the Chat link after it."""
+    text = "<https://a>\n<https://b|B>more"
+    chunks = smart_split(text, 25, body_format=NotifyFormat.MARKDOWN)
+    assert chunks == ["<https://a>\n", "<https://b|B>more"]
+
+
+def test_smart_split_code_below_heading() -> None:
+    """A backtick in a heading is not paired with one in the text below."""
+    link = "[a b](u_(v))"
+    text = f"# it`s:{link}\nit`s"
+    chunks = smart_split(text, 14, body_format=NotifyFormat.MARKDOWN)
+    assert chunks == ["# it`s:", link + "\n", "it`s"]
+
+
+@pytest.mark.parametrize("in_bytes", [True, False])
+@pytest.mark.parametrize("first_limit", [-3, 0, 1])
+def test_smart_split_tiny_first_limit(first_limit, in_bytes) -> None:
+    """The first chunk holds one character when it has almost no room."""
+    chunks = smart_split(
+        "\u00e9abc", 5, NotifyFormat.MARKDOWN, in_bytes, first_limit
+    )
+    assert chunks == ["\u00e9", "abc"]
+
+
+def test_smart_split_link_fits_in_bytes() -> None:
+    """A link is measured in bytes when the limit is in bytes."""
+    link = "[\u00e9 \u00e9](u)"
+    text = "Hi:" + link + "more"
+
+    # The link is 8 characters, which take 10 bytes
+    chunks = smart_split(text, 10, NotifyFormat.MARKDOWN, in_bytes=True)
+    assert chunks == ["Hi:", link, "more"]
+
+    # It is cut at its space when it is too long for one message
+    chunks = smart_split(text, 9, NotifyFormat.MARKDOWN, in_bytes=True)
+    assert chunks[0] == "Hi:[\u00e9 "
+
+
+@pytest.mark.parametrize("prefix", ["- ", "# ", "> ", "1. "])
+def test_smart_split_code_label_in_block(prefix) -> None:
+    """Code in a list, heading or quote may hold a bracket."""
+    link = "[a `[` b](https://example.com/x_(v))"
+    chunks = smart_split(
+        prefix + link, len(link), body_format=NotifyFormat.MARKDOWN
+    )
+    assert chunks == [prefix, link]
+
+
+@pytest.mark.parametrize(
+    ("text", "first"),
+    [
+        # The "!" is escaped, so it is not part of the link
+        (r"Hi:\![label](https://e.com)", r"Hi:\!"),
+        # The backslash is escaped, so this is an image
+        (r"Hi:\\![label](https://e.com)", r"Hi:\\"),
+    ],
+)
+def test_smart_split_escaped_bang(text, first) -> None:
+    """An escaped ``!`` stays with the text before the link."""
+    chunks = smart_split(text, 24, body_format=NotifyFormat.MARKDOWN)
+    assert chunks == [first, text[len(first) :]]
+
+
+@pytest.mark.parametrize("opener", ["[", "!["])
+def test_smart_split_nested_links(opener) -> None:
+    """Links inside links do not add many short messages."""
+    body = opener * 4000 + "x" + "](u)" * 4000
+    limit = 1000
+    chunks = smart_split(body, limit, body_format=NotifyFormat.MARKDOWN)
+    assert "".join(chunks) == body
+
+    # Keeping a link whole can add a message, but never one per link
+    assert len(chunks) <= 2 * (len(body) // limit + 1)
+
+
+def test_markdown_adjust_address_out_of_reach() -> None:
+    """An address that starts where the search ends is not looked at."""
+    text = "ab[cd](https://example.com)"
+    assert markdown_adjust(text, window_start=0, split_at=4, limit=2) == 4
+
+
+def test_smart_split_image_in_long_link() -> None:
+    """An image is kept whole when the link around it is too long."""
+    image = "![i](https://example.com/i.png)"
+    text = f"[abc{image}](https://example.com/{'x' * 40})"
+    chunks = smart_split(text, 33, body_format=NotifyFormat.MARKDOWN)
+    assert chunks[0] == "[abc"
+    assert chunks[1].startswith(image)
+
+
+def test_smart_split_stray_backtick() -> None:
+    """Backticks in two paragraphs do not hide the link between them."""
+    link = "[a](https://example.com/x_(v))"
+    text = f"it`s:{link}\n\nit`s"
+    chunks = smart_split(text, 33, body_format=NotifyFormat.MARKDOWN)
+    assert chunks == ["it`s:", link + "\n\n", "it`s"]
+
+
+@pytest.mark.parametrize(
+    "unit",
+    [
+        "[a](",
+        "[a](<",
+        '[a](x "',
+        "[a]('x '",
+        "(",
+        "\\(",
+        "[`",
+        "[a](b ",
+        "[a](b)",
+    ],
+)
+def test_smart_split_many_links_fast(unit) -> None:
+    """Splitting a message full of links or half links stays fast."""
+    body = "[a](" + unit * (100_000 // len(unit))
+    start = process_time()
+    chunks = smart_split(body, 50_000, body_format=NotifyFormat.MARKDOWN)
+    elapsed = process_time() - start
+
+    # This takes a small part of a second.  It would take minutes if every
+    # link was searched for all the way to the end of the message.
+    assert elapsed < 5.0
+    assert "".join(chunks) == body
+
+
+def test_smart_split_ignores_later_link() -> None:
+    """Text in brackets is not joined to a link that comes after it."""
+    text = "Hi:[x]done(yes)" + "a" * 28 + "[link](https://example.com)"
+
+    # The first piece is filled up instead of stopping before "[x]"
+    chunks = smart_split(text, 35, body_format=NotifyFormat.MARKDOWN)
+    assert chunks[0] == text[:35]
+    assert "".join(chunks) == text
 
 
 def test_smart_split_keeps_image_bang() -> None:
@@ -465,17 +832,16 @@ def test_markdown_adjust_dos_cap() -> None:
     produces the same split position as a small one (the cap does not
     change the output for well-formed constructs within the window).
     """
-    from timeit import default_timer
-
     # 1 MB of repeated '[broken ' with no closing ')'.
     body = "[broken " * 128_000
     limit = 80
-    start = default_timer()
+    start = process_time()
     chunks = smart_split(body, limit, body_format=NotifyFormat.MARKDOWN)
-    elapsed = default_timer() - start
+    elapsed = process_time() - start
 
-    # Must complete well under 1 second (the DoS took ~14 s before the cap).
-    assert elapsed < 1.0
+    # This takes a small part of a second (the DoS took ~14 s before the
+    # cap), so there is plenty of room for a slow computer.
+    assert elapsed < 5.0
     # All chunks must be non-empty and re-join to the original.
     assert all(chunks)
     assert "".join(chunks) == body
@@ -623,9 +989,9 @@ def test_smart_split_unbalanced_html_quotes_are_fast() -> None:
     """Unbalanced attribute quotes keep HTML splitting linear."""
 
     for body in ('<a title="' * 20000, "<a title='" * 20000):
-        start = default_timer()
+        start = process_time()
         chunks = smart_split(body, 100, body_format=NotifyFormat.HTML)
-        elapsed = default_timer() - start
+        elapsed = process_time() - start
         assert "".join(chunks) == body
         assert elapsed < 5.0
 

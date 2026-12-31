@@ -53,6 +53,7 @@ import hashlib
 import hmac
 from json import dumps, loads
 import re
+from typing import Optional
 
 import requests
 
@@ -61,7 +62,7 @@ from ..common import NotifyFormat, NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
 from ..url import PrivacyMode
-from ..utils.parse import parse_bool, parse_list, validate_regex
+from ..utils.parse import parse_bool, parse_list, url_decode, validate_regex
 from .base import NotifyBase
 
 try:
@@ -146,8 +147,8 @@ class NotifySimplePush(NotifyBase):
 
     # The server accepts 10000 content and 500 title characters. Encryption
     # grows a field to base64(24 byte nonce + UTF-8 text + 16 byte tag), so
-    # these limits leave room for the ciphertext of ASCII text. Text with
-    # multi-byte characters grows further and is checked once encrypted.
+    # these limits leave room for the ciphertext. They are counted in bytes
+    # when a send may be encrypted.
     body_maxlen = 7000
     title_maxlen = 300
 
@@ -355,6 +356,12 @@ class NotifySimplePush(NotifyBase):
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 
+        # Encrypted text grows with its size in bytes. An organization may use
+        # encryption too, which is only known once its keys are fetched. This
+        # never changes afterwards, since a retry has to split a message the
+        # same way to know which pieces were already sent.
+        self.maxlen_in_bytes = bool(self.password or self.integration)
+
         self.priority = None
         if priority is not None and str(priority).strip():
             value = str(priority).strip().lower()
@@ -491,7 +498,7 @@ class NotifySimplePush(NotifyBase):
     def _encrypt(content, key):
         """Encrypts a text field; base64 of the sealed UTF-8 bytes."""
         return base64.b64encode(
-            NotifySimplePush._seal(content.encode("utf-8"), key)
+            NotifySimplePush._seal(content.encode("utf-8", "replace"), key)
         ).decode("ascii")
 
     def _get_json(self, url, what):
@@ -535,7 +542,7 @@ class NotifySimplePush(NotifyBase):
         try:
             response = loads(r.content)
 
-        except (TypeError, ValueError, AttributeError):
+        except (TypeError, ValueError, AttributeError, RecursionError):
             response = None
 
         if not isinstance(response, dict):
@@ -661,10 +668,11 @@ class NotifySimplePush(NotifyBase):
         try:
             msg = loads(r.content).get("msg")
 
-        except (TypeError, ValueError, AttributeError):
+        except (TypeError, ValueError, AttributeError, RecursionError):
             # TypeError = r.content is not a String
             # ValueError = r.content is Unparsable
             # AttributeError = r.content is None
+            # RecursionError = r.content is nested too deeply
             msg = None
 
         if not msg:
@@ -681,6 +689,33 @@ class NotifySimplePush(NotifyBase):
         **kwargs,
     ):
         """Perform Simplepush Notification."""
+
+        # One task per topic and member; a single task for a broadcast or a
+        # send to your own devices
+        targets = [("topic", t) for t in self.topics] + [
+            ("member", m) for m in self.members
+        ]
+        if not targets:
+            targets = [(None, None)]
+
+        has_error = False
+
+        # Finish the uploads of existing tasks first. Their content is already
+        # in memory, so the original files are not needed again.
+        pending = []
+        for kind, target in targets:
+            if not self.is_delivered((kind, target)):
+                pending.append((kind, target))
+                continue
+
+            uploads_key = ("uploads", kind, target)
+            uploads = self.recall(uploads_key, [])
+            if not self._upload_all(uploads, uploads_key):
+                has_error = True
+
+        if not pending:
+            # Every task exists
+            return not has_error
 
         # (filename, content type, bytes) of every attachment
         files = []
@@ -713,18 +748,9 @@ class NotifySimplePush(NotifyBase):
                     )
                     return False
 
-        # One task per topic and member; a single task for a broadcast or a
-        # send to your own devices
-        targets = [("topic", t) for t in self.topics] + [
-            ("member", m) for m in self.members
-        ]
-        if not targets:
-            targets = [(None, None)]
-
-        has_error = False
-        for kind, target in targets:
-            if self.is_delivered((kind, target)):
-                continue
+        for kind, target in pending:
+            # Files the task still waits for are remembered under this key
+            uploads_key = ("uploads", kind, target)
 
             payload = {}
             if kind:
@@ -823,12 +849,33 @@ class NotifySimplePush(NotifyBase):
             self.mark_delivered((kind, target))
 
             # Upload the attachments into the rows the task created
-            created = response.get("attachments") or []
-            for att, blob in zip(created, blobs):
-                if not self._upload(att.get("id"), blob):
-                    has_error = True
+            created = response.get("attachments")
+            if not isinstance(created, list):
+                created = []
+
+            # Every file needs an ID; one without is a failed upload
+            ids = [
+                att.get("id") if isinstance(att, dict) else None
+                for att in created
+            ]
+            ids += [None] * (len(blobs) - len(ids))
+            uploads = list(zip(ids, blobs))
+            if not self._upload_all(uploads, uploads_key):
+                has_error = True
 
         return not has_error
+
+    def _upload_all(
+        self,
+        uploads: list[tuple[Optional[str], bytes]],
+        key: tuple[str, Optional[str], Optional[str]],
+    ) -> bool:
+        """Upload (id, content) pairs, remembering failures under ``key``."""
+        failed = [entry for entry in uploads if not self._upload(*entry)]
+
+        # Keep the exact bytes, since the task already holds their checksum
+        self.remember(key, failed)
+        return not failed
 
     def _send(self, payload, target):
         """Creates one task; returns the parsed response or None."""
@@ -892,10 +939,11 @@ class NotifySimplePush(NotifyBase):
         try:
             response = loads(r.content)
 
-        except (TypeError, ValueError, AttributeError):
+        except (TypeError, ValueError, AttributeError, RecursionError):
             # TypeError = r.content is not a String
             # ValueError = r.content is Unparsable
             # AttributeError = r.content is None
+            # RecursionError = r.content is nested too deeply
             response = None
 
         return response if isinstance(response, dict) else {}
@@ -907,6 +955,9 @@ class NotifySimplePush(NotifyBase):
         as failed instead of waiting for it.
         """
         if not attachment_id:
+            self.logger.warning(
+                "Simplepush did not provide a place to upload an attachment."
+            )
             return False
 
         headers = {"User-Agent": self.app_id, **self._auth_headers()}
@@ -930,7 +981,7 @@ class NotifySimplePush(NotifyBase):
                 requests.codes.created,
                 requests.codes.no_content,
             ):
-                raise requests.RequestException(
+                raise ValueError(
                     f"{name}: {self._error_message(r)}error={r.status_code}"
                 )
             return r
@@ -952,9 +1003,7 @@ class NotifySimplePush(NotifyBase):
                 requests.codes.created,
                 requests.codes.no_content,
             ):
-                raise requests.RequestException(
-                    f"upload: error={r.status_code}"
-                )
+                raise ValueError(f"upload: error={r.status_code}")
 
             step("complete")
 
@@ -963,16 +1012,25 @@ class NotifySimplePush(NotifyBase):
             TypeError,
             ValueError,
             KeyError,
+            RecursionError,
         ) as e:
+            # A connection error can hold the private upload link, so its
+            # details are only shown when debugging
+            reason = (
+                "connection error"
+                if isinstance(e, requests.RequestException)
+                else str(e)
+            )
             self.logger.warning(
                 "Failed to upload Simplepush attachment"
-                f" {attachment_id}: {e!s}"
+                f" {attachment_id}: {reason}"
             )
+            self.logger.debug(f"Upload Exception: {e!s}")
 
             try:
                 step("failed")
 
-            except requests.RequestException as e:
+            except (requests.RequestException, ValueError) as e:
                 self.logger.debug(f"Socket Exception: {e!s}")
 
             return False
@@ -993,7 +1051,7 @@ class NotifySimplePush(NotifyBase):
         """Returns the URL built dynamically based on specified arguments."""
 
         # Our URL parameters
-        params = self.url_parameters(privacy=privacy, *args, **kwargs)
+        params = {}
 
         if self.broadcast:
             params["broadcast"] = "yes"
@@ -1018,26 +1076,23 @@ class NotifySimplePush(NotifyBase):
                 self.topic_auth_token, privacy, safe=""
             )
 
-        auth = ""
-        if self.password:
-            auth = "{password}@".format(
-                password=self.pprint(
-                    self.password, privacy, mode=PrivacyMode.Secret, safe=""
-                ),
-            )
-
-        return "{schema}://{auth}{token}/{targets}?{params}".format(
-            schema=self.secure_protocol[0],
-            auth=auth,
-            token=self.pprint(self.token, privacy, safe=""),
-            targets="/".join(
-                [NotifySimplePush.quote(t, safe="") for t in self.topics]
-                + [
-                    "@" + NotifySimplePush.quote(m, safe="")
-                    for m in self.members
-                ]
+        # Return our constructed URL
+        return self.construct_url(
+            # Our password is where the user is
+            user=(
+                self.pprint(
+                    self.password,
+                    privacy,
+                    mode=PrivacyMode.Secret,
+                    quote=False,
+                )
+                if self.password
+                else None
             ),
-            params=NotifySimplePush.urlencode(params),
+            host=self.pprint(self.token, privacy, quote=False),
+            targets=[*self.topics, *(f"@{m}" for m in self.members)],
+            params=params,
+            privacy=privacy,
         )
 
     def __len__(self):
@@ -1054,35 +1109,37 @@ class NotifySimplePush(NotifyBase):
             return results
 
         # The API Token (or organization integration token)
-        results["token"] = NotifySimplePush.unquote(results["host"])
+        results["token"] = results["host"]
 
         # Topics and @members
         results["targets"] = NotifySimplePush.split_path(results["fullpath"])
 
-        # The password is the user part of the URL
-        if results.get("user"):
-            results["password"] = NotifySimplePush.unquote(results["user"])
-            results["user"] = None
-
-        if "password" in results["qsd"] and len(results["qsd"]["password"]):
-            results["password"] = NotifySimplePush.unquote(
-                results["qsd"]["password"]
-            )
+        # ?password= is used first, then ?pass=, then the user part of the URL
+        results["password"] = (
+            results["qsd"].get("password")
+            or results["qsd"].get("pass")
+            or results["user"]
+            or results["password"]
+        )
+        results["user"] = None
 
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifySimplePush.parse_list(
-                results["qsd"]["to"]
-            )
+            results["targets"] += parse_list(results["qsd"]["to"])
 
         for arg in (
             "priority",
             "critical_volume",
             "sptag",
             "links",
-            "topic_auth_token",
         ):
             if arg in results["qsd"] and len(results["qsd"][arg]):
-                results[arg] = NotifySimplePush.unquote(results["qsd"][arg])
+                results[arg] = results["qsd"][arg]
+
+        # Our topic token; url() writes this one encoded twice
+        if results["qsd"].get("topic_auth_token"):
+            results["topic_auth_token"] = url_decode(
+                results["qsd"]["topic_auth_token"], normalize=True
+            )
 
         for arg in ("broadcast", "shared"):
             if arg in results["qsd"] and len(results["qsd"][arg]):

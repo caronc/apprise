@@ -38,6 +38,7 @@ import pytest
 import requests
 
 from apprise import Apprise, AppriseAttachment
+from apprise.attachment.memory import AttachMemory
 from apprise.exception import AppriseImproperlyConfigured
 from apprise.plugins import simplepush
 from apprise.plugins.simplepush import (
@@ -58,6 +59,13 @@ WRAP = (
 )
 MASTER_KEY = base64.b64decode("9g21kyfkj0gn/gllmJEtXYvUqV/BFDdcZ/wrc2qrQ0E=")
 
+# A reply that accepts a task and has room for every file sent with it
+TASK_REPLY = {
+    "taskId": "tsk_1",
+    "attachments": [{"id": f"att_{no}"} for no in range(1, 6)],
+    "presignedPutUrl": "https://upload.example/put",
+}
+
 # Our Testing URLs
 apprise_url_tests = (
     (
@@ -72,6 +80,7 @@ apprise_url_tests = (
         {
             # Send to your own devices
             "instance": NotifySimplePush,
+            "requests_response_text": TASK_REPLY,
             # Our expected url(privacy=True) startswith() response:
             "privacy_url": "spush://A...A/?",
         },
@@ -81,7 +90,8 @@ apprise_url_tests = (
         {
             # The simplepush:// alias resolves to spush://
             "instance": NotifySimplePush,
-            "privacy_url": "spush://A...A/alerts?",
+            "requests_response_text": TASK_REPLY,
+            "privacy_url": "spush://A...A/alerts/?",
         },
     ),
     (
@@ -89,7 +99,8 @@ apprise_url_tests = (
         {
             # Send to two topics
             "instance": NotifySimplePush,
-            "privacy_url": "spush://B...B/alerts/deploys?",
+            "requests_response_text": TASK_REPLY,
+            "privacy_url": "spush://B...B/alerts/deploys/?",
         },
     ),
     (
@@ -97,6 +108,7 @@ apprise_url_tests = (
         {
             # Topics through the to= argument
             "instance": NotifySimplePush,
+            "requests_response_text": TASK_REPLY,
         },
     ),
     (
@@ -105,12 +117,14 @@ apprise_url_tests = (
         "&format=text".format("C" * 14),
         {
             "instance": NotifySimplePush,
+            "requests_response_text": TASK_REPLY,
         },
     ),
     (
         "spush://{}/alerts?priority=emergency".format("C" * 14),
         {
             "instance": NotifySimplePush,
+            "requests_response_text": TASK_REPLY,
         },
     ),
     (
@@ -156,7 +170,8 @@ apprise_url_tests = (
         "spush://{}/alerts?topic_auth_token=abcd".format("C" * 14),
         {
             "instance": NotifySimplePush,
-            "privacy_url": "spush://C...C/alerts?",
+            "requests_response_text": TASK_REPLY,
+            "privacy_url": "spush://C...C/alerts/?",
         },
     ),
     (
@@ -186,15 +201,23 @@ apprise_url_tests = (
         "spush://{}/@Alice/@Bob/site".format(SPI),
         {
             "instance": NotifySimplePush,
-            "requests_response_text": {"scopes": ["send"], "enabled": False},
-            "privacy_url": "spush://s...8/site/@Alice/@Bob?",
+            "requests_response_text": {
+                **TASK_REPLY,
+                "scopes": ["send"],
+                "enabled": False,
+            },
+            "privacy_url": "spush://s...8/site/@Alice/@Bob/?",
         },
     ),
     (
         "spush://{}/?broadcast=yes".format(SPI),
         {
             "instance": NotifySimplePush,
-            "requests_response_text": {"scopes": ["send"], "enabled": False},
+            "requests_response_text": {
+                **TASK_REPLY,
+                "scopes": ["send"],
+                "enabled": False,
+            },
         },
     ),
     (
@@ -296,7 +319,8 @@ apprise_url_encrypted_tests = (
         {
             # Encrypted with the topic password
             "instance": NotifySimplePush,
-            "privacy_url": "spush://****@E...E/alerts?",
+            "requests_response_text": TASK_REPLY,
+            "privacy_url": "spush://****@E...E/alerts/?",
         },
     ),
     (
@@ -304,7 +328,8 @@ apprise_url_encrypted_tests = (
         {
             # Password through the password= argument
             "instance": NotifySimplePush,
-            "privacy_url": "spush://****@E...E/alerts?",
+            "requests_response_text": TASK_REPLY,
+            "privacy_url": "spush://****@E...E/alerts/?",
         },
     ),
 )
@@ -361,6 +386,36 @@ def test_plugin_simplepush_schema_alias():
     assert alias.url_identifier == primary.url_identifier
     assert alias.url() == primary.url()
     assert alias.url().startswith("spush://")
+
+
+@pytest.mark.skipif(
+    not NOTIFY_SIMPLEPUSH_ENCRYPTION, reason="PyNaCl not installed"
+)
+def test_plugin_simplepush_password_escaping():
+    """NotifySimplePush() decodes the password only once."""
+
+    for url in (
+        "spush://5%2520off@token123/alerts",
+        "spush://token123/alerts?user=5%2520off",
+        "spush://token123/alerts?pass=5%2520off",
+        "spush://token123/alerts?password=5%2520off",
+        # ?password= or ?pass= is used when both are given
+        "spush://other@token123/alerts?password=5%2520off",
+        "spush://other@token123/alerts?pass=5%2520off",
+        # ?password= is used before ?pass=
+        "spush://token123/alerts?password=5%2520off&pass=other",
+        "spush://user@token123/alerts?pass=other&password=5%2520off",
+        # A blank one is ignored
+        "spush://5%2520off@token123/alerts?pass=",
+        "spush://other@token123/alerts?password=5%2520off&pass=",
+    ):
+        obj = Apprise.instantiate(url)
+        assert isinstance(obj, NotifySimplePush)
+        assert obj.password == "5%20off"
+        assert not obj.user
+
+        # The password is the same after the URL is written and read again
+        assert Apprise.instantiate(obj.url()).password == "5%20off"
 
 
 def test_plugin_simplepush_edge_cases():
@@ -786,6 +841,213 @@ def test_plugin_simplepush_retry(mock_post):
         json.loads(c[1]["data"])["topic"] for c in mock_post.call_args_list
     ]
     assert topics == ["alerts", "deploys", "deploys"]
+
+
+@pytest.mark.skipif(
+    not NOTIFY_SIMPLEPUSH_ENCRYPTION, reason="PyNaCl not installed"
+)
+@pytest.mark.parametrize("letter", ["a", "\u4e2d", "\U0001f600"])
+@mock.patch("requests.put")
+@mock.patch("requests.post")
+def test_plugin_simplepush_encrypted_limit(mock_post, mock_put, letter):
+    """Text too long once encrypted follows the overflow setting."""
+    upload_mocks(mock_post, mock_put, ["att_1"])
+    fits = 7000 // len(letter.encode())
+
+    def send(overflow, count):
+        """Return the decrypted messages and files of one notification."""
+        mock_post.reset_mock()
+        mock_put.reset_mock()
+        obj = Apprise.instantiate(
+            f"spush://secret@token123/alerts?overflow={overflow}"
+        )
+        assert obj.notify(title=letter * 300, body=letter * count) is True
+        key, _ = obj._derive_key("alerts")
+        messages = [
+            decrypt(json.loads(c[1]["data"])["content"], key)
+            for c in mock_post.call_args_list
+            if c[0][0].endswith("/tasks/json")
+        ]
+        files = [
+            decrypt(base64.b64encode(c[1]["data"]), key)
+            for c in mock_put.call_args_list
+        ]
+        return messages, files
+
+    # The most that fits is sent as a message
+    assert send("attach", fits) == ([letter * fits], [])
+
+    # One more character makes it an encrypted file
+    messages, files = send("attach", fits + 1)
+    assert len(messages) == 1
+    assert files == [letter * (fits + 1)]
+
+    # The other modes stay within the limit too
+    assert send("split", fits * 2) == ([letter * fits] * 2, [])
+    assert send("truncate", fits * 2) == ([letter * fits], [])
+
+
+@mock.patch("requests.get")
+@mock.patch("requests.post")
+def test_plugin_simplepush_retry_keeps_every_piece(mock_post, mock_get):
+    """A retry splits an organization's message the same way."""
+    assert NotifySimplePush(token="abc").maxlen_in_bytes is False
+    mock_get.return_value = ok_response(scopes=["send"], enabled=False)
+
+    # The second piece is refused once, then accepted
+    good = ok_response(taskId="tsk_1")
+    bad = mock.Mock(content=b"", status_code=503)
+    mock_post.side_effect = [good, bad, good]
+
+    aobj = Apprise()
+    assert aobj.add(f"spush://{SPI}/alerts?overflow=split&retry=1&wait=0")
+    body = "\U0001f600" * 3000
+    assert bool(aobj.notify(body=body)) is True
+
+    # Nothing is missing from what was accepted
+    sent = [
+        json.loads(c[1]["data"])["content"] for c in mock_post.call_args_list
+    ]
+    assert len(sent) == 3
+    assert sent[1] == sent[2]
+    assert sent[0] + sent[2] == body
+
+
+@pytest.mark.skipif(
+    not NOTIFY_SIMPLEPUSH_ENCRYPTION, reason="PyNaCl not installed"
+)
+@mock.patch("requests.put")
+@mock.patch("requests.post")
+def test_plugin_simplepush_encrypts_broken_characters(mock_post, mock_put):
+    """Half of an emoji does not stop an encrypted message."""
+    upload_mocks(mock_post, mock_put, ["att_1"])
+    obj = Apprise.instantiate("spush://secret@token123/alerts?overflow=attach")
+    key, _ = obj._derive_key("alerts")
+
+    # A short message
+    assert obj.notify(title="Title\ud83d", body="Body\ud83d") is True
+    payload = json.loads(mock_post.call_args[1]["data"])
+    assert decrypt(payload["title"], key) == "Title?"
+    assert decrypt(payload["content"], key) == "Body?"
+
+    # A long one, sent as a file
+    mock_post.reset_mock()
+    assert obj.notify(title="Title\ud83d", body="b" * 8000) is True
+    payload = json.loads(mock_post.call_args_list[0][1]["data"])
+    assert decrypt(payload["content"], key) == "Title?"
+    assert mock_put.call_count == 1
+
+
+@mock.patch("requests.put")
+@mock.patch("requests.post")
+def test_plugin_simplepush_upload_retry(mock_post, mock_put):
+    """A retry uploads the file that failed without a second task."""
+    upload_mocks(mock_post, mock_put, ["att_1", "att_2"])
+    bad = mock.Mock(content=b"", status_code=503)
+    files = [
+        AttachMemory(content="one", name="1.txt"),
+        AttachMemory(content="two", name="2.txt"),
+    ]
+
+    # The second file is refused once, then accepted
+    mock_put.side_effect = [ok_response(), bad, ok_response()]
+    aobj = Apprise()
+    assert aobj.add("spush://token123/alerts?retry=1&wait=0")
+    assert bool(aobj.notify(body="Body", attach=files)) is True
+    assert [c[1]["data"] for c in mock_put.call_args_list] == [
+        b"one",
+        b"two",
+        b"two",
+    ]
+    tasks = [
+        c for c in mock_post.call_args_list if c[0][0].endswith("/tasks/json")
+    ]
+    assert len(tasks) == 1
+
+    # A file that never arrives is not a success
+    mock_put.side_effect = None
+    mock_put.return_value = bad
+    assert bool(aobj.notify(body="Body", attach=files)) is False
+
+
+@mock.patch("requests.put")
+@mock.patch("requests.post")
+def test_plugin_simplepush_upload_link_is_private(mock_post, mock_put):
+    """The private upload link is never part of a warning."""
+    upload_mocks(mock_post, mock_put, ["att_1"])
+    mock_put.side_effect = requests.ConnectionError("/put?signature=secret")
+
+    obj = Apprise.instantiate("spush://token123/alerts")
+    attach = AppriseAttachment(AttachMemory(content="one", name="1.txt"))
+    with mock.patch.object(obj.logger, "warning") as warning:
+        assert obj.notify(body="Body", attach=attach) is False
+
+    assert warning.called
+    assert "secret" not in str(warning.call_args_list)
+
+
+@mock.patch("requests.put")
+@mock.patch("requests.post")
+def test_plugin_simplepush_upload_retry_without_source(
+    mock_post, mock_put, tmpdir
+):
+    """A retry does not need the original file again."""
+    path = tmpdir.join("note.txt")
+    path.write("hello")
+    upload_mocks(mock_post, mock_put, ["att_1"])
+
+    def upload(*args, **kwargs):
+        if path.exists():
+            # The file goes away after the first upload fails
+            path.remove()
+            return mock.Mock(content=b"", status_code=503)
+
+        return ok_response()
+
+    mock_put.side_effect = upload
+    aobj = Apprise()
+    assert aobj.add("spush://token123/alerts?retry=1&wait=0")
+    assert bool(aobj.notify(body="Body", attach=str(path))) is True
+    assert [c[1]["data"] for c in mock_put.call_args_list] == [b"hello"] * 2
+
+
+@pytest.mark.parametrize(
+    "rows, uploaded",
+    [
+        (None, []),
+        ("bad", []),
+        ([], []),
+        (["bad", {}], []),
+        ([{"id": "att_1"}], [b"one"]),
+    ],
+)
+@mock.patch("requests.put")
+@mock.patch("requests.post")
+def test_plugin_simplepush_missing_upload_rows(
+    mock_post, mock_put, rows, uploaded
+):
+    """A file the server gave no ID for is a failure, even on a retry."""
+    mock_post.return_value = ok_response(
+        taskId="tsk_1",
+        attachments=rows,
+        presignedPutUrl="https://upload.example/put",
+    )
+    mock_put.return_value = ok_response()
+    files = [
+        AttachMemory(content="one", name="1.txt"),
+        AttachMemory(content="two", name="2.txt"),
+    ]
+
+    aobj = Apprise()
+    assert aobj.add("spush://token123/alerts?retry=1&wait=0")
+    assert bool(aobj.notify(body="Body", attach=files)) is False
+    assert [c[1]["data"] for c in mock_put.call_args_list] == uploaded
+
+    # The task itself is only created once
+    tasks = [
+        c for c in mock_post.call_args_list if c[0][0].endswith("/tasks/json")
+    ]
+    assert len(tasks) == 1
 
 
 @pytest.mark.skipif(

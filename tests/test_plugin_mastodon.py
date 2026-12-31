@@ -25,7 +25,7 @@
 # ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 # POSSIBILITY OF SUCH DAMAGE.
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from json import dumps, loads
 
 # Disable logging for a cleaner testing output
@@ -35,6 +35,7 @@ from timeit import default_timer
 from unittest import mock
 
 from helpers import AppriseURLTester
+import pytest
 import requests
 
 from apprise import Apprise, AppriseAttachment, NotifyFormat, NotifyType
@@ -207,6 +208,78 @@ def test_plugin_mastodon_urls():
     AppriseURLTester(tests=apprise_url_tests).run_all()
 
 
+def reset_time(seconds):
+    """Return a reset time the way Mastodon writes it."""
+    when = datetime.now(timezone.utc) + timedelta(seconds=seconds)
+    return when.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+
+@pytest.mark.parametrize(
+    "remaining,reset,wait",
+    [
+        # Nothing left, so we wait for the limit to reset
+        ("0", 3600, True),
+        # We still have requests left
+        ("1", 3600, False),
+        # The limit has already reset
+        ("0", -3600, False),
+        # A time we can not read
+        ("0", "garbage", False),
+        ("0", None, False),
+    ],
+)
+@mock.patch("time.sleep")
+@mock.patch("requests.post")
+def test_plugin_mastodon_rate_limit(
+    mock_post, mock_sleep, remaining, reset, wait
+):
+    """A used up limit is waited out before the next post."""
+
+    mock_post.return_value = mock.Mock(
+        content=b"{}",
+        status_code=requests.codes.ok,
+        headers={
+            "X-RateLimit-Limit": "300",
+            "X-RateLimit-Remaining": remaining,
+            "X-RateLimit-Reset": (
+                reset_time(reset) if isinstance(reset, int) else reset
+            ),
+        },
+    )
+    obj = NotifyMastodon(token="access_key", host="localhost")
+
+    # The first post is what tells us about the limit
+    assert obj.send(body="test") is True
+    assert mock_sleep.call_count == 0
+
+    assert obj.send(body="test") is True
+    assert mock_sleep.call_count == int(wait)
+    if wait:
+        assert 3000 < mock_sleep.call_args[0][0] <= 3600.5
+
+
+@mock.patch("time.sleep")
+@mock.patch("requests.post")
+def test_plugin_mastodon_upload_limit(mock_post, mock_sleep):
+    """A used up upload limit does not hold back the post itself."""
+
+    mock_post.return_value = mock.Mock(
+        content=dumps({"id": "1"}),
+        status_code=requests.codes.ok,
+        headers={
+            "X-RateLimit-Limit": "30",
+            "X-RateLimit-Remaining": "0",
+            "X-RateLimit-Reset": reset_time(1800),
+        },
+    )
+    attach = AppriseAttachment(os.path.join(TEST_VAR_DIR, "apprise-test.gif"))
+    obj = NotifyMastodon(token="access_key", host="localhost")
+
+    assert obj.send(body="test", attach=attach) is True
+    assert mock_post.call_count == 2
+    assert mock_sleep.call_count == 0
+
+
 @mock.patch("requests.get")
 @mock.patch("requests.post")
 def test_plugin_mastodon_general(mock_post, mock_get):
@@ -219,16 +292,12 @@ def test_plugin_mastodon_general(mock_post, mock_get):
         "id": 1234,
     }
 
-    # Epoch time:
-    epoch = datetime.fromtimestamp(0, timezone.utc)
-
     request = mock.Mock()
     request.content = dumps(response_obj)
     request.status_code = requests.codes.ok
     request.headers = {
-        "X-RateLimit-Limit": (
-            (datetime.now(timezone.utc) - epoch).total_seconds()
-        ),
+        "X-RateLimit-Limit": "300",
+        "X-RateLimit-Reset": reset_time(0),
         "X-RateLimit-Remaining": 1,
     }
 
@@ -272,30 +341,24 @@ def test_plugin_mastodon_general(mock_post, mock_get):
     # Reset our variable back to 1
     request.headers["X-RateLimit-Remaining"] = 1
 
-    # Handle cases where our epoch time is wrong
-    del request.headers["X-RateLimit-Limit"]
+    # Handle cases where our reset time is missing
+    del request.headers["X-RateLimit-Reset"]
     assert obj.send(body="test") is True
 
     # Return our object, but place it in the future forcing us to block
-    request.headers["X-RateLimit-Limit"] = (
-        datetime.now(timezone.utc) - epoch
-    ).total_seconds() + 1
+    request.headers["X-RateLimit-Reset"] = reset_time(1)
     request.headers["X-RateLimit-Remaining"] = 0
     obj.ratelimit_remaining = 0
     assert obj.send(body="test") is True
 
-    # Return our object, but place it in the future forcing us to block
-    request.headers["X-RateLimit-Limit"] = (
-        datetime.now(timezone.utc) - epoch
-    ).total_seconds() - 1
+    # Return our object, but place it in the past so we do not block
+    request.headers["X-RateLimit-Reset"] = reset_time(-1)
     request.headers["X-RateLimit-Remaining"] = 0
     obj.ratelimit_remaining = 0
     assert obj.send(body="test") is True
 
     # Return our limits to always work
-    request.headers["X-RateLimit-Limit"] = (
-        datetime.now(timezone.utc) - epoch
-    ).total_seconds()
+    request.headers["X-RateLimit-Reset"] = reset_time(0)
     request.headers["X-RateLimit-Remaining"] = 1
     obj.ratelimit_remaining = 1
 
@@ -480,7 +543,7 @@ def test_plugin_mastodon_pings(mock_post):
     assert payload["status"] == "Body #apprise #media"
 
     rebuilt_url = obj.url()
-    assert "/%23apprise" in rebuilt_url
+    assert "/#apprise/" in rebuilt_url
     assert "ping=%23apprise%2C%23media" in rebuilt_url
 
     results = NotifyMastodon.parse_url(rebuilt_url)

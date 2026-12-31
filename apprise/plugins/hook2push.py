@@ -47,7 +47,7 @@
 
 from __future__ import annotations
 
-from json import dumps, loads
+from json import dumps
 import re
 from typing import Any, Optional
 
@@ -57,6 +57,7 @@ from ..common import NotifyFormat, NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
 from ..url import PrivacyMode
+from ..utils.json import requests_json_payload
 from ..utils.parse import parse_bool, validate_regex
 from .base import NotifyBase
 
@@ -236,18 +237,8 @@ class NotifyHook2Push(NotifyBase):
                 allow_redirects=self.redirects,
             )
 
-            try:
-                content = loads(r.content)
-
-            except (AttributeError, TypeError, ValueError):
-                # ValueError = r.content is not valid JSON
-                # TypeError = r.content is None
-                # AttributeError = r is None
-                content = {}
-
-            if not isinstance(content, dict):
-                # A JSON value that is not an object carries no details
-                content = {}
+            # Extract JSON Payload
+            content = requests_json_payload(r)
 
             if r.status_code != requests.codes.ok:
                 # Every hook2push error is JSON shaped like
@@ -327,22 +318,15 @@ class NotifyHook2Push(NotifyBase):
         if self.click:
             params["click"] = self.click
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        secret = ""
-        if self.secret:
-            secret = "{}@".format(
-                self.pprint(
-                    self.secret, privacy, mode=PrivacyMode.Secret, safe=""
-                )
-            )
-
-        return "{schema}://{secret}{token}/?{params}".format(
-            schema=self.secure_protocol,
-            secret=secret,
-            token=self.pprint(self.token, privacy, safe=""),
-            params=NotifyHook2Push.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.secret
+            and self.pprint(
+                self.secret, privacy, mode=PrivacyMode.Secret, quote=False
+            ),
+            host=self.pprint(self.token, privacy, quote=False),
+            params=params,
+            privacy=privacy,
         )
 
     @staticmethod
@@ -356,21 +340,19 @@ class NotifyHook2Push(NotifyBase):
 
         # Support ?token= and ?secret= so they can be set in yaml
         if "token" in results["qsd"] and results["qsd"]["token"]:
-            results["token"] = NotifyHook2Push.unquote(results["qsd"]["token"])
+            results["token"] = results["qsd"]["token"]
 
         else:
-            results["token"] = NotifyHook2Push.unquote(results["host"])
+            results["token"] = results["host"]
 
         if "secret" in results["qsd"] and results["qsd"]["secret"]:
-            results["secret"] = NotifyHook2Push.unquote(
-                results["qsd"]["secret"]
-            )
+            results["secret"] = results["qsd"]["secret"]
 
         elif results.get("user"):
-            results["secret"] = NotifyHook2Push.unquote(results["user"])
+            results["secret"] = results["user"]
 
         if "click" in results["qsd"] and results["qsd"]["click"]:
-            results["click"] = NotifyHook2Push.unquote(results["qsd"]["click"])
+            results["click"] = results["qsd"]["click"]
 
         if "urgent" in results["qsd"] and results["qsd"]["urgent"]:
             results["urgent"] = parse_bool(results["qsd"]["urgent"])

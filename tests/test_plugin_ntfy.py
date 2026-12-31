@@ -25,14 +25,16 @@
 # ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 # POSSIBILITY OF SUCH DAMAGE.
 
+from email.header import decode_header, make_header
+from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 
 # Disable logging for a cleaner testing output
 import logging
 import os
-import re
+from threading import Thread
 from unittest import mock
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 from helpers import AppriseURLTester
 import pytest
@@ -40,9 +42,10 @@ import requests
 
 import apprise
 from apprise import Apprise, NotifyFormat
+from apprise.attachment.memory import AttachMemory
 from apprise.exception import AppriseImproperlyConfigured
 from apprise.fields import fields_to_url, parse_fields
-from apprise.plugins.ntfy import NotifyNtfy, NtfyPriority
+from apprise.plugins.ntfy import NTFY_ENCODED_RE, NotifyNtfy, NtfyPriority
 
 logging.disable(logging.CRITICAL)
 
@@ -503,7 +506,8 @@ def test_plugin_ntfy_attachments(mock_post):
 
     assert mock_post.call_args_list[0][0][0] == "http://localhost:8084/topic"
 
-    assert mock_post.call_args_list[0][1]["params"]["message"] == "test"
+    assert "message" not in mock_post.call_args_list[0][1]["params"]
+    assert mock_post.call_args_list[0][1]["headers"]["X-Message"] == "test"
     assert "title" not in mock_post.call_args_list[0][1]["params"]
     assert (
         mock_post.call_args_list[0][1]["params"]["filename"]
@@ -526,8 +530,10 @@ def test_plugin_ntfy_attachments(mock_post):
     assert mock_post.call_count == 2
     # Image + Message sent
     assert mock_post.call_args_list[0][0][0] == "http://localhost:8084/topic"
-    assert mock_post.call_args_list[0][1]["params"]["message"] == "test"
-    assert mock_post.call_args_list[0][1]["params"]["title"] == "wonderful"
+    assert "message" not in mock_post.call_args_list[0][1]["params"]
+    assert mock_post.call_args_list[0][1]["headers"]["X-Message"] == "test"
+    assert "title" not in mock_post.call_args_list[0][1]["params"]
+    assert mock_post.call_args_list[0][1]["headers"]["X-Title"] == "wonderful"
     assert (
         mock_post.call_args_list[0][1]["params"]["filename"]
         == "apprise-test.gif"
@@ -537,6 +543,8 @@ def test_plugin_ntfy_attachments(mock_post):
     assert mock_post.call_args_list[1][0][0] == "http://localhost:8084/topic"
     assert "message" not in mock_post.call_args_list[1][1]["params"]
     assert "title" not in mock_post.call_args_list[1][1]["params"]
+    assert "X-Message" not in mock_post.call_args_list[1][1]["headers"]
+    assert "X-Title" not in mock_post.call_args_list[1][1]["headers"]
     assert (
         mock_post.call_args_list[1][1]["params"]["filename"]
         == "apprise-test.png"
@@ -565,6 +573,34 @@ def test_plugin_ntfy_attachments(mock_post):
 
         # We'll fail now because of our error handling
         assert obj.send(body="test", attach=attach) is False
+
+
+@mock.patch("requests.post")
+def test_plugin_ntfy_unreadable_attachment(mock_post, tmpdir):
+    """A file that disappears before it is read is a normal failure."""
+    path = tmpdir.join("note.txt")
+    path.write("hello")
+    attach = apprise.AppriseAttachment(str(path))
+    obj = Apprise.instantiate("ntfy://localhost/topic")
+    with mock.patch.object(attach[0], "open", side_effect=OSError("gone")):
+        assert obj.notify(body="Body", attach=attach) is False
+
+    assert mock_post.call_count == 0
+
+
+@mock.patch("requests.post")
+def test_plugin_ntfy_io_error_is_private(mock_post):
+    """An I/O error does not put the message or its link in a warning."""
+    mock_post.side_effect = OSError("no certificate bundle")
+    obj = Apprise.instantiate(
+        "ntfy://localhost/topic?attach=http://user:hunter2@localhost/a.txt"
+    )
+    with mock.patch.object(obj.logger, "warning") as warning:
+        assert obj.notify(body="private text") is False
+
+    assert warning.called
+    assert "private text" not in str(warning.call_args_list)
+    assert "hunter2" not in str(warning.call_args_list)
 
 
 @mock.patch("requests.post")
@@ -797,6 +833,38 @@ def test_plugin_ntfy_attach_filename():
     assert obj.filename == "smoke.jpg"
 
 
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        ("my%20report.pdf", "my report.pdf"),
+        ("r%C3%A9sum%C3%A9.pdf", "r\u00e9sum\u00e9.pdf"),
+        ("100%25.pdf", "100%.pdf"),
+        ("folder%2Freport.pdf", "report.pdf"),
+    ],
+)
+@mock.patch("requests.post")
+def test_plugin_ntfy_attach_name_decoded(mock_post, path, expected):
+    """NotifyNtfy() decodes the filename it takes from the attach= url."""
+
+    mock_post.return_value = mock.Mock(
+        status_code=requests.codes.ok, content=b"{}"
+    )
+
+    obj = Apprise.instantiate(
+        f"ntfy://localhost/topic1/?attach=http://example.com/{path}"
+    )
+    assert isinstance(obj, NotifyNtfy)
+    assert obj.filename == expected
+
+    # The same name survives a url() round-trip
+    assert Apprise.instantiate(obj.url()).filename == expected
+
+    # The decoded name is what ntfy receives
+    assert obj.notify(body="test") is True
+    payload = json.loads(mock_post.call_args[1]["data"])
+    assert payload["filename"] == expected
+
+
 @mock.patch("requests.post")
 @mock.patch("requests.get")
 def test_plugin_ntfy_config_files(mock_post, mock_get):
@@ -872,6 +940,34 @@ def test_plugin_ntfy_config_files(mock_post, mock_get):
     assert obj.url_id() == obj2.url_id()
 
 
+def test_plugin_ntfy_click_url():
+    """The server receives the link with its escapes and delimiters intact."""
+    clicks = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            clicks.append(self.headers["X-Click"])
+            self.send_response_only(200)
+            self.end_headers()
+
+    click = "https://example.com/週報/a%2Fb?q=50%+off#total"
+    with HTTPServer(("127.0.0.1", 0), Handler) as server:
+        url = f"ntfy://127.0.0.1:{server.server_port}/alerts"
+        obj = Apprise.instantiate(f"{url}?click={quote(click, safe='')}")
+        server.timeout = 5
+        thread = Thread(target=server.handle_request)
+        thread.start()
+        try:
+            assert obj.notify(body="Report ready")
+        finally:
+            thread.join()
+
+    assert clicks == [
+        "https://example.com/%E9%80%B1%E5%A0%B1/a%2Fb?q=50%25+off#total"
+    ]
+
+
 @mock.patch("requests.post")
 def test_plugin_ntfy_internationalized_urls(mock_post):
     """NotifyNtfy() Internationalized URL Support."""
@@ -902,17 +998,119 @@ def test_plugin_ntfy_internationalized_urls(mock_post):
 
     # Verify that our International URL was correctly escaped
     assert (
-        "https://%25E9%2580%259A%25E7%259F%25A5%25E3%2581%25AE%25E4%25BE%258B"
-        in mock_post.call_args_list[0][1]["headers"]["X-Click"]
+        mock_post.call_args_list[0][1]["headers"]["X-Click"]
+        == "https://%E9%80%9A%E7%9F%A5%E3%81%AE%E4%BE%8B"
     )
 
     # Validate that we did not obstruct our URL in anyway
     assert apprise.Apprise.instantiate(obj.url()).url() == obj.url()
 
 
+@pytest.mark.parametrize(
+    "click,expected",
+    [
+        # Escapes and a plus sign are kept
+        ("https://localhost/a%20b?q=a+b", "https://localhost/a%20b?q=a+b"),
+        # A percent sign on its own is encoded
+        ("https://localhost/?d=50% off", "https://localhost/?d=50%25%20off"),
+        # IPv6 addresses keep their brackets
+        ("http://[::1]:8080/a", "http://[::1]:8080/a"),
+        # Android app links keep their separators
+        ("intent://a/#Intent;scheme=b;end", "intent://a/#Intent;scheme=b;end"),
+        # Line breaks can not start another header
+        ("https://localhost/\r\nX-A: b", "https://localhost/%0D%0AX-A:%20b"),
+    ],
+)
+@mock.patch("requests.post")
+def test_plugin_ntfy_click_encoding(mock_post, click, expected):
+    """A link is encoded once, before and after a URL round trip."""
+    mock_post.return_value = mock.Mock(content=b"", status_code=200)
+    obj = NotifyNtfy(host="localhost", targets=["topic"], click=click)
+
+    for entry in (obj, apprise.Apprise.instantiate(obj.url())):
+        # The link is stored as it was given
+        assert entry.click == click
+
+        assert entry.notify(body="body") is True
+        assert mock_post.call_args.kwargs["headers"]["X-Click"] == expected
+
+
+@pytest.mark.parametrize("letter,size", [("\U0001f600", 4), ("\u4e2d", 3)])
+@mock.patch("requests.post")
+def test_plugin_ntfy_limit_in_bytes(mock_post, letter, size):
+    """ntfy counts bytes, so fewer emoji fit than letters."""
+    mock_post.return_value = mock.Mock(content=b"", status_code=200)
+    obj = apprise.Apprise.instantiate("ntfy://localhost/topic")
+
+    # The most that fits is sent as text
+    fits = letter * (NotifyNtfy.body_maxlen // size)
+    assert obj.notify(body=fits) is True
+    kwargs = mock_post.call_args.kwargs
+    assert kwargs["params"] is None
+    assert json.loads(kwargs["data"])["message"] == fits
+
+    # One more goes out as a file
+    assert obj.notify(body=fits + letter) is True
+    kwargs = mock_post.call_args.kwargs
+    assert kwargs["params"]["filename"].endswith("-message.txt")
+    assert kwargs["data"].decode("utf-8") == fits + letter
+
+
+@mock.patch("requests.post")
+def test_plugin_ntfy_attach_url_is_kept(mock_post):
+    """The attach= URL still arrives when the text becomes a file."""
+    good = mock.Mock(content=b"", status_code=200)
+    bad = mock.Mock(content=b"", status_code=500)
+    link = "http://example.com/file.jpg"
+    aobj = apprise.Apprise()
+    assert aobj.add(f"ntfy://localhost/topic?attach={link}&retry=1&wait=0")
+
+    # Short text travels with the URL
+    mock_post.side_effect = [good]
+    assert bool(aobj.notify(body="short")) is True
+    payload = json.loads(mock_post.call_args.kwargs["data"])
+    assert (payload["message"], payload["attach"]) == ("short", link)
+
+    # Long text is a file, so the URL follows in its own message. A retry
+    # does not send the file again.
+    mock_post.reset_mock()
+    mock_post.side_effect = [good, bad, good]
+    assert bool(aobj.notify(body="b" * 5000)) is True
+    calls = [c.kwargs for c in mock_post.call_args_list]
+    assert calls[0]["data"] == b"b" * 5000
+    for call in calls[1:]:
+        assert json.loads(call["data"]) == {
+            "topic": "topic",
+            "attach": link,
+            "filename": "file.jpg",
+        }
+
+
+@pytest.mark.parametrize("with_file", [True, False])
+@mock.patch("requests.post")
+def test_plugin_ntfy_attach_url_is_sent_once(mock_post, with_file):
+    """A split message carries the attach= URL a single time."""
+    mock_post.return_value = mock.Mock(content=b"", status_code=200)
+    link = "http://example.com/file.jpg"
+    obj = apprise.Apprise.instantiate(
+        f"ntfy://localhost/topic?attach={link}&overflow=split"
+    )
+    mine = AttachMemory(content="mine", name="mine.txt")
+    attach = apprise.AppriseAttachment(mine) if with_file else None
+    assert obj.notify(body="b" * 5000, attach=attach) is True
+
+    # Uploaded files have no JSON
+    sent = [
+        json.loads(c.kwargs["data"])
+        for c in mock_post.call_args_list
+        if not c.kwargs["params"]
+    ]
+    assert [entry.get("attach") for entry in sent] == [link, None]
+
+
 @mock.patch("requests.post")
 def test_plugin_ntfy_message_to_attach(mock_post):
-    """NotifyNtfy() large messages converted into attachments."""
+    """Long text becomes a file unless another overflow mode is set."""
 
     # Prepare Mock return object
     response = mock.Mock()
@@ -922,35 +1120,217 @@ def test_plugin_ntfy_message_to_attach(mock_post):
 
     # Create a very, very big message
     title = "My Title"
-    body = "b" * NotifyNtfy.ntfy_json_upstream_size_limit
+    body = "b" * 9000
 
-    for fmt in apprise.NOTIFY_FORMATS:
-        # Prepare our object
-        obj = apprise.Apprise.instantiate(
-            f"ntfy://user:pass@localhost:8080/topic?format={fmt}"
-        )
+    for fmt, suffix in (
+        ("text", "-message.txt"),
+        ("html", "-message.html"),
+        ("markdown", "-message.md"),
+    ):
+        url = f"ntfy://user:pass@localhost:8080/topic?format={fmt}"
 
-        # Our content will actually transfer as an attachment
-        assert obj.notify(title=title, body=body)
+        # The user can still ask for the text to be sent as it is
+        obj = apprise.Apprise.instantiate(f"{url}&overflow=upstream")
+        assert obj.notify(title=title, body=body, body_format=fmt)
         assert mock_post.call_count == 1
+        kwargs = mock_post.call_args.kwargs
+        assert kwargs["params"] is None
+        assert json.loads(kwargs["data"])["message"].strip() == body
+        mock_post.reset_mock()
 
-        assert (
-            mock_post.call_args_list[0][0][0] == "http://localhost:8080/topic"
-        )
-
-        response = mock_post.call_args_list[0][1]
-        assert "data" in response
-        assert response["data"].decode("utf-8").startswith(title)
-        assert response["data"].decode("utf-8").endswith(body)
-        assert "params" in response
-        assert "filename" in response["params"]
-        # Our filename is automatically generated (with .txt)
-        assert re.match(
-            r"^[a-z0-9-]+\.txt$", response["params"]["filename"], re.I
-        )
+        # By default the text is uploaded, and the title stays a title
+        obj = apprise.Apprise.instantiate(url)
+        assert obj.notify(title=title, body=body, body_format=fmt)
+        assert mock_post.call_count == 1
+        assert mock_post.call_args.args[0] == "http://localhost:8080/topic"
+        kwargs = mock_post.call_args.kwargs
+        assert kwargs["data"].decode("utf-8").strip() == body
+        assert kwargs["params"]["filename"].endswith(suffix)
+        assert "title" not in kwargs["params"]
+        assert kwargs["headers"]["X-Title"] == title
 
         # Reset our mock object
         mock_post.reset_mock()
+
+
+@pytest.mark.parametrize(
+    "title",
+    ["Backup done", "Café 😀", "two\nlines", "=?UTF-8?B?aGk=?="],
+)
+@mock.patch("requests.post")
+def test_plugin_ntfy_file_title_stays_out_of_url(mock_post, title):
+    """The title of a file is sent as a header, never in the URL."""
+    mock_post.return_value = mock.Mock(content=b"", status_code=200)
+    obj = apprise.Apprise.instantiate("ntfy://localhost/topic")
+    assert obj.notify(title=title, body="b" * 5000) is True
+
+    # Build the real request, which also refuses a header that is not valid
+    kwargs = mock_post.call_args.kwargs
+    request = requests.Request(
+        "POST",
+        mock_post.call_args.args[0],
+        params=kwargs["params"],
+        headers=kwargs["headers"],
+        data=kwargs["data"],
+    ).prepare()
+    assert "title" not in request.url
+    assert "X-Message" not in request.headers
+
+    # ntfy reads back the same title
+    header = request.headers["X-Title"]
+    assert str(make_header(decode_header(header))) == title
+
+
+@pytest.mark.parametrize("body", ["Backup done", "Café 😀", "two\nlines"])
+@mock.patch("requests.post")
+def test_plugin_ntfy_file_message_stays_out_of_url(mock_post, body):
+    """A message accompanying an uploaded file is sent as a header."""
+    mock_post.return_value = mock.Mock(content=b"", status_code=200)
+    obj = Apprise.instantiate("ntfy://localhost/topic")
+    attach = AttachMemory(content=b"file contents", name="report.txt")
+    assert obj.notify(body=body, attach=attach) is True
+
+    kwargs = mock_post.call_args.kwargs
+    request = requests.Request(
+        "POST",
+        mock_post.call_args.args[0],
+        params=kwargs["params"],
+        headers=kwargs["headers"],
+        data=kwargs["data"],
+    ).prepare()
+    assert urlparse(request.url).query == "filename=report.txt"
+    assert request.body == b"file contents"
+    header = request.headers["X-Message"]
+    assert str(make_header(decode_header(header))) == body
+
+
+@pytest.mark.parametrize(
+    "option,header,value",
+    [
+        ("actions", "X-Actions", "view, Open, https://localhost"),
+        ("actions", "X-Actions", "view, 打开, https://localhost/通知"),
+        ("xtags", "X-Tags", "warning"),
+        ("xtags", "X-Tags", "警告"),
+        ("email", "X-Email", "user@localhost"),
+        ("email", "X-Email", "通知@localhost"),
+        ("avatar_url", "X-Icon", "https://localhost/icon.png"),
+        ("avatar_url", "X-Icon", "https://localhost/图标.png"),
+        ("delay", "X-Delay", "tomorrow, 10am"),
+        ("delay", "X-Delay", "明天"),
+    ],
+)
+@mock.patch("requests.post")
+def test_plugin_ntfy_header_languages(mock_post, option, header, value):
+    """Options sent as headers may be written in any language."""
+    mock_post.return_value = mock.Mock(content=b"", status_code=200)
+    obj = NotifyNtfy(host="localhost", targets=["topic"], **{option: value})
+
+    for entry in (obj, Apprise.instantiate(obj.url())):
+        assert entry.notify(body="body") is True
+
+        # Headers can only carry plain English letters
+        sent = mock_post.call_args.kwargs["headers"][header]
+        assert sent.isascii()
+
+        # Plain values are left as they are
+        assert sent == value or not value.isascii()
+
+        # ntfy reads back the same value
+        assert str(make_header(decode_header(sent))) == value
+
+
+@pytest.mark.parametrize(
+    "option,header,value,decoded",
+    [
+        (
+            "actions",
+            "X-Actions",
+            "=?UTF-8?B?dmlldywg5omT5byALCBodHRwczovL2xvY2FsaG9zdA==?=",
+            "view, 打开, https://localhost",
+        ),
+        ("xtags", "X-Tags", "=?UTF-8?B?6K2m5ZGK?=", "警告"),
+        ("email", "X-Email", "=?UTF-8?B?w6lAbG9jYWxob3N0?=", "é@localhost"),
+        (
+            "avatar_url",
+            "X-Icon",
+            "=?UTF-8?B?aHR0cHM6Ly9sb2NhbGhvc3Qvw6k=?=",
+            "https://localhost/é",
+        ),
+        ("delay", "X-Delay", "=?UTF-8?B?MTBt?=", "10m"),
+    ],
+)
+@mock.patch("requests.post")
+def test_plugin_ntfy_header_pre_encoded(
+    mock_post, option, header, value, decoded
+):
+    """An option that is already encoded is not encoded again."""
+    mock_post.return_value = mock.Mock(content=b"", status_code=200)
+    obj = NotifyNtfy(host="localhost", targets=["topic"], **{option: value})
+
+    for entry in (obj, Apprise.instantiate(obj.url())):
+        assert entry.notify(body="body") is True
+        sent = mock_post.call_args.kwargs["headers"][header]
+        assert sent == value
+
+        # ntfy decodes the header once
+        assert str(make_header(decode_header(sent))) == decoded
+
+
+@pytest.mark.parametrize(
+    "option,header,value,decoded",
+    [
+        # Only the second label is encoded already
+        (
+            "actions",
+            "X-Actions",
+            "view, 打开 =?UTF-8?B?6K2m5ZGK?= é, https://localhost",
+            "view, 打开 警告 é, https://localhost",
+        ),
+        # Only the first tag is encoded already
+        ("xtags", "X-Tags", "=?UTF-8?B?6K2m5ZGK?=,é", "警告,é"),
+        # Text that only looks encoded is sent as it was typed
+        ("avatar_url", "X-Icon", "https://localhost/é?a=?b", None),
+        # A link holding =? does not affect the encoded text after it
+        (
+            "actions",
+            "X-Actions",
+            "view, A, https://localhost/?a=?b; view, =?UTF-8?B?6K2m5ZGK?=",
+            "view, A, https://localhost/?a=?b; view, 警告",
+        ),
+        # ntfy can not read windows-1252, so it is sent as it was typed
+        (
+            "actions",
+            "X-Actions",
+            "view, =?windows-1252?Q?caf=E9?= =?UTF-8?B?6K2m5ZGK?=",
+            "view, =?windows-1252?Q?caf=E9?= 警告",
+        ),
+        ("actions", "X-Actions", "view, =?windows-1252?Q?caf=E9?= é", None),
+    ],
+)
+@mock.patch("requests.post")
+def test_plugin_ntfy_header_mixed(mock_post, option, header, value, decoded):
+    """Plain text beside text that is already encoded is encoded once."""
+    mock_post.return_value = mock.Mock(content=b"", status_code=200)
+    obj = NotifyNtfy(host="localhost", targets=["topic"], **{option: value})
+
+    for entry in (obj, Apprise.instantiate(obj.url())):
+        assert entry.notify(body="body") is True
+        sent = mock_post.call_args.kwargs["headers"][header]
+        assert sent.isascii()
+        assert str(make_header(decode_header(sent))) == (decoded or value)
+
+        # ntfy stops decoding at a =? that does not start encoded text, while
+        # Python carries on, so make sure none is left
+        assert "=?" not in NTFY_ENCODED_RE.sub("", sent)
+
+
+@mock.patch("requests.post")
+def test_plugin_ntfy_header_yaml_types(mock_post):
+    """A yes/no value from a YAML file is sent as text."""
+    mock_post.return_value = mock.Mock(content=b"", status_code=200)
+    obj = NotifyNtfy(host="localhost", targets=["topic"], email=True)
+    assert obj.notify(body="body") is True
+    assert mock_post.call_args.kwargs["headers"]["X-Email"] == "True"
 
 
 def test_plugin_ntfy_xtags_no_apprise_tag_collision():
@@ -1429,7 +1809,7 @@ def test_plugin_ntfy_upstream_in_bytes(mocker, letters, attached):
 
 @pytest.mark.parametrize("overflow", ["split", "truncate"])
 def test_plugin_ntfy_title_in_bytes(mocker, overflow):
-    """The title is cut in bytes and counts towards the message limit."""
+    """The title and message are each cut to their own limit in bytes."""
     response = mock.Mock()
     response.content = b""
     response.status_code = requests.codes.ok
@@ -1441,8 +1821,19 @@ def test_plugin_ntfy_title_in_bytes(mocker, overflow):
     for call in mock_post.call_args_list:
         payload = json.loads(call.kwargs["data"])
         title = payload["title"].encode("utf-8")
-        assert 180 < len(title) <= 200
-        assert len(title + payload["message"].encode("utf-8")) <= 4095
+        assert 1000 < len(title) <= 1024
+        assert len(payload["message"].encode("utf-8")) <= 4095
+
+
+@mock.patch("requests.post")
+def test_plugin_ntfy_title_leaves_room_for_text(mock_post):
+    """A long title does not turn text that fits into a file."""
+    mock_post.return_value = mock.Mock(content=b"", status_code=200)
+    obj = apprise.Apprise.instantiate("ntfy://localhost/topic")
+    assert obj.notify(title="t" * 1024, body="b" * 4095) is True
+    payload = json.loads(mock_post.call_args.kwargs["data"])
+    assert payload["title"] == "t" * 1024
+    assert payload["message"] == "b" * 4095
 
 
 @pytest.mark.parametrize("overflow,count", [("split", 2), ("truncate", 1)])

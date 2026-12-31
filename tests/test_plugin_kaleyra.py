@@ -134,7 +134,7 @@ apprise_url_tests = (
             # Every option in use
             "instance": NotifyKaleyra,
             "privacy_url": f"kaleyra://{SID}:A...f@{SENDER}/15551234567/"
-            "915551234568?flash=yes&batch=yes&region=in&type=txn"
+            "915551234568/?flash=yes&batch=yes&region=in&type=txn"
             "&template=1012345678901",
         },
     ),

@@ -52,7 +52,7 @@
 
 from __future__ import annotations
 
-from json import dumps, loads
+from json import dumps
 from typing import Any, Optional
 
 import requests
@@ -60,6 +60,7 @@ import requests
 from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..utils.json import requests_json_payload
 from ..utils.parse import is_phone_no, parse_phone_no, validate_regex
 from .base import NotifyBase
 
@@ -131,7 +132,7 @@ class NotifyInfobip(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Target Phone Numbers"),
                 "type": "list:string",
                 "required": True,
             },
@@ -277,12 +278,8 @@ class NotifyInfobip(NotifyBase):
                     allow_redirects=self.redirects,
                 )
 
-                try:
-                    content = loads(r.content)
-
-                except (AttributeError, TypeError, ValueError):
-                    # The response was not JSON; rely on the status code
-                    content = {}
+                # Extract JSON Payload
+                content = requests_json_payload(r)
 
                 # The response might look like:
                 # {
@@ -299,11 +296,7 @@ class NotifyInfobip(NotifyBase):
                 #       "destination": "41793026727",
                 #   }]
                 # }
-                messages = (
-                    content.get("messages")
-                    if isinstance(content, dict)
-                    else None
-                )
+                messages = content.get("messages")
 
                 # Find the first status that says this message failed
                 failed = next(
@@ -390,18 +383,13 @@ class NotifyInfobip(NotifyBase):
         if self.source:
             params["from"] = self.source
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        return "{schema}://{apikey}@{host}/{targets}?{params}".format(
-            schema=self.secure_protocol,
-            apikey=self.pprint(self.apikey, privacy, safe=""),
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.pprint(self.apikey, privacy, quote=False),
             host=self.host,
-            targets="/".join(
-                NotifyInfobip.quote(x, safe="+")
-                for x in (self.targets + self.invalid_targets)
-            ),
-            params=NotifyInfobip.urlencode(params),
+            targets=self.targets + self.invalid_targets,
+            params=params,
+            privacy=privacy,
         )
 
     @staticmethod
@@ -414,23 +402,21 @@ class NotifyInfobip(NotifyBase):
             return results
 
         # Our API Key sits before the Base URL
-        results["apikey"] = NotifyInfobip.unquote(results["user"])
+        results["apikey"] = results["user"]
 
         # Allow the API Key to be given as ?key= instead
         if results["qsd"].get("key"):
-            results["apikey"] = NotifyInfobip.unquote(results["qsd"]["key"])
+            results["apikey"] = results["qsd"]["key"]
 
         # Our phone numbers are in the path
         results["targets"] = NotifyInfobip.split_path(results["fullpath"])
 
         # Support ?to= for targets
         if results["qsd"].get("to"):
-            results["targets"] += NotifyInfobip.parse_phone_no(
-                results["qsd"]["to"]
-            )
+            results["targets"] += parse_phone_no(results["qsd"]["to"])
 
         # Support ?from= for the sender
         if results["qsd"].get("from"):
-            results["source"] = NotifyInfobip.unquote(results["qsd"]["from"])
+            results["source"] = results["qsd"]["from"]
 
         return results

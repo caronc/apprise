@@ -1,4 +1,3 @@
-#
 # BSD 2-Clause License
 #
 # Apprise - Push Notification Library.
@@ -1377,3 +1376,14 @@ def test_plugin_pushplus_channels_given_as_a_list():
         token="abc123def456ghi789jkl012mno345pq", channel=" , "
     )
     assert obj.channel == PUSHPLUS_CHANNEL_DEFAULT
+
+
+@mock.patch("requests.post")
+def test_plugin_pushplus_unusable_code(mock_post):
+    """A code that is not a number is a failure."""
+    obj = NotifyPushplus(token=GOOD_TOKEN)
+    for code in ([], {}):
+        mock_post.return_value = mock.Mock(
+            status_code=requests.codes.ok, content=dumps({"code": code})
+        )
+        assert obj.notify(body="test") is False

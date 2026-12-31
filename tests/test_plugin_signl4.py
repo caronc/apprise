@@ -23,7 +23,7 @@
 # INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
 # CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
 # ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
-# POSSIBILITY OF SUCH DAMAGE.# BSD 2-Clause License
+# POSSIBILITY OF SUCH DAMAGE.
 
 import json
 from json import dumps
@@ -235,9 +235,8 @@ def test_plugin_signl4_url_round_trip():
 def test_plugin_signl4_filtering_parsing():
     """NotifySIGNL4() filtering= survives a percent encoded value."""
 
-    # An escaped percent sign reaches the plugin still encoded, so the
-    # value has to make it through unquote() without tripping over it
-    obj = Apprise.instantiate("signl4://secret/?filtering=%2579es")
+    # An option is decoded once, so %79es is read as yes
+    obj = Apprise.instantiate("signl4://secret/?filtering=%79es")
     assert isinstance(obj, NotifySIGNL4)
     assert obj.filtering is True
 

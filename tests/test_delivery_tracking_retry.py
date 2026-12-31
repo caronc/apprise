@@ -82,6 +82,7 @@ RESPONSES = {
         "body": {"data": {"acknowledged": True, "status": "processed"}},
     },
     "octopush": {"status": 201},
+    "seven": {"body": {"success": "100"}},
     "smseagle": {"body": {"result": {"status": "ok"}}},
     "sparetext": {
         "status": 202,

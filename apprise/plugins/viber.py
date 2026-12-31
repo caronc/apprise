@@ -61,10 +61,9 @@ class NotifyViber(NotifyBase):
     # Viber notification endpoint
     notify_url = "https://chatapi.viber.com/pa/send_message"
 
-    # Service limits (documented maximum is 30KB)
-    # Note: this is not exact byte accounting (UTF-8 vs chars), but it keeps
-    # messages in the expected range.
-    body_maxlen = 30000
+    # The maximum length of a text message.  The whole request is limited to
+    # 30KB as well, which leaves room for 7000 characters of any script.
+    body_maxlen = 7000
 
     # We don't support titles for Viber notifications
     title_maxlen = 0
@@ -153,7 +152,7 @@ class NotifyViber(NotifyBase):
         """Rebuild the Apprise URL with secrets redacted."""
 
         # Define any URL parameters
-        params = self.url_parameters(privacy=privacy, *args, **kwargs)
+        params = {}
 
         if self.source:
             params["from"] = self.source
@@ -161,21 +160,14 @@ class NotifyViber(NotifyBase):
         if self.avatar:
             params["avatar"] = self.avatar
 
-        # Path targets
-        tgt = ""
-        if self.targets:
-            tgt = "/".join(self.quote(t, safe="") for t in self.targets)
-
-        # Token in first path element
-        token = self.pprint(
-            self.token, privacy, mode=PrivacyMode.Secret, safe=""
-        )
-
-        query = self.urlencode(params)
-        return (
-            f"{self.secure_protocol}://{token}/"
-            + tgt
-            + (f"?{query}" if query else "")
+        # Return our constructed URL
+        return self.construct_url(
+            host=self.pprint(
+                self.token, privacy, mode=PrivacyMode.Secret, quote=False
+            ),
+            targets=self.targets,
+            params=params,
+            privacy=privacy,
         )
 
     @property
@@ -237,7 +229,10 @@ class NotifyViber(NotifyBase):
             try:
                 r = requests.post(
                     self.notify_url,
-                    data=dumps(payload),
+                    # Unescaped text takes up less of the 30KB limit
+                    data=dumps(payload, ensure_ascii=False).encode(
+                        "utf-8", "replace"
+                    ),
                     headers=headers,
                     verify=self.verify_certificate,
                     timeout=self.request_timeout,
@@ -249,10 +244,17 @@ class NotifyViber(NotifyBase):
                 try:
                     content = loads(r.content)
 
-                except (AttributeError, TypeError, ValueError, KeyError):
+                except (
+                    AttributeError,
+                    RecursionError,
+                    TypeError,
+                    ValueError,
+                    KeyError,
+                ):
                     # ValueError = r.content is Unparsable
                     # TypeError = r.content is None
                     # AttributeError = r is None
+                    # RecursionError = r.content is nested too deeply
                     # KeyError = 'result' is not found in result
                     content = {}
                     self.logger.warning(
@@ -319,12 +321,12 @@ class NotifyViber(NotifyBase):
 
         # Prepare a Full path to work with
         results["targets"] = [
-            NotifyViber.unquote(results["host"]),
+            results["host"],
             *NotifyViber.split_path(results["fullpath"]),
         ]
 
         if "token" in results["qsd"] and len(results["qsd"]["token"]):
-            results["token"] = NotifyViber.unquote(results["qsd"]["token"])
+            results["token"] = results["qsd"]["token"]
 
         else:
             results["token"] = results["targets"][0]
@@ -333,14 +335,14 @@ class NotifyViber(NotifyBase):
         # Support the 'to' variable so that we can support targets this way too
         # The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifyViber.parse_list(results["qsd"]["to"])
+            results["targets"] += parse_list(results["qsd"]["to"])
 
         # Map 'from' -> source
         if "from" in results["qsd"] and len(results["qsd"]["from"]):
-            results["source"] = NotifyViber.unquote(results["qsd"]["from"])
+            results["source"] = results["qsd"]["from"]
 
         # Map avatar
         if "avatar" in results["qsd"] and len(results["qsd"]["avatar"]):
-            results["avatar"] = NotifyViber.unquote(results["qsd"]["avatar"])
+            results["avatar"] = results["qsd"]["avatar"]
 
         return results

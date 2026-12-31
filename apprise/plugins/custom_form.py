@@ -32,7 +32,6 @@ import requests
 from ..common import NotifyFormat, NotifyImageSize, NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
-from ..utils.parse import URL_ENCODED_PATH_SAFE_CHARS
 from .base import NotifyBase
 
 
@@ -328,6 +327,11 @@ class NotifyForm(NotifyBase):
                         "Could not access attachment"
                         f" {attachment.url(privacy=True)}."
                     )
+
+                    # Close the files we already opened
+                    for file in files:
+                        file[1][1].close()
+
                     return False
 
                 try:
@@ -346,7 +350,7 @@ class NotifyForm(NotifyBase):
                                 ),
                                 # file handle safely closed in
                                 # `finally`; inline open intentional
-                                open(attachment.path, "rb"),  # noqa: SIM115
+                                attachment.open(),
                                 attachment.mimetype,
                             ),
                         )
@@ -359,6 +363,11 @@ class NotifyForm(NotifyBase):
                         )
                     )
                     self.logger.debug(f"I/O Exception: {e!s}")
+
+                    # Close the files we already opened
+                    for file in files:
+                        file[1][1].close()
+
                     return False
 
             if not self.attach_multi_support and no > 1:
@@ -496,9 +505,6 @@ class NotifyForm(NotifyBase):
             "method": self.method,
         }
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
         # Append our headers into our parameters
         params.update(self.url_kwargs("+", self.headers, privacy))
 
@@ -507,7 +513,7 @@ class NotifyForm(NotifyBase):
 
         # Append our payload extra's into our parameters
         params.update(self.url_kwargs(":", self.payload_extras, privacy))
-        params.update({f":{k}": v for k, v in self.payload_overrides.items()})
+        params.update(self.url_kwargs(":", self.payload_overrides, privacy))
 
         if self.attach_as != self.attach_as_default:
             # Provide Attach-As extension details; our count is written as
@@ -516,28 +522,12 @@ class NotifyForm(NotifyBase):
                 self.attach_as_count, "*"
             )
 
-        # Determine Authentication
-        auth = self.url_auth(privacy)
-
-        default_port = 443 if self.secure else 80
-        return "{schema}://{auth}{hostname}{port}{fullpath}?{params}".format(
-            schema=self.secure_protocol if self.secure else self.protocol,
-            auth=auth,
-            # never encode hostname since we're expecting it to be a valid one
-            hostname=self.host,
-            port=(
-                ""
-                if self.port is None or self.port == default_port
-                else f":{self.port}"
-            ),
-            fullpath=(
-                NotifyForm.quote(
-                    self.fullpath, safe=URL_ENCODED_PATH_SAFE_CHARS
-                )
-                if self.fullpath
-                else "/"
-            ),
-            params=NotifyForm.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            # The path is still encoded, and is written as it is
+            fullpath=self.fullpath,
+            params=params,
+            privacy=privacy,
         )
 
     @staticmethod
@@ -550,23 +540,14 @@ class NotifyForm(NotifyBase):
             return results
 
         # store any additional payload extra's defined
-        results["payload"] = {
-            NotifyForm.unquote(x): NotifyForm.unquote(y)
-            for x, y in results["qsd:"].items()
-        }
+        results["payload"] = results["qsd:"]
 
         # Add our headers that the user can potentially over-ride if they wish
-        # to to our returned result set and tidy entries by unquoting them
-        results["headers"] = {
-            NotifyForm.unquote(x): NotifyForm.unquote(y)
-            for x, y in results["qsd+"].items()
-        }
+        # to our returned result set
+        results["headers"] = results["qsd+"]
 
         # Add our GET paramters in the event the user wants to pass these along
-        results["params"] = {
-            NotifyForm.unquote(x): NotifyForm.unquote(y)
-            for x, y in results["qsd-"].items()
-        }
+        results["params"] = results["qsd-"]
 
         # Allow Attach-As Support which over-rides the name of the filename
         # posted with the form://
@@ -576,6 +557,6 @@ class NotifyForm(NotifyBase):
 
         # Set method if not otherwise set
         if "method" in results["qsd"] and len(results["qsd"]["method"]):
-            results["method"] = NotifyForm.unquote(results["qsd"]["method"])
+            results["method"] = results["qsd"]["method"]
 
         return results

@@ -256,10 +256,8 @@ class NotifyWindows(NotifyBase):
             "duration": str(self.duration),
         }
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        return f"{self.protocol}://?{NotifyWindows.urlencode(params)}"
+        # Return our constructed URL
+        return self.construct_url(host="", params=params, privacy=privacy)
 
     @staticmethod
     def parse_url(url):

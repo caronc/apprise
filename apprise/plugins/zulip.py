@@ -378,9 +378,6 @@ class NotifyZulip(NotifyBase):
     def url(self, privacy=False, *args, **kwargs):
         """Returns the URL built dynamically based on specified arguments."""
 
-        # Our URL parameters
-        params = self.url_parameters(privacy=privacy, *args, **kwargs)
-
         # simplify our organization in our URL if we can
         organization = "{}{}".format(
             self.organization,
@@ -391,15 +388,15 @@ class NotifyZulip(NotifyBase):
             ),
         )
 
-        return "{schema}://{botname}@{org}/{token}/{targets}?{params}".format(
-            schema=self.secure_protocol,
-            botname=NotifyZulip.quote(self.botname, safe=""),
-            org=NotifyZulip.quote(organization, safe=""),
-            token=self.pprint(self.token, privacy, safe=""),
-            targets="/".join(
-                [NotifyZulip.quote(x, safe="") for x in self.targets]
-            ),
-            params=NotifyZulip.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.botname,
+            host=organization,
+            targets=[
+                self.pprint(self.token, privacy, quote=False),
+                *self.targets,
+            ],
+            privacy=privacy,
         )
 
     def __len__(self):
@@ -416,17 +413,17 @@ class NotifyZulip(NotifyBase):
             return results
 
         # The botname
-        results["botname"] = NotifyZulip.unquote(results["user"])
+        results["botname"] = results["user"]
 
         # The organization is stored in the hostname
-        results["organization"] = NotifyZulip.unquote(results["host"])
+        results["organization"] = results["host"]
 
         # Store our targets
         results["targets"] = NotifyZulip.split_path(results["fullpath"])
 
         if "token" in results["qsd"] and len(results["qsd"]["token"]):
             # Store our token if specified
-            results["token"] = NotifyZulip.unquote(results["qsd"]["token"])
+            results["token"] = results["qsd"]["token"]
 
         elif results["targets"]:
             # First item is the token
@@ -442,9 +439,7 @@ class NotifyZulip(NotifyBase):
             results["targets"] += list(
                 filter(
                     bool,
-                    TARGET_LIST_DELIM.split(
-                        NotifyZulip.unquote(results["qsd"]["to"])
-                    ),
+                    TARGET_LIST_DELIM.split(results["qsd"]["to"]),
                 )
             )
 

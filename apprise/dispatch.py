@@ -46,6 +46,7 @@ from .plugins.base import (
     NotifyBase,
     _delivery_memo,
     _delivery_tracker,
+    _delivery_unsupported,
 )
 from .result import (
     AppriseResult,
@@ -276,7 +277,8 @@ def aggregate_status(
     """Combine service results into SUCCESS, PARTIAL, FAILURE, or TIMEOUT.
 
     A real success makes a mixed batch PARTIAL; otherwise FAILURE beats
-    TIMEOUT.
+    TIMEOUT. A service reporting UNSUPPORTED did not deliver the whole
+    message, so it counts as a FAILURE here.
     """
     if ok:
         # The dispatcher confirmed that every required service succeeded.
@@ -291,7 +293,11 @@ def aggregate_status(
         # At least one real delivery worked, so the batch partly succeeded.
         return AppriseResultStatus.PARTIAL
 
-    if any(r.status == AppriseResultStatus.FAILURE for r in results):
+    if any(
+        r.status
+        in (AppriseResultStatus.FAILURE, AppriseResultStatus.UNSUPPORTED)
+        for r in results
+    ):
         # A normal failure is more useful to report than a timeout.
         return AppriseResultStatus.FAILURE
 
@@ -698,6 +704,11 @@ class RetryRunner:
         # Every call actually made, in order.
         self.attempts: list[NotifyAttempt] = []
 
+        # The service adds an entry here when it can not send this kind of
+        # notification.
+        self.unsupported: list[str] = []
+        self._unsupported_token = _delivery_unsupported.set(self.unsupported)
+
         # Remember successful targets only while retries are active.
         self._token = _delivery_tracker.set(set()) if self.retry else None
 
@@ -770,30 +781,37 @@ class RetryRunner:
         """Store an attempt and return whether the caller can stop early."""
         # Measure the service call without including the earlier retry wait.
         elapsed = time.monotonic() - started
+
+        # Convert the plugin's True/False answer to a result status. A service
+        # that can not send this is not the same as one that failed.
+        status = (
+            AppriseResultStatus.SUCCESS
+            if result
+            else AppriseResultStatus.UNSUPPORTED
+            if self.unsupported
+            else AppriseResultStatus.FAILURE
+        )
         logger.trace(
             "Attempt %d/%d for '%s' finished in %.3fs: %s.",
             attempt + 1,
             self.total,
             self.name,
             elapsed,
-            "success" if result else "failure",
+            status.name.lower(),
         )
+
         # Keep the outcome and any logs captured while this attempt ran.
         self.attempts.append(
             NotifyAttempt(
-                # Convert the plugin's True/False answer to a result status.
-                status=(
-                    AppriseResultStatus.SUCCESS
-                    if result
-                    else AppriseResultStatus.FAILURE
-                ),
+                status=status,
                 elapsed=elapsed,
                 logs=capture.entries,
             )
         )
 
-        # True tells the retry loop that no more attempts are needed.
-        return bool(result)
+        # True tells the retry loop that no more attempts are needed. Trying
+        # again can not help a service that does not support this.
+        return bool(result or self.unsupported)
 
     def delay(self, attempt: int) -> float:
         """Return the retry delay without waiting past the deadline.
@@ -831,6 +849,9 @@ class RetryRunner:
         if self._memo_token is not None:
             # The notification is over; its working state goes with it.
             _delivery_memo.reset(self._memo_token)
+
+        # Stop listening for this service.
+        _delivery_unsupported.reset(self._unsupported_token)
 
     def result(self) -> tuple[bool, NotifyResult]:
         """Return the finished (success, NotifyResult) pair."""

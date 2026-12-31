@@ -51,13 +51,15 @@
 #   https://dev.groupme.com/tutorials/bots
 #   https://dev.groupme.com/docs/image_service
 
-from json import dumps, loads
+from json import dumps
 
 import requests
 
 from ..common import NotifyFormat, NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..url import PrivacyMode
+from ..utils.json import requests_json_payload
 from ..utils.parse import validate_regex
 from .base import NotifyBase
 
@@ -349,16 +351,13 @@ class NotifyGroupMe(NotifyBase):
                 )
                 return None
 
-            # Parse the response to extract the hosted image URL
-            try:
-                content = loads(r.content)
-
-            except (AttributeError, TypeError, ValueError):
-                content = {}
+            # Extract JSON Payload
+            content = requests_json_payload(r)
 
             # The image URL is nested under payload.url
+            payload = content.get("payload")
             image_url = (
-                content.get("payload", {}).get("url") if content else None
+                payload.get("url") if isinstance(payload, dict) else None
             )
             if not image_url:
                 self.logger.warning(
@@ -402,22 +401,20 @@ class NotifyGroupMe(NotifyBase):
     def url(self, privacy=False, *args, **kwargs):
         """Returns the URL built dynamically based on specified arguments."""
 
-        # Acquire any global URL parameters
-        params = self.url_parameters(privacy=privacy, *args, **kwargs)
-
         if self.token:
-            # Emit the access token in the URL path (canonical form)
-            return "{schema}://{bot_id}/{token}/?{params}".format(
-                schema=self.secure_protocol,
-                bot_id=self.pprint(self.bot_id, privacy, safe=""),
-                token=self.pprint(self.token, privacy, safe=""),
-                params=NotifyGroupMe.urlencode(params),
+            # Return our constructed URL
+            return self.construct_url(
+                # Emit the access token in the URL path (canonical form)
+                host=self.pprint(self.bot_id, privacy, quote=False),
+                targets=self.token,
+                target_privacy=PrivacyMode.Outer,
+                privacy=privacy,
             )
 
-        return "{schema}://{bot_id}/?{params}".format(
-            schema=self.secure_protocol,
-            bot_id=self.pprint(self.bot_id, privacy, safe=""),
-            params=NotifyGroupMe.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            host=self.pprint(self.bot_id, privacy, quote=False),
+            privacy=privacy,
         )
 
     @staticmethod
@@ -430,11 +427,11 @@ class NotifyGroupMe(NotifyBase):
             return results
 
         # bot_id is in the host position
-        results["bot_id"] = NotifyGroupMe.unquote(results["host"])
+        results["bot_id"] = results["host"]
 
         # Allow ?bot_id= to override the host-supplied bot ID
         if "bot_id" in results["qsd"] and results["qsd"]["bot_id"]:
-            results["bot_id"] = NotifyGroupMe.unquote(results["qsd"]["bot_id"])
+            results["bot_id"] = results["qsd"]["bot_id"]
 
         # Token may appear as the first path segment
         entries = NotifyGroupMe.split_path(results["fullpath"])
@@ -443,6 +440,6 @@ class NotifyGroupMe(NotifyBase):
 
         # ?token= query parameter overrides path-supplied token
         if "token" in results["qsd"] and results["qsd"]["token"]:
-            results["token"] = NotifyGroupMe.unquote(results["qsd"]["token"])
+            results["token"] = results["qsd"]["token"]
 
         return results

@@ -440,16 +440,14 @@ class NotifyILert(NotifyBase):
         if self.click:
             params["click"] = self.click
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
         # Our labels are passed along as +key=value entries
-        params.update({"+{}".format(k): v for k, v in self.labels.items()})
+        params.update(self.url_kwargs("+", self.labels, privacy))
 
-        return "{schema}://{key}/?{params}".format(
-            schema=self.secure_protocol,
-            key=self.pprint(self.key, privacy, safe=""),
-            params=NotifyILert.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            host=self.pprint(self.key, privacy, quote=False),
+            params=params,
+            privacy=privacy,
         )
 
     @staticmethod
@@ -462,30 +460,26 @@ class NotifyILert(NotifyBase):
             return results
 
         # Our integration key is kept in the host
-        results["key"] = NotifyILert.unquote(results["host"])
+        results["key"] = results["host"]
 
         # Support ?key= for an easier yaml configuration
         if "key" in results["qsd"] and results["qsd"]["key"]:
-            results["key"] = NotifyILert.unquote(results["qsd"]["key"])
+            results["key"] = results["qsd"]["key"]
 
         if "action" in results["qsd"] and results["qsd"]["action"]:
-            results["action"] = NotifyILert.unquote(results["qsd"]["action"])
+            results["action"] = results["qsd"]["action"]
 
         if "dedup" in results["qsd"] and results["qsd"]["dedup"]:
-            results["dedup"] = NotifyILert.unquote(results["qsd"]["dedup"])
+            results["dedup"] = results["qsd"]["dedup"]
 
         if "priority" in results["qsd"] and results["qsd"]["priority"]:
-            results["priority"] = NotifyILert.unquote(
-                results["qsd"]["priority"]
-            )
+            results["priority"] = results["qsd"]["priority"]
 
         if "route" in results["qsd"] and results["qsd"]["route"]:
-            results["routing_key"] = NotifyILert.unquote(
-                results["qsd"]["route"]
-            )
+            results["routing_key"] = results["qsd"]["route"]
 
         if "click" in results["qsd"] and results["qsd"]["click"]:
-            results["click"] = NotifyILert.unquote(results["qsd"]["click"])
+            results["click"] = results["qsd"]["click"]
 
         # Include images with our message
         results["include_image"] = parse_bool(
@@ -493,9 +487,6 @@ class NotifyILert(NotifyBase):
         )
 
         # Store our +key=value label entries
-        results["labels"] = {
-            NotifyILert.unquote(x): NotifyILert.unquote(y)
-            for x, y in results["qsd+"].items()
-        }
+        results["labels"] = results["qsd+"]
 
         return results

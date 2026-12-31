@@ -409,28 +409,23 @@ class Apprise:
             # We already have our result set
             results = url
 
+            if logger.isEnabledFor(logging.TRACE):
+                # Values may hold passwords and recipients, so only their
+                # names are shown unless secure logging is off
+                logger.trace(
+                    "Dictionary unpacked as:%s%s",
+                    os.linesep,
+                    os.linesep.join(
+                        str(k) if asset.secure_logging else f'{k}="{v}"'
+                        for k, v in results.items()
+                    ),
+                )
+
             if results.get("schema") not in N_MGR:
                 # schema is a mandatory dictionary item as it is the only way
                 # we can index into our loaded plugins
                 logger.error('Dictionary does not include a "schema" entry.')
-                logger.trace(
-                    "Invalid dictionary unpacked as:{}{}".format(
-                        os.linesep,
-                        os.linesep.join(
-                            [f'{k}="{v}"' for k, v in results.items()]
-                        ),
-                    )
-                )
                 return None
-
-            logger.trace(
-                "Dictionary unpacked as:{}{}".format(
-                    os.linesep,
-                    os.linesep.join(
-                        [f'{k}="{v}"' for k, v in results.items()]
-                    ),
-                )
-            )
 
         # Otherwise we handle the invalid input specified
         else:
@@ -463,6 +458,10 @@ class Apprise:
                 # URL information
                 plugin = N_MGR[results["schema"]](**results)
 
+                # Refuse a service that can not be written as a URL. The log
+                # entry below may mask the very value that is the problem.
+                plugin.url()
+
                 # Create log entry of loaded URL
                 logger.debug(
                     "Loaded {} URL: {}".format(
@@ -472,8 +471,13 @@ class Apprise:
                 )
 
             except Exception:
-                # CWE-312 (Secure Logging) Handling
-                loggable_url = cwe312_loggable(url, asset.secure_logging)
+                # CWE-312 (Secure Logging) Handling; the values of a dictionary
+                # may be secret, so only its names are shown
+                loggable_url = (
+                    ", ".join(map(str, url))
+                    if asset.secure_logging and isinstance(url, dict)
+                    else cwe312_loggable(url, asset.secure_logging)
+                )
 
                 # the arguments are invalid or can not be used.
                 logger.error(

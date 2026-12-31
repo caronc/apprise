@@ -246,7 +246,7 @@ def test_plugin_irc_url_format() -> None:
     )
 
     url = n.url(privacy=False)
-    assert url.startswith("irc://me:pw@irc.example.com/")
+    assert url.startswith("irc://me:pw@irc.example.com:6667/")
     assert "#chan" in url
     assert "@bob" in url
 
@@ -299,7 +299,7 @@ def test_plugin_irc_parse_url() -> None:
     # host= indicates the URL host is a target, it does not override host.
     results = NotifyIRC.parse_url("irc://%23chan?host=irc.example.com")
     assert results is not None
-    assert results["host"] == "%23chan"
+    assert results["host"] == "#chan"
     assert "#chan" in results["targets"]
 
     results = NotifyIRC.parse_url(

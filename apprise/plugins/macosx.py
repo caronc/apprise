@@ -407,14 +407,12 @@ class NotifyMacOSX(NotifyBase):
         if self.sender:
             params["sender"] = self.sender
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
         if self.sound:
             # Store our sound
             params["sound"] = self.sound
 
-        return f"{self.protocol}://?{NotifyMacOSX.urlencode(params)}"
+        # Return our constructed URL
+        return self.construct_url(host="", params=params, privacy=privacy)
 
     @staticmethod
     def parse_url(url: str) -> Optional[dict[str, Any]]:
@@ -432,20 +430,18 @@ class NotifyMacOSX(NotifyBase):
 
         # Support 'click'
         if "click" in results["qsd"] and len(results["qsd"]["click"]):
-            results["click"] = NotifyMacOSX.unquote(results["qsd"]["click"])
+            results["click"] = results["qsd"]["click"]
 
         # Support 'sound'
         if "sound" in results["qsd"] and len(results["qsd"]["sound"]):
-            results["sound"] = NotifyMacOSX.unquote(results["qsd"]["sound"])
+            results["sound"] = results["qsd"]["sound"]
 
         # Support 'sender'
         if "sender" in results["qsd"] and len(results["qsd"]["sender"]):
-            results["sender"] = NotifyMacOSX.unquote(results["qsd"]["sender"])
+            results["sender"] = results["qsd"]["sender"]
 
         # Support 'version'
         if "version" in results["qsd"] and len(results["qsd"]["version"]):
-            results["version"] = NotifyMacOSX.unquote(
-                results["qsd"]["version"]
-            )
+            results["version"] = results["qsd"]["version"]
 
         return results

@@ -54,7 +54,7 @@
 # This plugin also supports taking the URL (as identified above) directly
 # as well.
 
-from json import dumps, loads
+from json import dumps
 import re
 from typing import Any
 
@@ -63,6 +63,7 @@ import requests
 from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..utils.json import requests_json_payload
 from ..utils.parse import validate_regex
 from .base import NotifyBase
 
@@ -153,13 +154,10 @@ class NotifyWeComBot(NotifyBase):
     def url(self, privacy=False, *args, **kwargs):
         """Returns the URL built dynamically based on specified arguments."""
 
-        # Prepare our parameters
-        params = self.url_parameters(privacy=privacy, *args, **kwargs)
-
-        return "{schema}://{key}/?{params}".format(
-            schema=self.secure_protocol,
-            key=self.pprint(self.key, privacy, safe=""),
-            params=NotifyWeComBot.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            host=self.pprint(self.key, privacy, quote=False),
+            privacy=privacy,
         )
 
     def send(
@@ -227,30 +225,29 @@ class NotifyWeComBot(NotifyBase):
                 return False
 
             else:
+                # Extract JSON Payload
+                content = requests_json_payload(r)
+
                 # WeCom answers a refused message with HTTP 200 and a
                 # non-zero errcode, so the response body needs inspecting.
-                try:
-                    content = loads(r.content)
-
-                except (AttributeError, RecursionError, TypeError, ValueError):
-                    # Not JSON (or nested too deeply to read); the HTTP
-                    # status is all we have to go on
-                    content = {}
-
-                # Anything other than a JSON object has no code to check
-                errcode = (
-                    content.get("errcode")
-                    if isinstance(content, dict)
-                    else None
-                )
+                errcode = content.get("errcode")
 
                 # A code of 0 is a success
                 if errcode:
+                    try:
+                        # Only a number is shown in our warning
+                        error = int(errcode)
+
+                    except (OverflowError, TypeError, ValueError):
+                        # Not a number; the debug output holds the reply
+                        error = None
+
                     self.logger.warning(
-                        "WeCom Bot rejected our notification: "
-                        "errcode=%s errmsg=%s",
-                        errcode,
-                        content.get("errmsg"),
+                        "WeCom Bot refused the notification: error=%s.", error
+                    )
+
+                    self.logger.debug(
+                        "Response Details:\r\n%r", (r.content or b"")[:2000]
                     )
 
                     # Return; we're done
@@ -280,11 +277,11 @@ class NotifyWeComBot(NotifyBase):
             return results
 
         # The first token is stored in the hostname
-        results["key"] = NotifyWeComBot.unquote(results["host"])
+        results["key"] = results["host"]
 
         # The 'key' makes it easier to use yaml configuration
         if "key" in results["qsd"] and len(results["qsd"]["key"]):
-            results["key"] = NotifyWeComBot.unquote(results["qsd"]["key"])
+            results["key"] = results["qsd"]["key"]
 
         return results
 

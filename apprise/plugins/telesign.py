@@ -53,7 +53,6 @@
 
 from __future__ import annotations
 
-from json import loads
 from typing import Any, Optional
 
 import requests
@@ -61,6 +60,8 @@ import requests
 from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..url import PrivacyMode
+from ..utils.json import requests_json_payload
 from ..utils.parse import is_phone_no, parse_phone_no, validate_regex
 from .base import NotifyBase
 
@@ -147,7 +148,7 @@ class NotifyTelesign(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Target Phone Numbers"),
                 "type": "list:string",
                 "required": True,
             },
@@ -315,14 +316,11 @@ class NotifyTelesign(NotifyBase):
                 )
 
                 if r.status_code != requests.codes.ok:
+                    # Extract JSON Payload
+                    content = requests_json_payload(r)
+
                     # We had a problem
-                    try:
-                        content = loads(r.content)
-
-                    except (AttributeError, TypeError, ValueError):
-                        # The response was not JSON; rely on the status code
-                        content = {}
-
+                    #
                     # An error response might look like:
                     # {
                     #   "reference_id": "0123456789ABCDEF0123456789ABCDEF",
@@ -332,11 +330,7 @@ class NotifyTelesign(NotifyBase):
                     #                       phone_number."
                     #   }
                     # }
-                    status = (
-                        content.get("status")
-                        if isinstance(content, dict)
-                        else None
-                    )
+                    status = content.get("status")
 
                     # Prefer Telesign's own explanation when it gave one
                     status_str = (
@@ -411,18 +405,15 @@ class NotifyTelesign(NotifyBase):
         if self.source:
             params["from"] = self.source
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        return "{schema}://{user}:{apikey}@{targets}?{params}".format(
-            schema=self.secure_protocol,
-            user=NotifyTelesign.quote(self.user, safe=""),
-            apikey=self.pprint(self.password, privacy, safe=""),
-            targets="/".join(
-                NotifyTelesign.quote(x, safe="+")
-                for x in (self.targets + self.invalid_targets)
-            ),
-            params=NotifyTelesign.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.user,
+            password=self.password,
+            password_privacy=PrivacyMode.Outer,
+            host="",
+            targets=[*self.targets, *self.invalid_targets],
+            params=params,
+            privacy=privacy,
         )
 
     @staticmethod
@@ -435,31 +426,23 @@ class NotifyTelesign(NotifyBase):
             return results
 
         # Our first phone number is in the host; the rest are in the path
-        results["targets"] = (
-            [NotifyTelesign.unquote(results["host"])]
-            if results["host"]
-            else []
-        )
+        results["targets"] = [results["host"]] if results["host"] else []
         results["targets"] += NotifyTelesign.split_path(results["fullpath"])
 
         # Allow the API Key to be given as ?key= instead
         if results["qsd"].get("key"):
-            results["password"] = NotifyTelesign.unquote(results["qsd"]["key"])
+            results["password"] = results["qsd"]["key"]
 
         # Support ?to= for targets
         if results["qsd"].get("to"):
-            results["targets"] += NotifyTelesign.parse_phone_no(
-                results["qsd"]["to"]
-            )
+            results["targets"] += parse_phone_no(results["qsd"]["to"])
 
         # Support ?from= for the sender
         if results["qsd"].get("from"):
-            results["source"] = NotifyTelesign.unquote(results["qsd"]["from"])
+            results["source"] = results["qsd"]["from"]
 
         # Support ?type= for the message type
         if results["qsd"].get("type"):
-            results["message_type"] = NotifyTelesign.unquote(
-                results["qsd"]["type"]
-            )
+            results["message_type"] = results["qsd"]["type"]
 
         return results

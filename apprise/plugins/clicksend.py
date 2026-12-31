@@ -39,19 +39,43 @@
 #  https://developers.clicksend.com/docs/rest/v3/
 #
 from json import dumps
+from typing import Any, Optional, Union
 
 import requests
 
 from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
-from ..url import PrivacyMode
+from ..utils.json import requests_json_payload
 from ..utils.parse import is_phone_no, parse_bool, parse_phone_no
 from .base import NotifyBase
 
 # Extend HTTP Error Messages
 CLICKSEND_HTTP_ERROR_MAP = {
     401: "Unauthorized - Invalid Token.",
+}
+
+# The status of a message that ClickSend accepted
+CLICKSEND_ACCEPTED = "SUCCESS"
+
+# ClickSend answers with HTTP 200 even if it refuses a message.  These explain
+# the statuses that a refused message can have.
+#  https://developers.clicksend.com/docs
+CLICKSEND_REFUSED_MAP = {
+    "ACCOUNT_NOT_ACTIVATED": "The account is not activated.",
+    "COUNTRY_NOT_ENABLED": "The country is not enabled on the account.",
+    "EMPTY_MESSAGE": "The message is empty.",
+    "INSUFFICIENT_CREDIT": "The account is out of credit.",
+    "INTERNAL_ERROR": "ClickSend had an internal error.",
+    "INVALID_CREDENTIALS": "The user name or API key is not valid.",
+    "INVALID_RECIPIENT": "The phone number is not valid.",
+    "INVALID_SENDER_ID": "The sender ID is not valid.",
+    "MISSING_CREDENTIALS": "The user name or API key is missing.",
+    "MISSING_REQUIRED_FIELDS": "A required field is missing.",
+    "REGISTRATION_NEEDED": "The country needs a registered sender ID.",
+    "SOMETHING_IS_WRONG": "ClickSend had an unknown error.",
+    "THROTTLED": "The same message was just sent to this number.",
+    "TOO_MANY_RECIPIENTS": "There are too many recipients.",
 }
 
 
@@ -110,7 +134,7 @@ class NotifyClickSend(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Target Phone Numbers"),
                 "type": "list:string",
                 "required": True,
             },
@@ -135,7 +159,12 @@ class NotifyClickSend(NotifyBase):
         },
     )
 
-    def __init__(self, targets=None, batch=False, **kwargs):
+    def __init__(
+        self,
+        targets: Optional[Union[str, list[str]]] = None,
+        batch: bool = False,
+        **kwargs: Any,
+    ) -> None:
         """Initialize ClickSend Object."""
         super().__init__(**kwargs)
 
@@ -162,7 +191,17 @@ class NotifyClickSend(NotifyBase):
             # store valid phone number
             self.targets.append(result["full"])
 
-    def send(self, body, title="", notify_type=NotifyType.INFO, **kwargs):
+        # Send once to a number that is listed twice.  ClickSend refuses a
+        # message that was just sent to the same number.
+        self.targets = list(dict.fromkeys(self.targets))
+
+    def send(
+        self,
+        body: str,
+        title: str = "",
+        notify_type: NotifyType = NotifyType.INFO,
+        **kwargs: Any,
+    ) -> bool:
         """Perform ClickSend Notification."""
 
         if len(self.targets) == 0:
@@ -184,11 +223,12 @@ class NotifyClickSend(NotifyBase):
         # Send in batches if identified to do so
         default_batch_size = 1 if not self.batch else self.default_batch_size
 
-        for index in range(0, len(self.targets), default_batch_size):
-            # Skip a batch that already went out so a retry does
-            # not deliver it to those recipients twice.
-            if self.is_delivered(index):
-                continue
+        # Retry only recipients that have not accepted the message.
+        pending = [t for t in self.targets if not self.is_delivered(t)]
+
+        for index in range(0, len(pending), default_batch_size):
+            # Our batch of phone numbers
+            batch = pending[index : index + default_batch_size]
 
             payload["messages"] = [
                 {
@@ -196,7 +236,7 @@ class NotifyClickSend(NotifyBase):
                     "body": body,
                     "to": f"+{to}",
                 }
-                for to in self.targets[index : index + default_batch_size]
+                for to in batch
             ]
 
             self.logger.debug(
@@ -228,7 +268,7 @@ class NotifyClickSend(NotifyBase):
                         "{}{}error={}.".format(
                             len(payload["messages"]),
                             (
-                                f" to {self.targets[index]}"
+                                f" to {batch[0]}"
                                 if default_batch_size == 1
                                 else "(s)"
                             ),
@@ -246,18 +286,6 @@ class NotifyClickSend(NotifyBase):
                     has_error = True
                     continue
 
-                else:
-                    self.logger.info(
-                        "Sent {} ClickSend notification{}.".format(
-                            len(payload["messages"]),
-                            (
-                                f" to {self.targets[index]}"
-                                if default_batch_size == 1
-                                else "(s)"
-                            ),
-                        )
-                    )
-
             except requests.RequestException as e:
                 self.logger.warning(
                     "A Connection error occurred sending {} ClickSend "
@@ -269,10 +297,107 @@ class NotifyClickSend(NotifyBase):
                 has_error = True
                 continue
 
-            # Delivered; a retry can safely skip this batch.
-            self.mark_delivered(index)
+            # A message can be refused even though the request was not
+            refused = self.refused_targets(r, batch)
+            if refused:
+                self.logger.debug(
+                    "Response Details:\r\n%r", (r.content or b"")[:2000]
+                )
+
+                # Mark our failure; a retry sends to these numbers again
+                has_error = True
+
+            for target in batch:
+                if target not in refused:
+                    # Delivered; a retry can safely skip this recipient.
+                    self.mark_delivered(target)
+
+            if len(refused) < len(batch):
+                self.logger.info(
+                    "Sent {} ClickSend notification{}.".format(
+                        len(batch) - len(refused),
+                        (
+                            f" to {batch[0]}"
+                            if default_batch_size == 1
+                            else "(s)"
+                        ),
+                    )
+                )
 
         return not has_error
+
+    def refused_targets(
+        self, response: requests.Response, batch: list[str]
+    ) -> set[str]:
+        """Return the numbers in ``batch`` that ClickSend refused."""
+
+        # Extract JSON Payload
+        content = requests_json_payload(response)
+
+        # The HTTP status only covers the request.  Each message has a status
+        # of its own:
+        # {
+        #   "http_code": 200,
+        #   "response_code": "SUCCESS",
+        #   "data": {
+        #     "messages": [
+        #       {"to": "+15551234567", "status": "SUCCESS"},
+        #       {"to": "+15551234568", "status": "INVALID_RECIPIENT"}
+        #     ]
+        #   }
+        # }
+
+        # Dig out our list of messages
+        data = content.get("data")
+        messages = data.get("messages") if isinstance(data, dict) else None
+        if not isinstance(messages, list):
+            return set()
+
+        # The numbers we sent to, and what ClickSend said about them
+        targets = set(batch)
+        refused = set()
+        accepted = set()
+
+        # Set when we can not tell which number a refusal is for
+        unmatched = False
+
+        for message in messages:
+            if not isinstance(message, dict):
+                # Not a message we can read
+                continue
+
+            # Our targets are stored as digits only
+            phone = is_phone_no(message.get("to"))
+            number = phone["full"] if phone else None
+
+            # A message without a status is treated as sent.  Trying it again
+            # could deliver it twice.
+            status = message.get("status")
+            if not isinstance(status, str) or status == CLICKSEND_ACCEPTED:
+                accepted.add(number)
+                continue
+
+            # Only a status we know is shown in our warning
+            known = status in CLICKSEND_REFUSED_MAP
+            self.logger.warning(
+                "ClickSend refused the notification to %s: %s error=%s.",
+                number if number in targets else "a number",
+                CLICKSEND_REFUSED_MAP[status] if known else "Unknown reason.",
+                status if known else None,
+            )
+
+            if number in targets:
+                refused.add(number)
+
+            else:
+                unmatched = True
+
+        # We can not tell which number a refusal is for, so only trust those
+        # that were accepted
+        if unmatched:
+            refused |= targets - accepted
+
+        return refused
 
     def url(self, privacy=False, *args, **kwargs):
         """Returns the URL built dynamically based on specified arguments."""
@@ -282,24 +407,14 @@ class NotifyClickSend(NotifyBase):
             "batch": "yes" if self.batch else "no",
         }
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        # Setup Authentication
-        auth = "{user}:{password}@".format(
-            user=NotifyClickSend.quote(self.user, safe=""),
-            password=self.pprint(
-                self.password, privacy, mode=PrivacyMode.Secret, safe=""
-            ),
-        )
-
-        return "{schema}://{auth}{targets}?{params}".format(
-            schema=self.secure_protocol,
-            auth=auth,
-            targets="/".join(
-                [NotifyClickSend.quote(x, safe="") for x in self.targets]
-            ),
-            params=NotifyClickSend.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.user,
+            password=self.password,
+            host="",
+            targets=self.targets,
+            params=params,
+            privacy=privacy,
         )
 
     @property
@@ -335,7 +450,7 @@ class NotifyClickSend(NotifyBase):
             return results
 
         # All elements are targets
-        results["targets"] = [NotifyClickSend.unquote(results["host"])]
+        results["targets"] = [results["host"]]
 
         # All entries after the hostname are additional targets
         results["targets"].extend(
@@ -348,15 +463,11 @@ class NotifyClickSend(NotifyBase):
         # API Key
         if "key" in results["qsd"] and len(results["qsd"]["key"]):
             # Extract the API Key from an argument
-            results["password"] = NotifyClickSend.unquote(
-                results["qsd"]["key"]
-            )
+            results["password"] = results["qsd"]["key"]
 
         # Support the 'to' variable so that we can support rooms this way too
         # The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifyClickSend.parse_phone_no(
-                results["qsd"]["to"]
-            )
+            results["targets"] += parse_phone_no(results["qsd"]["to"])
 
         return results

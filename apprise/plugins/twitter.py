@@ -50,8 +50,9 @@
 import contextlib
 from copy import deepcopy
 from datetime import datetime, timezone
-from json import dumps, loads
+from json import dumps
 import re
+from typing import Any, Optional
 
 import requests
 from requests_oauthlib import OAuth1
@@ -61,6 +62,7 @@ from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
 from ..url import PrivacyMode
+from ..utils.json import requests_json_payload
 from ..utils.parse import parse_bool, parse_choice, parse_list, validate_regex
 from .base import NotifyBase
 
@@ -191,7 +193,7 @@ class NotifyTwitter(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Target Users"),
                 "type": "list:string",
             },
         },
@@ -402,7 +404,6 @@ class NotifyTwitter(NotifyBase):
                         # attachment details
                         "file_name": filename,
                         "file_mime": attachment.mimetype,
-                        "file_path": attachment.path,
                     }
                 )
 
@@ -558,12 +559,12 @@ class NotifyTwitter(NotifyBase):
 
     def _send_dm(
         self,
-        body,
-        title="",
-        notify_type=NotifyType.INFO,
-        attachments=None,
-        **kwargs,
-    ):
+        body: str,
+        title: str = "",
+        notify_type: NotifyType = NotifyType.INFO,
+        attachments: Optional[list[dict[str, Any]]] = None,
+        **kwargs: Any,
+    ) -> bool:
         """Twitter Direct Message via X API v2.
 
         Requires a Basic or higher X API subscription.
@@ -586,6 +587,17 @@ class NotifyTwitter(NotifyBase):
                 "Failed to acquire user(s) to Direct Message via Twitter"
             )
             return False
+
+        # Find the users we could not look up; letter case does not matter
+        found = {name.lower() for name in targets}
+        missing = [name for name in self.targets if name.lower() not in found]
+        if missing:
+            self.logger.warning(
+                "Failed to find Twitter user(s) to Direct Message: %s",
+                ", ".join(missing),
+            )
+            # Track our error and carry on with everyone else
+            has_error = True
 
         # Build our list of payloads; one per attachment (or a single message)
         payloads = []
@@ -635,7 +647,7 @@ class NotifyTwitter(NotifyBase):
 
         return not has_error
 
-    def _whoami(self, lazy=True):
+    def _whoami(self, lazy: bool = True) -> dict[str, str]:
         """Looks up details of the current authenticated user via v2."""
 
         if lazy and self._whoami_cache is not None:
@@ -655,16 +667,20 @@ class NotifyTwitter(NotifyBase):
             # v2 response: {"data": {"id": "...", "username": "...", ...}}
             try:
                 data = response["data"]
-                results[data["username"]] = data["id"]
-                self._whoami_cache = {data["username"]: data["id"]}
-                self._user_cache.update(results)
+                # Ignore a reply without a usable name
+                if isinstance(data["username"], str):
+                    results[data["username"]] = data["id"]
+                    self._whoami_cache = {data["username"]: data["id"]}
+                    self._user_cache.update(results)
 
             except (TypeError, KeyError):
                 pass
 
         return results
 
-    def _user_lookup(self, usernames, lazy=True):
+    def _user_lookup(
+        self, usernames: Any, lazy: bool = True
+    ) -> dict[str, str]:
         """Looks up usernames and returns user IDs via v2.
 
         usernames can be a list/set/tuple as well.
@@ -677,11 +693,17 @@ class NotifyTwitter(NotifyBase):
         names = parse_list(usernames)
 
         if lazy and self._user_cache:
-            # Use cached response
-            results = {k: v for k, v in self._user_cache.items() if k in names}
+            # Use cached response; letter case does not matter
+            wanted = {name.lower() for name in names}
+            results = {
+                k: v
+                for k, v in self._user_cache.items()
+                if k.lower() in wanted
+            }
 
             # limit our names if they already exist in our cache
-            names = [name for name in names if name not in results]
+            cached = {name.lower() for name in results}
+            names = [name for name in names if name.lower() not in cached]
 
         if not len(names):
             # They're is nothing further to do
@@ -704,14 +726,17 @@ class NotifyTwitter(NotifyBase):
                 method="GET",
             )
 
-            if not postokay or not isinstance(response, dict):
+            if not postokay:
                 # Track our error
                 continue
 
             # v2 response: {"data": [{"id": "...", "username": "..."}, ...]}
-            for entry in response.get("data", []):
+            data = response.get("data")
+            for entry in data if isinstance(data, list) else []:
                 with contextlib.suppress(TypeError, KeyError):
-                    results[entry["username"]] = entry["id"]
+                    # Ignore a user without a usable name
+                    if isinstance(entry["username"], str):
+                        results[entry["username"]] = entry["id"]
 
         # Cache our response for future use; this saves on un-nessisary extra
         # hits against the Twitter API when we already know the answer
@@ -737,7 +762,7 @@ class NotifyTwitter(NotifyBase):
                     payload.name,
                     # file handle is safely closed in `finally`; inline open is
                     # intentional
-                    open(payload.path, "rb"),  # noqa: SIM115
+                    payload.open(),
                 ),
             }
             # extra holds additional form fields (e.g. media_category)
@@ -802,16 +827,11 @@ class NotifyTwitter(NotifyBase):
                 allow_redirects=self.redirects,
             )
 
-            try:
-                content = loads(r.content)
-
-            except (AttributeError, TypeError, ValueError):
-                # ValueError = r.content is Unparsable
-                # TypeError = r.content is None
-                # AttributeError = r is None
-                content = {}
+            # Extract JSON Payload
+            content = requests_json_payload(r)
+            if not content:
                 self.logger.debug(
-                    "Failed to parse Twitter JSON response; body: %r",
+                    "No usable JSON in Twitter response; body: %r",
                     (r.content or b"")[:2000],
                 )
 
@@ -908,35 +928,24 @@ class NotifyTwitter(NotifyBase):
             "cache": "yes" if self.cache else "no",
         }
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        return (
-            "{schema}://{ckey}/{csecret}/{akey}/{asecret}"
-            "/{targets}?{params}".format(
-                schema=self.secure_protocol[0],
-                ckey=self.pprint(self.ckey, privacy, safe=""),
-                csecret=self.pprint(
-                    self.csecret, privacy, mode=PrivacyMode.Secret, safe=""
+        # Return our constructed URL
+        return self.construct_url(
+            host=self.pprint(self.ckey, privacy, quote=False),
+            # Dropped entries are written back so they are dropped again on
+            # reload instead of falling back to ourselves
+            targets=[
+                self.pprint(
+                    self.csecret, privacy, mode=PrivacyMode.Secret, quote=False
                 ),
-                akey=self.pprint(self.akey, privacy, safe=""),
-                asecret=self.pprint(
-                    self.asecret, privacy, mode=PrivacyMode.Secret, safe=""
+                self.pprint(self.akey, privacy, quote=False),
+                self.pprint(
+                    self.asecret, privacy, mode=PrivacyMode.Secret, quote=False
                 ),
-                # Invalid users follow the valid ones so they are refused
-                # again on reload instead of falling back to ourselves
-                targets="/".join(
-                    [
-                        NotifyTwitter.quote(f"@{target}", safe="@")
-                        for target in self.targets
-                    ]
-                    + [
-                        NotifyTwitter.quote(target, safe="@")
-                        for target in self.invalid_targets
-                    ]
-                ),
-                params=NotifyTwitter.urlencode(params),
-            )
+                *(f"@{target}" for target in self.targets),
+                *self.invalid_targets,
+            ],
+            params=params,
+            privacy=privacy,
         )
 
     def __len__(self):
@@ -957,7 +966,7 @@ class NotifyTwitter(NotifyBase):
         tokens = NotifyTwitter.split_path(results["fullpath"])
 
         # The consumer token is stored in the hostname
-        results["ckey"] = NotifyTwitter.unquote(results["host"])
+        results["ckey"] = results["host"]
 
         #
         # Now fetch the remaining tokens
@@ -972,7 +981,7 @@ class NotifyTwitter(NotifyBase):
 
         # The defined twitter mode
         if "mode" in results["qsd"] and len(results["qsd"]["mode"]):
-            results["mode"] = NotifyTwitter.unquote(results["qsd"]["mode"])
+            results["mode"] = results["qsd"]["mode"]
 
         elif results["schema"].startswith("tweet"):
             results["mode"] = TwitterMessageMode.TWEET
@@ -999,8 +1008,6 @@ class NotifyTwitter(NotifyBase):
 
         # The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifyTwitter.parse_list(
-                results["qsd"]["to"]
-            )
+            results["targets"] += parse_list(results["qsd"]["to"])
 
         return results

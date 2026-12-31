@@ -26,6 +26,9 @@
 # POSSIBILITY OF SUCH DAMAGE.
 
 # Disable logging for a cleaner testing output
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
+import gc
 import logging
 import ntpath
 import os
@@ -34,6 +37,7 @@ import re
 import time
 from unittest import mock
 import urllib
+import weakref
 
 import pytest
 
@@ -411,46 +415,120 @@ def test_attach_file_link_keeps_name(tmpdir):
     assert attach[0].name == "latest.log"
 
 
-def test_attach_file_closed_handles_released(tmpdir):
-    """Closed handles are not kept; open ones are still closed for you."""
+def test_attach_file_shared_by_async_tasks(tmpdir):
+    """Async tasks only close their own file, in whatever order they end."""
     path = tmpdir.join("file.txt")
     path.write("content")
     attach = AttachFile(str(path), cache=True)
 
-    # Many notifications each open and close the file
-    for _ in range(5):
-        with attach.open() as fp:
+    async def first(entered, leave):
+        with attach as fp:
+            entered.set()
+            await leave.wait()
             assert fp.read() == b"content"
 
-    # A handle the caller left open is still tracked
-    fp = attach.open()
-    assert attach._AttachBase__pointers == {fp}
+        assert fp.closed
 
-    # ... and is closed when the attachment is released
+    async def main():
+        entered, leave = asyncio.Event(), asyncio.Event()
+        task = asyncio.create_task(first(entered, leave))
+        await entered.wait()
+
+        # Start second, and still be reading once the first is done
+        with attach as fp:
+            leave.set()
+            await task
+            assert fp.read() == b"content"
+
+        assert fp.closed
+
+    asyncio.run(main())
+
+
+def test_attach_file_with_ended_by_another_thread(tmpdir):
+    """A with statement can be ended by another thread without an error."""
+    path = tmpdir.join("file.txt")
+    path.write("content")
+    attach = AttachFile(str(path), cache=True)
+
+    with ThreadPoolExecutor() as pool:
+        fp = pool.submit(attach.__enter__).result(timeout=10)
+
+    attach.__exit__(None, None, None)
+    assert not fp.closed
+
+    # A file that belongs to a different attachment is left alone
+    with AttachFile(str(path)) as other:
+        attach.__exit__(None, None, None)
+        assert other.read() == b"content"
+
+    assert other.closed
+
+    # The first file is closed along with its attachment
+    assert fp.read() == b"content"
     attach.invalidate()
     assert fp.closed
 
 
-def test_attach_file_invalidate_race(tmpdir):
-    """Another thread emptying the handle list never breaks invalidate()."""
+def test_attach_file_details_during_invalidate(tmpdir):
+    """Content removed while its details are read is reported missing."""
     path = tmpdir.join("file.txt")
     path.write("content")
     attach = AttachFile(str(path))
 
-    class RacingSet(set):
-        """Another thread takes the last handle just before pop()."""
+    class RemovedPath(str):
+        """A path that is cleared right after it is first looked at."""
 
-        def pop(self):
-            self.clear()
-            return super().pop()
+        def __bool__(self):
+            attach.invalidate()
+            return True
 
+    for details, expected in (
+        (lambda: attach.name, None),
+        (lambda: attach.mimetype, None),
+        (lambda: len(attach), 0),
+    ):
+        attach.download_path = RemovedPath(path)
+        assert details() == expected
+
+
+@pytest.mark.parametrize("cache", [False, 0])
+@pytest.mark.parametrize("age", [0, -3600])
+def test_attach_file_size_checked_without_cache(tmpdir, age, cache):
+    """With no cache, a file that grows too large is refused right away."""
+    path = tmpdir.join("file.txt")
+    path.write("small")
+    attach = AttachFile(str(path), cache=cache)
+    attach.max_file_size = 10
+    attach.open().close()
+
+    # Its date makes no difference, even one that is in the future
+    path.write("much too large")
+    modified = time.time() - age
+    os.utime(str(path), (modified, modified))
+    with pytest.raises(exception.AppriseFileNotFound):
+        attach.open()
+
+
+# A recorded warning would hold on to the forgotten file
+@pytest.mark.filterwarnings("ignore::ResourceWarning")
+def test_attach_file_forgotten_handles_released(tmpdir):
+    """Forgotten handles are not kept; open ones are closed for you."""
+    path = tmpdir.join("file.txt")
+    path.write("content")
+    attach = AttachFile(str(path), cache=True)
+
+    # A send that fails part way through can forget to close its file
     fp = attach.open()
-    attach._AttachBase__pointers = RacingSet({fp})
+    forgotten = weakref.ref(fp)
+    del fp
+    gc.collect()
+    assert forgotten() is None
 
-    # No KeyError escapes, and the attachment is reset
+    # A handle the caller left open is still tracked
+    fp = attach.open()
+    assert list(attach._AttachBase__pointers) == [fp]
+
+    # ... and is closed when the attachment is released
     attach.invalidate()
-    assert not attach._AttachBase__pointers
-    assert attach.download_path is None
-
-    # The thread that took the handle closes it
-    fp.close()
+    assert fp.closed

@@ -66,7 +66,8 @@ from ..apprise_attachment import AppriseAttachment
 from ..common import NotifyFormat, NotifyImageSize, NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
-from ..utils.parse import parse_bool, validate_regex
+from ..url import PrivacyMode
+from ..utils.parse import parse_bool, url_decode, validate_regex
 from ..utils.templates import TemplateType, apply_template
 from .base import NotifyBase
 
@@ -672,9 +673,7 @@ class NotifyWorkflows(NotifyBase):
             params["route"] = self.routing_id
 
         if self.template:
-            params["template"] = NotifyWorkflows.quote(
-                self.template[0].url(), safe=""
-            )
+            params["template"] = self.template[0].url(privacy=privacy)
 
         # Store our version if it differs from default
         if (
@@ -687,20 +686,16 @@ class NotifyWorkflows(NotifyBase):
             # default version for that.
             params["ver"] = self.api_version
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
         # Store any template entries if specified
-        params.update({f":{k}": v for k, v in self.tokens.items()})
+        params.update(self.url_kwargs(":", self.tokens, privacy))
 
-        return (
-            "{schema}://{host}{port}/{workflow}/{signature}/?{params}".format(
-                schema=self.secure_protocol[0],
-                host=self.host,
-                port="" if not self.port else f":{self.port}",
-                workflow=self.pprint(self.workflow, privacy, safe=""),
-                signature=self.pprint(self.signature, privacy, safe=""),
-                params=NotifyWorkflows.urlencode(params),
-            )
+        # Return our constructed URL
+        return self.construct_url(
+            user="",
+            targets=[self.workflow, self.signature],
+            target_privacy=PrivacyMode.Outer,
+            params=params,
+            privacy=privacy,
         )
 
     @staticmethod
@@ -735,14 +730,10 @@ class NotifyWorkflows(NotifyBase):
 
         # Power Automate CU routing ID
         if "route" in results["qsd"] and results["qsd"]["route"]:
-            results["routing_id"] = NotifyWorkflows.unquote(
-                results["qsd"]["route"]
-            )
+            results["routing_id"] = results["qsd"]["route"]
 
         elif "routeid" in results["qsd"] and results["qsd"]["routeid"]:
-            results["routing_id"] = NotifyWorkflows.unquote(
-                results["qsd"]["routeid"]
-            )
+            results["routing_id"] = results["qsd"]["routeid"]
 
         # Wrap Text?
         results["wrap"] = parse_bool(
@@ -753,52 +744,36 @@ class NotifyWorkflows(NotifyBase):
 
         # Template Handling
         if "template" in results["qsd"] and results["qsd"]["template"]:
-            results["template"] = NotifyWorkflows.unquote(
-                results["qsd"]["template"]
+            results["template"] = url_decode(
+                results["qsd"]["template"], normalize=True
             )
 
         if "workflow" in results["qsd"] and results["qsd"]["workflow"]:
-            results["workflow"] = NotifyWorkflows.unquote(
-                results["qsd"]["workflow"]
-            )
+            results["workflow"] = results["qsd"]["workflow"]
 
         elif "id" in results["qsd"] and results["qsd"]["id"]:
-            results["workflow"] = NotifyWorkflows.unquote(results["qsd"]["id"])
+            results["workflow"] = results["qsd"]["id"]
 
         else:
-            results["workflow"] = (
-                None
-                if not entries
-                else NotifyWorkflows.unquote(entries.pop(0))
-            )
+            results["workflow"] = entries.pop(0) if entries else None
 
         # Signature
         if "signature" in results["qsd"] and results["qsd"]["signature"]:
-            results["signature"] = NotifyWorkflows.unquote(
-                results["qsd"]["signature"]
-            )
+            results["signature"] = results["qsd"]["signature"]
 
         elif "sig" in results["qsd"] and results["qsd"]["sig"]:
-            results["signature"] = NotifyWorkflows.unquote(
-                results["qsd"]["sig"]
-            )
+            results["signature"] = results["qsd"]["sig"]
 
         else:
             # Read information from path
-            results["signature"] = (
-                None
-                if not entries
-                else NotifyWorkflows.unquote(entries.pop(0))
-            )
+            results["signature"] = entries.pop(0) if entries else None
 
         # Version
         if "api-version" in results["qsd"] and results["qsd"]["api-version"]:
-            results["version"] = NotifyWorkflows.unquote(
-                results["qsd"]["api-version"]
-            )
+            results["version"] = results["qsd"]["api-version"]
 
         elif "ver" in results["qsd"] and results["qsd"]["ver"]:
-            results["version"] = NotifyWorkflows.unquote(results["qsd"]["ver"])
+            results["version"] = results["qsd"]["ver"]
 
         # Store our tokens
         results["tokens"] = results["qsd:"]

@@ -172,13 +172,10 @@ class NotifyChanify(NotifyBase):
     def url(self, privacy=False, *args, **kwargs):
         """Returns the URL built dynamically based on specified arguments."""
 
-        # Prepare our parameters
-        params = self.url_parameters(privacy=privacy, *args, **kwargs)
-
-        return "{schema}://{token}/?{params}".format(
-            schema=self.secure_protocol,
-            token=self.pprint(self.token, privacy, safe=""),
-            params=NotifyChanify.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            host=self.pprint(self.token, privacy, quote=False),
+            privacy=privacy,
         )
 
     @property
@@ -204,9 +201,9 @@ class NotifyChanify(NotifyBase):
 
         # Allow over-ride
         if "token" in results["qsd"] and len(results["qsd"]["token"]):
-            results["token"] = NotifyChanify.unquote(results["qsd"]["token"])
+            results["token"] = results["qsd"]["token"]
 
         else:
-            results["token"] = NotifyChanify.unquote(results["host"])
+            results["token"] = results["host"]
 
         return results

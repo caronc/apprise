@@ -535,13 +535,9 @@ class NotifyBlueSky(NotifyBase):
         headers = {
             "User-Agent": self.app_id,
             "Content-Type": (
-                payload.mimetype
-                if isinstance(payload, AttachBase)
-                else (
-                    "application/x-www-form-urlencoded; charset=utf-8"
-                    if method == "GET"
-                    else "application/json"
-                )
+                "application/x-www-form-urlencoded; charset=utf-8"
+                if method == "GET"
+                else "application/json"
             ),
         }
 
@@ -591,14 +587,20 @@ class NotifyBlueSky(NotifyBase):
 
         # acquire our request mode
         fn = requests.post if method == "POST" else requests.get
+
+        # Track the attachment we open so it is always closed again
+        handle = None
         try:
+            if isinstance(payload, AttachBase):
+                handle = payload.open()
+
+                # Read the type once the file is open, so it always
+                # describes what is sent, however long we waited above
+                headers["Content-Type"] = payload.mimetype
+
             r = fn(
                 url,
-                data=(
-                    payload
-                    if not isinstance(payload, AttachBase)
-                    else payload.open()
-                ),
+                data=handle if handle is not None else payload,
                 params=params,
                 headers=headers,
                 verify=self.verify_certificate,
@@ -701,6 +703,11 @@ class NotifyBlueSky(NotifyBase):
             self.logger.debug(f"I/O Exception: {e!s}")
             return (False, content)
 
+        finally:
+            # Close our attachment if we opened one
+            if handle is not None:
+                handle.close()
+
         return (True, content)
 
     @property
@@ -719,21 +726,19 @@ class NotifyBlueSky(NotifyBase):
     def url(self, privacy=False, *args, **kwargs):
         """Returns the URL built dynamically based on specified arguments."""
 
-        # Apply our other parameters
-        params = self.url_parameters(privacy=privacy, *args, **kwargs)
-
         user = self.user
         if self.host != self.bluesky_default_host:
             user += f".{self.host}"
 
-        # our URL
-        return "{schema}://{user}@{password}?{params}".format(
-            schema=self.secure_protocol[0],
-            user=NotifyBlueSky.quote(user, safe=""),
-            password=self.pprint(
-                self.password, privacy, mode=PrivacyMode.Secret, safe=""
-            ),
-            params=NotifyBlueSky.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            user=user,
+            # Our password is in place of the host, even if it is missing
+            host=self.pprint(
+                self.password, privacy, mode=PrivacyMode.Secret, quote=False
+            )
+            or "",
+            privacy=privacy,
         )
 
     @staticmethod
@@ -745,8 +750,9 @@ class NotifyBlueSky(NotifyBase):
             # We're done early as we couldn't load the results
             return results
 
+        # The host is our password when no other was given
         if not results.get("password") and results["host"]:
-            results["password"] = NotifyBlueSky.unquote(results["host"])
+            results["password"] = results["host"]
 
         # Do not use host field
         results["host"] = None

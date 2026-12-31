@@ -40,7 +40,6 @@ import requests
 from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
-from ..url import PrivacyMode
 from ..utils.parse import (
     is_phone_no,
     parse_bool,
@@ -135,7 +134,7 @@ class NotifyBurstSMS(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Target Phone Numbers"),
                 "type": "list:string",
                 "required": True,
             },
@@ -165,7 +164,11 @@ class NotifyBurstSMS(NotifyBase):
             # Expire a message send if it is undeliverable (defined in minutes)
             # If set to Zero (0); this is the default and sets the max validity
             # period
-            "validity": {"name": _("validity"), "type": "int", "default": 0},
+            "validity": {
+                "name": _("Validity Period (minutes)"),
+                "type": "int",
+                "default": 0,
+            },
             "to": {
                 "alias_of": "targets",
             },
@@ -396,20 +399,14 @@ class NotifyBurstSMS(NotifyBase):
         if self.validity:
             params["validity"] = str(self.validity)
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        return "{schema}://{key}:{secret}@{source}/{targets}/?{params}".format(
-            schema=self.secure_protocol[0],
-            key=self.pprint(self.apikey, privacy, safe=""),
-            secret=self.pprint(
-                self.secret, privacy, mode=PrivacyMode.Secret, safe=""
-            ),
-            source=NotifyBurstSMS.quote(self.source, safe=""),
-            targets="/".join(
-                [NotifyBurstSMS.quote(x, safe="") for x in self.targets]
-            ),
-            params=NotifyBurstSMS.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.pprint(self.apikey, privacy, quote=False),
+            password=self.secret,
+            host=self.source,
+            targets=self.targets,
+            params=params,
+            privacy=privacy,
         )
 
     @property
@@ -450,48 +447,40 @@ class NotifyBurstSMS(NotifyBase):
             return results
 
         # The hostname is our source (Sender ID)
-        results["source"] = NotifyBurstSMS.unquote(results["host"])
+        results["source"] = results["host"]
 
         # Get any remaining targets
         results["targets"] = NotifyBurstSMS.split_path(results["fullpath"])
 
         # Get our account_side and auth_token from the user/pass config
-        results["apikey"] = NotifyBurstSMS.unquote(results["user"])
-        results["secret"] = NotifyBurstSMS.unquote(results["password"])
+        results["apikey"] = results["user"]
+        results["secret"] = results["password"]
 
         # API Key
         if "key" in results["qsd"] and len(results["qsd"]["key"]):
             # Extract the API Key from an argument
-            results["apikey"] = NotifyBurstSMS.unquote(results["qsd"]["key"])
+            results["apikey"] = results["qsd"]["key"]
 
         # API Secret
         if "secret" in results["qsd"] and len(results["qsd"]["secret"]):
             # Extract the API Secret from an argument
-            results["secret"] = NotifyBurstSMS.unquote(
-                results["qsd"]["secret"]
-            )
+            results["secret"] = results["qsd"]["secret"]
 
         # Support the 'from'  and 'source' variable so that we can support
         # targets this way too.
         # The 'from' makes it easier to use yaml configuration
         if "from" in results["qsd"] and len(results["qsd"]["from"]):
-            results["source"] = NotifyBurstSMS.unquote(results["qsd"]["from"])
+            results["source"] = results["qsd"]["from"]
         if "source" in results["qsd"] and len(results["qsd"]["source"]):
-            results["source"] = NotifyBurstSMS.unquote(
-                results["qsd"]["source"]
-            )
+            results["source"] = results["qsd"]["source"]
 
         # Support country
         if "country" in results["qsd"] and len(results["qsd"]["country"]):
-            results["country"] = NotifyBurstSMS.unquote(
-                results["qsd"]["country"]
-            )
+            results["country"] = results["qsd"]["country"]
 
         # Support validity value
         if "validity" in results["qsd"] and len(results["qsd"]["validity"]):
-            results["validity"] = NotifyBurstSMS.unquote(
-                results["qsd"]["validity"]
-            )
+            results["validity"] = results["qsd"]["validity"]
 
         # Get Batch Mode Flag
         if "batch" in results["qsd"] and len(results["qsd"]["batch"]):
@@ -500,8 +489,6 @@ class NotifyBurstSMS(NotifyBase):
         # Support the 'to' variable so that we can support rooms this way too
         # The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifyBurstSMS.parse_phone_no(
-                results["qsd"]["to"]
-            )
+            results["targets"] += parse_phone_no(results["qsd"]["to"])
 
         return results

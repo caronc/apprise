@@ -49,14 +49,13 @@
 # API documentation:
 #   https://smsc.ru/api/http/
 #   https://smsc.ru/api/http/send/
-from json import loads
 
 import requests
 
 from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
-from ..url import PrivacyMode
+from ..utils.json import requests_json_payload
 from ..utils.parse import (
     is_phone_no,
     parse_bool,
@@ -154,7 +153,7 @@ class NotifySMSC(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Target Phone Numbers"),
                 "type": "list:string",
                 "required": True,
             },
@@ -321,21 +320,19 @@ class NotifySMSC(NotifyBase):
                 self.logger.debug("Response Details:\r\n%s", r.content)
                 return False
 
-            # Parse the JSON response; guard against null/non-dict replies
-            try:
-                content = loads(r.content)
-                if not isinstance(content, dict):
-                    content = {}
-
-            except (AttributeError, TypeError, ValueError):
-                content = {}
+            # Extract JSON Payload
+            content = requests_json_payload(r)
 
             # Check for API-level error embedded in an otherwise 200 response
             if "error_code" in content:
                 err_code = content.get("error_code", 0)
                 err_msg = content.get(
                     "error",
-                    SMSC_API_ERROR_MAP.get(err_code, "Unknown error."),
+                    SMSC_API_ERROR_MAP.get(
+                        # Only a number can be looked up
+                        err_code if isinstance(err_code, int) else None,
+                        "Unknown error.",
+                    ),
                 )
                 self.logger.warning(
                     "SMSC API error (code=%s): %s", err_code, err_msg
@@ -441,21 +438,19 @@ class NotifySMSC(NotifyBase):
                     self.logger.debug("Response Details:\r\n%s", r.content)
                     return False
 
-                # Parse the JSON response; guard against null/non-dict replies
-                try:
-                    content = loads(r.content)
-                    if not isinstance(content, dict):
-                        content = {}
-
-                except (AttributeError, TypeError, ValueError):
-                    content = {}
+                # Extract JSON Payload
+                content = requests_json_payload(r)
 
                 # Check for API-level error in an otherwise 200 response
                 if "error_code" in content:
                     err_code = content.get("error_code", 0)
                     err_msg = content.get(
                         "error",
-                        SMSC_API_ERROR_MAP.get(err_code, "Unknown error."),
+                        SMSC_API_ERROR_MAP.get(
+                            # Only a number can be looked up
+                            err_code if isinstance(err_code, int) else None,
+                            "Unknown error.",
+                        ),
                     )
                     self.logger.warning(
                         "SMSC MMS API error (code=%s): %s",
@@ -507,22 +502,14 @@ class NotifySMSC(NotifyBase):
         if self.translit != self.template_args["translit"]["default"]:
             params["translit"] = "yes" if self.translit else "no"
 
-        # Merge standard URL parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        return "{schema}://{user}:{password}@{targets}/?{params}".format(
-            schema=self.secure_protocol,
-            user=self.pprint(self.user, privacy, safe=""),
-            password=self.pprint(
-                self.password,
-                privacy,
-                mode=PrivacyMode.Secret,
-                safe="",
-            ),
-            targets="/".join(
-                [NotifySMSC.quote(t, safe="+") for t in self.targets]
-            ),
-            params=NotifySMSC.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.pprint(self.user, privacy, quote=False),
+            password=self.password,
+            host="",
+            targets=self.targets,
+            params=params,
+            privacy=privacy,
         )
 
     @staticmethod
@@ -536,19 +523,17 @@ class NotifySMSC(NotifyBase):
 
         # The host is the first phone number target
         results["targets"] = [
-            NotifySMSC.unquote(results["host"]),
+            results["host"],
             *NotifySMSC.split_path(results["fullpath"]),
         ]
 
         # Support ?to= as an alias for targets
         if "to" in results["qsd"] and results["qsd"]["to"]:
-            results["targets"] += NotifySMSC.parse_phone_no(
-                results["qsd"]["to"]
-            )
+            results["targets"] += parse_phone_no(results["qsd"]["to"])
 
         # Optional sender ID
         if "sender" in results["qsd"] and results["qsd"]["sender"]:
-            results["sender"] = NotifySMSC.unquote(results["qsd"]["sender"])
+            results["sender"] = results["qsd"]["sender"]
 
         # Transliteration flag
         if "translit" in results["qsd"] and results["qsd"]["translit"]:

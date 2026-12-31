@@ -95,6 +95,10 @@ class OverflowMode(str, Enum):
     # limits of what is expected.  The smaller messages are sent
     SPLIT = "split"
 
+    # Send the text as a file when it exceeds the maximum message size.  The
+    # title still travels with the message
+    ATTACH = "attach"
+
 
 # Define our modes so we can verify if we need to
 OVERFLOW_MODES: frozenset[str] = frozenset(e.value for e in OverflowMode)

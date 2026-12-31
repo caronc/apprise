@@ -1104,3 +1104,57 @@ def test_plugin_mobilemessage_apprise_integration(mock_post):
     # The title is folded into the body because SMS has no title field
     payload = loads(mock_post.call_args_list[0][1]["data"])
     assert payload["messages"][0]["message"] == "title\r\nbody"
+
+
+@mock.patch("requests.post")
+def test_plugin_mobilemessage_refused_log(mock_post, caplog):
+    """NotifyMobileMessage() keeps a refused reply out of warnings."""
+
+    # A reply that repeats our password and tries to start a new log line
+    mock_post.return_value = _mk_resp(
+        {
+            "status": "complete",
+            "results": [
+                {
+                    "to": "61412345678",
+                    "status": "my-secret\nfake",
+                    "error": "my-secret\nfake",
+                }
+            ],
+        }
+    )
+
+    obj = Apprise.instantiate(
+        "mobilemessage://user:my-secret@ALERTS/0412345678"
+    )
+    logging.disable(logging.NOTSET)
+    try:
+        with caplog.at_level(logging.DEBUG, logger="apprise"):
+            assert obj.send(body="test") is False
+
+    finally:
+        logging.disable(logging.CRITICAL)
+
+    # One warning, holding only the phone number
+    warnings = [
+        r.getMessage() for r in caplog.records if r.levelno == logging.WARNING
+    ]
+    assert warnings == [f"Mobile Message did not accept {obj.targets[0]}."]
+
+    # The reply is still there for those who need to debug
+    assert "Response Details" in caplog.text
+
+
+@mock.patch("requests.post")
+def test_plugin_mobilemessage_deep_reply(mock_post):
+    """NotifyMobileMessage() sends every batch when a reply is too deep."""
+
+    mock_post.return_value = mock.Mock(
+        content=b"[" * 200000, status_code=requests.codes.ok
+    )
+
+    obj = Apprise.instantiate(
+        "mobilemessage://user:pass@ALERTS/0412345678/0498765432?batch=no"
+    )
+    assert obj.send(body="body") is False
+    assert mock_post.call_count == 2

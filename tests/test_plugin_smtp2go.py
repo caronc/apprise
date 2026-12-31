@@ -397,7 +397,7 @@ def test_plugin_smtp2go_cc_names():
     assert obj.names["plain@example.com"] is False
 
     url = obj.url()
-    assert "Chris%3Al2g%40nuxref.com" in url
+    assert "Chris:l2g%40nuxref.com" in url
 
     # The names survive a round trip through url()
     obj2 = Apprise.instantiate(url)

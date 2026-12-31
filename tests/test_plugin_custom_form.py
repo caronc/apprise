@@ -355,7 +355,7 @@ def test_plugin_custom_form_attachments(mock_request):
         )
 
     # Fail on the 2nd attempt (but not the first)
-    with mock.patch("builtins.open", side_effect=[None, OSError(), None]):
+    with mock.patch("builtins.open", side_effect=[mock.Mock(), OSError()]):
         # We can't send the message we can't open the attachment for reading
         assert (
             bool(
@@ -537,6 +537,34 @@ def test_plugin_custom_form_attach_as_url(mock_request, attach_as, expected):
         assert bool(form.notify(body="body", attach=attach)) is True
         files = mock_request.call_args.kwargs["files"]
         assert [name for name, _ in files] == expected
+
+
+@mock.patch("requests.request")
+def test_plugin_custom_form_closes_files_on_failure(mock_request):
+    """Files already opened are closed when a later attachment fails."""
+
+    obj = Apprise.instantiate("form://localhost")
+    path = os.path.join(TEST_VAR_DIR, "apprise-test.gif")
+
+    # The second attachment is missing
+    attach = AppriseAttachment([path, "/invalid/missing.gif"])
+    handle = attach[0].open()
+    with mock.patch.object(attach[0], "open", return_value=handle):
+        assert not obj.notify(body="body", attach=attach)
+    assert handle.closed
+
+    # The second attachment can not be opened
+    attach = AppriseAttachment([path, path])
+    handle = attach[0].open()
+    with (
+        mock.patch.object(attach[0], "open", return_value=handle),
+        mock.patch.object(attach[1], "open", side_effect=OSError()),
+    ):
+        assert not obj.notify(body="body", attach=attach)
+    assert handle.closed
+
+    # Nothing was sent
+    assert mock_request.call_count == 0
 
 
 @mock.patch("requests.request")

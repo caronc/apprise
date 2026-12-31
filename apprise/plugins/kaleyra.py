@@ -56,7 +56,7 @@
 
 from __future__ import annotations
 
-from json import dumps, loads
+from json import dumps
 from typing import Any, Optional
 
 import requests
@@ -64,6 +64,8 @@ import requests
 from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..url import PrivacyMode
+from ..utils.json import requests_json_payload
 from ..utils.parse import (
     is_phone_no,
     parse_bool,
@@ -193,7 +195,7 @@ class NotifyKaleyra(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Target Phone Numbers"),
                 "type": "list:string",
                 "required": True,
             },
@@ -438,12 +440,8 @@ class NotifyKaleyra(NotifyBase):
                     allow_redirects=self.redirects,
                 )
 
-                try:
-                    content = loads(r.content)
-
-                except (AttributeError, TypeError, ValueError):
-                    # The response was not JSON; rely on the status code
-                    content = {}
+                # Extract JSON Payload
+                content = requests_json_payload(r)
 
                 # A successful response looks like:
                 # {"id": "ee8a...", "totalCount": 1, "data": [...],
@@ -452,9 +450,6 @@ class NotifyKaleyra(NotifyBase):
                 # An error response looks like:
                 # {"code": "E413", "message": "Invalid/incorrect inputs",
                 #  "data": [], "error": {"sender": "..."}}
-                if not isinstance(content, dict):
-                    content = {}
-
                 if not 200 <= r.status_code < 300 or content.get("error"):
                     # Prefer Kaleyra's own explanation when it gave one
                     status_str = content.get(
@@ -542,19 +537,15 @@ class NotifyKaleyra(NotifyBase):
         if self.template:
             params["template"] = self.template
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        return "{schema}://{sid}:{apikey}@{sender}/{targets}?{params}".format(
-            schema=self.secure_protocol[0],
-            sid=NotifyKaleyra.quote(self.sid, safe=""),
-            apikey=self.pprint(self.apikey, privacy, safe=""),
-            sender=NotifyKaleyra.quote(self.sender, safe="+"),
-            targets="/".join(
-                NotifyKaleyra.quote(x, safe="+")
-                for x in (self.targets + self.invalid_targets)
-            ),
-            params=NotifyKaleyra.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.sid,
+            password=self.apikey,
+            password_privacy=PrivacyMode.Outer,
+            host=self.sender,
+            targets=[*self.targets, *self.invalid_targets],
+            params=params,
+            privacy=privacy,
         )
 
     @staticmethod
@@ -567,45 +558,41 @@ class NotifyKaleyra(NotifyBase):
             return results
 
         # Our Account SID and API Key
-        results["sid"] = NotifyKaleyra.unquote(results["user"])
-        results["apikey"] = NotifyKaleyra.unquote(results["password"])
+        results["sid"] = results["user"]
+        results["apikey"] = results["password"]
 
         # The host is the Sender ID we send from
-        results["sender"] = NotifyKaleyra.unquote(results["host"])
+        results["sender"] = results["host"]
 
         # Our phone numbers are in the path
         results["targets"] = NotifyKaleyra.split_path(results["fullpath"])
 
         # Allow the Account SID to be given as ?sid= instead
         if results["qsd"].get("sid"):
-            results["sid"] = NotifyKaleyra.unquote(results["qsd"]["sid"])
+            results["sid"] = results["qsd"]["sid"]
 
         # Allow the API Key to be given as ?key= instead
         if results["qsd"].get("key"):
-            results["apikey"] = NotifyKaleyra.unquote(results["qsd"]["key"])
+            results["apikey"] = results["qsd"]["key"]
 
         # Support ?from= and ?sender= for the Sender ID
         if results["qsd"].get("from"):
-            results["sender"] = NotifyKaleyra.unquote(results["qsd"]["from"])
+            results["sender"] = results["qsd"]["from"]
 
         if results["qsd"].get("sender"):
-            results["sender"] = NotifyKaleyra.unquote(results["qsd"]["sender"])
+            results["sender"] = results["qsd"]["sender"]
 
         # Support ?region= for where our account lives
         if results["qsd"].get("region"):
-            results["region"] = NotifyKaleyra.unquote(results["qsd"]["region"])
+            results["region"] = results["qsd"]["region"]
 
         # Support ?type= for the route type
         if results["qsd"].get("type"):
-            results["message_type"] = NotifyKaleyra.unquote(
-                results["qsd"]["type"]
-            )
+            results["message_type"] = results["qsd"]["type"]
 
         # Support ?template= for a registered template
         if results["qsd"].get("template"):
-            results["template"] = NotifyKaleyra.unquote(
-                results["qsd"]["template"]
-            )
+            results["template"] = results["qsd"]["template"]
 
         # Support ?flash= and ?batch=
         results["flash"] = parse_bool(results["qsd"].get("flash", False))
@@ -613,8 +600,6 @@ class NotifyKaleyra(NotifyBase):
 
         # Support ?to= for targets
         if results["qsd"].get("to"):
-            results["targets"] += NotifyKaleyra.parse_phone_no(
-                results["qsd"]["to"]
-            )
+            results["targets"] += parse_phone_no(results["qsd"]["to"])
 
         return results

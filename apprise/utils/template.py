@@ -37,8 +37,10 @@ import os
 import re
 import secrets
 from typing import Any, Optional
+from urllib.parse import unquote
 
 from ..exception import AppriseTemplateError
+from .parse import URLDecodedStr
 
 # Prefix used to look a variable up in the environment.  A variable
 # named "target" is read from APPRISE_TEMPLATE_TARGET.
@@ -476,7 +478,14 @@ class TemplatePlaceholderMap:
         def replace(text):
             # Only the original text is scanned.  A value that happens
             # to look like a placeholder is left alone.
-            return self.pattern.sub(replace_one, text)
+            result = self.pattern.sub(replace_one, text)
+
+            # Text that is not to be decoded again stays marked that way
+            return (
+                URLDecodedStr(result)
+                if isinstance(text, URLDecodedStr)
+                else result
+            )
 
         if isinstance(obj, dict):
             # Substitute every parsed field without filtering its characters.
@@ -488,6 +497,16 @@ class TemplatePlaceholderMap:
                 for key, item in obj.items()
             }
 
+            # A service decodes these fields when it is loaded.  Decode the
+            # text written in the URL now, so supplied values stay unchanged.
+            for key in ("host", "user", "password"):
+                text = obj.get(key)
+                if isinstance(text, str) and self.pattern.search(text):
+                    if not isinstance(text, URLDecodedStr):
+                        text = URLDecodedStr(unquote(text))
+
+                    result[key] = replace(text)
+
             # A marker owning the whole authority may use the familiar
             # user@host form without reparsing any other URL content.
             host_token = self.pattern.fullmatch(obj.get("host") or "")
@@ -497,20 +516,20 @@ class TemplatePlaceholderMap:
                     credentials, hostname = authority.rsplit("@", 1)
                     if credentials and hostname:
                         if ":" in credentials:
-                            result["user"], result["password"] = (
-                                credentials.split(":", 1)
+                            result["user"], result["password"] = map(
+                                URLDecodedStr, credentials.split(":", 1)
                             )
                         else:
-                            result["user"] = credentials
-                        result["host"] = hostname
+                            result["user"] = URLDecodedStr(credentials)
+                        result["host"] = URLDecodedStr(hostname)
 
             # The matching whole-user form accepts user or user:pass.
             user_token = self.pattern.fullmatch(obj.get("user") or "")
             if user_token and not obj.get("password"):
                 credentials = value_for(user_token)
                 if ":" in credentials:
-                    result["user"], result["password"] = credentials.split(
-                        ":", 1
+                    result["user"], result["password"] = map(
+                        URLDecodedStr, credentials.split(":", 1)
                     )
 
             return result

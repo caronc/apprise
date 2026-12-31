@@ -117,7 +117,7 @@ class NotifyPlivo(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Target Phone Numbers"),
                 "type": "list:string",
             },
         },
@@ -359,24 +359,17 @@ class NotifyPlivo(NotifyBase):
             "batch": "yes" if self.batch else "no",
         }
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
         # Refused phone numbers are written back after the valid ones
         # so that loading this URL again still has nobody to notify
         targets = self.targets + self.invalid_targets
 
-        return (
-            "{schema}://{auth_id}@{token}/{source}/{targets}/?{params}".format(
-                schema=self.secure_protocol,
-                auth_id=self.pprint(self.auth_id, privacy, safe=""),
-                token=self.pprint(self.token, privacy, safe=""),
-                source=self.source,
-                targets="/".join(
-                    [NotifyPlivo.quote(x, safe="+") for x in targets]
-                ),
-                params=NotifyPlivo.urlencode(params),
-            )
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.pprint(self.auth_id, privacy, quote=False),
+            host=self.pprint(self.token, privacy, quote=False),
+            targets=[self.source, *targets],
+            params=params,
+            privacy=privacy,
         )
 
     def __len__(self):
@@ -398,30 +391,28 @@ class NotifyPlivo(NotifyBase):
 
         # The Auth ID is in the username field
         if "id" in results["qsd"] and len(results["qsd"]["id"]):
-            results["auth_id"] = NotifyPlivo.unquote(results["qsd"]["id"])
+            results["auth_id"] = results["qsd"]["id"]
 
         else:
-            results["auth_id"] = NotifyPlivo.unquote(results["user"])
+            results["auth_id"] = results["user"]
 
-        # Get our entries; split_path() looks after unquoting content for us
+        # Get our entries; split_path() decodes each one for us
         # by default
         results["targets"] = NotifyPlivo.split_path(results["fullpath"])
         if "token" in results["qsd"] and len(results["qsd"]["token"]):
             # Store token
-            results["token"] = NotifyPlivo.unquote(results["qsd"]["token"])
+            results["token"] = results["qsd"]["token"]
 
             # go ahead and put the host entry in the targets list
             if results["host"]:
-                results["targets"].insert(
-                    0, NotifyPlivo.unquote(results["host"])
-                )
+                results["targets"].insert(0, results["host"])
 
         else:
             # The hostname is our authentication key
-            results["token"] = NotifyPlivo.unquote(results["host"])
+            results["token"] = results["host"]
 
         if "from" in results["qsd"] and len(results["qsd"]["from"]):
-            results["source"] = NotifyPlivo.unquote(results["qsd"]["from"])
+            results["source"] = results["qsd"]["from"]
 
         else:
             try:
@@ -436,9 +427,7 @@ class NotifyPlivo(NotifyBase):
         # Support the 'to' variable so that we can support targets this way too
         # The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifyPlivo.parse_phone_no(
-                results["qsd"]["to"]
-            )
+            results["targets"] += parse_phone_no(results["qsd"]["to"])
 
         # Get Batch Mode Flag
         results["batch"] = parse_bool(

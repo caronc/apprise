@@ -51,6 +51,8 @@ from ..utils.disk import path_decode
 from ..utils.parse import (
     GET_SCHEMA_RE,
     QSD_FULL_MODE_KEYS,
+    URLDecodedStr,
+    is_valid_text,
     parse_bool,
     parse_list,
     parse_urls,
@@ -211,8 +213,9 @@ class ConfigBase(URLBase):
             # We already have cached results to return; use them
             return self._cached_services
 
-        # Our cached response object
-        self._cached_services = []
+        # Our response object; it is only shared once it is complete so that
+        # threads reading at the same time never mix their results together
+        response = []
 
         # read() causes the child class to do whatever it takes for the
         # config plugin to load the data source and return unparsed content
@@ -223,7 +226,8 @@ class ConfigBase(URLBase):
             self._cached_time = time.time()
 
             # Nothing more to do; return our empty cache list
-            return self._cached_services
+            self._cached_services = response
+            return response
 
         # Our Configuration format uses a default if one wasn't one detected
         # or enfored.
@@ -247,7 +251,7 @@ class ConfigBase(URLBase):
         del content
 
         # Add entry to our service list
-        self._cached_services.extend(services)
+        response.extend(services)
 
         # Configuration files were detected; recursively populate them
         # If we have been configured to do so
@@ -258,6 +262,13 @@ class ConfigBase(URLBase):
                 schema = GET_SCHEMA_RE.match(url)
                 if schema is None:
                     # Plan B is to assume we're dealing with a file
+                    if not is_valid_text(url):
+                        # A path like this can not be written as a URL
+                        ConfigBase.logger.error(
+                            "Unparseable include path; it is not valid text."
+                        )
+                        continue
+
                     schema = "file"
                     if not os.path.isabs(url):
                         # We're dealing with a relative path; prepend
@@ -332,7 +343,7 @@ class ConfigBase(URLBase):
                     continue
 
                 # Add services found in the included configuration.
-                self._cached_services.extend(cfg_plugin.services(asset=asset))
+                response.extend(cfg_plugin.services(asset=asset))
 
             else:
                 # CWE-312 (Secure Logging) Handling
@@ -343,9 +354,9 @@ class ConfigBase(URLBase):
                     loggable_url,
                 )
 
-        if self._cached_services:
+        if response:
             self.logger.debug(
-                f"Loaded {len(self._cached_services)} entries from"
+                f"Loaded {len(response)} entries from"
                 f" {self.url(privacy=asset.secure_logging)}"
             )
         else:
@@ -357,7 +368,9 @@ class ConfigBase(URLBase):
         # Set the time our content was cached at
         self._cached_time = time.time()
 
-        return self._cached_services
+        # Keep our completed list
+        self._cached_services = response
+        return response
 
     def read(self) -> str | None:
         """This object should be implimented by the child classes."""
@@ -543,22 +556,27 @@ class ConfigBase(URLBase):
         #  - If we find a string that starts with a URL, or our tag
         #     definitions (accepting commas) followed by an equal sign we know
         #     we're dealing with a TEXT format.
+        #  - The include keyword followed by a space is a TEXT format too; it
+        #     is followed by a colon in a YAML file.
 
         # Define what a valid line should look like.
         # The tag group allows an optional "N:" priority prefix so that
         # "2:endpoint=ntfy://..." is recognised as TEXT format.
         # A tag group assignment such as "family=me,wife" carries tags instead
         # of a URL on the right hand side; it is TEXT format as well.
+        # Spaces may follow the equal sign, the same as when TEXT is parsed.
         # YAML document markers ("---" and "...") and directives ("%YAML 1.1",
         # "%TAG ...") carry no format of their own; they are skipped like
         # comments so detection still begins on the first real entry.
-        # Leading whitespace is stripped before matching; matching it here
-        # is very slow on long runs of spaces.
+        # Whitespace around the line is stripped before matching, the same as
+        # when TEXT is parsed; matching it here is very slow on long runs of
+        # spaces.
         valid_line_re = re.compile(
             r"^(?P<line>([;#]+(?P<comment>.*))|"
             r"((-{3}|\.{3})(\s.*)?)|"
             r"(%[^\r\n]*)|"
-            r"(?P<text>((?P<tag>[ \t,a-z0-9_:-]*)=)?[a-z0-9]+://.*)|"
+            r"(?P<text>((?P<tag>[ \t,a-z0-9_:-]*)=\s*)?[a-z0-9]+://.*|"
+            r"include\s+[^\s:].*)|"
             r"((?P<yaml>[a-z0-9]+):.*)|"
             r"(?P<assign>[ \t,a-z0-9_:-]*=[a-z0-9, \t_-]+))?$",
             re.I,
@@ -584,7 +602,7 @@ class ConfigBase(URLBase):
         # iterate over each line of the file to attempt to detect it
         # stop the moment a the type has been determined
         for line, entry in enumerate(content, start=1):
-            result = valid_line_re.match(entry.lstrip())
+            result = valid_line_re.match(entry.strip())
             if not result:
                 # Invalid syntax
                 ConfigBase.logger.error(
@@ -715,9 +733,12 @@ class ConfigBase(URLBase):
         # Each line is stripped first, and tag lists are words separated by
         # spaces or tabs; letting whitespace match in more than one place is
         # very slow on long runs of spaces.
+        # Without an equal sign, "include other" names a file to include; it
+        # is not a list of tags.
         valid_line_re = re.compile(
             r"^(?P<line>([;#]+(?P<comment>.*))|"
-            r"((?P<tags>[a-z0-9,_:-]+([ \t]+[a-z0-9,_:-]+)*)\s*=|=)?\s*"
+            r"((?P<tags>[a-z0-9,_:-]+([ \t]+[a-z0-9,_:-]+)*)\s*=|=|"
+            r"(?!include\s))\s*"
             r"((?P<url>[a-z0-9]{1,32}://.*)|"
             r"(?P<assign>[a-z0-9,_-]+([ \t]+[a-z0-9,_-]+)*))|"
             r"include\s+(?P<config>.+))?$",
@@ -873,6 +894,10 @@ class ConfigBase(URLBase):
                 # Attempt to create an instance of our plugin using the
                 # parsed URL information
                 plugin = N_MGR[results["schema"]](**results)
+
+                # Refuse a service that can not be written as a URL. The log
+                # entry below may mask the very value that is the problem.
+                plugin.url()
 
                 # Create log entry of loaded URL.  The URL is built even when
                 # it is not shown, since a service that can not describe
@@ -1872,6 +1897,13 @@ class ConfigBase(URLBase):
                         }
                     )
 
+                    # Only a URL is encoded. These are decoded when a service
+                    # is loaded, so mark those written in YAML to be kept
+                    # exactly as they are.
+                    for k in ("host", "user", "password", "fullpath"):
+                        if isinstance(yaml_tokens_.get(k), str):
+                            results_[k] = URLDecodedStr(results_[k])
+
                 # Keep the original query mapping available downstream.
                 if orig_qsd is not None:
                     results_["qsd"] = orig_qsd
@@ -1935,6 +1967,10 @@ class ConfigBase(URLBase):
                 # Attempt to create an instance of our plugin using the
                 # parsed URL information
                 plugin = N_MGR[results["schema"]](**results)
+
+                # Refuse a service that can not be written as a URL. The log
+                # entry below may mask the very value that is the problem.
+                plugin.url()
 
                 # Create log entry of loaded URL.  The URL is built even when
                 # it is not shown, since a service that can not describe

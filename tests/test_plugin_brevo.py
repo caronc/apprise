@@ -26,6 +26,7 @@
 # POSSIBILITY OF SUCH DAMAGE.
 
 # Disable logging for a cleaner testing output
+from json import loads
 import logging
 import os
 from unittest import mock
@@ -94,6 +95,28 @@ apprise_url_tests = (
             # No To/Target Address(es) specified; so we sub in the same From
             # address
             "instance": NotifyBrevo,
+        },
+    ),
+    (
+        "brevo://abcd:Sender%20%3Csender@mail.org/recipient@example.com",
+        {
+            # A good email with a sender display name
+            "instance": NotifyBrevo,
+            "self": {
+                "from_email": "sender@mail.org",
+                "from_name": "Sender",
+            },
+        },
+    ),
+    (
+        "brevo://abcd:sender@mail.org/recipient@example.com?name=Sender",
+        {
+            # The sender display name given as an option
+            "instance": NotifyBrevo,
+            "self": {
+                "from_email": "sender@mail.org",
+                "from_name": "Sender",
+            },
         },
     ),
     (
@@ -214,6 +237,80 @@ def test_plugin_brevo_edge_cases(mock_post, mock_get):
         ),
         NotifyBrevo,
     )
+
+
+@pytest.mark.parametrize(
+    "url, name, reply",
+    [
+        # No display names
+        ("brevo://abcd:s@mail.org/?reply=r@mail.org", None, None),
+        # A name in front of the sender's address
+        ("brevo://abcd:My%20App%3Cs@mail.org/t@mail.org", "My App", None),
+        # The name= option
+        ("brevo://abcd:s@mail.org/?name=My%20App", "My App", None),
+        # The name= option is used over the one in the address
+        ("brevo://abcd:Old%3Cs@mail.org/?name=New", "New", None),
+        # Characters that have a meaning in a URL
+        (
+            "brevo://abcd:s@mail.org/?name=%22A%26B%22%3A%20%3C5%2525%2F%2B",
+            '"A&B": <5%25/+',
+            None,
+        ),
+        # Languages other than English
+        ("brevo://abcd:%C3%89ric%3Cs@mail.org", "\u00c9ric", None),
+        # A reply-to name
+        (
+            "brevo://abcd:s@mail.org/?reply=Help%20Desk%3Cr@mail.org%3E",
+            None,
+            "Help Desk",
+        ),
+    ],
+)
+@mock.patch("requests.post")
+def test_plugin_brevo_display_names(mock_post, url, name, reply):
+    """Display names are sent, and kept when the URL is reloaded."""
+
+    # Prepare Mock
+    mock_post.return_value = requests.Response()
+    mock_post.return_value.status_code = requests.codes.created
+
+    obj = Apprise.instantiate(url)
+    assert isinstance(obj, NotifyBrevo)
+
+    # Check our URL as it was typed, then as it is written back
+    for entry in (obj, Apprise.instantiate(obj.url())):
+        assert bool(entry.notify(body="body")) is True
+
+        payload = loads(mock_post.call_args[1]["data"])
+        assert payload["sender"]["email"] == "s@mail.org"
+        assert payload["sender"].get("name") == name
+        assert payload.get("replyTo", {}).get("name") == reply
+
+
+@mock.patch("requests.post")
+def test_plugin_brevo_long_names(mock_post):
+    """Long display names are shortened so the email is still sent."""
+
+    # Prepare Mock
+    mock_post.return_value = requests.Response()
+    mock_post.return_value.status_code = requests.codes.created
+
+    limit = NotifyBrevo.display_name_max_length
+    for size in (limit, limit + 1):
+        name = "a" * size
+        obj = NotifyBrevo(
+            apikey="abcd",
+            from_email=f"{name} <s@mail.org>",
+            reply_to=f"{name} <r@mail.org>",
+        )
+        assert bool(obj.notify(body="body")) is True
+
+        payload = loads(mock_post.call_args[1]["data"])
+        assert payload["sender"]["name"] == "a" * limit
+        assert payload["replyTo"]["name"] == "a" * limit
+
+        # Our URL still holds the name as it was typed
+        assert Apprise.instantiate(obj.url()).from_name == name
 
 
 @mock.patch("requests.post")

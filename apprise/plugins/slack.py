@@ -100,11 +100,13 @@ from ..conversion import (
 )
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..url import PrivacyMode
 from ..utils.parse import (
     is_email,
     parse_bool,
     parse_choice,
     parse_list,
+    url_decode,
     validate_regex,
 )
 from ..utils.templates import TemplateType, apply_template
@@ -1470,12 +1472,15 @@ class NotifySlack(NotifyBase):
             )
 
             # Attachment posts return a JSON string
-            with contextlib.suppress(AttributeError, TypeError, ValueError):
+            with contextlib.suppress(
+                AttributeError, RecursionError, TypeError, ValueError
+            ):
                 # Load our JSON object if we can
 
                 # ValueError = r.content is Unparsable
                 # TypeError = r.content is None
                 # AttributeError = r is None
+                # RecursionError = r.content is nested too deeply
                 response = loads(r.content)
 
             # We can get a 200 response, but still fail.  A failure message
@@ -1638,11 +1643,14 @@ class NotifySlack(NotifyBase):
             )
 
             # Posts return a JSON string
-            with contextlib.suppress(AttributeError, TypeError, ValueError):
+            with contextlib.suppress(
+                AttributeError, RecursionError, TypeError, ValueError
+            ):
                 # Load our JSON object if we can
                 # ValueError = r.content is Unparsable
                 # TypeError = r.content is None
                 # AttributeError = r is None
+                # RecursionError = r.content is nested too deeply
                 response = loads(r.content)
 
             # Another response type is:
@@ -1814,57 +1822,43 @@ class NotifySlack(NotifyBase):
         }
 
         if self.template:
-            params["template"] = NotifySlack.quote(
-                self.template[0].url(), safe=""
-            )
-
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
+            params["template"] = self.template[0].url(privacy=privacy)
 
         # Store any template token entries if specified
-        params.update({f":{k}": v for k, v in self.tokens.items()})
-
-        # Determine if there is a botname present
-        botname = ""
-        if self.user:
-            botname = "{botname}@".format(
-                botname=NotifySlack.quote(self.user, safe=""),
-            )
+        params.update(self.url_kwargs(":", self.tokens, privacy))
 
         if self.mode in (SlackMode.WORKFLOW, SlackMode.WORKFLOW_TRIGGER):
-            return "{schema}://{path}/?{params}".format(
-                schema=self.secure_protocol,
-                path="/".join(
-                    self.pprint(s, privacy, safe="")
-                    for s in self.workflow_path
-                ),
-                params=NotifySlack.urlencode(params),
+            # Return our constructed URL
+            return self.construct_url(
+                host="",
+                targets=self.workflow_path,
+                target_privacy=PrivacyMode.Outer,
+                params=params,
+                privacy=privacy,
             )
 
         if self.mode in (SlackMode.WEBHOOK, SlackMode.WEBHOOK_GOV):
-            return (
-                "{schema}://{botname}{token_a}/{token_b}/{token_c}/"
-                "{targets}/?{params}".format(
-                    schema=self.secure_protocol,
-                    botname=botname,
-                    token_a=self.pprint(self.token_a, privacy, safe=""),
-                    token_b=self.pprint(self.token_b, privacy, safe=""),
-                    token_c=self.pprint(self.token_c, privacy, safe=""),
-                    targets="/".join(
-                        [NotifySlack.quote(x, safe="") for x in self.channels]
-                    ),
-                    params=NotifySlack.urlencode(params),
-                )
+            # Return our constructed URL
+            return self.construct_url(
+                user=self.user,
+                host=self.pprint(self.token_a, privacy, quote=False),
+                targets=[
+                    self.pprint(self.token_b, privacy, quote=False),
+                    self.pprint(self.token_c, privacy, quote=False),
+                    *self.channels,
+                ],
+                params=params,
+                privacy=privacy,
             )
-        # else -> self.mode == SlackMode.BOT:
-        return "{schema}://{botname}{access_token}/{targets}/?{params}".format(
-            schema=self.secure_protocol,
-            botname=botname,
-            access_token=self.pprint(self.access_token, privacy, safe=""),
-            targets="/".join(
-                [NotifySlack.quote(x, safe="") for x in self.channels]
-            ),
-            params=NotifySlack.urlencode(params),
+
+        # Return our constructed URL
+        return self.construct_url(
+            # We're using the Bot API
+            user=self.user,
+            host=self.pprint(self.access_token, privacy, quote=False),
+            targets=self.channels,
+            params=params,
+            privacy=privacy,
         )
 
     def __len__(self):
@@ -1881,9 +1875,9 @@ class NotifySlack(NotifyBase):
             return results
 
         # The first token is stored in the hostname
-        token = NotifySlack.unquote(results["host"])
+        token = results["host"]
 
-        # Get unquoted path entries
+        # Get our path entries
         entries = NotifySlack.split_path(results["fullpath"])
 
         # Peek at mode early to guide path parsing.
@@ -1920,9 +1914,7 @@ class NotifySlack(NotifyBase):
             entries = list(
                 filter(
                     bool,
-                    CHANNEL_LIST_DELIM.split(
-                        NotifySlack.unquote(results["qsd"]["token"])
-                    ),
+                    CHANNEL_LIST_DELIM.split(results["qsd"]["token"]),
                 )
             )
 
@@ -1946,9 +1938,7 @@ class NotifySlack(NotifyBase):
             results["targets"] += list(
                 filter(
                     bool,
-                    CHANNEL_LIST_DELIM.split(
-                        NotifySlack.unquote(results["qsd"]["to"])
-                    ),
+                    CHANNEL_LIST_DELIM.split(results["qsd"]["to"]),
                 )
             )
 
@@ -1978,12 +1968,12 @@ class NotifySlack(NotifyBase):
 
         # Get Mode
         if "mode" in results["qsd"] and len(results["qsd"]["mode"]):
-            results["mode"] = NotifySlack.unquote(results["qsd"]["mode"])
+            results["mode"] = results["qsd"]["mode"]
 
         # Template Handling
         if "template" in results["qsd"] and results["qsd"]["template"]:
-            results["template"] = NotifySlack.unquote(
-                results["qsd"]["template"]
+            results["template"] = url_decode(
+                results["qsd"]["template"], normalize=True
             )
 
         # Store our tokens

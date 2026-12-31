@@ -43,7 +43,6 @@ Targets:
 
 from __future__ import annotations
 
-from itertools import chain
 import re
 from typing import Any, Optional
 
@@ -426,69 +425,24 @@ class NotifyIRC(NotifyBase):
         if self.nickname and self.nickname != (self.user or ""):
             params["nick"] = self.nickname
 
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        auth = ""
-        if self.user and self.password:
-            auth = "{user}:{password}@".format(
-                user=self.quote(self.user, safe=""),
-                password=self.pprint(
-                    self.password,
-                    privacy,
-                    mode=PrivacyMode.Secret,
-                    safe="",
+        # Return our constructed URL
+        return self.construct_url(
+            targets=[
+                *(
+                    f"#{c}"
+                    if not k
+                    else "#{}:{}".format(
+                        c,
+                        self.pprint(
+                            k, privacy, mode=PrivacyMode.Secret, quote=False
+                        ),
+                    )
+                    for (c, k) in self.channels.items()
                 ),
-            )
-        elif self.user:
-            auth = "{user}@".format(user=self.quote(self.user, safe=""))
-
-        default_port = (
-            IRCClient.default_secure_port
-            if self.secure
-            else IRCClient.default_insecure_port
-        )
-
-        port = (
-            self.port
-            if isinstance(self.port, int)
-            else (
-                IRCClient.default_secure_port
-                if self.secure
-                else IRCClient.default_insecure_port
-            )
-        )
-
-        port = "" if port == default_port else f":{port}"
-
-        schema = self.secure_protocol if self.secure else self.protocol
-        return "{schema}://{auth}{host}{port}/{targets}?{params}".format(
-            schema=schema,
-            auth=auth,
-            host=self.host,
-            port=port,
-            targets="/".join(
-                chain(
-                    [
-                        self.quote(
-                            f"#{c}"
-                            if not k
-                            else "#{}:{}".format(
-                                c,
-                                self.pprint(
-                                    k,
-                                    privacy,
-                                    mode=PrivacyMode.Secret,
-                                    safe="",
-                                ),
-                            ),
-                            safe="#",
-                        )
-                        for c, k in self.channels.items()
-                    ],
-                    [self.quote(f"@{u}", safe="@") for u in self.users],
-                )
-            ),
-            params=self.urlencode(params),
+                *(f"@{u}" for u in self.users),
+            ],
+            params=params,
+            privacy=privacy,
         )
 
     @staticmethod
@@ -503,16 +457,14 @@ class NotifyIRC(NotifyBase):
         if "host" in results["qsd"] and len(results["qsd"]["host"]):
             # a host was defined which means the first entry is actually one
             # of our targets
-            results["targets"].append(NotifyIRC.unquote(results["host"]))
+            results["targets"].append(results["host"])
 
         # Store remaining targets
         results["targets"].extend(NotifyIRC.split_path(results["fullpath"]))
 
         # The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifyIRC.parse_list(
-                NotifyIRC.unquote(results["qsd"]["to"])
-            )
+            results["targets"] += parse_list(results["qsd"]["to"])
 
         # Get Join Channel Flag
         results["join"] = parse_bool(
@@ -523,12 +475,12 @@ class NotifyIRC(NotifyBase):
 
         # Get our IRC Name
         if "name" in results["qsd"] and len(results["qsd"]["name"]):
-            results["name"] = NotifyIRC.unquote(results["qsd"]["name"])
+            results["name"] = results["qsd"]["name"]
 
         if "nick" in results["qsd"] and len(results["qsd"]["nick"]):
-            results["nick"] = NotifyIRC.unquote(results["qsd"]["nick"])
+            results["nick"] = results["qsd"]["nick"]
 
         if "mode" in results["qsd"] and len(results["qsd"]["mode"]):
-            results["mode"] = NotifyIRC.unquote(results["qsd"]["mode"])
+            results["mode"] = results["qsd"]["mode"]
 
         return results

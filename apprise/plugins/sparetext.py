@@ -74,7 +74,7 @@
 
 from __future__ import annotations
 
-from json import dumps, loads
+from json import dumps
 import re
 from typing import Any, Optional, Union
 from uuid import uuid4
@@ -85,6 +85,7 @@ from ..attachment.base import AttachBase
 from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..utils.json import requests_json_payload
 from ..utils.parse import (
     is_hostname,
     is_phone_no,
@@ -234,7 +235,7 @@ class NotifySparetext(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Target Phone Numbers"),
                 "type": "list:string",
                 "required": True,
             },
@@ -641,16 +642,8 @@ class NotifySparetext(NotifyBase):
                 allow_redirects=self.redirects,
             )
 
-            try:
-                content = loads(r.content)
-
-            except (AttributeError, TypeError, ValueError):
-                # The response was not JSON; rely on the status code
-                content = {}
-
-            if not isinstance(content, dict):
-                # Any other JSON tells us nothing we can use
-                content = {}
+            # Extract JSON Payload
+            content = requests_json_payload(r)
 
             # Sparetext answers 202 for a text and 201 for a picture.  It
             # never answers 200, so a 200 usually means a proxy in front of
@@ -751,35 +744,24 @@ class NotifySparetext(NotifyBase):
         if self.device:
             params["device"] = self.device
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
         # Our API Key, then every phone number we were given
-        path = "{apikey}/{targets}".format(
-            apikey=self.pprint(self.apikey, privacy, safe=""),
-            targets="/".join(
-                [
-                    NotifySparetext.quote(x, safe="+")
-                    for x in self.targets + self.invalid_targets
-                ]
-            ),
-        )
+        apikey = self.pprint(self.apikey, privacy, quote=False)
+        targets = [apikey, *self.targets, *self.invalid_targets]
 
         if self.mode == SparetextMode.CLOUD:
             # sparetext.dev needs no host of its own in the URL
-            return "{schema}://{path}?{params}".format(
+            # Return our constructed URL
+            return self.construct_url(
                 schema=self.protocol,
-                path=path,
-                params=NotifySparetext.urlencode(params),
+                host="",
+                targets=targets,
+                params=params,
+                privacy=privacy,
             )
 
-        return "{schema}://{auth}{host}{port}/{path}?{params}".format(
-            schema=self.secure_protocol if self.secure else self.protocol,
-            auth=self.url_auth(privacy),
-            host=self.host,
-            port=f":{self.port}" if self.port else "",
-            path=path,
-            params=NotifySparetext.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            targets=targets, params=params, privacy=privacy
         )
 
     def __len__(self) -> int:
@@ -803,13 +785,13 @@ class NotifySparetext(NotifyBase):
 
         # Allow the API Key to be given as ?key= instead
         key = (
-            NotifySparetext.unquote(results["qsd"]["key"])
+            results["qsd"]["key"]
             if "key" in results["qsd"] and len(results["qsd"]["key"])
             else None
         )
 
         # The host as written (an API Key, a phone number or a server)
-        host = NotifySparetext.unquote(results["host"] or "")
+        host = results["host"] or ""
 
         # sparetext.dev itself may be written out as the host
         official = bool(IS_SPARETEXT_HOST.match(host))
@@ -817,9 +799,7 @@ class NotifySparetext(NotifyBase):
         # The Sparetext server we send through
         if "mode" in results["qsd"] and results["qsd"]["mode"]:
             # Asked for by name, so no guessing is done
-            results["mode"] = NotifySparetext.unquote(
-                results["qsd"]["mode"].strip().lower()
-            )
+            results["mode"] = results["qsd"]["mode"].strip().lower()
 
         elif official or IS_SPARETEXT_APIKEY.match(host):
             # sparetext.dev, or our API Key in the host
@@ -870,7 +850,7 @@ class NotifySparetext(NotifyBase):
                 # is sparetext.dev itself
                 results["apikey"] = key
                 results["targets"] = [
-                    *NotifySparetext.parse_phone_no("" if official else host),
+                    *parse_phone_no("" if official else host),
                     *results["targets"],
                 ]
 
@@ -890,15 +870,11 @@ class NotifySparetext(NotifyBase):
         # Support the 'to' variable so that we can support targets this way too
         # The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifySparetext.parse_phone_no(
-                results["qsd"]["to"]
-            )
+            results["targets"] += parse_phone_no(results["qsd"]["to"])
 
         # The phone (device) that sends
         if "device" in results["qsd"] and len(results["qsd"]["device"]):
-            results["device"] = NotifySparetext.unquote(
-                results["qsd"]["device"]
-            )
+            results["device"] = results["qsd"]["device"]
 
         # One request for up to 100 phone numbers, or one each; a value
         # we can not read keeps the default

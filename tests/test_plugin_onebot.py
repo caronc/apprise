@@ -83,14 +83,14 @@ apprise_url_tests = (
         "onebot://mytoken@localhost:3000/@12345/%2367890",
         {
             "instance": NotifyOneBot,
-            "privacy_url": "onebot://m...n@localhost:3000/@12345/%2367890",
+            "privacy_url": "onebot://m...n@localhost:3000/@12345/#67890",
         },
     ),
     (
         "onebots://localhost:5700/?to=12345,%2367890&token=mytoken",
         {
             "instance": NotifyOneBot,
-            "privacy_url": "onebots://m...n@localhost:5700/@12345/%2367890",
+            "privacy_url": "onebots://m...n@localhost:5700/@12345/#67890",
         },
     ),
     (

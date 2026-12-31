@@ -1,4 +1,3 @@
-#
 # BSD 2-Clause License
 #
 # Apprise - Push Notification Library.
@@ -93,11 +92,13 @@ class NotifyQQ(NotifyBase):
 
     def url(self, privacy=False, *args, **kwargs):
         """Returns the URL built dynamically based on specified arguments."""
-        params = self.url_parameters(privacy=privacy, *args, **kwargs)
-        return (
-            f"{self.secure_protocol}://"
-            f"{self.pprint(self.token, privacy, mode=PrivacyMode.Secret)}/"
-            f"?{self.urlencode(params)}"
+
+        # Return our constructed URL
+        return self.construct_url(
+            host=self.pprint(
+                self.token, privacy, mode=PrivacyMode.Secret, quote=False
+            ),
+            privacy=privacy,
         )
 
     @property
@@ -149,9 +150,9 @@ class NotifyQQ(NotifyBase):
             return results
 
         if "token" in results["qsd"] and results["qsd"]["token"]:
-            results["token"] = NotifyQQ.unquote(results["qsd"]["token"])
+            results["token"] = results["qsd"]["token"]
         else:
-            results["token"] = NotifyQQ.unquote(results["host"])
+            results["token"] = results["host"]
 
         return results
 

@@ -624,6 +624,39 @@ def test_plugin_groundmail_cc_names_with_spaces(mock_post, caplog):
     assert not any("Dropped invalid" in message for message in caplog.messages)
 
 
+@pytest.mark.parametrize(
+    "url, sender",
+    [
+        # No name given, so our application name is used
+        ("groundmail://abcd:user@example.com", "Apprise <user@example.com>"),
+        # A name was given
+        (
+            "groundmail://abcd:user@example.com?name=Jessica",
+            "Jessica <user@example.com>",
+        ),
+    ],
+)
+@mock.patch("requests.post")
+def test_plugin_groundmail_from_name(mock_post, url, sender):
+    """The application name is the sender when no name is given."""
+
+    # Prepare Mock
+    mock_post.return_value = requests.Response()
+    mock_post.return_value.status_code = requests.codes.ok
+
+    obj = Apprise.instantiate(url)
+    assert isinstance(obj, NotifyGroundmail)
+
+    # Only a name that was given is written to our URL
+    assert ("name=" in obj.url()) is ("name=" in url)
+
+    # Check our URL as it was typed, then as it is written back
+    for entry in (obj, Apprise.instantiate(obj.url())):
+        assert bool(entry.notify(body="body")) is True
+        payload = loads(mock_post.call_args[1]["data"])
+        assert payload["from"] == sender
+
+
 def test_plugin_groundmail_invalid_recipients_kept():
     """Invalid recipients never fall back to the sender's address."""
 
