@@ -839,7 +839,12 @@ class NotifyPushover(NotifyBase):
                 for no, attachment in enumerate(attach):
                     if no or not body:
                         # To handle multiple attachments, clean up our message
-                        payload_["message"] = attachment.name
+                        name = attachment.name or ""
+                        payload_["message"] = (
+                            self._encrypt_field(name, key_bytes)
+                            if do_encrypt
+                            else name
+                        )
 
                     attachment_key = ("attachment", recipient, no)
                     if self.is_delivered(attachment_key):
