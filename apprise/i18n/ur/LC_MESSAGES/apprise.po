@@ -1095,6 +1095,10 @@ msgstr "Discord فلیگز"
 msgid "Ping Users/Roles"
 msgstr "صارفین/کرداروں کو پنگ کریں"
 
+#: apprise/plugins/discord.py:256 apprise/plugins/fluxer.py:302
+msgid "Parse Mentions"
+msgstr "ذکر کا تجزیہ کریں"
+
 #: apprise/plugins/discord.py:254 apprise/plugins/slack.py:366
 #: apprise/plugins/workflows.py:202
 msgid "Template Path"

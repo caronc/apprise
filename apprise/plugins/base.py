@@ -279,6 +279,10 @@ class NotifyBase(URLBase):
     # The maximum allowable characters allowed in the body per message
     body_maxlen = 32768
 
+    # How much of body_maxlen to leave free in the first message. Set this if
+    # the plugin adds text of its own there, such as a list of mentions.
+    body_reserved = 0
+
     # Defines the maximum allowable characters in the title; set this to zero
     # if a title can't be used. Titles that are not used but are defined are
     # automatically placed into the body
@@ -1205,18 +1209,23 @@ class NotifyBase(URLBase):
             text: str, mode: Union[str, OverflowMode]
         ) -> list[list[dict[str, str]]]:
             """Return the title and text sized for the service."""
+            chunks = self._apply_overflow(
+                body=text,
+                title=title,
+                overflow=mode,
+                body_format=body_format,
+                body_passthrough=body_passthrough,
+                _payload_precapped=_payload_precapped,
+            )
             return [
                 self._apply_dialect_overflow(
-                    chunk, mode, body_format, body_passthrough
+                    chunk,
+                    mode,
+                    body_format,
+                    body_passthrough,
+                    reserved=self.body_reserved if idx == 0 else 0,
                 )
-                for chunk in self._apply_overflow(
-                    body=text,
-                    title=title,
-                    overflow=mode,
-                    body_format=body_format,
-                    body_passthrough=body_passthrough,
-                    _payload_precapped=_payload_precapped,
-                )
+                for idx, chunk in enumerate(chunks)
             ]
 
         # Apply overflow and dialect resizing to every chunk first so plugins
@@ -1311,7 +1320,7 @@ class NotifyBase(URLBase):
         if 0 < self.body_max_line_count < body.count("\n") + 1:
             return False
 
-        size = text_size(body, self.maxlen_in_bytes)
+        size = text_size(body, self.maxlen_in_bytes) + self.body_reserved
         if self.overflow_amalgamate_title and message["title"]:
             # The title takes its share of the same limit, along with what
             # joins it to the body
@@ -1533,7 +1542,16 @@ class NotifyBase(URLBase):
             else min(
                 text_size(title, in_bytes) + counter_width,
                 self.title_maxlen,
-                self.body_maxlen,
+                (
+                    max(
+                        0,
+                        self.body_maxlen
+                        - self.body_reserved
+                        - overflow_buffer,
+                    )
+                    if self.body_reserved
+                    else self.body_maxlen
+                ),
             )
         )
 
@@ -1561,9 +1579,17 @@ class NotifyBase(URLBase):
                 else (self.body_maxlen - overflow_buffer)
             )
 
+        # The first message may have less room than those after it. Without a
+        # title it always gets some text, since an empty one is never sent.
+        first_maxlen = (
+            max(body_maxlen - self.body_reserved, 0 if title else 1)
+            if self.body_reserved
+            else body_maxlen
+        )
+
         # If the body fits, we are done
         body_size = text_size(body, in_bytes)
-        if body_maxlen > 0 and body_size <= body_maxlen:
+        if first_maxlen > 0 and body_size <= first_maxlen:
             response.append({"body": body, "title": title})
             return response
 
@@ -1582,7 +1608,7 @@ class NotifyBase(URLBase):
             resize = type(self).dialect_convert is NotifyBase.dialect_convert
 
             # Markdown repair may add characters, so cut shorter if it must
-            room = body_maxlen
+            room = first_maxlen
             while True:
                 # Find where to cut without dividing a character
                 cut_at = (
@@ -1607,7 +1633,7 @@ class NotifyBase(URLBase):
 
                 # Repair truncated constructs before dialect conversion.
                 # Bounded discarded text can identify a possible closer.
-                lookahead_end = cut_at + body_maxlen * 8
+                lookahead_end = cut_at + first_maxlen * 8
                 # Include trimmed whitespace, since a marker that follows it
                 # cannot close emphasis.
                 lookahead = body[len(prefix) : lookahead_end]
@@ -1623,10 +1649,10 @@ class NotifyBase(URLBase):
 
                 # Stop once it fits, or when there is nothing left to trim
                 size = text_size(truncated, in_bytes)
-                if not resize or size <= body_maxlen or room <= 1:
+                if not resize or size <= first_maxlen or room <= 1:
                     break
 
-                room = min(room - 1, room * body_maxlen // size)
+                room = min(room - 1, room * first_maxlen // size)
 
             response.append({"body": truncated, "title": title})
             return response
@@ -1653,7 +1679,7 @@ class NotifyBase(URLBase):
             # Decide whether to show a counter (legacy condition)
             show_counter = (
                 title
-                and body_size > body_maxlen
+                and body_size > first_maxlen
                 # The room a counter needs must leave some for the text
                 and body_maxlen > overflow_buffer
                 and (
@@ -1680,11 +1706,12 @@ class NotifyBase(URLBase):
             if show_counter:
                 # introduce padding for the counter
                 effective_body_maxlen -= overflow_buffer
+                first_maxlen -= overflow_buffer
 
             # Use smart splitting instead of naive slicing
             chunks = self._split_body(
                 body,
-                effective_body_maxlen,
+                first_maxlen,
                 effective_body_maxlen,
                 body_format,
                 repair,
@@ -1730,14 +1757,14 @@ class NotifyBase(URLBase):
             # (this covers both overflow_display_title_once=True
             #  and the edge case body_maxlen <= 0 with amalgamated title)
             #
-            # First chunk uses body_maxlen (which already accounts for the
-            # title). If body_maxlen <= 0, it sends the title only, and the
+            # First chunk uses first_maxlen (which already accounts for the
+            # title). If first_maxlen <= 0, it sends the title only, and the
             # body still follows.
             #
             # Remaining chunks: no title, use the full body_maxlen of the
             # service
             chunks = self._split_body(
-                body, body_maxlen, self.body_maxlen, body_format, repair
+                body, first_maxlen, self.body_maxlen, body_format, repair
             )
             response = [
                 {"body": chunk_body, "title": title if idx == 0 else ""}
@@ -1860,9 +1887,11 @@ class NotifyBase(URLBase):
         overflow: Union[str, OverflowMode],
         body_format: Optional[NotifyFormat],
         body_passthrough: bool,
+        reserved: int = 0,
     ) -> list[dict[str, str]]:
         """Re-split or re-truncate one chunk after ``dialect_convert()``.
 
+        ``reserved`` is the room to leave free for what the plugin adds.
         Passthrough bodies and plugins without an override remain unchanged.
         The first piece keeps its title. Later pieces keep it only when the
         source chunk requested a repeated title.
@@ -1878,13 +1907,14 @@ class NotifyBase(URLBase):
 
         # A title sharing the body's limit takes some of the room, along with
         # the line break after it
-        limit = self.body_maxlen
+        limit = self.body_maxlen - reserved
         if self.overflow_amalgamate_title and chunk["title"]:
             used = text_size(chunk["title"], self.maxlen_in_bytes)
             limit -= used + max(2, self.overflow_buffer)
-            if limit <= 0:
-                # The title alone fills the message; size the body by itself
-                limit = self.body_maxlen
+
+        if limit <= 0 < self.body_maxlen:
+            # Nothing is left for the body; size it by itself
+            limit = self.body_maxlen
 
         if overflow == OverflowMode.SPLIT:
             bodies = split_dialect_chunk(

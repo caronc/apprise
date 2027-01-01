@@ -1094,6 +1094,10 @@ msgstr "Mga flag ng Discord"
 msgid "Ping Users/Roles"
 msgstr "Banggitin ang mga user o role"
 
+#: apprise/plugins/discord.py:256 apprise/plugins/fluxer.py:302
+msgid "Parse Mentions"
+msgstr "Suriin ang mga pagbanggit"
+
 #: apprise/plugins/discord.py:254 apprise/plugins/slack.py:366
 #: apprise/plugins/workflows.py:202
 msgid "Template Path"

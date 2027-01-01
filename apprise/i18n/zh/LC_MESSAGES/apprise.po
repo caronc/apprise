@@ -1094,6 +1094,10 @@ msgstr "Discord 标记"
 msgid "Ping Users/Roles"
 msgstr "提及用户或角色"
 
+#: apprise/plugins/discord.py:256 apprise/plugins/fluxer.py:302
+msgid "Parse Mentions"
+msgstr "解析提及"
+
 #: apprise/plugins/discord.py:254 apprise/plugins/slack.py:366
 #: apprise/plugins/workflows.py:202
 msgid "Template Path"

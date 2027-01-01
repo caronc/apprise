@@ -1094,6 +1094,10 @@ msgstr "Flag di Discord"
 msgid "Ping Users/Roles"
 msgstr "Menziona utenti o ruoli"
 
+#: apprise/plugins/discord.py:256 apprise/plugins/fluxer.py:302
+msgid "Parse Mentions"
+msgstr "Analizza le menzioni"
+
 #: apprise/plugins/discord.py:254 apprise/plugins/slack.py:366
 #: apprise/plugins/workflows.py:202
 msgid "Template Path"
