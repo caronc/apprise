@@ -216,7 +216,19 @@ DOMAIN_SERVICE_TARGET_DETECTION_RE = re.compile(r"[^\s,;\[\]:]+(?::\S*)?")
 # Support for prefix: (string followed by colon) infront of phone no.
 PHONE_NO_WPREFIX_DETECTION_RE = re.compile(
     r"((?:[a-z]{1,32}:)?(?:[+(][+(\s]{0,32})?[0-9][0-9()\s-]{1,32}[0-9])"
-    r"(?=$|(?:[a-z]{1,32}:)?[\s,+(]+[0-9])",
+    r"(?=$|(?:[a-z]{1,32}:)?[\s,+(]+[0-9]"
+    r"|[\s,+(]+[a-z]{1,32}:[+(\s]{0,32}[0-9])",
+    re.I,
+)
+
+# The prefix in front of a phone number (such as sms:)
+PHONE_NO_PREFIX_RE = re.compile(r"^[a-z]{1,32}:(\s*)(?=[+(0-9])", re.I)
+
+# The spaces and dashes (if any) between a phone number and another one that
+# starts with a plus or a prefix (such as sms:), even inside of brackets
+PHONE_NO_NEXT_RE = re.compile(
+    r"(?<=[0-9)])[\s-]*"
+    r"(?=(?:\([(\s]*)?(?:\+|[a-z]{1,32}:[+(\s]*[0-9]))",
     re.I,
 )
 
@@ -1538,9 +1550,27 @@ def parse_phone_no(
         PHONE_NO_DETECTION_RE if not prefix else PHONE_NO_WPREFIX_DETECTION_RE
     )
 
+    def complete_numbers(text: str) -> list[str]:
+        """Return the numbers between the spaces, if all are complete."""
+        parts = text.split()
+        return (
+            parts
+            if len(parts) > 1
+            and all(
+                # A prefix (such as sms:) is not part of the number
+                detect.fullmatch(part) and is_phone_no(part.rpartition(":")[2])
+                for part in parts
+            )
+            else []
+        )
+
     result = []
     for arg in flatten_values(*args):
         if isinstance(arg, str) and arg:
+            # A plus or a prefix after a number starts a new number, just as a
+            # comma would
+            arg = PHONE_NO_NEXT_RE.sub(",", arg)
+
             # A phone number never holds a comma, a semicolon or a bracket,
             # so each entry between them is read on its own.  A bad entry
             # then can not hide the phone number written next to it.
@@ -1549,9 +1579,39 @@ def parse_phone_no(
                 # where the entry does
                 entry = entry.strip()
 
-                result_ = detect.findall(entry)
+                # A prefix is only kept when asked for, and when it is written
+                # directly in front of its number
+                match = PHONE_NO_PREFIX_RE.match(entry)
+                number = entry[match.end() :] if match else entry
+                text = (
+                    entry
+                    if prefix and match and not match.group(1)
+                    else number
+                )
+
+                # Keep what is_phone_no() reads as one number whole.  A plus
+                # further in could be the start of a second number.
+                if "+" not in number.lstrip("+( ") and is_phone_no(number):
+                    result.append(text)
+                    continue
+
+                # Spaces can sit inside one number, or between two.  Split
+                # them only when every part is a complete number.
+                numbers = complete_numbers(text)
+                if numbers:
+                    result += numbers
+                    continue
+
+                # Do our best with anything else
+                result_ = detect.findall(text)
                 if result_:
-                    result += result_
+                    # Numbers found together here may be cut short, so they
+                    # can not be trusted.  Dashes keep them as one entry, even
+                    # if what we return is parsed again.
+                    result += [
+                        "-".join(complete_numbers(match)) or match
+                        for match in result_
+                    ]
 
                 elif store_unparseable:
                     # Keep invalid values so callers can report them to the

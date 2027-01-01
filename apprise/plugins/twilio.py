@@ -59,6 +59,7 @@ from ..utils.json import requests_json_payload
 from ..utils.parse import (
     is_phone_no,
     parse_choice,
+    parse_list,
     parse_phone_no,
     validate_regex,
 )
@@ -66,8 +67,13 @@ from .base import NotifyBase
 
 # Twilio Mode Detection
 MODE_DETECT_RE = re.compile(
-    r"\s*((?P<mode>[^:]+)\s*:\s*)?(?P<phoneno>.+)$", re.I
+    r"\s*((?P<mode>[^:]+):\s*)?(?P<phoneno>.+)$",
+    # A phone number may hold a line break, just as it may hold a space
+    re.I | re.DOTALL,
 )
+
+# The spaces between a mode and its phone number (as in "w: 18005551234")
+MODE_GAP_RE = re.compile(r"(?<=[a-z]:)\s+", re.I)
 
 
 class TwilioNotificationMethod:
@@ -330,6 +336,17 @@ class NotifyTwilio(NotifyBase):
         # Parse our targets
         self.targets = []
 
+        # Phone numbers we can not notify, kept so url() writes them back
+        self.invalid_targets = []
+
+        # Join each mode to its phone number so it is never lost
+        targets = [
+            MODE_GAP_RE.sub("", target)
+            for target in parse_list(
+                targets, allow_whitespace=False, sort=False
+            )
+        ]
+
         for entry in parse_phone_no(targets, prefix=True):
             # Detect mode
             # w: (or whatsapp:) will trigger whatsapp message otherwise
@@ -348,6 +365,7 @@ class NotifyTwilio(NotifyBase):
                 self.logger.warning(
                     f"Dropped invalid phone # ({entry}) specified.",
                 )
+                self.invalid_targets.append(entry)
                 continue
 
             # We can't use WhatsApp using short-codes as our source or
@@ -361,6 +379,7 @@ class NotifyTwilio(NotifyBase):
                     " provided is a short-code or because notification"
                     " method is phone call.",
                 )
+                self.invalid_targets.append(entry)
                 continue
 
             # store valid phone number
@@ -377,9 +396,12 @@ class NotifyTwilio(NotifyBase):
     ) -> bool:
         """Perform Twilio Notification."""
 
-        if not self.targets and len(self.source) in (5, 6):
-            # Generate a warning since we're a short-code.  We need
-            # a number to message at minimum
+        # We only message ourselves when no phone numbers were given.
+        # If every number given was refused, there is nobody to notify
+        if not self.targets and (
+            self.invalid_targets or len(self.source) in (5, 6)
+        ):
+            # Generate a warning since we need a number to message at minimum
             self.logger.warning("There are no valid Twilio targets to notify.")
             return False
 
@@ -598,6 +620,12 @@ class NotifyTwilio(NotifyBase):
             targets=[
                 x[1] if x[0] is TwilioMessageMode.TEXT else f"w:{x[1]}"
                 for x in self.targets
+            ]
+            # Refused phone numbers are written back after the valid ones
+            + [
+                # They may hold anything, even text that is not valid
+                x.encode("utf-8", "replace").decode("utf-8")
+                for x in self.invalid_targets
             ],
             params=params,
             privacy=privacy,
@@ -654,9 +682,8 @@ class NotifyTwilio(NotifyBase):
         # Support the 'to' variable so that we can support targets this way too
         # The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += parse_phone_no(
-                results["qsd"]["to"], prefix=True
-            )
+            # Our phone numbers are found when the object is created
+            results["targets"].append(results["qsd"]["to"])
 
         # Notification method
         if "method" in results["qsd"] and len(results["qsd"]["method"]):
