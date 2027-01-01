@@ -63,6 +63,7 @@ from ..locale import Translatable, gettext_lazy as _
 from ..persistent_store import PersistentStore
 from ..url import URLBase
 from ..utils.format import (
+    HTML_BLANK_RE,
     HTML_ENTITY_MAXLEN,
     smart_split,
     text_chunk_end,
@@ -1715,11 +1716,13 @@ class NotifyBase(URLBase):
                 effective_body_maxlen,
                 body_format,
                 repair,
+                body_passthrough,
             )
             count = len(chunks)
 
             template = ""
-            if show_counter:
+            # A single message needs no counter
+            if show_counter and count > 1:
                 digits = len(str(count))
                 overflow_display_count_width = 4 + (digits * 2)
 
@@ -1764,7 +1767,12 @@ class NotifyBase(URLBase):
             # Remaining chunks: no title, use the full body_maxlen of the
             # service
             chunks = self._split_body(
-                body, first_maxlen, self.body_maxlen, body_format, repair
+                body,
+                first_maxlen,
+                self.body_maxlen,
+                body_format,
+                repair,
+                body_passthrough,
             )
             response = [
                 {"body": chunk_body, "title": title if idx == 0 else ""}
@@ -1780,6 +1788,7 @@ class NotifyBase(URLBase):
         limit: int,
         body_format: Optional[NotifyFormat],
         repair: bool,
+        body_passthrough: bool,
     ) -> list[str]:
         """Split ``body`` into trimmed pieces that are ready to send.
 
@@ -1787,6 +1796,7 @@ class NotifyBase(URLBase):
           others. The first piece is empty when it has no room.
         - ``repair`` closes a Markdown style that a cut divides. The style
           does not continue in the next piece.
+        - ``body_passthrough`` is set when no source format was declared.
         """
         in_bytes = self.maxlen_in_bytes
 
@@ -1795,12 +1805,43 @@ class NotifyBase(URLBase):
             # Leading spaces stay, since they may be indentation
             return text.lstrip("\r\n\x0b\x0c").rstrip()
 
-        if first_limit <= 0:
-            # No room for text yet; the other pieces carry all of it
-            return [
-                "",
-                *self._split_body(body, limit, limit, body_format, repair),
+        # The title is sent by itself when it leaves no room for text
+        title_only = first_limit <= 0
+
+        def drop_blank(texts: list[str]) -> list[str]:
+            """Drop the pieces that would arrive as an empty message."""
+            if title_only:
+                texts = ["", *texts]
+
+            # The first piece has less room when a title shares its message.
+            # It stays even if blank, since the next piece may be too long
+            # to carry the title instead.
+            keep = 1 if title_only or first_limit < limit else 0
+
+            # HTML also writes blanks as tags and entities. Content with no
+            # declared format may be showing them as text.
+            is_html = body_format == NotifyFormat.HTML and not body_passthrough
+            visible = [
+                text
+                for text in texts[keep:]
+                if text and not (is_html and HTML_BLANK_RE.fullmatch(text))
             ]
+
+            # Converting markup such as an HTML comment can leave nothing to
+            # show, so look at what the service would receive
+            if not body_passthrough:
+                visible = [
+                    text
+                    for text in visible
+                    if self.dialect_convert(text, body_format).strip()
+                ]
+
+            # There is always at least one piece to send
+            return texts[:keep] + visible or texts[:1]
+
+        if title_only:
+            # No room for text yet; the other pieces carry all of it
+            first_limit = limit
 
         if not repair:
             # Nothing is added to the text, so every cut fits as it is
@@ -1808,8 +1849,7 @@ class NotifyBase(URLBase):
             texts = smart_split(
                 body, limit, body_format, in_bytes, first_limit
             )
-            # A long run of whitespace can leave a piece with nothing in it
-            return [t for t in map(tidy, texts) if t] or [""]
+            return drop_blank([tidy(text) for text in texts])
 
         def cut(start: int, room: int) -> str:
             """Return the piece of ``body`` that begins at ``start``."""
@@ -1880,7 +1920,7 @@ class NotifyBase(URLBase):
             )
             start = end
 
-        return [piece for piece in pieces if piece] or [""]
+        return drop_blank(pieces)
 
     def _apply_dialect_overflow(
         self,
@@ -1925,6 +1965,10 @@ class NotifyBase(URLBase):
                 body_format,
                 self.maxlen_in_bytes,
             )
+            # Text that grew may be cut beside a long run of blanks. Send only
+            # the pieces with something to show, or the first if none have.
+            bodies = [body for body in bodies if body.strip()] or bodies[:1]
+
         elif overflow == OverflowMode.TRUNCATE:
             bodies = [
                 truncate_dialect_chunk(
