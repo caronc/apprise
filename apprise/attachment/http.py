@@ -30,6 +30,7 @@ from __future__ import annotations
 import contextlib
 from email.message import Message
 import os
+import re
 from tempfile import NamedTemporaryFile
 import time
 from typing import Any, Optional
@@ -41,6 +42,11 @@ from ..locale import gettext_lazy as _
 from ..utils.http import AppriseWatchdogUnavailable, TimedDownload
 from ..utils.parse import url_decode
 from .base import AttachBase
+
+# A plain type such as image/png, using only the characters RFC 6838 allows
+IS_MIMETYPE = re.compile(
+    r"[a-z0-9][a-z0-9!#$&^_.+-]{0,126}/[a-z0-9][a-z0-9!#$&^_.+-]{0,126}"
+)
 
 
 class AttachHTTP(AttachBase):
@@ -242,9 +248,23 @@ class AttachHTTP(AttachBase):
                         # Return False (signifying a failure)
                         return False
 
-                    # Detect config format based on mime if the format isn't
-                    # already enforced
-                    self.detected_mimetype = r.headers.get("Content-Type")
+                    # Keep only the type itself, so text/csv is read from
+                    # "text/csv; charset=utf-8".  Services expect it without
+                    # any parameters.
+                    content_type = (
+                        (r.headers.get("Content-Type") or "")
+                        .partition(";")[0]
+                        .strip()
+                        .lower()
+                    )
+
+                    # An empty or malformed type is treated as none given,
+                    # and is worked out from the filename.
+                    self.detected_mimetype = (
+                        content_type
+                        if IS_MIMETYPE.fullmatch(content_type)
+                        else None
+                    )
 
                     # Parse the header the standard way so a quoted name
                     # may hold an apostrophe and trailing parameters

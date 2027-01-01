@@ -275,13 +275,17 @@ class AttachBase(URLBase):
             if not self.detected_mimetype:
                 # guess_type() returns: (type, encoding) and sets type to None
                 # if it can't otherwise determine it.
-                with contextlib.suppress(TypeError):
-                    # Directly reference _name and detected_name to prevent
-                    # recursion loop (as self.name calls this function)
-                    self.detected_mimetype, _ = mimetypes.guess_type(
-                        self._name if self._name else self.detected_name,
-                        strict=self.strict,
-                    )
+                #
+                # Directly reference _name and detected_name to prevent
+                # recursion loop (as self.name calls this function)
+                name = self._name or self.detected_name or ""
+
+                # The leading ./ keeps a name that looks like a URL (such
+                # as data:a/b/c, or //[x.png) from being read as one
+                self.detected_mimetype, _ = mimetypes.guess_type(
+                    f"./{name}",
+                    strict=self.strict,
+                )
 
             # Return our mime type
             return (
