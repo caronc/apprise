@@ -100,7 +100,7 @@ class AppriseConfig:
         A local file may only be included from a folder the asset's
         ``allow_path`` allows, whether the configuration naming it is local
         or read from the web.  ``insecure_includes`` is deprecated and
-        only used when ``allow_path`` is not set.
+        ignored when ``allow_path`` or ``reject_path`` is set.
 
         See https://appriseit.com/getting-started/configuration/ for the
         configuration syntax and include examples.

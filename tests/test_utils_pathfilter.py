@@ -497,6 +497,14 @@ def test_asset_path_settings(folders):
     assert AppriseAsset(reject_path=".git").path_filter.allow_rules == (None,)
 
     assert AppriseAsset(allow_path="").path_filter.allow_rules == ()
+
+    # Clearing the only list set is the same as never setting one
+    asset = AppriseAsset(reject_path=".git").copy(reject_path="")
+    assert asset.path_filter is AppriseAsset().path_filter
+
+    # An allow list is kept
+    asset = AppriseAsset(allow_path="/srv", reject_path=".git")
+    assert asset.copy(reject_path="").path_filter.allow_list == "/srv"
     assert AppriseAsset(allow_path="").path_filter.resolve(outside) is None
 
     # The same rules are parsed once and shared
@@ -673,7 +681,12 @@ def test_path_checks_read_a_path_as_it_is_opened(folders, monkeypatch):
         # Characters no path or user name can hold
         "/srv/a\x00b",
         "~\x00/a",
-        "/srv/\ud800",
+        pytest.param(
+            "/srv/\ud800",
+            marks=pytest.mark.skipif(
+                sys.platform == "win32", reason="Valid in a Windows name"
+            ),
+        ),
     ),
 )
 def test_unusable_paths_are_refused(path):
@@ -786,6 +799,23 @@ def test_windows_paths(windows_paths, path, allowed):
     """Windows drives, cases, streams and shares follow the rules."""
     pf = ApprisePathFilter(r"C:\Apprise", r".git, C:\Apprise\Secret")
     assert (pf.resolve(path) is not None) is allowed
+
+
+def test_windows_paths_with_spaces(windows_paths):
+    """Spaces in Windows folders and shares are kept in both lists."""
+    pf = ApprisePathFilter(
+        r"C:\Program Files\My App D:/My Data, \\Server\My Share",
+        r"C:\Program Files\My App\Top Secret, private keys",
+    )
+    assert pf.resolve(r"C:\Program Files\My App\a b.txt")
+    assert pf.resolve("c:/program files/my app/a.txt")
+    assert pf.resolve(r"D:\My Data\a.txt")
+    assert pf.resolve(r"\\server\my share\a b.txt")
+    assert pf.resolve(r"C:\Program Files\My App2\a.txt") is None
+    assert pf.resolve(r"C:\Program Files\a.txt") is None
+    assert pf.resolve(r"C:\Program Files\My App\Top Secret\a.txt") is None
+    assert pf.resolve(r"D:\My Data\Private Keys\a.txt") is None
+    assert pf.resolve(r"\\server\my other\a.txt") is None
 
 
 def test_windows_any_path_skips_network_shares(windows_paths):

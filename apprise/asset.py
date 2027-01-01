@@ -495,6 +495,14 @@ class AppriseAsset:
                     reject if isinstance(reject, str) else tuple(reject),
                 )
 
+                # A reject list with no rules is the same as not set
+                if (
+                    allow_path is None
+                    and allow == ANY_PATH
+                    and not self._path_filter.deny_rules
+                ):
+                    self._path_filter = AppriseAsset._path_filter
+
             except (AttributeError, TypeError):
                 raise AppriseImproperlyConfigured(
                     "AppriseAsset allow_path and reject_path must be a string"

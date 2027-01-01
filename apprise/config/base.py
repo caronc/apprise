@@ -58,7 +58,6 @@ from ..utils.parse import (
     parse_paths,
     parse_urls,
 )
-from ..utils.pathfilter import ANY_PATH
 from ..utils.template import (
     TemplatePlaceholderMap,
     TemplateSchema,
@@ -280,15 +279,13 @@ class ConfigBase(URLBase):
 
         # Deprecated: remove along with the AppriseConfig() one
         # When off, only a local file may include local files, unless the
-        # caller set allow_path
-        include_asset = asset
-        if (
+        # asset was given an allow_path or reject_path
+        refuse_files = (
             self.insecure_includes is not None
             and not parse_bool(self.insecure_includes)
             and "file" not in self.schemas()
-            and asset.path_filter.allow_list == ANY_PATH
-        ):
-            include_asset = asset.copy(allow_path="")
+            and asset.path_filter is AppriseAsset._path_filter
+        )
 
         # Configuration files were detected; recursively populate them
         # If we have been configured to do so
@@ -340,7 +337,11 @@ class ConfigBase(URLBase):
                 # An included local file must also sit inside the program's
                 # allowed folders
                 if schema == "file":
-                    real_path = include_asset.accepted_path(results["path"])
+                    real_path = (
+                        None
+                        if refuse_files
+                        else asset.accepted_path(results["path"])
+                    )
                     if real_path is None:
                         ConfigBase.logger.warning(
                             "Include was refused by the local path rules: %s",

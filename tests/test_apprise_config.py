@@ -1636,84 +1636,95 @@ def test_config_path_rules_limit_url_files(tmpdir):
     assert len(config.services()) == 0
 
 
-def test_config_insecure_includes_without_allow_path(tmpdir):
-    """insecure_includes only decides when allow_path is not set.
+@pytest.mark.parametrize(
+    "flag, paths, web_loads, file_loads",
+    (
+        # Left out or on, any file may be included
+        (None, {}, 1, 1),
+        (True, {}, 1, 1),
+        ("yes", {}, 1, 1),
+        # Off, only a local file may include another
+        (False, {}, 0, 1),
+        ("no", {}, 0, 1),
+        # An empty reject list is the same as not set
+        (False, {"reject_path": ""}, 0, 1),
+        (False, {"reject_path": []}, 0, 1),
+        (False, {"reject_path": " , "}, 0, 1),
+        (False, {"reject_path": [" "]}, 0, 1),
+        # Once either path list is set, the flag changes nothing
+        (None, {"allow_path": ""}, 0, 0),
+        (True, {"allow_path": ""}, 0, 0),
+        (False, {"allow_path": ""}, 0, 0),
+        (False, {"allow_path": "*"}, 1, 1),
+        (False, {"reject_path": ".git"}, 1, 1),
+        (True, {"reject_path": "child.txt"}, 0, 0),
+    ),
+)
+def test_config_insecure_includes(tmpdir, flag, paths, web_loads, file_loads):
+    """insecure_includes only decides when no path list is set.
 
-    - Off, web and in-memory configuration can not include a local file
-    - On, or left out, it can
-    - A local file can always include another
     - Each use gives its deprecation notice once
     """
     child = tmpdir.join("child.txt")
     child.write("json://localhost")
-    parent = tmpdir.join("parent.txt")
-    parent.write(f"include {child}")
-    web = "http://localhost/apprise?format=text"
-    to_web = tmpdir.join("to_web.txt")
-    to_web.write(f"include {web}")
     include = f"include {child}"
+    web = "http://localhost/apprise?format=text"
 
-    def on_source(source, args, flag):
-        config = AppriseConfig(**args)
-        assert config.add(source, **flag) is True
-        return config
+    # Files that include the child, and the web configuration
+    local = tmpdir.join("file.txt")
+    local.write(include)
+    nested = tmpdir.join("nested.txt")
+    nested.write(f"include {web}")
 
-    def on_content(source, args, flag):
-        config = AppriseConfig(**args)
-        assert config.add_config(source, format="text", **flag) is True
-        return config
-
-    def loaded(value, allow_path=None):
-        """Count what each way of setting the flag loads."""
-        args = {"asset": AppriseAsset(allow_path=allow_path), "recursion": 2}
-        flag = {} if value is None else {"insecure_includes": value}
-        counts = {"web": set(), "memory": set(), "file": set()}
-        for kind, source, create in (
-            *(
-                (kind, source, create)
-                for kind, source in (
-                    ("web", web),
-                    ("web", str(to_web)),
-                    ("file", str(parent)),
-                )
-                for create in (
-                    lambda s, a, f: AppriseConfig(s, **a, **f),
-                    lambda s, a, f: AppriseConfig.instantiate(s, **a, **f),
-                    on_source,
-                )
-            ),
-            ("memory", include, on_content),
-            (
-                "memory",
-                include,
-                lambda s, a, f: ConfigMemory(s, format="text", **a, **f),
-            ),
-        ):
-            with (
-                LogCapture(level=logging.DEPRECATE) as stream,
-                mock.patch.object(ConfigHTTP, "read", return_value=include),
-            ):
-                counts[kind].add(len(create(source, args, flag).services()))
-                notices = stream.getvalue().count("is deprecated")
-            assert notices == len(flag)
-        return counts
-
-    everything = {"web": {1}, "memory": {1}, "file": {1}}
-    nothing = {"web": {0}, "memory": {0}, "file": {0}}
+    args = {"asset": AppriseAsset(**paths), "recursion": 2}
+    flags = {} if flag is None else {"insecure_includes": flag}
 
     # Remove the global test-suite log suppression for this check
     logging.disable(logging.NOTSET)
     try:
-        for value in (None, True, "yes"):
-            assert loaded(value) == everything
+        for source, expected in (
+            (web, web_loads),
+            (str(nested), web_loads),
+            (str(local), file_loads),
+            # In-memory content
+            (None, web_loads),
+        ):
+            for create in ("manager", "source", "plugin"):
+                with (
+                    LogCapture(level=logging.DEPRECATE) as stream,
+                    mock.patch.object(
+                        ConfigHTTP, "read", return_value=include
+                    ),
+                ):
+                    if create == "plugin":
+                        config = (
+                            AppriseConfig.instantiate(source, **args, **flags)
+                            if source
+                            else ConfigMemory(
+                                include, format="text", **args, **flags
+                            )
+                        )
 
-        for value in (False, "no"):
-            assert loaded(value) == {"web": {0}, "memory": {0}, "file": {1}}
+                    else:
+                        # Set on the manager, or on the one source
+                        on_manager = create == "manager"
+                        config = AppriseConfig(
+                            **args, **(flags if on_manager else {})
+                        )
+                        options = {} if on_manager else flags
+                        assert (
+                            config.add(source, **options)
+                            if source
+                            else config.add_config(
+                                include, format="text", **options
+                            )
+                        )
 
-        # allow_path decides whatever the flag says
-        for value in (None, True, False):
-            assert loaded(value, str(tmpdir)) == everything
-            assert loaded(value, "") == nothing
+                    loaded = len(config.services())
+                    notices = stream.getvalue().count("is deprecated")
+
+                assert loaded == expected, (source, create)
+                assert notices == len(flags), (source, create)
 
     finally:
         # Restore log suppression for the remainder of the test suite
