@@ -7068,8 +7068,10 @@ def test_plugin_email_long_headers():
         # Plain text with no space to wrap at
         "x" * 1200,
         "see https://example.com/" + "z" * 1200 + " now",
-        # Plain text whose whitespace keeps Header from folding within 998
+        # Plain text with a long run of spaces or tabs, which never wraps
         " " * 1000,
+        # Only too long once the header name is counted
+        " " * 995,
         "hello" + " " * 1000 + "world",
         " " * 500 + "a" * 600,
         "a" * 600 + " " * 400,
@@ -7097,9 +7099,11 @@ def test_plugin_email_encoded_header_width(text):
 
     message = message_from_string(entries[0].body)
     assert str(make_header(decode_header(message["X-Custom"]))) == text
-    assert str(make_header(decode_header(message["Subject"]))) == (
-        " ".join(text.split())
-    )
+
+    # Only the words are compared, as a subject does not keep runs of spaces
+    # and older versions of Python leave the line breaks from wrapping in it
+    subject = str(make_header(decode_header(message["Subject"])))
+    assert subject.split() == text.split()
 
 
 def test_plugin_email_plain_subject_not_encoded():

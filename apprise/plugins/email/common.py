@@ -154,12 +154,11 @@ def email_header(
 
     # The name is passed so its length counts towards the first line
     header = Header(value, charset, header_name=name)
-    if not charset and len(f"{name}: ") + len(value) > MAX_LINE_LENGTH:
-        lines = header.encode(maxlinelen=HEADER_WIDTH).splitlines()
-        if any(
-            (len(f"{name}: ") if i == 0 else 0) + len(line) > MAX_LINE_LENGTH
-            for i, line in enumerate(lines)
-        ):
+    if not charset and len(f"{name}: {value}") > MAX_LINE_LENGTH:
+        # Wrap it the way it will be sent, to see if every line fits
+        wrapped = f"{name}: {header.encode(maxlinelen=HEADER_WIDTH)}"
+        if max(len(line) for line in wrapped.splitlines()) > MAX_LINE_LENGTH:
+            # A line is still too long, so encode the text instead
             header = Header(value, "utf-8", header_name=name)
 
     return header
