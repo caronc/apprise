@@ -236,26 +236,42 @@ class HTMLConverter(HTMLParser):
                 else self.WS_TRIM.sub(" ", data)
             )
 
-            # A marker already ends in the space its text needs.
-            if self._marker_is_pending() and not self._pre_depth:
+            # Spaces before the first text of a list item or quote only come
+            # from how the HTML is laid out.
+            if self.marker_is_pending() and not self._pre_depth:
                 content = content.lstrip()
                 if not content:
+                    # Keep waiting for the text that belongs to the marker.
                     return
 
             # Preserve the normalized fragment for final assembly.
             self._result.append(content)
 
-    def _marker_is_pending(self):
+    def marker_is_pending(self) -> bool:
         """Return whether a bullet or quote marker still awaits its text."""
 
+        # The marker is the last item until something is written after it.
         return bool(self._result) and isinstance(self._result[-1], _Marker)
 
-    def _end_line(self, tag):
+    def end_line(self, tag: str) -> None:
         """Add the line boundary of a block element."""
 
         # The first block of a list item or quote shares its marker's line.
         # Text inside <pre> starts on its own line to keep its columns.
-        if tag in ("li", "pre") or not self._marker_is_pending():
+        if tag in ("li", "pre") or not self.marker_is_pending():
+            self._result.append(self.BLOCK_END)
+
+    def end_text(self) -> None:
+        """End the current line if anything is written on it."""
+
+        # Spaces alone only come from how the HTML is laid out, so look at
+        # what is in front of them.
+        recent = [
+            item
+            for item in self._result[-2:]
+            if item == self.BLOCK_END or item.strip()
+        ]
+        if recent and recent[-1] != self.BLOCK_END:
             self._result.append(self.BLOCK_END)
 
     def handle_starttag(self, tag, attrs):
@@ -274,7 +290,7 @@ class HTMLConverter(HTMLParser):
 
         # Start block elements on a fresh output line.
         if tag in self.BLOCK_TAGS:
-            self._end_line(tag)
+            self.end_line(tag)
 
         # Prefix each list item with a plain-text bullet.
         if tag == "li":
@@ -294,6 +310,10 @@ class HTMLConverter(HTMLParser):
 
         # Mark the start of quoted plain text.
         elif tag == "blockquote":
+            # A quote starts on its own line, unless a marker is there already.
+            if not self.marker_is_pending():
+                self.end_text()
+
             self._result.append(_QuoteMarker(" >"))
 
     def handle_endtag(self, tag):
@@ -312,11 +332,11 @@ class HTMLConverter(HTMLParser):
 
         # Close block elements with a line boundary.
         if tag in self.BLOCK_TAGS:
-            self._end_line(tag)
+            self.end_line(tag)
 
-        # The marker of an empty quote does not wait for the text after it.
-        elif tag == "blockquote" and self._marker_is_pending():
-            self._result.append(self.BLOCK_END)
+        # Text after a quote or list is not part of it, even if it was empty.
+        elif tag in ("blockquote", "ul", "ol"):
+            self.end_text()
 
 
 class HTMLMarkdownConverter(HTMLConverter):

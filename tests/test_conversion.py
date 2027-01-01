@@ -327,6 +327,31 @@ def test_conversion_html_to_text_marker_line():
     )
     assert to_text("<blockquote></blockquote><p>End</p>") == ">\nEnd"
 
+    # The closing </li> is optional in HTML
+    for tag in ("ul", "ol"):
+        assert to_text(f"<{tag}><li>a<li></{tag}><p>End</p>") == "- a\n-\nEnd"
+        assert to_text(f"<{tag}><li></{tag}>End") == "-\nEnd"
+
+    # A quote does not join the text on either side of it
+    for quote in ("Hi", "<p>Hi</p>", "\n  <p>Hi</p>\n", "<b>Hi</b>\n"):
+        assert (
+            to_text(f"Ann wrote:<blockquote>{quote}</blockquote>I agree")
+            == "Ann wrote:\n>Hi\nI agree"
+        )
+
+    # Line breaks between the tags add no more than one blank line
+    assert (
+        to_text(
+            "<p>Ann wrote:</p>\n<blockquote>\n<p>Hi</p>\n</blockquote>\n"
+            "<ul>\n<li>a</li>\n</ul>\n<p>End</p>"
+        )
+        == "Ann wrote:\n>Hi\n\n- a\n\nEnd"
+    )
+
+    # Markers that follow each other share one line
+    nested = "<blockquote><blockquote><p>Hi</p></blockquote></blockquote>"
+    assert to_text(nested) == "> >Hi"
+
     # Preformatted text keeps its own line
     assert (
         to_text(
