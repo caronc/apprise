@@ -2728,3 +2728,59 @@ msgstr "MUC のニックネーム"
 #: apprise/plugins/xmpp/base.py:176
 msgid "SCRAM-PLUS Channel Binding"
 msgstr "SCRAM-PLUS のチャネルバインディング"
+
+#: apprise/plugins/notifyme.py
+msgid "Server URL"
+msgstr "サーバーURL"
+
+#: apprise/plugins/notifyme.py
+msgid "Subgroup"
+msgstr "サブグループ"
+
+#: apprise/plugins/notifyme.py
+msgid "Big Text"
+msgstr "大きなテキスト"
+
+#: apprise/plugins/notifyme.py
+msgid "Small Icon"
+msgstr "小アイコン"
+
+#: apprise/plugins/notifyme.py
+msgid "Large Icon"
+msgstr "大アイコン"
+
+#: apprise/plugins/notifyme.py
+msgid "Small To Large"
+msgstr "大アイコンに小アイコンを表示"
+
+#: apprise/plugins/notifyme.py
+msgid "Encrypt Title and Body"
+msgstr "タイトルと本文を暗号化"
+
+#: apprise/plugins/notifyme.py
+msgid "Initialization Vector"
+msgstr "初期化ベクトル"
+
+#: apprise/plugins/notifyme.py
+msgid "Invisible"
+msgstr "非表示"
+
+#: apprise/plugins/notifyme.py
+msgid "Action Type"
+msgstr "アクション種別"
+
+#: apprise/plugins/notifyme.py
+msgid "Record"
+msgstr "記録"
+
+#: apprise/plugins/notifyme.py
+msgid "Markdown Detail"
+msgstr "Markdown 詳細"
+
+#: apprise/plugins/notifyme.py
+msgid "Urgent"
+msgstr "緊急"
+
+#: apprise/plugins/notifyme.py
+msgid "Buttons (JSON)"
+msgstr "ボタン (JSON)"

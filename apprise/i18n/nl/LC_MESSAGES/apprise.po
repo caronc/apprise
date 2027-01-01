@@ -2725,3 +2725,59 @@ msgstr "MUC-bijnaam"
 #: apprise/plugins/xmpp/base.py:176
 msgid "SCRAM-PLUS Channel Binding"
 msgstr "SCRAM-PLUS-kanaalbinding"
+
+#: apprise/plugins/notifyme.py
+msgid "Server URL"
+msgstr "Server-URL"
+
+#: apprise/plugins/notifyme.py
+msgid "Subgroup"
+msgstr "Subgroep"
+
+#: apprise/plugins/notifyme.py
+msgid "Big Text"
+msgstr "Grote tekst"
+
+#: apprise/plugins/notifyme.py
+msgid "Small Icon"
+msgstr "Klein pictogram"
+
+#: apprise/plugins/notifyme.py
+msgid "Large Icon"
+msgstr "Groot pictogram"
+
+#: apprise/plugins/notifyme.py
+msgid "Small To Large"
+msgstr "Klein pictogram in grote"
+
+#: apprise/plugins/notifyme.py
+msgid "Encrypt Title and Body"
+msgstr "Titel en inhoud versleutelen"
+
+#: apprise/plugins/notifyme.py
+msgid "Initialization Vector"
+msgstr "Initialisatievector"
+
+#: apprise/plugins/notifyme.py
+msgid "Invisible"
+msgstr "Onzichtbaar"
+
+#: apprise/plugins/notifyme.py
+msgid "Action Type"
+msgstr "Actietype"
+
+#: apprise/plugins/notifyme.py
+msgid "Record"
+msgstr "Opname"
+
+#: apprise/plugins/notifyme.py
+msgid "Markdown Detail"
+msgstr "Markdown-details"
+
+#: apprise/plugins/notifyme.py
+msgid "Urgent"
+msgstr "Urgent"
+
+#: apprise/plugins/notifyme.py
+msgid "Buttons (JSON)"
+msgstr "Knoppen (JSON)"

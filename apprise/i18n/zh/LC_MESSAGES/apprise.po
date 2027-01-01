@@ -2725,3 +2725,59 @@ msgstr "MUC 昵称"
 #: apprise/plugins/xmpp/base.py:176
 msgid "SCRAM-PLUS Channel Binding"
 msgstr "SCRAM-PLUS 通道绑定"
+
+#: apprise/plugins/notifyme.py
+msgid "Server URL"
+msgstr "服务器地址"
+
+#: apprise/plugins/notifyme.py
+msgid "Subgroup"
+msgstr "二级分组"
+
+#: apprise/plugins/notifyme.py
+msgid "Big Text"
+msgstr "大文本"
+
+#: apprise/plugins/notifyme.py
+msgid "Small Icon"
+msgstr "小图标"
+
+#: apprise/plugins/notifyme.py
+msgid "Large Icon"
+msgstr "大图标"
+
+#: apprise/plugins/notifyme.py
+msgid "Small To Large"
+msgstr "小图标显示在大图标处"
+
+#: apprise/plugins/notifyme.py
+msgid "Encrypt Title and Body"
+msgstr "加密标题和正文"
+
+#: apprise/plugins/notifyme.py
+msgid "Initialization Vector"
+msgstr "初始化向量"
+
+#: apprise/plugins/notifyme.py
+msgid "Invisible"
+msgstr "不可见"
+
+#: apprise/plugins/notifyme.py
+msgid "Action Type"
+msgstr "动作类型"
+
+#: apprise/plugins/notifyme.py
+msgid "Record"
+msgstr "消息记录"
+
+#: apprise/plugins/notifyme.py
+msgid "Markdown Detail"
+msgstr "Markdown 详情"
+
+#: apprise/plugins/notifyme.py
+msgid "Urgent"
+msgstr "紧急"
+
+#: apprise/plugins/notifyme.py
+msgid "Buttons (JSON)"
+msgstr "按钮（JSON）"

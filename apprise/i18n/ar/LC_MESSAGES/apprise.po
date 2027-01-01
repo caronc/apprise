@@ -2725,3 +2725,59 @@ msgstr "الاسم المستعار في MUC"
 #: apprise/plugins/xmpp/base.py:176
 msgid "SCRAM-PLUS Channel Binding"
 msgstr "ربط قناة SCRAM-PLUS"
+
+#: apprise/plugins/notifyme.py
+msgid "Server URL"
+msgstr "رابط الخادم"
+
+#: apprise/plugins/notifyme.py
+msgid "Subgroup"
+msgstr "مجموعة فرعية"
+
+#: apprise/plugins/notifyme.py
+msgid "Big Text"
+msgstr "نص كبير"
+
+#: apprise/plugins/notifyme.py
+msgid "Small Icon"
+msgstr "أيقونة صغيرة"
+
+#: apprise/plugins/notifyme.py
+msgid "Large Icon"
+msgstr "أيقونة كبيرة"
+
+#: apprise/plugins/notifyme.py
+msgid "Small To Large"
+msgstr "أيقونة صغيرة داخل الكبيرة"
+
+#: apprise/plugins/notifyme.py
+msgid "Encrypt Title and Body"
+msgstr "تشفير العنوان والمحتوى"
+
+#: apprise/plugins/notifyme.py
+msgid "Initialization Vector"
+msgstr "متجه التهيئة"
+
+#: apprise/plugins/notifyme.py
+msgid "Invisible"
+msgstr "غير مرئي"
+
+#: apprise/plugins/notifyme.py
+msgid "Action Type"
+msgstr "نوع الإجراء"
+
+#: apprise/plugins/notifyme.py
+msgid "Record"
+msgstr "السجل"
+
+#: apprise/plugins/notifyme.py
+msgid "Markdown Detail"
+msgstr "تفاصيل Markdown"
+
+#: apprise/plugins/notifyme.py
+msgid "Urgent"
+msgstr "عاجل"
+
+#: apprise/plugins/notifyme.py
+msgid "Buttons (JSON)"
+msgstr "الأزرار (JSON)"

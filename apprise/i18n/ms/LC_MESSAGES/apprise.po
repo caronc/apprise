@@ -2726,3 +2726,59 @@ msgstr "Nama panggilan MUC"
 #: apprise/plugins/xmpp/base.py:176
 msgid "SCRAM-PLUS Channel Binding"
 msgstr "Pengikatan saluran SCRAM-PLUS"
+
+#: apprise/plugins/notifyme.py
+msgid "Server URL"
+msgstr "URL Pelayan"
+
+#: apprise/plugins/notifyme.py
+msgid "Subgroup"
+msgstr "Kumpulan Kecil"
+
+#: apprise/plugins/notifyme.py
+msgid "Big Text"
+msgstr "Teks Besar"
+
+#: apprise/plugins/notifyme.py
+msgid "Small Icon"
+msgstr "Ikon Kecil"
+
+#: apprise/plugins/notifyme.py
+msgid "Large Icon"
+msgstr "Ikon Besar"
+
+#: apprise/plugins/notifyme.py
+msgid "Small To Large"
+msgstr "Ikon Kecil pada Ikon Besar"
+
+#: apprise/plugins/notifyme.py
+msgid "Encrypt Title and Body"
+msgstr "Sulitkan Tajuk dan Kandungan"
+
+#: apprise/plugins/notifyme.py
+msgid "Initialization Vector"
+msgstr "Vektor Permulaan"
+
+#: apprise/plugins/notifyme.py
+msgid "Invisible"
+msgstr "Tidak Kelihatan"
+
+#: apprise/plugins/notifyme.py
+msgid "Action Type"
+msgstr "Jenis Tindakan"
+
+#: apprise/plugins/notifyme.py
+msgid "Record"
+msgstr "Rekod"
+
+#: apprise/plugins/notifyme.py
+msgid "Markdown Detail"
+msgstr "Butiran Markdown"
+
+#: apprise/plugins/notifyme.py
+msgid "Urgent"
+msgstr "Segera"
+
+#: apprise/plugins/notifyme.py
+msgid "Buttons (JSON)"
+msgstr "Butang (JSON)"
