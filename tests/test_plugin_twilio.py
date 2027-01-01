@@ -577,3 +577,39 @@ def test_plugin_twilio_call_twiml_not_split(mock_post, overflow):
     assert aobj.notify(body=twiml, title="t" * 250, body_format="text")
     assert mock_post.call_count == 1
     assert mock_post.call_args[1]["data"]["Twiml"] == twiml
+
+
+@pytest.mark.parametrize("targets", ["", "/123", "/w:15559876543"])
+@mock.patch("requests.post")
+def test_plugin_twilio_call_without_target(mock_post, targets):
+    """A call with nobody to phone is reported as a failure."""
+    url = "twilio://AC{}:{}@15551233456{}".format("a" * 32, "b" * 32, targets)
+    obj = Apprise.instantiate(f"{url}?method=call")
+    assert isinstance(obj, NotifyTwilio)
+    assert obj.notify(body="body") is False
+    assert mock_post.call_count == 0
+
+
+@pytest.mark.parametrize(
+    ("path", "to"),
+    [
+        # A message without a target still goes to our own phone
+        ("?method=sms", "+15551233456"),
+        # A call to a target is made as before
+        ("/15559876543?method=call", "+15559876543"),
+    ],
+)
+@mock.patch("requests.post")
+def test_plugin_twilio_target_by_method(mock_post, path, to):
+    """Only messages fall back to our own phone."""
+    mock_post.return_value = mock.Mock(
+        status_code=requests.codes.created, content=b"{}"
+    )
+
+    obj = Apprise.instantiate(
+        "twilio://AC{}:{}@15551233456{}".format("a" * 32, "b" * 32, path)
+    )
+    assert isinstance(obj, NotifyTwilio)
+    assert obj.notify(body="body") is True
+    assert mock_post.call_count == 1
+    assert mock_post.call_args[1]["data"]["To"] == to

@@ -377,9 +377,12 @@ class NotifyTwilio(NotifyBase):
     ) -> bool:
         """Perform Twilio Notification."""
 
-        if not self.targets and len(self.source) in (5, 6):
-            # Generate a warning since we're a short-code.  We need
-            # a number to message at minimum
+        if not self.targets and (
+            len(self.source) in (5, 6)
+            or self.method == TwilioNotificationMethod.CALL
+        ):
+            # Generate a warning since we can not message a short-code or
+            # call our own phone.  We need a number to notify at minimum
             self.logger.warning("There are no valid Twilio targets to notify.")
             return False
 
@@ -429,8 +432,8 @@ class NotifyTwilio(NotifyBase):
         # Set up our authentication. Prefer the API Key if provided.
         auth = (self.apikey or self.account_sid, self.auth_token)
 
-        if len(targets) == 0 and self.method != TwilioNotificationMethod.CALL:
-            # No sources specified, use our own phone only with messages
+        if len(targets) == 0:
+            # No targets specified, message our own phone
             targets.append((self.default_mode, self.source))
 
         while len(targets):
