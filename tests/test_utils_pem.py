@@ -26,6 +26,7 @@
 # POSSIBILITY OF SUCH DAMAGE.
 
 import base64
+import json
 import logging
 import os
 from unittest import mock
@@ -589,6 +590,133 @@ def test_utils_pem_without_cryptography(tmpdir):
 
     with pytest.raises(utils.pem.ApprisePEMException):
         pem_c.decrypt("abcd==")
+
+
+@pytest.mark.skipif(not PEM_SUPPORT, reason="Requires cryptography")
+def test_utils_pem_decrypt_corrupt(tmpdir):
+    """A corrupt payload decrypts to None instead of raising."""
+    pem_c = utils.pem.ApprisePEMController(path=str(tmpdir))
+    assert pem_c.keygen()
+
+    # A payload that decrypts, used as the base of each corrupt one
+    content = pem_c.encrypt("message")
+    assert pem_c.decrypt(content) == "message"
+    raw = base64.b64decode(content)
+    payload = json.loads(raw)
+
+    def decrypt_fields(fields):
+        # Pack the fields the way encrypt() does, then decrypt them
+        return pem_c.decrypt(base64.b64encode(json.dumps(fields).encode()))
+
+    # The helper itself builds a payload that decrypts
+    assert decrypt_fields(payload) == "message"
+
+    # Text that can not be written as UTF-8
+    assert pem_c.decrypt("\ud800") is None
+
+    # The payload as a whole can not be read
+    for entry in (
+        # Empty
+        b"",
+        # Cut short
+        raw[:-20],
+        # Not JSON
+        b"plain text",
+        # Not UTF-8
+        b"\xff\xfe",
+        # Nested too deeply
+        b"[" * 200000,
+        # Not a dictionary
+        b"null",
+        b"5",
+        b'"text"',
+        b'["not", "a", "dict"]',
+    ):
+        assert pem_c.decrypt(base64.b64encode(entry)) is None, entry[:20]
+
+    for field in payload:
+        # The field is missing
+        entry = {k: v for k, v in payload.items() if k != field}
+        assert decrypt_fields(entry) is None, field
+
+        # The field is not text, not base64, empty, or the wrong length
+        for value in (None, 123, [], {}, "a", "\u00e9", "", "AA", "A" * 400):
+            entry = {**payload, field: value}
+            assert decrypt_fields(entry) is None, (field, value)
+
+
+@pytest.mark.skipif(not PEM_SUPPORT, reason="Requires cryptography")
+def test_utils_pem_decrypt_not_text(tmpdir):
+    """Encrypted bytes that are not UTF-8 text decrypt to None."""
+    pem_c = utils.pem.ApprisePEMController(path=str(tmpdir))
+    assert pem_c.keygen()
+
+    assert pem_c.decrypt(pem_c.encrypt("\u00e9".encode())) == "\u00e9"
+    assert pem_c.decrypt(pem_c.encrypt(b"\xff\xfe")) is None
+
+
+@pytest.mark.skipif(not PEM_SUPPORT, reason="Requires cryptography")
+def test_utils_pem_decrypt_wrong_key_type(tmpdir):
+    """A private key that is not P-256 decrypts to None."""
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import ec, rsa
+
+    pem_c = utils.pem.ApprisePEMController(path=str(tmpdir))
+    assert pem_c.keygen()
+    content = pem_c.encrypt("message")
+
+    for name, key in (
+        ("p384", ec.generate_private_key(ec.SECP384R1())),
+        ("rsa", rsa.generate_private_key(65537, 2048)),
+    ):
+        # Given directly
+        assert pem_c.decrypt(content, private_key=key) is None, name
+
+        # Loaded from a file
+        keyfile = tmpdir.join(f"{name}.pem")
+        keyfile.write_binary(
+            key.private_bytes(
+                serialization.Encoding.PEM,
+                serialization.PrivateFormat.PKCS8,
+                serialization.NoEncryption(),
+            )
+        )
+        other = utils.pem.ApprisePEMController(
+            path=None, prv_keyfile=str(keyfile)
+        )
+        assert other.private_key() is not None, name
+        assert other.decrypt(content) is None, name
+
+
+@pytest.mark.skipif(not PEM_SUPPORT, reason="Requires cryptography")
+def test_utils_pem_unsupported_key(tmpdir):
+    """A key that cryptography does not support fails to load."""
+    from cryptography.exceptions import UnsupportedAlgorithm
+
+    pem_c = utils.pem.ApprisePEMController(path=str(tmpdir))
+    assert pem_c.keygen()
+    private_key = str(tmpdir.join("private_key.pem"))
+    public_key = str(tmpdir.join("public_key.pem"))
+
+    # Both files load on their own
+    assert pem_c.load_private_key(private_key) is True
+    assert pem_c.load_public_key(public_key) is True
+
+    with mock.patch.object(
+        utils.pem.serialization,
+        "load_pem_private_key",
+        side_effect=UnsupportedAlgorithm("unsupported"),
+    ) as mock_load:
+        assert pem_c.load_private_key(private_key) is False
+        mock_load.assert_called_once()
+
+    with mock.patch.object(
+        utils.pem.serialization,
+        "load_pem_public_key",
+        side_effect=UnsupportedAlgorithm("unsupported"),
+    ) as mock_load:
+        assert pem_c.load_public_key(public_key) is False
+        mock_load.assert_called_once()
 
 
 @pytest.mark.skipif(not PEM_SUPPORT, reason="Requires cryptography")
