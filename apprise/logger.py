@@ -953,7 +953,7 @@ class LogCapture:
                 os.utime(self.__path, None)
 
             # Update our buffer pointer
-            self.__buffer_ptr = open(self.__path)
+            self.__buffer_ptr = open(self.__path, encoding="utf-8")
 
         # Add our handler
         self.__logger.addHandler(self.__handler)
