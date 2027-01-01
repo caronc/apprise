@@ -5761,9 +5761,243 @@ def test_is_phone_no_long_spaces():
 
 def test_parse_phone_no_space_separated():
     """utils: parse_phone_no() splits complete numbers joined by a space"""
-    assert utils.parse.parse_phone_no("18005551234 18005559999") == [
+    numbers = ["18005551234", "18005559999", "18005550000"]
+
+    # Any kind and amount of white space separates complete numbers
+    for space in (" ", "   ", "\t", "\r\n"):
+        assert utils.parse.parse_phone_no(space.join(numbers)) == numbers
+
+    # Only one of the numbers has to start with a plus
+    assert utils.parse.parse_phone_no("+18005551234 800-555-9999") == [
+        "+18005551234",
+        "800-555-9999",
+    ]
+
+    # The same holds when prefixes are accepted
+    assert (
+        utils.parse.parse_phone_no(" ".join(numbers), prefix=True) == numbers
+    )
+
+    # Groups of one number stay together
+    for number in ("1 800 555 1234", "+49 123 123 123", "+1 (800) 555-1234"):
+        assert utils.parse.parse_phone_no(number) == [number]
+
+    # Text is left whole when one of its parts is not a complete number
+    assert utils.parse.parse_phone_no("18005551234 911") == ["18005551234 911"]
+
+
+def test_parse_phone_no_space_separated_prefixes():
+    """utils: parse_phone_no() keeps every prefixed number"""
+    # Each number may have its own prefix, with or without a plus
+    for entries in (
+        ["w:18005551234", "w:18005559999", "sms:18005550000"],
+        ["w:+18005551234", "w:+18005559999", "sms:+18005550000"],
+        ["w:+18005551234", "18005559999", "sms:(800)555-0000"],
+        ["18005551234", "w:18005559999", "18005550000"],
+    ):
+        assert (
+            utils.parse.parse_phone_no(" ".join(entries), prefix=True)
+            == entries
+        )
+
+    # Groups of one number stay together beside another number
+    assert utils.parse.parse_phone_no(
+        "w:+1 (800) 555-1234 w:1 800 555 9999", prefix=True
+    ) == ["w:+1 (800) 555-1234", "w:1 800 555 9999"]
+
+
+def test_parse_phone_no_plus_starts_number():
+    """utils: parse_phone_no() starts a new number at every plus"""
+    # Complete numbers are split even if the one after them holds spaces
+    assert utils.parse.parse_phone_no(
+        "18005551234 18005559999 +1 800 555 0000 +44 (0)20 7946 0018"
+    ) == [
         "18005551234",
         "18005559999",
+        "+1 800 555 0000",
+        "+44 (0)20 7946 0018",
     ]
-    # Groups of one number stay together
-    assert utils.parse.parse_phone_no("1 800 555 1234") == ["1 800 555 1234"]
+
+    # The plus may follow a prefix
+    assert utils.parse.parse_phone_no(
+        "18005551234 18005559999 w:+1 800 555 0000", prefix=True
+    ) == ["18005551234", "18005559999", "w:+1 800 555 0000"]
+
+    # A prefix starts a new number too, so the one before it is never cut
+    # short
+    for number in ("4420794600 18", "4420794600 18)", "(4420794600 18)"):
+        assert utils.parse.parse_phone_no(
+            f"w:{number} sms:18005551234", prefix=True
+        ) == [f"w:{number}", "sms:18005551234"]
+
+        # The prefixes are left out unless they are asked for
+        assert utils.parse.parse_phone_no(f"w:{number} sms:18005551234") == [
+            number,
+            "18005551234",
+        ]
+
+        # Dashes and any amount of spaces can sit between the two
+        for gap in (" - ", "- ", "-", " " * 50):
+            assert utils.parse.parse_phone_no(
+                f"{number}{gap}+18005551234"
+            ) == [number, "+18005551234"]
+            assert utils.parse.parse_phone_no(
+                f"w:{number}{gap}sms:{' ' * 50}18005551234", prefix=True
+            ) == [f"w:{number}", "18005551234"]
+
+        # The next number can sit inside of brackets
+        for gap in (" ", "", " - "):
+            for following in (
+                "(+18005551234)",
+                "( +18005551234)",
+                "((+1) 800 555 1234)",
+            ):
+                assert utils.parse.parse_phone_no(
+                    f"w:{number}{gap}{following}", prefix=True
+                ) == [f"w:{number}", following]
+                assert utils.parse.parse_phone_no(
+                    f"{number}{gap}{following}"
+                ) == [number, following]
+
+    # Complete numbers can follow any of them.  A prefix is not kept if it is
+    # written apart from its number.
+    text = "tel: 18005551234 18005559999 w:18005550000 18005558888"
+    numbers = ["18005551234", "18005559999", "18005550000", "18005558888"]
+    assert utils.parse.parse_phone_no(text) == numbers
+    numbers[2] = "w:18005550000"
+    assert utils.parse.parse_phone_no(text, prefix=True) == numbers
+
+    # Short numbers are not joined together
+    for text in ("1234567 +7654321", "1234567+7654321"):
+        assert utils.parse.parse_phone_no(text) == ["1234567", "+7654321"]
+
+
+def test_parse_phone_no_agrees_with_is_phone_no():
+    """utils: parse_phone_no() keeps what is_phone_no() accepts whole"""
+    for number in (
+        "(1 800 555 1234)",
+        "(+1 800 555 1234)",
+        "1 800 555 1234)",
+        "1 800 555 1234 -",
+        # Longer than most, due to its spacing
+        "+1   (  800  )   -   555   -   12   34",
+    ):
+        assert utils.parse.is_phone_no(number)
+        assert utils.parse.parse_phone_no(number) == [number]
+
+        # The same holds behind a prefix
+        assert utils.parse.parse_phone_no(f"w:{number}", prefix=True) == [
+            f"w:{number}"
+        ]
+
+
+def test_parse_phone_no_partial_numbers():
+    """utils: parse_phone_no() never uses part of a number as a recipient"""
+    # 4420794600 18 is one number, but its first group is long enough to be
+    # mistaken for a number of its own
+    for text, expected in (
+        (
+            "2025550100 2025550101 4420794600 18",
+            ["2025550100-2025550101-4420794600"],
+        ),
+        (
+            "2025550100 2025550101 2025550102 4420794600 18",
+            ["2025550100-2025550101-2025550102", "4420794600 18"],
+        ),
+        (
+            "4420794600 18 2025550100 2025550101",
+            ["4420794600 18 2025550100", "2025550101"],
+        ),
+        # A comma makes it clear, so every number is found
+        (
+            "2025550100 2025550101, 4420794600 18",
+            ["2025550100", "2025550101", "4420794600 18"],
+        ),
+    ):
+        for prefix in (False, True):
+            results = utils.parse.parse_phone_no(text, prefix=prefix)
+            assert results == expected
+
+            # A URL is parsed again each time it is loaded, so what was
+            # returned has to read the same
+            assert (
+                utils.parse.parse_phone_no(results, prefix=prefix) == expected
+            )
+
+    # Any amount of complete numbers is still split
+    numbers = [f"20255501{no:02}" for no in range(50)]
+    assert utils.parse.parse_phone_no(" ".join(numbers)) == numbers
+
+
+def test_parse_phone_no_formats():
+    """utils: parse_phone_no() reads the many ways a number is written"""
+    # Every mix of country code, area code, space and dash
+    formats = [
+        f"{country}{gap}{area}{gap}555{dash}1234"
+        for country in ("", "1", "+1", "+ 1", "44", "+44", "353", "+971")
+        for area in ("800", "(800)", "( 800 )", "(0)800")
+        for gap in ("", " ", "-", " - ", "  ")
+        for dash in ("", " ", "-")
+    ]
+
+    for number in formats:
+        # Our number without the spaces around it
+        number = number.strip(" -")
+        digits = "".join(filter(str.isdigit, number))
+
+        for prefix in (False, True):
+            # A number on its own is returned exactly as it was written
+            assert utils.parse.parse_phone_no(number, prefix=prefix) == [
+                number
+            ]
+            assert utils.parse.is_phone_no(number)["full"] == digits
+
+            # It is not changed by the numbers listed around it
+            for delimiter in (",", ", ", ";"):
+                assert utils.parse.parse_phone_no(
+                    delimiter.join(("18005550000", number, "+4420794600")),
+                    prefix=prefix,
+                ) == ["18005550000", number, "+4420794600"]
+
+        # Its prefix stays with it
+        assert utils.parse.parse_phone_no(f"sms:{number}", prefix=True) == [
+            f"sms:{number}"
+        ]
+
+        # Written without spaces, it can sit next to another number
+        solid = "".join(number.split())
+        assert utils.parse.parse_phone_no(f"{solid} 18005550000") == [
+            solid,
+            "18005550000",
+        ]
+
+
+def test_parse_phone_no_long_prefixed_text():
+    """Long text that looks like prefixed numbers is read quickly."""
+    size = 200000
+
+    # Each takes about a second or less.  Time that grew with the square of
+    # the length would take hours, so the limit is generous.
+    for text in (
+        # Little or nothing here can be read as a number
+        "111" + " " * size + "x",
+        "111" + " " * size + "a:" + " " * size + "x",
+        "111 " + "a" * size,
+        "111" + "+(" * (size // 2) + "a:x",
+        "a:" + " " * size + "x",
+        # Numbers are found throughout
+        "111 a:" * (size // 6) + "111",
+        "18005551234 " * (size // 12),
+        "w: 18005551234 " * (size // 15),
+        "+18005551234 " * (size // 13),
+        "1" + " " * size + "+",
+        "1" + " -" * (size // 2) + "x",
+        "1 a:" + "( " * (size // 2) + "x",
+        "1 a:( " * (size // 6) + "x",
+        "1 " + "( " * (size // 2) + "x",
+        "1(" * (size // 2) + "x",
+        "18005551234 " * (size // 12) + "x",
+    ):
+        start = time.monotonic()
+        utils.parse.parse_phone_no(text, prefix=True)
+        assert time.monotonic() - start < 30.0
