@@ -144,17 +144,24 @@ def email_header(
     - Plain text is sent as it is, unless a ``charset`` is given.  Encoding it
       without a reason can trigger spam filters such as Rspamd's
       ``SUBJ_EXCESS_QP`` rule.
-    - Plain text only wraps at its spaces.  When a single word is too long for
-      a mail server, the value is encoded, since encoded text wraps anywhere.
+    - Plain text only wraps at its spaces.  When a line would still be too
+      long for a mail server (such as a single long word or a long run of
+      spaces or tabs), the value is encoded, since encoded text wraps anywhere.
     """
     value = one_line(value or "")
-    if not charset:
-        longest = max((len(word) for word in value.split()), default=0)
-        if not value.isascii() or len(f"{name}: ") + longest > MAX_LINE_LENGTH:
-            charset = "utf-8"
+    if not charset and not value.isascii():
+        charset = "utf-8"
 
     # The name is passed so its length counts towards the first line
-    return Header(value, charset, header_name=name)
+    header = Header(value, charset, header_name=name)
+    if not charset and len(f"{name}: {value}") > MAX_LINE_LENGTH:
+        # Wrap it the way it will be sent, to see if every line fits
+        wrapped = f"{name}: {header.encode(maxlinelen=HEADER_WIDTH)}"
+        if max(len(line) for line in wrapped.splitlines()) > MAX_LINE_LENGTH:
+            # A line is still too long, so encode the text instead
+            header = Header(value, "utf-8", header_name=name)
+
+    return header
 
 
 def header_address(name: Optional[str], address: str) -> str:

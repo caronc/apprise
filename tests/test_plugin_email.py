@@ -7068,6 +7068,14 @@ def test_plugin_email_long_headers():
         # Plain text with no space to wrap at
         "x" * 1200,
         "see https://example.com/" + "z" * 1200 + " now",
+        # Plain text with a long run of spaces or tabs, which never wraps
+        " " * 1000,
+        # Only too long once the header name is counted
+        " " * 995,
+        "hello" + " " * 1000 + "world",
+        " " * 500 + "a" * 600,
+        "a" * 600 + " " * 400,
+        "a" * 600 + "\t" * 400,
     ),
 )
 def test_plugin_email_encoded_header_width(text):
@@ -7087,10 +7095,15 @@ def test_plugin_email_encoded_header_width(text):
     assert max(len(word) for word in re.findall(r"=\?\S+\?=", head)) <= 75
     encoded = [line for line in head.splitlines() if "=?" in line]
     assert max(len(line) for line in encoded) <= 76
+    assert max(len(line) for line in head.splitlines()) <= 998
 
     message = message_from_string(entries[0].body)
-    for name in ("Subject", "X-Custom"):
-        assert str(make_header(decode_header(message[name]))) == text
+    assert str(make_header(decode_header(message["X-Custom"]))) == text
+
+    # Only the words are compared, as a subject does not keep runs of spaces
+    # and older versions of Python leave the line breaks from wrapping in it
+    subject = str(make_header(decode_header(message["Subject"])))
+    assert subject.split() == text.split()
 
 
 def test_plugin_email_plain_subject_not_encoded():
