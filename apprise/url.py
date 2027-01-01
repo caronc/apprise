@@ -43,6 +43,7 @@ from .logger import logger
 from .tag import AppriseTag
 from .utils.cwe312 import cwe312_word, is_secret_option
 from .utils.parse import (
+    GET_SCHEMA_RE,
     URL_ENCODED_PATH_SAFE_CHARS,
     URL_PATH_SAFE_CHARS,
     URLDecodedStr,
@@ -348,6 +349,40 @@ class URLBase:
         # Tracks the time any i/o was made to the remote server.  This value
         # is automatically set and controlled through the throttle() call.
         self._last_io_datetime = None
+
+    def is_allowed_path(self, path: str) -> bool:
+        """Return True when the asset's path rules allow a local file.
+
+        - Follows ``allow_path`` and ``reject_path``.
+        - Anything but a plain path is refused, such as empty text or a
+          ``file://`` address.
+        - To read the file, load it with ``AppriseAttachment``, which applies
+          the same rules.
+        """
+        return (
+            isinstance(path, str)
+            and path != ""
+            and not GET_SCHEMA_RE.match(path)
+            and self.asset.accepted_path(path) is not None
+        )
+
+    def is_allowed_url(self, url: str) -> bool:
+        """Return True when the asset's download rules allow a web address.
+
+        - Follows ``allow_url`` and ``reject_url``.
+        - ``url`` may also be a host on its own, which is checked as https.
+        - The host is looked up when the rules block ``internal`` addresses.
+        """
+        url_filter = self.asset.url_filter
+        if url_filter is None:
+            # No rules were set
+            return True
+
+        if isinstance(url, str) and not GET_SCHEMA_RE.match(url):
+            # Rules are matched against a full address
+            url = f"https://{url}"
+
+        return url_filter.is_allowed(url)
 
     def throttle(self, last_io=None, wait=None):
         """A common throttle control.

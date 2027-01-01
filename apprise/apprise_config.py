@@ -71,6 +71,8 @@ class AppriseConfig:
         asset: AppriseAsset | None = None,
         cache: bool | int | None = None,
         recursion: int = 0,
+        # Deprecated: use the asset's allow_path instead
+        insecure_includes: Optional[bool] = None,
         **kwargs: Any,
     ) -> None:
         """Initialize the manager and optionally add configuration sources.
@@ -98,7 +100,7 @@ class AppriseConfig:
         A local file may only be included from a folder the asset's
         ``allow_path`` allows, whether the configuration naming it is local
         or read from the web.  ``insecure_includes`` is deprecated and
-        ignored.
+        only used when ``allow_path`` is not set.
 
         See https://appriseit.com/getting-started/configuration/ for the
         configuration syntax and include examples.
@@ -118,14 +120,17 @@ class AppriseConfig:
         # Initialize our recursion value
         self.recursion = recursion
 
-        if "insecure_includes" in kwargs:
+        if insecure_includes is not None:
             # Deprecated: remove this block once insecure_includes is no
             # longer accepted.  The asset's allow_path decides which files may
             # be included.
             logger.deprecate(
-                "AppriseConfig(insecure_includes=) is deprecated and ignored;"
+                "AppriseConfig(insecure_includes=) is deprecated;"
                 " use AppriseAsset(allow_path=) instead."
             )
+
+        # Deprecated: remove along with the block above
+        self.insecure_includes = insecure_includes
 
         if paths is not None:
             # Store our path(s)
@@ -145,7 +150,7 @@ class AppriseConfig:
         tag: Optional[Union[str, Sequence[str], AbstractSet[str]]] = None,
         cache: bool | int | None = None,
         recursion: int | None = None,
-        # Deprecated: ignored; remove along with the AppriseConfig() one
+        # Deprecated: remove along with the AppriseConfig() one
         insecure_includes: Optional[bool] = None,
     ) -> bool:
         """Add one or more configuration sources to the manager.
@@ -179,8 +184,8 @@ class AppriseConfig:
             # Deprecated: the asset's allow_path decides which files may be
             # included
             logger.deprecate(
-                "AppriseConfig.add(insecure_includes=) is deprecated and"
-                " ignored; use AppriseAsset(allow_path=) instead."
+                "AppriseConfig.add(insecure_includes=) is deprecated;"
+                " use AppriseAsset(allow_path=) instead."
             )
 
         # Initialize our default cache value
@@ -188,6 +193,10 @@ class AppriseConfig:
 
         # Initialize our default recursion value
         recursion = recursion if recursion is not None else self.recursion
+
+        # Deprecated: remove along with the AppriseConfig() one
+        if insecure_includes is None:
+            insecure_includes = self.insecure_includes
 
         if asset is None:
             # prepare default asset
@@ -246,6 +255,9 @@ class AppriseConfig:
                 return_status = False
                 continue
 
+            # Deprecated: remove along with the AppriseConfig() one
+            instance.insecure_includes = insecure_includes
+
             # Keep the initialized configuration source.
             self.configs.append(instance)
 
@@ -259,7 +271,7 @@ class AppriseConfig:
         tag: Optional[Union[str, Sequence[str], AbstractSet[str]]] = None,
         format: str | None = None,
         recursion: int | None = None,
-        # Deprecated: ignored; remove along with the AppriseConfig() one
+        # Deprecated: remove along with the AppriseConfig() one
         insecure_includes: Optional[bool] = None,
     ) -> bool:
         """Add raw configuration text as an in-memory source.
@@ -280,12 +292,16 @@ class AppriseConfig:
             # Deprecated: the asset's allow_path decides which files may be
             # included
             logger.deprecate(
-                "AppriseConfig.add_config(insecure_includes=) is deprecated"
-                " and ignored; use AppriseAsset(allow_path=) instead."
+                "AppriseConfig.add_config(insecure_includes=) is deprecated;"
+                " use AppriseAsset(allow_path=) instead."
             )
 
         # Initialize our default recursion value
         recursion = recursion if recursion is not None else self.recursion
+
+        # Deprecated: remove along with the AppriseConfig() one
+        if insecure_includes is None:
+            insecure_includes = self.insecure_includes
 
         if asset is None:
             # prepare default asset
@@ -311,6 +327,9 @@ class AppriseConfig:
             tag=tag,
             recursion=recursion,
         )
+
+        # Deprecated: remove along with the AppriseConfig() one
+        instance.insecure_includes = insecure_includes
 
         if not (
             instance.config_format
@@ -384,7 +403,7 @@ class AppriseConfig:
         tag: Optional[Union[str, Sequence[str], AbstractSet[str]]] = None,
         cache: bool | int | None = None,
         recursion: int = 0,
-        # Deprecated: ignored; remove along with the AppriseConfig() one
+        # Deprecated: remove along with the AppriseConfig() one
         insecure_includes: Optional[bool] = None,
         suppress_exceptions: bool = True,
     ) -> ConfigBase | None:
@@ -397,8 +416,8 @@ class AppriseConfig:
             # Deprecated: the asset's allow_path decides which files may be
             # included
             logger.deprecate(
-                "AppriseConfig.instantiate(insecure_includes=) is deprecated"
-                " and ignored; use AppriseAsset(allow_path=) instead."
+                "AppriseConfig.instantiate(insecure_includes=) is deprecated;"
+                " use AppriseAsset(allow_path=) instead."
             )
 
         # Attempt to acquire the schema at the very least to allow our
@@ -472,6 +491,9 @@ class AppriseConfig:
             # Attempt to create an instance of our plugin using the parsed
             # URL information but don't wrap it in a try catch
             cfg_plugin = C_MGR[results["schema"]](**results)
+
+        # Deprecated: remove along with the AppriseConfig() one
+        cfg_plugin.insecure_includes = insecure_includes
 
         return cfg_plugin
 

@@ -28,7 +28,6 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from enum import Enum
 from functools import partial
 import ipaddress
 import re
@@ -44,20 +43,6 @@ from .parse import parse_url
 # A reserved deny-list token; see the "internal" entry in the
 # AppriseURLFilter class docstring below for what it does.
 INTERNAL_TOKEN = "internal"
-
-
-class URLRuleKind(str, Enum):
-    """The kinds of rule an allow or deny list may hold."""
-
-    # The reserved "internal" token; looked up when a URL is checked
-    INTERNAL = "internal"
-
-    # A rule with a scheme or a path, such as https://example.com/files
-    URL = "url"
-
-    # A host, with an optional port, such as *.example.com:8080
-    HOST = "host"
-
 
 # The bounded resolver used to look up hosts for the "internal" rule
 HTTP_RESOLVER = HTTPPolicy()
@@ -553,9 +538,7 @@ class AppriseURLFilter:
 
         # True when "internal" is one of the deny rules; it is checked for
         # every address a download resolves to, so it is worked out once
-        self.blocks_internal = any(
-            kind == URLRuleKind.INTERNAL for _pattern, kind in self.deny_rules
-        )
+        self.blocks_internal = None in self.deny_rules
 
         # Download rules for HTTPPolicySession: the URL and every address it
         # resolves to are checked against these same lists.  The URL check
@@ -569,11 +552,12 @@ class AppriseURLFilter:
 
     def parse_rules(
         self, rules: AppriseURLRules
-    ) -> tuple[tuple[Any, URLRuleKind], ...]:
+    ) -> tuple[Optional[Union[HostRule, URLRule]], ...]:
         """Parse comma- or whitespace-separated filter rules, or a list.
 
         Tokens are classified as follows:
-          - The reserved "internal" token (resolve + IP-class check).
+          - The reserved "internal" token (resolve + IP-class check),
+            stored as None.
           - URL tokens with a scheme or path.
           - Host-based tokens: those that do not contain a "/".
         """
@@ -585,7 +569,6 @@ class AppriseURLFilter:
             else [rule.strip().lower() for rule in rules]
         )
 
-        # Each rule is stored as (compiled rule, kind)
         rules = []
         for token in tokens:
             # Skip the empty pieces left by extra separators
@@ -594,7 +577,7 @@ class AppriseURLFilter:
 
             if token == INTERNAL_TOKEN:
                 # Resolved/classified at match time; nothing to compile.
-                rules.append((None, URLRuleKind.INTERNAL))
+                rules.append(None)
                 continue
 
             if token.count("*") > MAX_WILDCARDS_PER_RULE:
@@ -606,20 +589,15 @@ class AppriseURLFilter:
 
             if token.startswith(("http://", "https://")):
                 # Explicit URL tokens retain their selected scheme.
-                rules.append((URLRule(token), URLRuleKind.URL))
+                rules.append(URLRule(token))
 
             elif "/" in token:
                 # Implicit URL tokens match HTTP and HTTPS.
-                rules.append(
-                    (
-                        URLRule("http://" + token, implicit=True),
-                        URLRuleKind.URL,
-                    )
-                )
+                rules.append(URLRule("http://" + token, implicit=True))
 
             else:
                 # A hostname, with an optional port
-                rules.append((HostRule(token), URLRuleKind.HOST))
+                rules.append(HostRule(token))
 
         # A tuple can't be changed by accident once it is shared
         return tuple(rules)
@@ -730,8 +708,8 @@ class AppriseURLFilter:
         )
 
         # Check deny rules first.
-        for pattern, kind in self.deny_rules:
-            if kind == URLRuleKind.INTERNAL:
+        for pattern in self.deny_rules:
+            if pattern is None:
                 # Only looked up when asked, as it needs a DNS lookup.
                 if resolve and self.is_internal(host):
                     return False
@@ -743,8 +721,8 @@ class AppriseURLFilter:
 
         # Then check allow rules. "internal" has no meaning as a positive
         # match (there's nothing bounded to allow), so it's ignored here.
-        for pattern, kind in self.allow_rules:
-            if kind != URLRuleKind.INTERNAL and pattern.match(candidate):
+        for pattern in self.allow_rules:
+            if pattern is not None and pattern.match(candidate):
                 # A host or URL rule allows the address
                 return True
 

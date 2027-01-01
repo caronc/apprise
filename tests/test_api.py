@@ -69,7 +69,6 @@ from apprise.locale import LazyTranslation, gettext_lazy as _
 from apprise.logger import LogCapture
 from apprise.plugins.base import RequirementsSpec
 from apprise.utils.parse import parse_list
-from apprise.utils.pathfilter import PathRuleKind
 
 logging.disable(logging.CRITICAL)
 
@@ -3422,7 +3421,7 @@ def test_apprise_location_limits_url_files(url, tmpdir):
     manager = Apprise(asset=shared, location=ContentLocation.HOSTED)
     assert manager.add(local) is False
     assert manager.location == ContentLocation.HOSTED
-    assert shared.path_filter.allow_rules == ((None, PathRuleKind.ANY),)
+    assert shared.path_filter.allow_rules == (None,)
 
     # ... while hosted content is still allowed
     assert hosted.add(remote) is True
@@ -3482,7 +3481,7 @@ def test_apprise_location_setter():
 
     a.location = "Hosted"
     assert a.location == ContentLocation.HOSTED
-    assert shared.path_filter.allow_rules == ((None, PathRuleKind.ANY),)
+    assert shared.path_filter.allow_rules == (None,)
 
     a.location = "local"
     assert a.location == ContentLocation.HOSTED

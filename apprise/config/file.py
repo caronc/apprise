@@ -106,7 +106,7 @@ class ConfigFile(ConfigBase):
                 )
                 return None
 
-        except OSError:
+        except (OSError, ValueError):
             # getsize() can throw this acception if the file is missing
             # and or simply isn't accessible
             self.logger.error(f"File is not accessible: {self.path}")
@@ -118,9 +118,15 @@ class ConfigFile(ConfigBase):
         try:
             with open(self.path, encoding=self.encoding) as f:
                 # Store our content for parsing
-                response = f.read()
+                # A pipe or /dev/zero reports no size above, so stop just past
+                # the limit
+                response = f.read(
+                    self.max_buffer_size + 1
+                    if self.max_buffer_size > 0
+                    else -1
+                )
 
-        except (ValueError, UnicodeDecodeError):
+        except (LookupError, ValueError, UnicodeDecodeError):
             # A result of our strict encoding check; if we receive this
             # then the file we're opening is not something we can
             # understand the encoding of..
@@ -138,6 +144,14 @@ class ConfigFile(ConfigBase):
             # Could not open and/or read the file; this is not a problem since
             # we scan a lot of default paths.
             self.logger.error(f"File can not be opened for read: {self.path}")
+            return None
+
+        if 0 < self.max_buffer_size < len(response):
+            # Content exceeds maximum buffer size
+            self.logger.error(
+                "File size exceeds maximum allowable buffer length"
+                f" ({int(self.max_buffer_size / 1024)}KB)."
+            )
             return None
 
         # Detect config format based on file extension if it isn't already

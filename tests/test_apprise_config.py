@@ -47,6 +47,7 @@ from apprise import (
 from apprise.config import ConfigBase
 from apprise.config.file import ConfigFile
 from apprise.config.http import ConfigHTTP
+from apprise.config.memory import ConfigMemory
 from apprise.logger import LogCapture
 from apprise.plugins import NotifyBase
 
@@ -1635,6 +1636,101 @@ def test_config_path_rules_limit_url_files(tmpdir):
     assert len(config.services()) == 0
 
 
+def test_config_insecure_includes_without_allow_path(tmpdir):
+    """insecure_includes only decides when allow_path is not set.
+
+    - Off, web and in-memory configuration can not include a local file
+    - On, or left out, it can
+    - A local file can always include another
+    - Each use gives its deprecation notice once
+    """
+    child = tmpdir.join("child.txt")
+    child.write("json://localhost")
+    parent = tmpdir.join("parent.txt")
+    parent.write(f"include {child}")
+    web = "http://localhost/apprise?format=text"
+    to_web = tmpdir.join("to_web.txt")
+    to_web.write(f"include {web}")
+    include = f"include {child}"
+
+    def on_source(source, args, flag):
+        config = AppriseConfig(**args)
+        assert config.add(source, **flag) is True
+        return config
+
+    def on_content(source, args, flag):
+        config = AppriseConfig(**args)
+        assert config.add_config(source, format="text", **flag) is True
+        return config
+
+    def loaded(value, allow_path=None):
+        """Count what each way of setting the flag loads."""
+        args = {"asset": AppriseAsset(allow_path=allow_path), "recursion": 2}
+        flag = {} if value is None else {"insecure_includes": value}
+        counts = {"web": set(), "memory": set(), "file": set()}
+        for kind, source, create in (
+            *(
+                (kind, source, create)
+                for kind, source in (
+                    ("web", web),
+                    ("web", str(to_web)),
+                    ("file", str(parent)),
+                )
+                for create in (
+                    lambda s, a, f: AppriseConfig(s, **a, **f),
+                    lambda s, a, f: AppriseConfig.instantiate(s, **a, **f),
+                    on_source,
+                )
+            ),
+            ("memory", include, on_content),
+            (
+                "memory",
+                include,
+                lambda s, a, f: ConfigMemory(s, format="text", **a, **f),
+            ),
+        ):
+            with (
+                LogCapture(level=logging.DEPRECATE) as stream,
+                mock.patch.object(ConfigHTTP, "read", return_value=include),
+            ):
+                counts[kind].add(len(create(source, args, flag).services()))
+                notices = stream.getvalue().count("is deprecated")
+            assert notices == len(flag)
+        return counts
+
+    everything = {"web": {1}, "memory": {1}, "file": {1}}
+    nothing = {"web": {0}, "memory": {0}, "file": {0}}
+
+    # Remove the global test-suite log suppression for this check
+    logging.disable(logging.NOTSET)
+    try:
+        for value in (None, True, "yes"):
+            assert loaded(value) == everything
+
+        for value in (False, "no"):
+            assert loaded(value) == {"web": {0}, "memory": {0}, "file": {1}}
+
+        # allow_path decides whatever the flag says
+        for value in (None, True, False):
+            assert loaded(value, str(tmpdir)) == everything
+            assert loaded(value, "") == nothing
+
+    finally:
+        # Restore log suppression for the remainder of the test suite
+        logging.disable(logging.CRITICAL)
+
+
+def test_config_yaml_include_keys_that_are_not_text():
+    """A YAML include whose name is a number, date or empty is skipped."""
+    for key in ("5", "1.5", "true", "null", "2020-01-01"):
+        config = AppriseConfig(recursion=1)
+        assert config.add_config(
+            f"include:\n  - {key}: x\nurls:\n  - json://localhost\n",
+            format="yaml",
+        )
+        assert len(config.services()) == 1
+
+
 def test_config_from_the_web_follows_the_path_rules(tmpdir):
     """A configuration read from a URL follows the caller's path rules.
 
@@ -1691,7 +1787,7 @@ def test_config_path_rules_limit_includes(tmpdir):
     - With no folder allowed, none may be
     - In-memory content follows the same rules as a file
     - A web source may still be included
-    - insecure_includes is deprecated and changes nothing
+    - insecure_includes is deprecated and never lifts these rules
     """
     child = tmpdir.join("child.txt")
     child.write("json://localhost")

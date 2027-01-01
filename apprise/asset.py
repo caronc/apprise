@@ -43,7 +43,9 @@ from .common import (
 )
 from .exception import AppriseImproperlyConfigured, AppriseInvalidData
 from .locale import AppriseLocale
+from .logger import logger
 from .manager_plugins import NotificationManager
+from .utils.disk import path_decode
 from .utils.pathfilter import ANY_PATH, ApprisePathFilter, ApprisePathRules
 from .utils.time import zoneinfo
 from .utils.urlfilter import AppriseURLFilter, AppriseURLRules
@@ -952,7 +954,18 @@ class AppriseAsset:
 
         Read the file from the path returned; its links were already
         followed when it was checked.
+
+        A leading ~ is expanded first, so the path checked is the one that
+        would be opened.
         """
+        try:
+            path = path_decode(path)
+
+        except ValueError:
+            # The user named after ~ holds a character no name can contain
+            logger.debug("Local path refused: not a valid path")
+            return None
+
         return self._path_filter.resolve(path)
 
     def is_accepted_url(self, url: str) -> bool:

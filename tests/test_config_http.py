@@ -457,6 +457,12 @@ def test_config_http_streaming(mock_post):
     mock_post.return_value.encoding = "not-a-charset"
     assert ch.read() == "café"
 
+    # So does one Python knows but can not read text with
+    for encoding in ("idna", "undefined"):
+        mock_post.return_value = StreamResponse(["café".encode()])
+        mock_post.return_value.encoding = encoding
+        assert ch.read() == "café"
+
     # No character set at all is read as UTF-8
     mock_post.return_value = StreamResponse(["café".encode()])
     mock_post.return_value.encoding = None

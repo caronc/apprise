@@ -44,7 +44,6 @@ For example, with ``allow_path="/srv/apprise"`` and ``reject_path=".git"``:
 from __future__ import annotations
 
 from collections.abc import Sequence
-from enum import Enum
 import os
 from pathlib import PurePath
 import re
@@ -78,20 +77,6 @@ LOCAL_DEVICE_RE = re.compile(r"^\\\\[?.]\\[a-z]:$", re.IGNORECASE)
 # The longest path any system can open (Windows allows 32767 characters,
 # most others far fewer).  Anything longer is refused before it is checked.
 MAX_PATH_LENGTH = 32767
-
-
-class PathRuleKind(str, Enum):
-    """The kinds of rule an allow or deny list may hold."""
-
-    # The token * (or **): every path; nothing to compile
-    ANY = "any"
-
-    # An absolute folder or file, such as /srv/apprise
-    FOLDER = "folder"
-
-    # A name looked for anywhere in a path, such as .git (deny list only)
-    NAME = "name"
-
 
 # The rules a program may hand over: one string read by parse_paths() (a
 # comma always separates two rules, a space only before a new path such as
@@ -336,24 +321,19 @@ class ApprisePathFilter:
     @staticmethod
     def parse_rules(
         rules: ApprisePathRules, reject: bool = False
-    ) -> tuple[
-        tuple[Optional[Union[FolderRule, NameRule]], PathRuleKind], ...
-    ]:
-        """Parse filter rules into (compiled rule, kind) pairs.
+    ) -> tuple[Optional[Union[FolderRule, NameRule]], ...]:
+        """Parse filter rules.
 
         Tokens are classified as follows:
-          - ``PathRuleKind.ANY``: the token ``*`` (or ``**``).
-          - ``PathRuleKind.FOLDER``: an absolute path, stored as where it
-            really is.
-          - ``PathRuleKind.NAME``: anything else, for the deny list
-            (``reject``) only.
+          - The token ``*`` (or ``**``), stored as None.
+          - An absolute path, stored as where it really is.
+          - Anything else, for the deny list (``reject``) only.
 
         A rule that can't be used is skipped with a warning, but only where
         skipping it lets nothing more through.  Raises
         AppriseImproperlyConfigured for a rule that is plainly broken (such
         as a character no path can hold).
         """
-        # Each rule is stored as (compiled rule, kind)
         parsed = []
 
         # A string is split where each path ends, keeping spaces inside a
@@ -370,7 +350,7 @@ class ApprisePathFilter:
             if token in (ANY_PATH, ANY_DEPTH):
                 # Every path; nothing to resolve.  In the deny list it
                 # refuses everything.
-                parsed.append((None, PathRuleKind.ANY))
+                parsed.append(None)
                 continue
 
             if "\x00" in token:
@@ -403,7 +383,7 @@ class ApprisePathFilter:
             # \\server\share counts and \secret does not
             if name.is_absolute():
                 # An absolute folder or file
-                parsed.append((FolderRule(path, reject), PathRuleKind.FOLDER))
+                parsed.append(FolderRule(path, reject))
                 continue
 
             # Anything else is a name looked for in every path, such as .git
@@ -427,7 +407,7 @@ class ApprisePathFilter:
                 )
 
             # A name to look for anywhere in a path
-            parsed.append((NameRule(name), PathRuleKind.NAME))
+            parsed.append(NameRule(name))
 
         # A tuple can't be changed by accident once it is shared
         return tuple(parsed)
@@ -451,8 +431,8 @@ class ApprisePathFilter:
 
         # Only a share an allow rule names may be looked up
         if any(
-            isinstance(rule, FolderRule) and rule.pattern.drive == drive
-            for rule, _ in self.allow_rules
+            rule is not None and rule.pattern.drive == drive
+            for rule in self.allow_rules
         ):
             return False
 
@@ -490,18 +470,14 @@ class ApprisePathFilter:
             return False
 
         # Check deny rules first; * refuses everything
-        for rule, kind in self.deny_rules:
-            if kind == PathRuleKind.ANY or rule.match(candidate, reject=True):
+        for rule in self.deny_rules:
+            if rule is None or rule.match(candidate, reject=True):
                 logger.debug("Local path refused: it matches the reject list")
                 return False
 
         # Then check allow rules; * covers this computer's own drives only
-        for rule, kind in self.allow_rules:
-            if (
-                candidate.is_local
-                if kind == PathRuleKind.ANY
-                else rule.match(candidate)
-            ):
+        for rule in self.allow_rules:
+            if candidate.is_local if rule is None else rule.match(candidate):
                 return True
 
         # Nothing on the allow list matched
