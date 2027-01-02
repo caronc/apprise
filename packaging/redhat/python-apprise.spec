@@ -89,7 +89,7 @@ notification services. It supports sending alerts to platforms such as: \
 `LFG Alarm`, `Line`, `MacOSX`, `Mailgun`, \
 `MailerSend`, \
 `Mastodon`, \
-`Mattermost`, `Matrix`, `MAX`, `MessageBird`, \
+`Mattermost`, `Matrix`, `MAX`, `MessageBird`, `Mezon`, \
 `Microsoft Windows`, \
 `Microsoft Teams`, `Misskey`, `Mobile Message`, \
 `MQTT`, `MSG91`, `MyAndroid`, `Nexmo`, `Nextcloud`, \
