@@ -424,6 +424,69 @@ def test_conversion_html_div_like_tags(to_format, gap):
             assert convert(body.replace("div>", f"{tag}>")) == convert(body)
 
 
+@pytest.mark.parametrize("tag", ("div", "p", "section", "center", "figure"))
+def test_conversion_html_block_in_inline(tag):
+    """conversion: Blocks keep the link, heading or bold text around them"""
+
+    def convert(body, to_format=NotifyFormat.MARKDOWN):
+        """Convert our HTML after placing the tag being tested."""
+        return convert_between(
+            NotifyFormat.HTML, to_format, body.replace("TAG", tag)
+        )
+
+    # The Markdown stays beside the text it applies to
+    assert (
+        convert('<a href="http://localhost"><TAG>a</TAG></a>b')
+        == "[a](<http://localhost>)\nb"
+    )
+    assert convert("<h1><TAG>a</TAG></h1>b") == "# a\n\nb"
+    assert convert("<h1>\n  <TAG>a</TAG>\n</h1>b") == "# a\n\nb"
+    assert convert("<b><TAG>a</TAG></b>b") == "**a**\n\nb"
+    assert convert("<b><i><TAG>a</TAG></i></b>b") == "***a***\n\nb"
+
+    assert (
+        convert('<b><a href="http://localhost"><TAG>a</TAG></a></b>b')
+        == "**[a](<http://localhost>)**\nb"
+    )
+
+    # Bold text that has already ended does not hold on to the next block
+    assert convert("<b>a</b><TAG>b</TAG>") == "**a**\n\nb"
+
+    # A blank line would end the link, so its blocks use a line break
+    link = '<a href="http://localhost"><TAG>a</TAG>b</a>'
+    assert convert(link) == "[a\nb](<http://localhost>)"
+    assert (
+        convert(f"<ul><li>{link}</li><li>c</li></ul>")
+        == "- [a\n  b](<http://localhost>)\n- c"
+    )
+    assert (
+        convert(f"<blockquote>{link}</blockquote>")
+        == "> [a\n> b](<http://localhost>)"
+    )
+
+    # Plain text keeps the first block beside its bullet or quote mark
+    text = NotifyFormat.TEXT
+    assert convert("<ul><li><TAG>a</TAG></li></ul>", text) == "- a"
+    assert convert("<ul><li>\n  <TAG>a</TAG></li></ul>", text) == "- a"
+    assert convert("<blockquote><TAG>a</TAG></blockquote>", text) == ">a"
+
+
+def test_conversion_html_inline_around_code():
+    """conversion: Code and tables keep their last line to themselves"""
+
+    def convert(body):
+        """Convert our HTML to Markdown."""
+        return convert_between(NotifyFormat.HTML, NotifyFormat.MARKDOWN, body)
+
+    # Anything after the closing fence would leave the code block open
+    assert convert("<b><pre>a</pre></b>b") == "**\n```\na\n```\n**b"
+
+    # The same applies to the row that makes this a table
+    assert "\n| --- |\n" in convert(
+        '<a href="http://localhost"><table><tr><td>a</td></tr></table></a>b'
+    )
+
+
 def test_conversion_html_task_list():
     """conversion: HTML task lists stay nested in Markdown"""
 

@@ -33,7 +33,7 @@ import contextlib
 from html import escape
 from html.parser import HTMLParser
 import re
-from typing import Optional
+from typing import Any, Optional
 
 from .commonmark import (
     commonmark_find_backtick_run,
@@ -262,8 +262,17 @@ class HTMLConverter(HTMLParser):
                 else self.WS_TRIM.sub(" ", data)
             )
 
+            # A bullet or quote mark already supplies its own spacing.
+            if content == " " and self.is_marker_last():
+                return
+
             # Preserve the normalized fragment for final assembly.
             self._result.append(content)
+
+    def is_marker_last(self) -> bool:
+        """Return whether a bullet or quote mark is waiting for its text."""
+
+        return bool(self._result) and isinstance(self._result[-1], _Marker)
 
     def handle_starttag(self, tag, attrs):
         """Process our starting HTML Tag."""
@@ -279,13 +288,17 @@ class HTMLConverter(HTMLParser):
         if tag == "pre":
             self._pre_depth += 1
 
-        # Start block elements on a fresh output line.
-        if tag in self.BLOCK_TAGS:
+        # Start block elements on a fresh output line.  The first one in a
+        # list item or quote stays beside its bullet or quote mark, unless it
+        # is a nested item or code, which keep their own layout.
+        if tag in self.BLOCK_TAGS and (
+            tag in ("li", "pre") or not self.is_marker_last()
+        ):
             self._result.append(self.BLOCK_END)
 
         # Prefix each list item with a plain-text bullet.
         if tag == "li":
-            self._result.append("- ")
+            self._result.append(_ListMarker("- "))
 
         # Preserve explicit HTML line breaks.
         elif tag == "br":
@@ -301,7 +314,7 @@ class HTMLConverter(HTMLParser):
 
         # Mark the start of quoted plain text.
         elif tag == "blockquote":
-            self._result.append(" >")
+            self._result.append(_QuoteMarker(" >"))
 
     def handle_endtag(self, tag):
         """Edge case handling of open/close tags."""
@@ -356,6 +369,10 @@ class HTMLMarkdownConverter(HTMLConverter):
 
     # Reuse a plain paragraph boundary outside blockquotes.
     PARA_BREAK = _ParaBreak()
+
+    # Opens a link or heading.  The same characters in a message are
+    # escaped, so these only ever come from the converter.
+    LINE_OPENERS = ("[", "# ", "## ", "### ", "#### ", "##### ", "###### ")
 
     # Escape characters that could become inline Markdown.
     MARKDOWN_ESCAPE = re.compile(
@@ -422,6 +439,9 @@ class HTMLMarkdownConverter(HTMLConverter):
         # Count the text blocks started so far.  Bold and italic end with
         # their block, so this shows whether they still apply.
         self.block_seq = 0
+
+        # The block that holds the latest text.
+        self.text_block_seq = 0
 
         # Context stack.  The sentinel root frame at index 0 is never
         # popped and represents top-level content outside every tag.
@@ -605,7 +625,47 @@ class HTMLMarkdownConverter(HTMLConverter):
             isinstance(last, _ParaBreak) and not last.strong
         )
 
-    def _emit(self, text):
+    def is_span_empty(self, ctx: dict[str, Any]) -> bool:
+        """Return whether a link, heading or bold text has no text yet."""
+
+        # A line break here would separate the Markdown from its text.
+        return bool(self._result) and (
+            self._result[-1] in self.LINE_OPENERS
+            or (
+                bool(ctx.get("emphasis_delim"))
+                and self._content_seq == ctx["content_seq_at_open"]
+            )
+        )
+
+    def is_strong_break(self, tag: str) -> bool:
+        """Return whether ``tag`` is set apart by a blank line."""
+
+        # A blank line would end an open link, so it gets a line break.
+        return tag in self._PARA_LIKE_TAGS and not self._tag_open_counts.get(
+            "a"
+        )
+
+    def take_trailing_breaks(self) -> list[Any]:
+        """Remove and return the line breaks at the end of the output."""
+
+        # Find where the text ends
+        end = len(self._result)
+        while end and (
+            self._result[end - 1] == self.BLOCK_END
+            or isinstance(self._result[end - 1], _ParaBreak)
+        ):
+            end -= 1
+
+        # A code block, table or divider keeps its last line to itself.
+        if end and self._result[end - 1].startswith(("```", "| ", "---")):
+            return []
+
+        # Hand back the breaks so they can follow the closing Markdown
+        breaks = self._result[end:]
+        del self._result[end:]
+        return breaks
+
+    def _emit(self, text: str, closing: bool = False) -> None:
         """Append content and advance the empty-span sequence counter."""
 
         self._result.append(text)
@@ -614,6 +674,11 @@ class HTMLMarkdownConverter(HTMLConverter):
         # value at open-time vs. close-time reveals whether the frame was
         # empty without scanning the result buffer.
         self._content_seq += 1
+
+        # Remember which block this text is in.  Markdown that closes a link
+        # or emphasis belongs to the block of the text before it.
+        if not closing:
+            self.text_block_seq = self.block_seq
 
     def _push_frame(self, frame):
         """Push a frame, returning whether the depth limit accepted it.
@@ -671,6 +736,15 @@ class HTMLMarkdownConverter(HTMLConverter):
             del self._result[frame["emphasis_result_start"] :]
             return
 
+        # Line breaks at the end belong after the closing delimiter, unless
+        # the text spans several blocks and the emphasis has already ended.
+        delim = frame["emphasis_delim"]
+        breaks = (
+            self.take_trailing_breaks()
+            if frame["emphasis"][delim] == self.text_block_seq
+            else []
+        )
+
         # CommonMark requires that the closing delimiter not be preceded by
         # whitespace.  Relocate any trailing whitespace to after the delimiter.
         trailing = ""
@@ -694,12 +768,15 @@ class HTMLMarkdownConverter(HTMLConverter):
             self._result.pop()
 
         # Emit the closing delimiter (e.g. "**" or "*").
-        self._emit(frame["emphasis_delim"])
+        self._emit(delim, closing=True)
 
         # Re-append any whitespace that was after the span content so it
         # falls outside the closed delimiter.
         if trailing:
             self._result.append(trailing)
+
+        # Start the next block on its own line.
+        self._result.extend(breaks)
 
     @staticmethod
     def _escape_cell_pipes(text):
@@ -1212,6 +1289,7 @@ class HTMLMarkdownConverter(HTMLConverter):
         if not content.strip() and (
             not self._result
             or self._result[-1] == self.BLOCK_END
+            or self._result[-1] in self.LINE_OPENERS
             or isinstance(self._result[-1], (_Marker, _ParaBreak))
         ):
             return
@@ -1523,8 +1601,10 @@ class HTMLMarkdownConverter(HTMLConverter):
             return
 
         # Start block-level content on the correct boundary.
-        if tag in self.BLOCK_TAGS:
-            self._open_line_boundary(ctx, strong=tag in self._PARA_LIKE_TAGS)
+        if tag in self.BLOCK_TAGS and not (
+            tag in self._PARA_LIKE_TAGS and self.is_span_empty(ctx)
+        ):
+            self._open_line_boundary(ctx, strong=self.is_strong_break(tag))
 
         # Emit Markdown syntax for the current tag.
 
@@ -1653,8 +1733,12 @@ class HTMLMarkdownConverter(HTMLConverter):
 
             # Bare or suppressed anchors do not create link frames.
             if href is not None:
+                # Line breaks at the end belong after the link.
+                breaks = self.take_trailing_breaks()
+
                 # Complete the Markdown link
-                self._emit("](" + href + ")")
+                self._emit("](" + href + ")", closing=True)
+                self._result.extend(breaks)
 
             return
 
@@ -1781,7 +1865,7 @@ class HTMLMarkdownConverter(HTMLConverter):
 
         # Paragraph-like tags strongly separate following bare text.
         if tag in self.BLOCK_TAGS:
-            self._write_boundary(ctx, strong=tag in self._PARA_LIKE_TAGS)
+            self._write_boundary(ctx, strong=self.is_strong_break(tag))
 
         if tag in ("strong", "b", "em", "i"):
             # Only a matching emphasis frame emits a closing delimiter.
