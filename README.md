@@ -317,6 +317,7 @@ SMS Notifications for the most part do not have a both a `title` and `body`.  Th
 
 | Notification Service | Service ID | Default Port | Example Syntax |
 | -------------------- | ---------- | ------------ | -------------- |
+| [AppleScript](https://appriseit.com/services/applescript/) | applescript:// | n/a | applescript://<br />applescript://?sound=Glass
 | [CUPS Printer](https://appriseit.com/services/cups/) | cups://    |        n/a          | cups://PrinterName<br />cups://Printer1/Printer2/PrinterN
 | [Linux DBus Notifications](https://appriseit.com/services/dbus/)  | dbus://<br />qt://<br />glib://<br />kde://  | n/a  | dbus://<br />qt://<br />glib://<br />kde://
 | [Linux Gnome Notifications](https://appriseit.com/services/gnome/) | gnome://    |        n/a          | gnome://
