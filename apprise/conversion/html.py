@@ -113,7 +113,19 @@ def default_frame():
     }
 
 
-class HTMLConverter(HTMLParser):
+class _TolerantHTMLParser(HTMLParser):
+    """HTMLParser that treats a bad "<![...]>" section as a comment."""
+
+    def parse_marked_section(self, i, report=1):
+        try:
+            return super().parse_marked_section(i, report)
+
+        except AssertionError:
+            # Older Python releases raise this on unknown keywords
+            return self.parse_bogus_comment(i, report)
+
+
+class HTMLConverter(_TolerantHTMLParser):
     """An HTML to plain text converter tuned for email messages."""
 
     # The following tags must start on a new line
@@ -1772,7 +1784,7 @@ class HTMLMarkdownConverter(HTMLConverter):
             self._pop_to(tag)
 
 
-class HTMLTagReducer(HTMLParser):
+class HTMLTagReducer(_TolerantHTMLParser):
     """Rewrite HTML so it only uses a small set of tags.
 
     This holds the parts every reducer shares. A subclass sets the class
