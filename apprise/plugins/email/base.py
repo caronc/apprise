@@ -841,12 +841,13 @@ class NotifyEmail(NotifyBase):
         )
 
         # The sender can be a name, an address or both. Our own name is used
-        # when there isn't one, so it is left out
+        # when there isn't one, so it is left out. An address that was given
+        # without a name is always written, since it would get ours otherwise
         from_name, from_addr = self.from_addr
         sender = format_sender(
             from_addr,
             from_name if from_name != self.app_id else None,
-            default_addr,
+            default_addr if from_name else None,
         )
         if sender:
             params["from"] = sender
