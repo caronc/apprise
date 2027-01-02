@@ -81,7 +81,8 @@ HTML_BREAK_RE = re.compile(r"<br\s*/?>", re.IGNORECASE)
 HTML_SPACE_RE = re.compile("&(?:nbsp|emsp);")
 
 # Everything that shows as blank at the start of an HTML message
-HTML_BLANK_RE = re.compile(r"(?:\s|&(?:nbsp|emsp);|<br\s*/?>)*", re.IGNORECASE)
+# Tags may be written in any letter case, but entities may not
+HTML_BLANK_RE = re.compile(r"(?:\s|&(?:nbsp|emsp);|(?i:<br\s*/?>))*")
 
 
 def html_tag_end(text: str, start: int, end: Optional[int] = None) -> int:

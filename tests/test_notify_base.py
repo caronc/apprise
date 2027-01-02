@@ -36,7 +36,13 @@ from timeit import default_timer
 
 import pytest
 
-from apprise import AppriseAsset, NotifyFormat, NotifyImageSize, NotifyType
+from apprise import (
+    AppriseAsset,
+    AppriseAttachment,
+    NotifyFormat,
+    NotifyImageSize,
+    NotifyType,
+)
 from apprise.common import OverflowMode
 from apprise.exception import AppriseImproperlyConfigured
 from apprise.plugins import NotifyBase
@@ -724,3 +730,267 @@ def test_notify_base_parse_url_options():
     assert results["retry"] == "2"
     assert results["wait"] == "1.5"
     assert results["optional"] is True
+
+
+def test_split_overflow_sends_no_empty_message():
+    """A whitespace run longer than the limit adds no empty piece."""
+    obj = NotifyBase(overflow="split")
+    obj.body_maxlen = 160
+    for fmt in (NotifyFormat.TEXT, NotifyFormat.MARKDOWN):
+        chunks = obj._apply_overflow(
+            body="A" * 10 + "\n" * 400 + "B",
+            body_format=fmt,
+            # Keep the format given instead of the default of plain text
+            body_passthrough=False,
+        )
+        assert [c["body"] for c in chunks] == ["A" * 10, "B"]
+
+
+@pytest.mark.parametrize(
+    "blank", ["<br/>", "&nbsp;", "<br />\r\n", "<BR>&emsp; &nbsp;"]
+)
+def test_split_overflow_blank_html(blank):
+    """A long run of HTML blanks is not sent as its own message."""
+    obj = NotifyBase(overflow="split")
+    obj.body_maxlen = 160
+    chunks = obj._apply_overflow(
+        body=f"A{blank * 200}B",
+        body_format=NotifyFormat.HTML,
+        body_passthrough=False,
+    )
+
+    # The blanks beside the text stay; none are left on their own
+    bodies = [c["body"] for c in chunks]
+    assert len(bodies) == 2
+    assert bodies[0].startswith(f"A{blank}")
+    assert bodies[1].endswith("B")
+
+    # Nothing but the blanks was added or lost
+    for token in ("<br/>", "<br />", "<BR>", "&nbsp;", "&emsp;"):
+        bodies = [body.replace(token, "") for body in bodies]
+    assert [body.strip() for body in bodies] == ["A", "B"]
+
+    # Plain text may hold the same characters, where they are not blank
+    chunks = obj._apply_overflow(
+        body=f"A{blank * 200}B",
+        body_format=NotifyFormat.TEXT,
+        body_passthrough=False,
+    )
+    assert len(chunks) > 2
+
+
+@pytest.mark.parametrize(
+    "fmt", [NotifyFormat.TEXT, NotifyFormat.MARKDOWN, NotifyFormat.HTML]
+)
+def test_split_overflow_title_fits(fmt):
+    """A title sharing the limit is not joined to a full-size piece."""
+
+    class SharedLimit(NotifyBase):
+        """A service that counts the title as part of the body."""
+
+        body_maxlen = 160
+        overflow_amalgamate_title = True
+        overflow_display_title_once = True
+
+    # The spaces fill all of the room left beside the title
+    chunks = SharedLimit(overflow="split")._apply_overflow(
+        body=" " * 200 + "B" * 300,
+        title="T" * 50,
+        body_format=fmt,
+        body_passthrough=False,
+    )
+
+    # The title is sent on its own, and every message fits
+    assert chunks[0] == {"title": "T" * 50, "body": ""}
+    assert all(len(c["title"]) + len(c["body"]) <= 160 for c in chunks)
+    assert all(c["body"] for c in chunks[1:])
+    assert sum(c["body"].count("B") for c in chunks) == 300
+
+
+def test_split_overflow_only_blanks():
+    """A body with nothing to show is still sent once, as it was given."""
+    obj = NotifyBase(overflow="split")
+    obj.body_maxlen = 160
+    chunks = obj._apply_overflow(
+        body="<br/>" * 200,
+        body_format=NotifyFormat.HTML,
+        body_passthrough=False,
+    )
+    assert [c["body"] for c in chunks] == ["<br/>" * 32]
+
+
+def test_split_overflow_title_only():
+    """A title that fills the message is not followed by a blank one."""
+
+    class SharedLimit(NotifyBase):
+        """A service that counts the title as part of the body."""
+
+        body_maxlen = 160
+        overflow_amalgamate_title = True
+
+    chunks = SharedLimit(overflow="split")._apply_overflow(
+        body="<br/>" * 200,
+        title="T" * 160,
+        body_format=NotifyFormat.HTML,
+        body_passthrough=False,
+    )
+    assert chunks == [{"title": "T" * 160, "body": ""}]
+
+
+def test_split_overflow_single_no_counter():
+    """A single message keeps its whole title and has no counter."""
+    obj = NotifyBase(overflow="split")
+    obj.body_maxlen = 160
+    chunks = obj._apply_overflow(
+        body="A" + "<br/>" * 200,
+        title="T" * obj.title_maxlen,
+        body_format=NotifyFormat.HTML,
+        body_passthrough=False,
+    )
+    assert [c["title"] for c in chunks] == ["T" * obj.title_maxlen]
+
+
+def test_split_overflow_uppercase_entity():
+    """An entity in the wrong letter case is shown, so it is kept."""
+    obj = NotifyBase(overflow="split")
+    obj.body_maxlen = 160
+    chunks = obj._apply_overflow(
+        body="&NBSP;" * 100,
+        body_format=NotifyFormat.HTML,
+        body_passthrough=False,
+    )
+    assert "".join(c["body"] for c in chunks) == "&NBSP;" * 100
+
+
+def test_split_dialect_empty():
+    """Markup that converts to nothing is not sent as its own message."""
+
+    class NoComments(NotifyBase):
+        """A service that does not accept HTML comments."""
+
+        body_maxlen = 160
+
+        def dialect_convert(self, body, *args, **kwargs):
+            """Remove the comments."""
+            return body.replace("<!-- x -->", "")
+
+    obj = NoComments(overflow="split")
+    for body, expected in (
+        ("A" * 160 + "<!-- x -->" * 40 + "B", ["A" * 160, "B"]),
+        # Nothing to show at all is still sent once
+        ("<!-- x -->" * 40, [""]),
+    ):
+        calls = list(
+            obj._build_send_calls(
+                body=body,
+                body_format=NotifyFormat.HTML,
+                body_passthrough=False,
+            )
+        )
+        assert [c["body"] for c in calls] == expected
+        assert [c["total"] for c in calls] == [len(expected)] * len(expected)
+
+    # A repeated title is counted over the messages that are left
+    calls = obj._build_send_calls(
+        body="A" * 160 + "<!-- x -->" * 40 + "B",
+        title="Title",
+        body_format=NotifyFormat.HTML,
+        body_passthrough=False,
+    )
+    assert [(c["title"], c["body"]) for c in calls] == [
+        ("Title [1/2]", "A" * 160),
+        ("Title [2/2]", "B"),
+    ]
+
+    # Content with no declared format is relayed, less the space at a cut
+    calls = obj._build_send_calls(body="<!-- x -->" * 32)
+    sent = "".join(c["body"] for c in calls)
+    assert sent.replace(" ", "") == "<!--x-->" * 32
+
+
+def test_split_passthrough_html_blanks():
+    """Blanks are relayed when no source format was declared."""
+    obj = NotifyBase(overflow="split", format="html")
+    obj.body_maxlen = 160
+    calls = obj._build_send_calls(body="A" * 160 + "<br/>" * 64 + "B")
+    assert "".join(c["body"] for c in calls).count("<br/>") == 64
+
+
+@pytest.mark.parametrize("title_size", [0, 50, 160])
+def test_split_dialect_conversions(title_size):
+    """A piece is converted once to check it and once to send it."""
+    converted = []
+
+    class Recorded(NotifyBase):
+        """A service that counts the title as part of the body."""
+
+        body_maxlen = 160
+        overflow_amalgamate_title = True
+        overflow_display_title_once = True
+
+        def dialect_convert(self, body, *args, **kwargs):
+            """Record each conversion."""
+            converted.append(body)
+            return body
+
+    text = " ".join(f"word{i}" for i in range(200))
+    calls = Recorded(overflow="split")._build_send_calls(
+        body=text,
+        title="T" * title_size,
+        body_format=NotifyFormat.TEXT,
+        body_passthrough=False,
+    )
+    bodies = [c["body"] for c in calls if c["body"]]
+    assert " ".join(bodies) == text
+    assert all(1 <= converted.count(body) <= 2 for body in bodies)
+
+
+def test_split_dialect_literal_tag():
+    """A tag shown as plain text is not mistaken for a blank."""
+
+    class PlainText(NotifyBase):
+        """A service that is sent HTML as plain text."""
+
+        body_maxlen = 20
+
+        def dialect_convert(self, body, *args, **kwargs):
+            """Make the text longer and decode it."""
+            return body.replace("A", "AA").replace("&lt;", "<")
+
+    calls = PlainText(overflow="split")._build_send_calls(
+        body="A" * 10 + "&lt;br/>",
+        body_format=NotifyFormat.HTML,
+        body_passthrough=False,
+    )
+    assert [c["body"] for c in calls] == ["A" * 20, "<br/>"]
+
+
+def test_split_dialect_blank():
+    """Text that grows when converted leaves no blank message behind."""
+
+    class Escaped(NotifyBase):
+        """A service that escapes ampersands."""
+
+        body_maxlen = 160
+        attachment_support = True
+
+        def dialect_convert(self, body, *args, **kwargs):
+            """Escape the text for the service."""
+            return body.replace("&", "&amp;")
+
+    # The spaces fill a message of their own once the text has grown
+    calls = list(
+        Escaped(overflow="split")._build_send_calls(
+            body=" " * 159 + "&",
+            title="Title",
+            attach=AppriseAttachment(__file__),
+            body_format=NotifyFormat.TEXT,
+            body_passthrough=False,
+        )
+    )
+
+    # The title and the attachment travel with the message that is left
+    assert [c["body"] for c in calls] == ["&amp;"]
+    assert calls[0]["title"] == "Title"
+    assert calls[0]["attach"]
+    assert calls[0]["total"] == 1
