@@ -87,7 +87,7 @@ notification services. It supports sending alerts to platforms such as: \
 `IRC`, `Jellyfin`, `Jira`, `Join`, `KakaoTalk`, `Kaleyra`, `Kavenegar`, \
 `KODI`, `Kook`, `Kudosity`, `Kumulos`, `LaMetric`, `Lark`, `Lauther`, \
 `LFG Alarm`, `Line`, `MacOSX`, `Mailgun`, \
-`MailerSend`, \
+`MailerSend`, `MailKite`, \
 `Mastodon`, \
 `Mattermost`, `Matrix`, `MAX`, `MessageBird`, \
 `Microsoft Windows`, \
