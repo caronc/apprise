@@ -25,6 +25,7 @@
 # ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 # POSSIBILITY OF SUCH DAMAGE.
 
+import builtins
 import logging
 import ntpath
 import os
@@ -33,6 +34,7 @@ import pickle
 import sys
 from types import SimpleNamespace
 import unicodedata
+from unittest import mock
 
 from click.testing import CliRunner
 import pytest
@@ -48,8 +50,9 @@ from apprise.attachment.file import AttachFile
 from apprise.exception import AppriseImproperlyConfigured
 from apprise.logger import LogCapture
 from apprise.utils import pathfilter
-from apprise.utils.pathfilter import ApprisePathFilter, PathRuleKind
+from apprise.utils.pathfilter import ApprisePathFilter
 from apprise.utils.pem import PEM_SUPPORT, ApprisePEMController
+from apprise.utils.pgp import PGP_SUPPORT
 
 # Symbolic links can be made on this system
 SYMLINKS = hasattr(os, "symlink") and sys.platform != "win32"
@@ -220,7 +223,7 @@ def test_unusable_rules_are_skipped(folders):
             # Restore log suppression for the remainder of the test suite
             logging.disable(logging.CRITICAL)
 
-        assert [rule.pattern for rule, _ in pf.allow_rules] == [
+        assert [rule.pattern for rule in pf.allow_rules] == [
             pathfilter.fold(os.path.realpath(base))
         ]
         assert pf.deny_rules == ()
@@ -228,7 +231,7 @@ def test_unusable_rules_are_skipped(folders):
 
     # A rejected folder spelled with .. refuses the folder it names
     pf = ApprisePathFilter("*", f"{base}/apprise/../keys")
-    assert [rule.pattern for rule, _ in pf.deny_rules] == [
+    assert [rule.pattern for rule in pf.deny_rules] == [
         pathfilter.fold(os.path.realpath(f"{base}/keys"), caseless=True)
     ]
 
@@ -317,9 +320,7 @@ def test_wildcards_match_one_name(folders):
     assert pf.resolve(str(home.join("jason", "apprise", "a.txt"))) is None
 
     # A lone ** is every path
-    assert ApprisePathFilter("**", "").allow_rules == (
-        (None, PathRuleKind.ANY),
-    )
+    assert ApprisePathFilter("**", "").allow_rules == (None,)
 
     # ? stands for one character, and [ only for itself
     home.join("amy", "apprise", "[x]1.txt").write("x")
@@ -333,7 +334,7 @@ def test_wildcards_match_one_name(folders):
 
     # A ? in a folder name works the same, and is never followed as a link
     pf = ApprisePathFilter(f"{home}/a?y/apprise", "?.pem")
-    assert [rule.pattern for rule, _ in pf.allow_rules] == [
+    assert [rule.pattern for rule in pf.allow_rules] == [
         pathfilter.fold(f"{os.path.realpath(home)}/a?y/apprise"),
     ]
     assert pf.resolve(str(home.join("amy", "apprise", "a.txt")))
@@ -490,16 +491,20 @@ def test_asset_path_settings(folders):
     - The asset can still be pickled
     """
     outside = str(folders.join("outside", "data.txt"))
-    assert AppriseAsset().path_filter.allow_rules == (
-        (None, PathRuleKind.ANY),
-    )
+    assert AppriseAsset().path_filter.allow_rules == (None,)
     assert AppriseAsset().path_filter.resolve(outside)
 
-    assert AppriseAsset(reject_path=".git").path_filter.allow_rules == (
-        (None, PathRuleKind.ANY),
-    )
+    assert AppriseAsset(reject_path=".git").path_filter.allow_rules == (None,)
 
     assert AppriseAsset(allow_path="").path_filter.allow_rules == ()
+
+    # Clearing the only list set is the same as never setting one
+    asset = AppriseAsset(reject_path=".git").copy(reject_path="")
+    assert asset.path_filter is AppriseAsset().path_filter
+
+    # An allow list is kept
+    asset = AppriseAsset(allow_path="/srv", reject_path=".git")
+    assert asset.copy(reject_path="").path_filter.allow_list == "/srv"
     assert AppriseAsset(allow_path="").path_filter.resolve(outside) is None
 
     # The same rules are parsed once and shared
@@ -551,6 +556,143 @@ def test_template_named_in_url(folders):
     asset = AppriseAsset(allow_path=str(folders.join("allowed")))
     assert Apprise(asset=asset).add(url) is False
     assert Apprise(asset=AppriseAsset(allow_path="")).add(url) is False
+
+
+@pytest.mark.parametrize(
+    "url, supported",
+    (
+        ("workflows://host:443/wf/sig/?template=", True),
+        (f"discord://{'A' * 24}/{'B' * 64}/?template=", True),
+        (f"slack://T1JJ3T3L2/A1BRTD4JD/{'c' * 24}/?template=", True),
+        ("tgram://123456789:abcdefg_hijklmnop/12345/?template=", True),
+        ("fcm://project/device/?mode=oauth2&keyfile=", PEM_SUPPORT),
+        ("vapid://user@example.com/user@example.com?keyfile=", PEM_SUPPORT),
+        ("vapid://user@example.com/user@example.com?subfile=", PEM_SUPPORT),
+        ("mailto://user:pass@example.com?pgp=encrypt&pgppub=", PGP_SUPPORT),
+        ("mailto://user:pass@example.com?pgp=sign&pgpprv=", PGP_SUPPORT),
+    ),
+)
+def test_every_file_option_follows_path_rules(
+    folders, monkeypatch, url, supported
+):
+    """Each URL option naming a local file is held to the path rules.
+
+    - A file outside the allowed folders, or in a rejected one, is not opened
+    - A file in an allowed folder is opened
+    """
+    if not supported:
+        pytest.skip("Requires an optional library")
+
+    outside = folders.join("outside")
+    target = outside.join("named.json")
+    target.write("{}")
+
+    # Note every file that is opened
+    opened = []
+    real_open = builtins.open
+
+    def recording_open(file, *args, **kwargs):
+        opened.append(str(file))
+        return real_open(file, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "open", recording_open)
+
+    for rules, expected in (
+        ({"allow_path": ""}, False),
+        ({"allow_path": str(folders.join("allowed"))}, False),
+        ({"allow_path": "*", "reject_path": str(outside)}, False),
+        ({"allow_path": str(outside)}, True),
+    ):
+        for path in (str(target), f"file://{target}"):
+            opened.clear()
+            # Storage holds the signing key Vapid needs before its subfile=
+            apobj = Apprise(
+                asset=AppriseAsset(
+                    storage_path=str(folders.join("store")),
+                    storage_mode="flush",
+                    **rules,
+                )
+            )
+            # Nothing may leave this computer
+            with (
+                mock.patch("requests.Session.request"),
+                mock.patch("smtplib.SMTP"),
+            ):
+                apobj.add(f"{url}{path}")
+                apobj.notify(title="title", body="body")
+            assert (str(target) in opened) is expected
+
+
+def test_plugins_can_check_a_path(folders):
+    """is_allowed_path() tells any plugin whether a file may be read."""
+    inside = str(folders.join("allowed", "ok.txt"))
+    secret = str(folders.join("allowed", "secret", "key.txt"))
+    outside = str(folders.join("outside", "data.txt"))
+    asset = AppriseAsset(
+        allow_path=str(folders.join("allowed")), reject_path="secret"
+    )
+
+    # Notification, configuration and attachment plugins all share it
+    for plugin in (
+        Apprise.instantiate("json://localhost", asset=asset),
+        AppriseConfig.instantiate(inside, asset=asset),
+        AttachFile(inside, asset=asset),
+    ):
+        assert plugin.is_allowed_path(inside) is True
+        assert plugin.is_allowed_path(secret) is False
+        assert plugin.is_allowed_path(outside) is False
+
+    # Any file is allowed by default
+    plugin = Apprise.instantiate("json://localhost")
+    assert plugin.is_allowed_path(outside) is True
+
+
+def test_path_checks_read_a_path_as_it_is_opened(folders, monkeypatch):
+    """A ~ is expanded before a path is checked, as it is when opened."""
+    home = folders.join("allowed")
+    for name in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(name, str(home))
+
+    # path_decode() expands variables instead of ~ on Windows
+    path = (
+        "%USERPROFILE%/secret/key.txt"
+        if sys.platform == "win32"
+        else "~/secret/key.txt"
+    )
+    plugin = Apprise.instantiate(
+        "json://localhost",
+        asset=AppriseAsset(reject_path=str(home.join("secret"))),
+    )
+    assert plugin.is_allowed_path(path) is False
+    assert AppriseAttachment(asset=plugin.asset).add(path) is False
+
+
+@pytest.mark.parametrize(
+    "path",
+    (
+        # Nothing was named, or it is not text
+        None,
+        42,
+        b"/etc/passwd",
+        "",
+        # An address, not a path
+        "file:///etc/passwd",
+        "http://localhost/file",
+        # Characters no path or user name can hold
+        "/srv/a\x00b",
+        "~\x00/a",
+        pytest.param(
+            "/srv/\ud800",
+            marks=pytest.mark.skipif(
+                sys.platform == "win32", reason="Valid in a Windows name"
+            ),
+        ),
+    ),
+)
+def test_unusable_paths_are_refused(path):
+    """is_allowed_path() refuses what is not a path instead of raising."""
+    plugin = Apprise.instantiate("json://localhost")
+    assert plugin.is_allowed_path(path) is False
 
 
 def test_includes_follow_path_rules(folders):
@@ -659,6 +801,23 @@ def test_windows_paths(windows_paths, path, allowed):
     assert (pf.resolve(path) is not None) is allowed
 
 
+def test_windows_paths_with_spaces(windows_paths):
+    """Spaces in Windows folders and shares are kept in both lists."""
+    pf = ApprisePathFilter(
+        r"C:\Program Files\My App D:/My Data, \\Server\My Share",
+        r"C:\Program Files\My App\Top Secret, private keys",
+    )
+    assert pf.resolve(r"C:\Program Files\My App\a b.txt")
+    assert pf.resolve("c:/program files/my app/a.txt")
+    assert pf.resolve(r"D:\My Data\a.txt")
+    assert pf.resolve(r"\\server\my share\a b.txt")
+    assert pf.resolve(r"C:\Program Files\My App2\a.txt") is None
+    assert pf.resolve(r"C:\Program Files\a.txt") is None
+    assert pf.resolve(r"C:\Program Files\My App\Top Secret\a.txt") is None
+    assert pf.resolve(r"D:\My Data\Private Keys\a.txt") is None
+    assert pf.resolve(r"\\server\my other\a.txt") is None
+
+
 def test_windows_any_path_skips_network_shares(windows_paths):
     """* covers every drive, but a network share has to be listed.
 
@@ -736,7 +895,7 @@ def test_windows_unclear_rules(windows_paths):
     """
     for allow, reject in (("D:", ""), ("Apprise", ""), ("*", r"..\secret")):
         pf = ApprisePathFilter(allow, reject)
-        assert pf.allow_rules in ((), ((None, PathRuleKind.ANY),))
+        assert pf.allow_rules in ((), (None,))
         assert pf.deny_rules == ()
 
     for reject in ("C:secret", r"\secret"):

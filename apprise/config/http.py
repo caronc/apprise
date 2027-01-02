@@ -247,7 +247,7 @@ class ConfigHTTP(ConfigBase):
                         r.encoding or "utf-8", errors="replace"
                     )
 
-                except LookupError:
+                except (LookupError, ValueError):
                     # The server named a character set we don't know
                     response = content.decode("utf-8", errors="replace")
 

@@ -31,6 +31,7 @@ from collections.abc import Callable, Iterable
 import os
 import re
 import time
+from typing import Optional
 
 from .. import common, plugins
 from ..asset import AppriseAsset
@@ -47,7 +48,6 @@ from ..tag import AppriseTag
 from ..template import NotifyTemplate
 from ..url import URL_TOKEN_ALIASES, URLBase
 from ..utils.cwe312 import cwe312_loggable
-from ..utils.disk import path_decode
 from ..utils.parse import (
     GET_SCHEMA_RE,
     QSD_FULL_MODE_KEYS,
@@ -133,6 +133,8 @@ class ConfigBase(URLBase):
         self,
         cache: bool | int = True,
         recursion: int = 0,
+        # Deprecated: remove along with the AppriseConfig() one
+        insecure_includes: Optional[bool] = None,
         **kwargs: object,
     ) -> None:
         """Initialize behavior shared by all configuration plugins.
@@ -169,6 +171,15 @@ class ConfigBase(URLBase):
 
         # Initialize our recursion value
         self.recursion = recursion
+
+        # Deprecated: remove along with the AppriseConfig() one
+        if insecure_includes is not None:
+            self.logger.deprecate(
+                "%s(insecure_includes=) is deprecated;"
+                " use AppriseAsset(allow_path=) instead.",
+                type(self).__name__,
+            )
+        self.insecure_includes = insecure_includes
 
         if "encoding" in kwargs:
             # Store the encoding
@@ -266,6 +277,16 @@ class ConfigBase(URLBase):
         # Add entry to our service list
         response.extend(services)
 
+        # Deprecated: remove along with the AppriseConfig() one
+        # When off, only a local file may include local files, unless the
+        # asset was given an allow_path or reject_path
+        refuse_files = (
+            self.insecure_includes is not None
+            and not parse_bool(self.insecure_includes)
+            and "file" not in self.schemas()
+            and asset.path_filter is AppriseAsset._path_filter
+        )
+
         # Configuration files were detected; recursively populate them
         # If we have been configured to do so
         for url in configs:
@@ -316,8 +337,10 @@ class ConfigBase(URLBase):
                 # An included local file must also sit inside the program's
                 # allowed folders
                 if schema == "file":
-                    real_path = asset.accepted_path(
-                        path_decode(results["path"])
+                    real_path = (
+                        None
+                        if refuse_files
+                        else asset.accepted_path(results["path"])
                     )
                     if real_path is None:
                         ConfigBase.logger.warning(
@@ -354,6 +377,9 @@ class ConfigBase(URLBase):
                     )
                     self.logger.debug(f"Loading Exception: {e!s}")
                     continue
+
+                # Deprecated: remove along with the AppriseConfig() one
+                cfg_plugin.insecure_includes = self.insecure_includes
 
                 # Add services found in the included configuration.
                 response.extend(cfg_plugin.services(asset=asset))
@@ -1380,7 +1406,7 @@ class ConfigBase(URLBase):
 
             elif isinstance(url, dict):
                 # Store the url and ignore arguments associated
-                configs.extend(u for u in url)
+                configs.extend(u for u in url if isinstance(u, str))
 
         #
         # urls root directive

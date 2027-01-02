@@ -47,6 +47,7 @@ from apprise import (
 from apprise.config import ConfigBase
 from apprise.config.file import ConfigFile
 from apprise.config.http import ConfigHTTP
+from apprise.config.memory import ConfigMemory
 from apprise.logger import LogCapture
 from apprise.plugins import NotifyBase
 
@@ -1635,6 +1636,112 @@ def test_config_path_rules_limit_url_files(tmpdir):
     assert len(config.services()) == 0
 
 
+@pytest.mark.parametrize(
+    "flag, paths, web_loads, file_loads",
+    (
+        # Left out or on, any file may be included
+        (None, {}, 1, 1),
+        (True, {}, 1, 1),
+        ("yes", {}, 1, 1),
+        # Off, only a local file may include another
+        (False, {}, 0, 1),
+        ("no", {}, 0, 1),
+        # An empty reject list is the same as not set
+        (False, {"reject_path": ""}, 0, 1),
+        (False, {"reject_path": []}, 0, 1),
+        (False, {"reject_path": " , "}, 0, 1),
+        (False, {"reject_path": [" "]}, 0, 1),
+        # Once either path list is set, the flag changes nothing
+        (None, {"allow_path": ""}, 0, 0),
+        (True, {"allow_path": ""}, 0, 0),
+        (False, {"allow_path": ""}, 0, 0),
+        (False, {"allow_path": "*"}, 1, 1),
+        (False, {"reject_path": ".git"}, 1, 1),
+        (True, {"reject_path": "child.txt"}, 0, 0),
+    ),
+)
+def test_config_insecure_includes(tmpdir, flag, paths, web_loads, file_loads):
+    """insecure_includes only decides when no path list is set.
+
+    - Each use gives its deprecation notice once
+    """
+    child = tmpdir.join("child.txt")
+    child.write("json://localhost")
+    include = f"include {child}"
+    web = "http://localhost/apprise?format=text"
+
+    # Files that include the child, and the web configuration
+    local = tmpdir.join("file.txt")
+    local.write(include)
+    nested = tmpdir.join("nested.txt")
+    nested.write(f"include {web}")
+
+    args = {"asset": AppriseAsset(**paths), "recursion": 2}
+    flags = {} if flag is None else {"insecure_includes": flag}
+
+    # Remove the global test-suite log suppression for this check
+    logging.disable(logging.NOTSET)
+    try:
+        for source, expected in (
+            (web, web_loads),
+            (str(nested), web_loads),
+            (str(local), file_loads),
+            # In-memory content
+            (None, web_loads),
+        ):
+            for create in ("manager", "source", "plugin"):
+                with (
+                    LogCapture(level=logging.DEPRECATE) as stream,
+                    mock.patch.object(
+                        ConfigHTTP, "read", return_value=include
+                    ),
+                ):
+                    if create == "plugin":
+                        config = (
+                            AppriseConfig.instantiate(source, **args, **flags)
+                            if source
+                            else ConfigMemory(
+                                include, format="text", **args, **flags
+                            )
+                        )
+
+                    else:
+                        # Set on the manager, or on the one source
+                        on_manager = create == "manager"
+                        config = AppriseConfig(
+                            **args, **(flags if on_manager else {})
+                        )
+                        options = {} if on_manager else flags
+                        assert (
+                            config.add(source, **options)
+                            if source
+                            else config.add_config(
+                                include, format="text", **options
+                            )
+                        )
+
+                    loaded = len(config.services())
+                    notices = stream.getvalue().count("is deprecated")
+
+                assert loaded == expected, (source, create)
+                assert notices == len(flags), (source, create)
+
+    finally:
+        # Restore log suppression for the remainder of the test suite
+        logging.disable(logging.CRITICAL)
+
+
+def test_config_yaml_include_keys_that_are_not_text():
+    """A YAML include whose name is a number, date or empty is skipped."""
+    for key in ("5", "1.5", "true", "null", "2020-01-01"):
+        config = AppriseConfig(recursion=1)
+        assert config.add_config(
+            f"include:\n  - {key}: x\nurls:\n  - json://localhost\n",
+            format="yaml",
+        )
+        assert len(config.services()) == 1
+
+
 def test_config_from_the_web_follows_the_path_rules(tmpdir):
     """A configuration read from a URL follows the caller's path rules.
 
@@ -1691,7 +1798,7 @@ def test_config_path_rules_limit_includes(tmpdir):
     - With no folder allowed, none may be
     - In-memory content follows the same rules as a file
     - A web source may still be included
-    - insecure_includes is deprecated and changes nothing
+    - insecure_includes is deprecated and never lifts these rules
     """
     child = tmpdir.join("child.txt")
     child.write("json://localhost")
