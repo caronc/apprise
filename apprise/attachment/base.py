@@ -1,7 +1,7 @@
 # BSD 2-Clause License
 #
 # Apprise - Push Notification Library.
-# Copyright (c) 2026, Chris Caron <lead2gold@gmail.com>
+# Copyright (c) 2027, Chris Caron <lead2gold@gmail.com>
 #
 # Redistribution and use in source and binary forms, with or without
 # modification, are permitted provided that the following conditions are met:
@@ -171,11 +171,11 @@ class AttachBase(URLBase):
         # Absolute path to attachment
         self.download_path = None
 
-        # Track open file pointers.  A weak set does not keep a file open by
-        # itself, so one that is forgotten after an error is still closed.
-        # Replace it instead of adding to it, since exists() reads it without
-        # holding the lock.
-        self.__pointers = weakref.WeakSet()
+        # Track open file pointers.  A weak reference does not keep a file
+        # open by itself, so one that is forgotten after an error is still
+        # closed.  This is a tuple since exists() reads it without holding the
+        # lock, and a tuple never changes while another thread reads it.
+        self.__pointers = ()
 
         # Held while content is retrieved, read or removed, so a file never
         # disappears just before it is opened.  Each attachment has its own,
@@ -343,8 +343,10 @@ class AttachBase(URLBase):
             if path and os.path.isfile(path):
                 # Content that is open is being sent right now. Retrieving it
                 # again would close it, so keep it whatever the cache setting.
-                if any(not fp.closed for fp in self.__pointers):
-                    return True
+                for ref in self.__pointers:
+                    pointer = ref()
+                    if pointer is not None and not pointer.closed:
+                        return True
 
                 # We have enough reason to look further into our cached content
                 # and verify it has not expired.
@@ -415,11 +417,13 @@ class AttachBase(URLBase):
         with self._lock:
             # Close every tracked pointer without letting cleanup errors
             # escape from invalidate() or __del__().
-            for pointer in self.__pointers:
-                with contextlib.suppress(OSError):
-                    pointer.close()
+            for ref in self.__pointers:
+                pointer = ref()
+                if pointer is not None:
+                    with contextlib.suppress(OSError):
+                        pointer.close()
 
-            self.__pointers = weakref.WeakSet()
+            self.__pointers = ()
 
             self.detected_name = None
             self.download_path = None
@@ -448,7 +452,12 @@ class AttachBase(URLBase):
                 raise exception.AppriseFileNotFound("Attachment Missing")
 
             pointer = open(path, mode=mode)  # noqa: SIM115
-            self.__pointers = weakref.WeakSet((*self.__pointers, pointer))
+
+            # Keep the files still in use and add the new one
+            self.__pointers = (
+                *(ref for ref in self.__pointers if ref() is not None),
+                weakref.ref(pointer),
+            )
             return pointer
 
     def chunk(self, size=5242880):

@@ -1,7 +1,7 @@
 # BSD 2-Clause License
 #
 # Apprise - Push Notification Library.
-# Copyright (c) 2026, Chris Caron <lead2gold@gmail.com>
+# Copyright (c) 2027, Chris Caron <lead2gold@gmail.com>
 #
 # Redistribution and use in source and binary forms, with or without
 # modification, are permitted provided that the following conditions are met:
@@ -124,7 +124,7 @@ notification services. It supports sending alerts to platforms such as: \
 `Zoom`, and `Zulip`.}
 
 Name:           python-%{pypi_name}
-Version:        2.5.0
+Version:        2.5.1
 Release:        1%{?dist}
 Summary:        A simple wrapper to many popular notification services used today
 License:        BSD-2-Clause
@@ -335,6 +335,9 @@ LANG=C.UTF-8 PYTHONPATH=%{buildroot}%{python3_sitelib}:%{_builddir}/%{name}-%{ve
 %{python3_sitelib}/%{pypi_name}/__pycache__/cli*.py?
 
 %changelog
+* Sat Jan  2 2027 Chris Caron <lead2gold@gmail.com> - 2.5.1-1
+- Updated to v2.5.1
+
 * Wed Dec 30 2026 Chris Caron <lead2gold@gmail.com> - 2.5.0-1
 - Updated to v2.5.0
 

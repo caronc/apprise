@@ -1,7 +1,7 @@
 # BSD 2-Clause License
 #
 # Apprise - Push Notification Library.
-# Copyright (c) 2026, Chris Caron <lead2gold@gmail.com>
+# Copyright (c) 2027, Chris Caron <lead2gold@gmail.com>
 #
 # Redistribution and use in source and binary forms, with or without
 # modification, are permitted provided that the following conditions are met:
@@ -527,7 +527,7 @@ def test_attach_file_forgotten_handles_released(tmpdir):
 
     # A handle the caller left open is still tracked
     fp = attach.open()
-    assert list(attach._AttachBase__pointers) == [fp]
+    assert [ref() for ref in attach._AttachBase__pointers] == [fp]
 
     # ... and is closed when the attachment is released
     attach.invalidate()

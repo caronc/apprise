@@ -1,7 +1,7 @@
 # BSD 2-Clause License
 #
 # Apprise - Push Notification Library.
-# Copyright (c) 2026, Chris Caron <lead2gold@gmail.com>
+# Copyright (c) 2027, Chris Caron <lead2gold@gmail.com>
 #
 # Redistribution and use in source and binary forms, with or without
 # modification, are permitted provided that the following conditions are met:
@@ -29,11 +29,11 @@ __title__ = "Apprise"
 __description__: str = (
     "Push Notifications that work with just about every platform!"
 )
-__version__ = "2.5.0"
+__version__ = "2.5.1"
 __author__ = "Chris Caron"
 __email__ = "lead2gold@gmail.com"
 __license__ = "BSD 2-Clause"
-__copyright__ = "Copyright (c) 2026, Chris Caron <lead2gold@gmail.com>"
+__copyright__ = "Copyright (c) 2027, Chris Caron <lead2gold@gmail.com>"
 __status__ = "Production"
 
 from . import decorators, exception
