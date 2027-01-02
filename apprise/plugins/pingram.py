@@ -315,8 +315,10 @@ class NotifyPingram(NotifyBase):
             # Our own name is used when there isn't one
             from_addr_ = (sender[0] or from_addr_[0], sender[1])
 
-            # Store our lookup
-            self.from_addr = from_addr_[1]
+            if any(sender):
+                # Store our lookup; the address is blank if only a name was
+                # specified
+                self.from_addr = from_addr_[1]
         self.names[from_addr_[1]] = from_addr_[0]
 
         # Prepare our Reply-To Address
@@ -576,12 +578,17 @@ class NotifyPingram(NotifyBase):
             params["region"] = self.region
 
         # handle from=
-        if self.from_addr:
-            params["from"] = (
-                self.from_addr
-                if self.names[self.from_addr] == self.app_id
-                else format_email(self.from_addr, self.names[self.from_addr])
-            )
+        if self.from_addr is not None:
+            from_name = self.names[self.from_addr]
+            if not self.from_addr:
+                # Only a name was specified
+                params["from"] = from_name
+
+            elif from_name == self.app_id:
+                params["from"] = self.from_addr
+
+            else:
+                params["from"] = format_email(self.from_addr, from_name)
 
         # Store any template entries if specified
         params.update(self.url_kwargs(":", self.tokens, privacy))
@@ -713,13 +720,11 @@ class NotifyPingram(NotifyBase):
                         }
                     )
 
-                    if self.from_addr:
-                        payload_[PingramChannel.EMAIL].update(
-                            {
-                                "senderEmail": self.from_addr,
-                                "senderName": self.names[self.from_addr],
-                            }
-                        )
+                    if self.from_addr is not None:
+                        email = payload_[PingramChannel.EMAIL]
+                        email["senderName"] = self.names[self.from_addr]
+                        if self.from_addr:
+                            email["senderEmail"] = self.from_addr
 
                 elif channel == PingramChannel.INAPP:
                     payload_.update(
@@ -763,17 +768,12 @@ class NotifyPingram(NotifyBase):
                         }
                     )
 
-        if self.from_addr:
-            payload_.update(
-                {
-                    "options": {
-                        "email": {
-                            "fromAddress": self.from_addr,
-                            "fromName": self.names[self.from_addr],
-                        }
-                    }
-                }
-            )
+        if self.from_addr is not None:
+            options = {"fromName": self.names[self.from_addr]}
+            if self.from_addr:
+                options["fromAddress"] = self.from_addr
+
+            payload_.update({"options": {"email": options}})
 
         elif self.cc or self.bcc or self.reply_to:
             # Set up shell

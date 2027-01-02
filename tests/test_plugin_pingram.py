@@ -421,6 +421,47 @@ def test_plugin_pingram_url_from_round_trip():
 
 
 @mock.patch("requests.post")
+def test_plugin_pingram_from_name_only(mock_post):
+    """NotifyPingram() from= can be a name without an address."""
+    mock_post.return_value = mock.Mock(
+        status_code=200, content=PINGRAM_GOOD_RESPONSE
+    )
+
+    # Straight to an email address
+    obj = Apprise.instantiate(
+        "pingram://pingram_sk_abc123/user@example.ca/?from=Chris%20Caron"
+    )
+    assert obj.notify(title="title", body="body")
+    payload = loads(mock_post.call_args.kwargs["data"])
+    assert payload["fromName"] == "Chris Caron"
+    assert "fromAddress" not in payload
+
+    # The URL round trips
+    assert "from=Chris%20Caron" in obj.url()
+    reloaded = Apprise.instantiate(obj.url())
+    assert reloaded.from_addr == obj.from_addr
+    assert reloaded.names == obj.names
+
+    # The other endpoint has the sender in two places
+    obj = Apprise.instantiate(
+        "pingram://pingram_sk_abc123/id5/user@example.ca/?from=Chris"
+        "&channels=email&mode=message"
+    )
+    assert obj.notify(title="title", body="body")
+    payload = loads(mock_post.call_args.kwargs["data"])
+    assert payload["options"]["email"] == {"fromName": "Chris"}
+    assert payload["email"]["senderName"] == "Chris"
+    assert "senderEmail" not in payload["email"]
+
+    # Nothing to use in from=
+    obj = NotifyPingram(
+        apikey="pingram_sk_abc123", targets="user@example.ca", from_addr=" , "
+    )
+    assert obj.from_addr is None
+    assert "from=" not in obj.url()
+
+
+@mock.patch("requests.post")
 def test_plugin_pingram_template_sms_payloads(mock_post):
     """NotifyPingram() Testing Template SMS Payloads."""
 
