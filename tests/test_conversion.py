@@ -3244,6 +3244,26 @@ def test_conversion_text_to_markdown():
     assert response == "\\\\\\# heading"
     assert markdown_to_html(response) == "<p>\\# heading</p>"
 
+    # Indented text stays text. A code block would show the backslashes.
+    response = to_markdown("Log:\n\n    my_data\n\texit = 1\n  \t x\n\nend")
+    assert response == (
+        "Log:\n\n\xa0\xa0\xa0\xa0my\\_data\n\xa0\xa0\xa0\xa0exit \\= 1\n"
+        "\xa0\xa0\xa0\xa0\xa0x\n\nend"
+    )
+    assert markdown_to_html(response) == (
+        "<p>Log:</p>\n<p>my_data<br />\n"
+        "\xa0\xa0\xa0\xa0exit = 1<br />\n\xa0\xa0\xa0\xa0\xa0x</p>\n<p>end</p>"
+    )
+
+    # It also does after a carriage return, or at the start of the text.
+    assert to_markdown("    a\r\n\r\n\tb\r\r    c") == (
+        "\xa0\xa0\xa0\xa0a\r\n\r\n\xa0\xa0\xa0\xa0b\r\r\xa0\xa0\xa0\xa0c"
+    )
+
+    # Smaller indents, blank lines and inner spaces are left alone.
+    response = to_markdown("   a    b\n      \n c\td")
+    assert response == "   a    b\n      \n c\td"
+
     # The generic dispatcher resolves the same conversion pair.
     assert (
         convert_between(NotifyFormat.TEXT, NotifyFormat.MARKDOWN, "hello")

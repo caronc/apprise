@@ -47,6 +47,12 @@ _COMMONMARK_ESCAPABLE_RE = re.compile(
     r"([\\_*\[\]()~`<>#+=|{}.!-]|&(?=#?[0-9A-Za-z]{1,32};))"
 )
 
+# Indentation that starts a code block: four columns, or a tab within them.
+# Lines end at a CR, an LF or both, as in CommonMark.
+_COMMONMARK_INDENT_RE = re.compile(
+    r"(?<![^\r\n])(?= {4}| {0,3}\t)[ \t]+(?=[^ \t\r\n])"
+)
+
 
 def convert_between(from_format, to_format, content):
     """Convert content between supported Apprise formats.
@@ -120,6 +126,12 @@ def text_to_markdown(content):
     Escapes CommonMark-significant characters, including backslashes, so
     plain text renders literally in Markdown destinations.
     """
+
+    # Indented text would start a code block, which shows the backslashes
+    # added below.  Non-breaking spaces keep the indentation as text.
+    content = _COMMONMARK_INDENT_RE.sub(
+        lambda m: "\xa0" * len(m.group().expandtabs(4)), content
+    )
 
     # Prefix each Markdown control character so it stays ordinary text.
     return _COMMONMARK_ESCAPABLE_RE.sub(r"\\\1", content)
