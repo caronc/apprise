@@ -41,6 +41,7 @@ from ..common import NotifyImageSize, NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
 from ..utils.base64 import decode_b64_dict, encode_b64_dict
+from ..utils.json import requests_json_payload
 from ..utils.parse import is_email, parse_bool, parse_list, validate_regex
 from .base import NotifyBase
 
@@ -536,8 +537,31 @@ class NotifyOneSignal(NotifyBase):
                         has_error = True
                         continue
 
-                    else:
-                        self.logger.info("Sent OneSignal notification.")
+                    # OneSignal answers a message that it did not send with
+                    # HTTP 200 as well, such as when none of the targets are
+                    # subscribed.  The id is empty or missing then.  A reply
+                    # that is empty or can not be read leaves us with only the
+                    # HTTP status to go on.
+                    # See: https://documentation.onesignal.com/reference/
+                    #      push-notification
+                    content = requests_json_payload(r)
+                    if content and not content.get("id"):
+                        # The reason is free text, so it is kept out of our
+                        # warning
+                        self.logger.warning(
+                            "OneSignal did not send the notification; "
+                            "the reason is in the debug output."
+                        )
+
+                        self.logger.debug(
+                            "Response Details:\r\n%r",
+                            (r.content or b"")[:2000],
+                        )
+
+                        has_error = True
+                        continue
+
+                    self.logger.info("Sent OneSignal notification.")
 
                 except requests.RequestException as e:
                     self.logger.warning(
