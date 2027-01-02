@@ -1,6 +1,6 @@
 [build-system]
 requires = [
-    "setuptools>=69",
+    "setuptools>=77.0.3",
     "wheel",
     "babel",
 ]
@@ -15,8 +15,9 @@ authors = [
 ]
 dynamic = ["version"]
 
-# Not supported yet for all Distributions
-license = { text = "BSD-2-Clause" }
+# The RPM spec swaps this for the older form on EL10 (setuptools 69)
+license = "BSD-2-Clause"
+license-files = ["LICENSE"]
 
 requires-python = ">=3.9"
 classifiers = [

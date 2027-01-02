@@ -1581,6 +1581,26 @@ def test_plugin_ntfy_cloud_auth_token(mocker, url):
     assert "tk_secret123" not in obj.url(privacy=True)
 
 
+def test_plugin_ntfy_token_templates():
+    """A URL built from a token template loads as a token."""
+    templates = [t for t in NotifyNtfy.templates if "{token}" in t]
+    assert templates
+
+    for template in templates:
+        url = template.format(
+            schema="ntfy",
+            token="abc1234",
+            host="localhost",
+            port=8080,
+            targets="topic1",
+        )
+        obj = Apprise.instantiate(url)
+        assert isinstance(obj, NotifyNtfy)
+        assert obj.auth == "token"
+        assert obj.token == "abc1234"
+        assert obj.user is None
+
+
 def test_plugin_ntfy_cloud_auth_token_missing(mocker):
     """Cloud mode with auth=token and no token fails without posting."""
     mock_post = mocker.patch("requests.post")

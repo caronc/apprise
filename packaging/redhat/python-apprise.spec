@@ -41,6 +41,12 @@
 %global legacy_python_build 1
 %endif
 
+# EL10 ships setuptools 69, which cannot read the newer license setting
+%global old_license_format 0
+%if 0%{?rhel} == 10
+%global old_license_format 1
+%endif
+
 %global pypi_name apprise
 
 # Use up to 8 test workers; builders can lower this with _smp_ncpus_max
@@ -154,7 +160,11 @@ BuildRequires: python%{python3_pkgversion}-devel
 %if %{legacy_python_build}
 BuildRequires: python3dist(setuptools)
 %else
+%if %{old_license_format}
 BuildRequires: python3dist(setuptools) >= 69
+%else
+BuildRequires: python3dist(setuptools) >= 77.0.3
+%endif
 %endif
 
 BuildRequires: python3dist(wheel)
@@ -200,6 +210,12 @@ Recommends: python3dist(slixmpp)
 
 %prep
 %autosetup -n %{pypi_name}-%{version}
+%if %{old_license_format}
+# Use the license format setuptools 69 understands
+sed -i -e 's/"setuptools>=77\.0\.3"/"setuptools>=69"/' \
+    -e 's/^license = "\(.*\)"$/license = { text = "\1" }/' \
+    -e '/^license-files = /d' pyproject.toml
+%endif
 
 %build
 %if %{legacy_python_build}
