@@ -88,6 +88,7 @@ The table below identifies the services this tool supports and some example serv
 
 | Notification Service | Service ID | Default Port | Example Syntax |
 | -------------------- | ---------- | ------------ | -------------- |
+| [ActivitySmith](https://appriseit.com/services/activitysmith/) | activitysmith:// | (TCP) 443 | activitysmith://ApiKey<br />activitysmith://ApiKey/Channel<br />activitysmith://ApiKey/Channel1/Channel2/ChannelN<br />activitysmith://ApiKey?level=time-sensitive&click=https://example.com
 | [Adafruit IO](https://appriseit.com/services/adafruitio/) | adafruitio:// | (TCP) 443 | adafruitio://username:io_key@feed_key<br />adafruitio://username:io_key@feed_key1/feed_key2<br />adafruitio://username:io_key@feed_key?mode=severity
 | [Amonit](https://appriseit.com/services/amonit/) | amonit:// | (TCP) 443 | amonit://Token@Instance<br />amonit://Token@Instance?priority=P1<br />amonit://Token@Instance?alias=key
 | [AMQP](https://appriseit.com/services/amqp/) | amqp:// or amqps:// | (TCP) 5672 or 5671 | amqp://hostname/queue<br />amqp://user:pass@hostname/queue1/queue2<br />amqps://user:pass@hostname/?exchange=alerts<br />amqps://user:pass@hostname/?version=1.0&to=/queues/name
