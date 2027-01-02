@@ -30,16 +30,108 @@
 #
 # Read more about Threema Gateway API here:
 #   - https://gateway.threema.ch/en/developer/api
+#   - https://gateway.threema.ch/en/developer/e2e
+#
+# Two messaging modes are supported:
+#
+#  Basic Mode (default):
+#    Messages are encrypted server-side by Threema. Requires a "Basic"
+#    Gateway ID. Supports Threema ID, phone number, and email targets.
+#
+#  End-to-End (E2E) Mode (?mode=e2e):
+#    Messages are encrypted on your machine before transmission using
+#    NaCl (Curve25519 + XSalsa20-Poly1305). Requires an "E2E" Gateway
+#    ID and your Curve25519 private key. Only Threema ID targets are
+#    supported in this mode. Requires: pip install PyNaCl
+#
+# Syntax:
+#   Basic:  threema://{gateway_id}@{secret}/{targets}
+#   E2E:    threema://{gateway_id}@{secret}/{privkey}/{targets}
+#           threema://{gateway_id}@{secret}/{targets}?privkey={privkey}
+#
+# Where:
+#   gateway_id   - Your 8-character Gateway ID (e.g., *MYGWYID)
+#   secret       - The API secret associated with your Gateway ID
+#   targets      - Threema ID, phone number(s), or email address(es)
+#   privkey      - Your Curve25519 private key (E2E mode only). It is the
+#                  private half of the key pair you generated to request
+#                  your Gateway ID. Both of these forms work:
+#                    aabbcc...          (raw hex, 64 chars)
+#                    private:aabbcc...  (Threema SDK format)
 
+from __future__ import annotations
+
+import re
+import secrets
+from typing import Any, Optional
 
 import requests
 
-from ..common import NotifyType
+try:
+    from nacl.exceptions import CryptoError as _CryptoError
+    from nacl.public import (
+        Box as _NaclBox,
+        PrivateKey as _NaclPrivateKey,
+        PublicKey as _NaclPublicKey,
+    )
+
+    # End-to-end encryption is available
+    NACL_SUPPORT = True
+
+except ImportError:
+    # PyNaCl is only required for E2E mode
+    NACL_SUPPORT = False
+
+from ..common import NotifyType, PersistentStoreMode
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
 from ..url import PrivacyMode
-from ..utils.parse import is_email, is_phone_no, parse_list, validate_regex
+from ..utils.parse import (
+    is_email,
+    is_phone_no,
+    parse_choice,
+    parse_list,
+    validate_regex,
+)
 from .base import NotifyBase
+
+
+class ThreemaMode:
+    """Tracks the mode of operation for the Threema plugin."""
+
+    # Basic mode: server-side encryption, no private key required
+    BASIC = "basic"
+
+    # End-to-end mode: client-side NaCl encryption, private key required
+    E2E = "e2e"
+
+
+# Define our Threema Modes
+THREEMA_MODES = (
+    ThreemaMode.BASIC,
+    ThreemaMode.E2E,
+)
+
+# E2E encrypted-message endpoint
+THREEMA_E2E_URL = "https://msgapi.threema.ch/send_e2e"
+
+# Public key lookup endpoint; format with the recipient Threema ID
+THREEMA_PUBKEY_URL = "https://msgapi.threema.ch/pubkeys/{}"
+
+# Threema-specific HTTP status messages
+THREEMA_HTTP_ERROR_MAP = {
+    400: "Invalid recipient, or Gateway ID not set up for this mode.",
+    401: "Invalid Gateway ID or API Secret.",
+    402: "Insufficient credits.",
+    404: "Recipient not found.",
+    413: "Message too large.",
+    429: "Rate limited; try again later.",
+}
+
+# Finds a private key in the URL path. Anything too long to be a Threema ID or
+# a phone number counts, so a mistyped key is refused. Read as a recipient
+# instead, it would be logged and the message sent without being encrypted
+IS_PATH_PRIVKEY = re.compile(r"private:.*|[^@]{32,}", re.I | re.S)
 
 
 class ThreemaRecipientTypes:
@@ -53,6 +145,20 @@ class ThreemaRecipientTypes:
 class NotifyThreema(NotifyBase):
     """A wrapper for Threema Gateway Notifications."""
 
+    requirements = {
+        # PyNaCl is only needed for E2E encrypted mode; basic mode
+        # works without it.
+        "packages_recommended": "PyNaCl",
+    }
+
+    # Enable persistent storage so that fetched public keys survive
+    # across plugin instances and process restarts
+    storage_mode = PersistentStoreMode.AUTO
+
+    # Cache fetched public keys for 30 days; Threema keys are stable
+    # but may be rotated, so an expiry prevents stale key use.
+    pubkey_cache_expiry_sec = 60 * 60 * 24 * 30
+
     # The default descriptive name associated with the Notification
     service_name = "Threema Gateway"
 
@@ -65,7 +171,7 @@ class NotifyThreema(NotifyBase):
     # A URL that takes you to the setup/help of the specific protocol
     setup_url = "https://appriseit.com/services/threema/"
 
-    # Threema Gateway uses the http protocol with JSON requests
+    # Basic (send_simple) endpoint
     notify_url = "https://msgapi.threema.ch/send_simple"
 
     # The maximum length of the body
@@ -78,7 +184,11 @@ class NotifyThreema(NotifyBase):
     title_maxlen = 0
 
     # Define object templates
-    templates = ("{schema}://{gateway_id}@{secret}/{targets}",)
+    templates = (
+        "{schema}://{gateway_id}@{secret}/{targets}",
+        # E2E mode, with the private key written into the URL path
+        "{schema}://{gateway_id}@{secret}/{privkey}/{targets}",
+    )
 
     # Define our template tokens
     template_tokens = dict(
@@ -96,6 +206,12 @@ class NotifyThreema(NotifyBase):
                 "type": "string",
                 "private": True,
                 "required": True,
+            },
+            "privkey": {
+                "name": _("Private Key"),
+                "type": "string",
+                "private": True,
+                "regex": (r"^(private:)?[0-9a-f]{64}$", "i"),
             },
             "target_phone": {
                 "name": _("Target Phone No"),
@@ -138,10 +254,26 @@ class NotifyThreema(NotifyBase):
             "to": {
                 "alias_of": "targets",
             },
+            "mode": {
+                "name": _("Mode"),
+                "type": "choice:string",
+                "values": THREEMA_MODES,
+                # mode is e2e when a private key is given, otherwise basic
+            },
+            "privkey": {
+                "alias_of": "privkey",
+            },
         },
     )
 
-    def __init__(self, secret=None, targets=None, **kwargs):
+    def __init__(
+        self,
+        secret: Optional[str] = None,
+        targets: Optional[Any] = None,
+        mode: Optional[str] = None,
+        privkey: Optional[str] = None,
+        **kwargs: Any,
+    ) -> None:
         """Initialize Threema Gateway Object."""
         super().__init__(**kwargs)
 
@@ -151,6 +283,10 @@ class NotifyThreema(NotifyBase):
             msg = "Threema Gateway ID must be specified"
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
+
+        # Normalize Gateway ID: prepend * if the user omitted it
+        if len(self.user) == 7 and not self.user.startswith("*"):
+            self.user = f"*{self.user}"
 
         # Verify our Gateway ID
         if len(self.user) != 8:
@@ -165,6 +301,33 @@ class NotifyThreema(NotifyBase):
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 
+        # Resolve operating mode
+        if mode:
+            self.mode = parse_choice(mode, THREEMA_MODES)
+            if not self.mode:
+                msg = f"The Threema mode specified ({mode}) is invalid."
+                self.logger.warning(msg)
+                raise AppriseImproperlyConfigured(msg)
+
+        else:
+            # Auto-detect E2E when a private key is supplied
+            self.mode = ThreemaMode.E2E if privkey else ThreemaMode.BASIC
+
+        # Our private key; only E2E mode has one
+        self.privkey = None
+        if self.mode == ThreemaMode.E2E:
+            privkey = validate_regex(
+                privkey, *self.template_tokens["privkey"]["regex"]
+            )
+            if not privkey:
+                # The refused key is never shown
+                msg = "An invalid Threema Private Key was specified."
+                self.logger.warning(msg)
+                raise AppriseImproperlyConfigured(msg)
+
+            # Keep only the key itself, without its private: prefix
+            self.privkey = privkey[-64:].lower()
+
         # Parse our targets
         self.targets = []
 
@@ -175,6 +338,16 @@ class NotifyThreema(NotifyBase):
             if len(target) == 8:
                 # Store our user
                 self.targets.append((ThreemaRecipientTypes.THREEMA_ID, target))
+                continue
+
+            if self.mode == ThreemaMode.E2E:
+                # Messages can only be encrypted for a Threema ID
+                self.logger.warning(
+                    "Dropped Threema target (%s); E2E mode only supports "
+                    "Threema IDs",
+                    target,
+                )
+                self.invalid_targets.append(target)
                 continue
 
             # Check if an email was defined
@@ -202,13 +375,28 @@ class NotifyThreema(NotifyBase):
 
         return
 
-    def send(self, body, title="", notify_type=NotifyType.INFO, **kwargs):
+    def send(
+        self,
+        body: str,
+        title: str = "",
+        notify_type: NotifyType = NotifyType.INFO,
+        **kwargs: Any,
+    ) -> bool:
         """Perform Threema Gateway Notification."""
 
         if len(self.targets) == 0:
             # There were no services to notify
             self.logger.warning(
                 "There were no Threema Gateway targets to notify"
+            )
+            return False
+
+        # Both modes send the same way; only what is sent differs
+        e2e = self.mode == ThreemaMode.E2E
+        if e2e and not NACL_SUPPORT:
+            self.logger.warning(
+                "Threema E2E mode requires PyNaCl;"
+                " install with: pip install PyNaCl"
             )
             return False
 
@@ -222,12 +410,17 @@ class NotifyThreema(NotifyBase):
             "Accept": "*/*",
         }
 
+        # Prepare our URL
+        notify_url = THREEMA_E2E_URL if e2e else self.notify_url
+
         # Prepare our payload
         payload_ = {
             "secret": self.secret,
             "from": self.user,
-            "text": body.encode("utf-8"),
         }
+        if not e2e:
+            # Threema encrypts this for us
+            payload_["text"] = body.encode("utf-8")
 
         # Create a copy of the targets list
         targets = list(self.targets)
@@ -247,10 +440,21 @@ class NotifyThreema(NotifyBase):
             # Set Target
             payload[key] = target
 
+            if e2e:
+                # Every recipient has their own key, so the message is
+                # encrypted again for each of them
+                encrypted = self.encrypt_message(body, target)
+                if not encrypted:
+                    # Mark our failure
+                    has_error = True
+                    continue
+
+                payload.update(encrypted)
+
             # Some Debug Logging
             self.logger.debug(
-                "Threema Gateway GET URL:"
-                f" {self.notify_url} (cert_verify={self.verify_certificate})"
+                "Threema Gateway POST URL:"
+                f" {notify_url} (cert_verify={self.verify_certificate})"
             )
             self.logger.debug(f"Threema Gateway Payload: {payload}")
 
@@ -259,8 +463,8 @@ class NotifyThreema(NotifyBase):
 
             try:
                 r = requests.post(
-                    self.notify_url,
-                    params=payload,
+                    notify_url,
+                    data=payload,
                     headers=headers,
                     verify=self.verify_certificate,
                     timeout=self.request_timeout,
@@ -270,7 +474,7 @@ class NotifyThreema(NotifyBase):
                 if r.status_code != requests.codes.ok:
                     # We had a problem
                     status_str = NotifyThreema.http_response_code_lookup(
-                        r.status_code
+                        r.status_code, THREEMA_HTTP_ERROR_MAP
                     )
 
                     self.logger.warning(
@@ -291,7 +495,7 @@ class NotifyThreema(NotifyBase):
                     has_error = True
                     continue
 
-                # We wee successful
+                # We were successful
                 self.logger.info(
                     f"Sent Threema Gateway notification to {target}"
                 )
@@ -312,17 +516,134 @@ class NotifyThreema(NotifyBase):
 
         return not has_error
 
+    def fetch_pubkey(self, threema_id: str) -> Optional[bytes]:
+        """Return the public key of a Threema ID, or None on failure."""
+        # Keys are kept to avoid repeated API calls across sends and restarts
+        store_key = f"pubkey_{threema_id}"
+        cached = self.store.get(store_key)
+        if cached is not None:
+            return cached
+
+        self.logger.debug("Fetching Threema public key for %s", threema_id)
+
+        # Always call throttle before any remote server i/o is made
+        self.throttle()
+
+        try:
+            r = requests.get(
+                # Encoded so an ID can not change which page is requested
+                THREEMA_PUBKEY_URL.format(self.quote(threema_id, safe="")),
+                params={"secret": self.secret, "from": self.user},
+                headers={"User-Agent": self.app_id},
+                verify=self.verify_certificate,
+                timeout=self.request_timeout,
+                allow_redirects=self.redirects,
+            )
+
+        except requests.RequestException as e:
+            self.logger.warning(
+                "A Connection error occurred fetching the public key of "
+                "Threema ID %s",
+                threema_id,
+            )
+            self.logger.debug("Socket Exception: %s", str(e))
+            return None
+
+        if r.status_code != requests.codes.ok:
+            # We had a problem
+            status_str = NotifyThreema.http_response_code_lookup(
+                r.status_code, THREEMA_HTTP_ERROR_MAP
+            )
+            self.logger.warning(
+                "Failed to fetch the public key of Threema ID %s: "
+                "%s%serror=%s",
+                threema_id,
+                status_str,
+                ", " if status_str else "",
+                r.status_code,
+            )
+            self.logger.debug(
+                "Response Details:\r\n%r", (r.content or b"")[:2000]
+            )
+            return None
+
+        # A public key is 32 bytes written as hex
+        pubkey = validate_regex(r.text.strip(), r"^[0-9a-f]{64}$", "i")
+        if not pubkey:
+            self.logger.warning(
+                "An invalid public key was received for Threema ID %s",
+                threema_id,
+            )
+            return None
+
+        # Remember our key for next time
+        pubkey = bytes.fromhex(pubkey)
+        self.store.set(store_key, pubkey, expires=self.pubkey_cache_expiry_sec)
+        return pubkey
+
+    def encrypt_message(
+        self, body: str, threema_id: str
+    ) -> Optional[dict[str, str]]:
+        """Return the encrypted payload fields, or None on failure."""
+        # Messages are encrypted with the recipient's public key
+        pubkey = self.fetch_pubkey(threema_id)
+        if not pubkey:
+            return None
+
+        # Message container: type byte (0x01 = text message) + UTF-8 body
+        content = b"\x01" + body.encode("utf-8")
+
+        # Threema hides the message length behind 1 to 255 bytes of padding,
+        # and wants at least 32 bytes in total. Each added byte holds the
+        # number of bytes that were added
+        padding = max(secrets.randbelow(255) + 1, 32 - len(content))
+        content += bytes([padding]) * padding
+
+        try:
+            # A new random nonce is generated for every message
+            encrypted = _NaclBox(
+                _NaclPrivateKey(bytes.fromhex(self.privkey)),
+                _NaclPublicKey(pubkey),
+            ).encrypt(content)
+
+        except _CryptoError as e:
+            # The recipient's public key can not be used
+            self.logger.warning(
+                "Failed to encrypt the message for Threema ID %s", threema_id
+            )
+            self.logger.debug("Encryption Exception: %s", str(e))
+            return None
+
+        return {
+            "nonce": encrypted.nonce.hex(),
+            "box": encrypted.ciphertext.hex(),
+        }
+
     @property
-    def url_identifier(self):
+    def url_identifier(self) -> tuple[Any, ...]:
         """Returns all of the identifiers that make this URL unique from
         another simliar one.
 
         Targets or end points should never be identified here.
         """
-        return (self.secure_protocol, self.user, self.secret)
+        return (
+            self.secure_protocol,
+            self.mode,
+            self.user,
+            self.secret,
+            self.privkey,
+        )
 
-    def url(self, privacy=False, *args, **kwargs):
+    def url(self, privacy: bool = False, *args: Any, **kwargs: Any) -> str:
         """Returns the URL built dynamically based on specified arguments."""
+
+        # Define any URL parameters
+        params = {}
+        if self.mode == ThreemaMode.E2E:
+            params["mode"] = self.mode
+            params["privkey"] = self.pprint(
+                self.privkey, privacy, mode=PrivacyMode.Secret, quote=False
+            )
 
         # Return our constructed URL
         return self.construct_url(
@@ -331,16 +652,17 @@ class NotifyThreema(NotifyBase):
                 self.secret, privacy, mode=PrivacyMode.Secret, quote=False
             ),
             targets=[*(x[1] for x in self.targets), *self.invalid_targets],
+            params=params,
             privacy=privacy,
         )
 
-    def __len__(self):
+    def __len__(self) -> int:
         """Returns the number of targets associated with this notification."""
         targets = len(self.targets)
         return targets if targets > 0 else 1
 
     @staticmethod
-    def parse_url(url):
+    def parse_url(url: str) -> Optional[dict[str, Any]]:
         """Parses the URL and returns enough arguments that can allow us to re-
         instantiate this object."""
 
@@ -357,7 +679,17 @@ class NotifyThreema(NotifyBase):
         else:
             results["secret"] = results["host"]
 
-        results["targets"] += NotifyThreema.split_path(results["fullpath"])
+        # A private key may be written in the path next to our targets. Lists
+        # are split first, so a long one is not mistaken for a key
+        for entry in parse_list(
+            NotifyThreema.split_path(results["fullpath"]),
+            allow_whitespace=False,
+        ):
+            if IS_PATH_PRIVKEY.fullmatch(entry):
+                results["privkey"] = entry
+                continue
+
+            results["targets"].append(entry)
 
         if "from" in results["qsd"] and len(results["qsd"]["from"]):
             results["user"] = results["qsd"]["from"]
@@ -370,4 +702,24 @@ class NotifyThreema(NotifyBase):
                 results["qsd"]["to"], allow_whitespace=False
             )
 
+        # Support the 'mode' variable
+        if "mode" in results["qsd"] and results["qsd"]["mode"]:
+            results["mode"] = results["qsd"]["mode"]
+
+        # Our private key; this one wins over one found in the path
+        if "privkey" in results["qsd"] and results["qsd"]["privkey"]:
+            results["privkey"] = results["qsd"]["privkey"]
+
+        # Basic mode has no use for a private key
+        mode = parse_choice(results.get("mode"), THREEMA_MODES)
+        if mode == ThreemaMode.BASIC:
+            results["privkey"] = None
+
         return results
+
+    @staticmethod
+    def runtime_deps() -> tuple[str, ...]:
+        """Return a tuple of top-level Python package names that this
+        plugin imported as optional runtime dependencies.
+        """
+        return ("nacl",)

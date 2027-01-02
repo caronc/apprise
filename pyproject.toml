@@ -322,7 +322,7 @@ all-plugins = [
     # such as fcm:// and much more
     "cryptography",
 
-    # Provides encrypted spush:// sends
+    # Provides encrypted spush:// and threema:// sends
     "PyNaCl",
 
     # Provides amqp:// support for AMQP 0.9.1
