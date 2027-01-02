@@ -42,6 +42,7 @@ import requests
 from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..utils.json import requests_json_payload
 from ..utils.parse import (
     is_phone_no,
     parse_bool,
@@ -311,12 +312,27 @@ class NotifyMSG91(NotifyBase):
 
                 return False
 
-            else:
-                self.logger.info(
-                    "Sent MSG91 notification to {}.".format(
+            # A refused message is answered with HTTP 200 too, e.g.
+            # {"message": "The provided flow ID or template ID is invalid.",
+            #  "type": "error"}
+            # Only a clear refusal is a failure.  Any other reply still
+            # counts as sent.
+            if requests_json_payload(r).get("type") == "error":
+                self.logger.warning(
+                    "MSG91 refused the notification to {}.".format(
                         ",".join(self.targets)
                     )
                 )
+
+                self.logger.debug(
+                    "Response Details:\r\n%r", (r.content or b"")[:2000]
+                )
+
+                return False
+
+            self.logger.info(
+                "Sent MSG91 notification to {}.".format(",".join(self.targets))
+            )
 
         except requests.RequestException as e:
             self.logger.warning(

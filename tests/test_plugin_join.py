@@ -300,3 +300,43 @@ def test_plugin_join_image_default():
     )
     assert entry is not None
     assert entry["details"]["args"]["image"]["default"] is True
+
+
+@mock.patch("requests.post")
+def test_plugin_join_refused_message(mock_post):
+    """NotifyJoin() reports a message that Join refused."""
+
+    response = mock.Mock()
+    response.status_code = requests.codes.ok
+    mock_post.return_value = response
+
+    instance = apprise.Apprise.instantiate("join://{}/device".format("a" * 32))
+    assert isinstance(instance, NotifyJoin)
+
+    # Join answers HTTP 200 even when it refuses a message
+    for content in (
+        b'{"success": false, "errorMessage": "User Not Authenticated",'
+        b' "userAuthError": false}',
+        b'{"success": false, "errorMessage": "No device to send message to",'
+        b' "userAuthError": false}',
+        b'{"success": false}',
+    ):
+        response.content = content
+        assert instance.send(body="body") is False
+
+    # An accepted message, or a reply we can't read, still counts as sent
+    for content in (b'{"success": true}', b"", b"ok", b"[]", None):
+        response.content = content
+        assert instance.send(body="body") is True
+
+    # A refused target does not stop the ones after it
+    instance = apprise.Apprise.instantiate(
+        "join://{}/one/two".format("a" * 32)
+    )
+    mock_post.reset_mock()
+    mock_post.side_effect = (
+        mock.Mock(status_code=200, content=b'{"success": false}'),
+        mock.Mock(status_code=200, content=b'{"success": true}'),
+    )
+    assert instance.send(body="body") is False
+    assert mock_post.call_count == 2

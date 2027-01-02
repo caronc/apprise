@@ -50,6 +50,7 @@ import requests
 from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..utils.json import requests_json_payload
 from ..utils.parse import parse_bool, parse_list, validate_regex
 from .base import NotifyBase
 
@@ -257,6 +258,29 @@ class NotifySignalgrid(NotifyBase):
                         ", " if status_str else "",
                         response.status_code,
                     )
+                )
+                self.logger.debug(
+                    "Response Details:\r\n%r",
+                    (response.content or b"")[:2000],
+                )
+
+                return False
+
+            # A refused message is answered with HTTP 200 too, e.g.
+            # {"code": "400", "text": "Parameter error: client_key is ..."}
+            # Only a clear refusal is a failure.  Any other reply still
+            # counts as sent.
+            try:
+                # Only a number is shown in our warning
+                error = int(requests_json_payload(response).get("code"))
+
+            except (OverflowError, TypeError, ValueError):
+                # No code we can read
+                error = None
+
+            if error is not None and 400 <= error < 600:
+                self.logger.warning(
+                    "Signalgrid refused the notification: error=%s.", error
                 )
                 self.logger.debug(
                     "Response Details:\r\n%r",

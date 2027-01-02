@@ -175,6 +175,7 @@ def test_plugin_smsmgr_edge_cases(mock_get):
     # Prepare our response
     response = requests.Request()
     response.status_code = requests.codes.ok
+    response.text = "OK|932125742|15551231234"
 
     # Prepare Mock
     mock_get.return_value = response
@@ -248,3 +249,125 @@ def test_plugin_smsmgr_edge_cases(mock_get):
     assert payload["gateway"] == "high"
     assert payload["number"] == "+15551231234;15555555555"
     assert payload["message"] == "title\r\nbody"
+
+
+@mock.patch("requests.get")
+def test_plugin_smsmgr_refused_message(mock_request):
+    """NotifySMSManager() reports a message that SMS Manager refused."""
+
+    response = mock.Mock()
+    response.status_code = requests.codes.ok
+    mock_request.return_value = response
+
+    instance = Apprise.instantiate("smsmgr://{}@15551231234".format("a" * 23))
+    assert isinstance(instance, NotifySMSManager)
+
+    # SMS Manager answers HTTP 200 even when it refuses a message
+    for content in (
+        "ERROR|102",
+        "ERROR|103|The username or password you entered is incorrect\n",
+    ):
+        response.content = content.encode()
+        response.text = content
+        assert instance.send(body="body") is False
+
+    # An accepted message, or a reply we can't read, still counts as sent
+    for content in (
+        "OK|932125742|15551231234",
+        "",
+        "unknown",
+        "[]",
+    ):
+        response.content = content.encode()
+        response.text = content
+        assert instance.send(body="body") is True
+
+    # A refused target does not stop the ones after it
+    instance = Apprise.instantiate(
+        "smsmgr://{}@15551231234/15551231235".format("a" * 23)
+    )
+    mock_request.reset_mock()
+    mock_request.side_effect = (
+        mock.Mock(status_code=200, content=b"ERROR|102", text="ERROR|102"),
+        mock.Mock(status_code=200, text="OK|932125742|15551231235"),
+    )
+    assert instance.send(body="body") is False
+    assert mock_request.call_count == 2
+
+
+@mock.patch("requests.get")
+def test_plugin_smsmgr_refused_batch(mock_get):
+    """NotifySMSManager() never sends twice to an accepted number."""
+
+    def send(*replies):
+        """Send to three numbers, and return the numbers of each request."""
+        mock_get.reset_mock()
+        mock_get.side_effect = [
+            mock.Mock(status_code=200, content=r.encode(), text=r)
+            for r in replies
+        ]
+        aobj = Apprise()
+        assert aobj.add(
+            "smsmgr://{}@+15551231234/777123456/15551231236"
+            "?batch=yes&retry=2&wait=0".format("a" * 23)
+        )
+        result = bool(aobj.notify(body="body"))
+        return result, [
+            call[1]["params"]["number"] for call in mock_get.call_args_list
+        ]
+
+    everyone = "+15551231234;777123456;15551231236"
+
+    # Only the refused number is tried again.  The reply names the others,
+    # in any order; 420 is added to a number of 9 digits.
+    mixed = "OK|2|420777123456\nERROR|201\nOK|1|15551231234\n"
+    assert send(mixed, "ERROR|201", "OK|3|15551231236") == (
+        True,
+        [everyone, "15551231236", "15551231236"],
+    )
+    assert send(mixed, "ERROR|201", "ERROR|201|text") == (
+        False,
+        [everyone, "15551231236", "15551231236"],
+    )
+
+    # Nothing was accepted
+    assert send("ERROR|103|text", "ERROR|103|text", "ERROR|") == (
+        False,
+        [everyone] * 3,
+    )
+
+    # We can't tell which numbers were accepted, so nothing is sent again
+    for reply in (
+        # a number we did not send to
+        "OK|1|15551231234\nOK|2|15551239999\nERROR|201",
+        # a number in another format
+        "OK|1|0015551231234\nOK|2|420777123456\nERROR|201",
+        # not a line for each number
+        "OK|1|15551231234\nERROR|201",
+        # a line we can't read
+        "OK|1|15551231234\nunknown\nERROR|201",
+    ):
+        assert send(reply) == (True, [everyone])
+
+
+@mock.patch("requests.get")
+def test_plugin_smsmgr_refused_warning(mock_get, caplog):
+    """NotifySMSManager() only shows a number in its warning."""
+    mock_get.return_value = mock.Mock(
+        status_code=200, content=b"ERROR|103|SECRET", text="ERROR|103|SECRET"
+    )
+    instance = Apprise.instantiate("smsmgr://{}@15551231234".format("a" * 23))
+
+    # Our other tests run with logging turned off
+    logging.disable(logging.NOTSET)
+    try:
+        with caplog.at_level(logging.WARNING, logger="apprise"):
+            assert instance.send(body="body") is False
+
+    finally:
+        logging.disable(logging.CRITICAL)
+
+    assert "refused the notification to 15551231234: error=103." in caplog.text
+
+    # The reply itself is not repeated
+    assert "SECRET" not in caplog.text
