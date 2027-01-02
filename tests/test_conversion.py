@@ -283,6 +283,88 @@ def test_conversion_html_to_text():
         assert to_html(object)
 
 
+def test_conversion_html_to_text_marker_line():
+    """conversion: Text of a list item or quote starts next to its marker"""
+
+    def to_text(body):
+        """A function to simplify html conversion tests."""
+        return convert_between(NotifyFormat.HTML, NotifyFormat.TEXT, body)
+
+    # Every block that can hold the text of a list item or a quote
+    for tag in ("p", "div", "h3", "label"):
+        block = f"<{tag}>Disk is full</{tag}>"
+        assert to_text(f"<ul><li>{block}</li></ul>") == "- Disk is full"
+        assert (
+            to_text(f"<ul><li>{block}</li><li>{block}</li></ul>")
+            == "- Disk is full\n- Disk is full"
+        )
+        assert (
+            to_text(f"<blockquote>{block}</blockquote><p>End</p>")
+            == ">Disk is full\nEnd"
+        )
+
+    # Only the first block shares the line, however deep it is
+    assert (
+        to_text("<ul><li><div><h3>Disk</h3><p>Full</p></div></li></ul>")
+        == "- Disk\nFull"
+    )
+
+    # The whitespace of an indented source does not matter
+    assert (
+        to_text("<ul>\n  <li>\n    <p>Disk is full</p>\n  </li>\n</ul>")
+        == "- Disk is full"
+    )
+
+    # A task list of an online editor
+    assert (
+        to_text(
+            '<ul><li><label><input type="checkbox"></label>'
+            "<div><p>Buy milk</p></div></li></ul>"
+        )
+        == "- Buy milk"
+    )
+
+    # An empty item or quote does not take over the text that follows it
+    assert (
+        to_text("<ul><li></li><li>a</li><li><p></p></li></ul><p>End</p>")
+        == "-\n- a\n-\nEnd"
+    )
+    assert to_text("<blockquote></blockquote><p>End</p>") == ">\nEnd"
+
+    # The closing </li> is optional in HTML
+    for tag in ("ul", "ol"):
+        assert to_text(f"<{tag}><li>a<li></{tag}><p>End</p>") == "- a\n-\nEnd"
+        assert to_text(f"<{tag}><li></{tag}>End") == "-\nEnd"
+
+    # A quote does not join the text on either side of it
+    for quote in ("Hi", "<p>Hi</p>", "\n  <p>Hi</p>\n", "<b>Hi</b>\n"):
+        assert (
+            to_text(f"Ann wrote:<blockquote>{quote}</blockquote>I agree")
+            == "Ann wrote:\n>Hi\nI agree"
+        )
+
+    # Line breaks between the tags add no more than one blank line
+    assert (
+        to_text(
+            "<p>Ann wrote:</p>\n<blockquote>\n<p>Hi</p>\n</blockquote>\n"
+            "<ul>\n<li>a</li>\n</ul>\n<p>End</p>"
+        )
+        == "Ann wrote:\n>Hi\n\n- a\n\nEnd"
+    )
+
+    # Markers that follow each other share one line
+    nested = "<blockquote><blockquote><p>Hi</p></blockquote></blockquote>"
+    assert to_text(nested) == "> >Hi"
+
+    # Preformatted text keeps its own line
+    assert (
+        to_text(
+            "<ul><li><pre>/dev/sda1  100%\n/dev/sdb1    5%</pre></li></ul>"
+        )
+        == "-\n/dev/sda1  100%\n/dev/sdb1    5%"
+    )
+
+
 @pytest.mark.parametrize(
     "to_format", (NotifyFormat.TEXT, NotifyFormat.MARKDOWN)
 )
