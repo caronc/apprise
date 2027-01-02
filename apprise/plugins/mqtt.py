@@ -41,8 +41,7 @@ from time import sleep
 from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
-from ..url import PrivacyMode
-from ..utils.parse import parse_bool, parse_list
+from ..utils.parse import parse_bool, parse_list, url_decode
 from .base import NotifyBase
 
 # Default our global support flag
@@ -587,41 +586,22 @@ class NotifyMQTT(NotifyBase):
             # Our client id is set if specified
             params["client_id"] = self.client_id
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        # Determine Authentication
-        auth = ""
-        if self.user and self.password:
-            auth = "{user}:{password}@".format(
-                user=NotifyMQTT.quote(self.user, safe=""),
-                password=self.pprint(
-                    self.password, privacy, mode=PrivacyMode.Secret, safe=""
-                ),
-            )
-        elif self.user:
-            auth = "{user}@".format(
-                user=NotifyMQTT.quote(self.user, safe=""),
-            )
-
         default_port = (
             self.mqtt_secure_port if self.secure else self.mqtt_insecure_port
         )
 
-        return "{schema}://{auth}{hostname}{port}/{targets}?{params}".format(
-            schema=self.secure_protocol if self.secure else self.protocol,
-            auth=auth,
-            # never encode hostname since we're expecting it to be a valid one
-            hostname=self.host,
-            port=(
-                ""
-                if self.port is None or self.port == default_port
-                else f":{self.port}"
-            ),
-            targets=",".join(
-                [NotifyMQTT.quote(x, safe="/") for x in self.topics]
-            ),
-            params=NotifyMQTT.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.user,
+            password=self.password,
+            host=self.host,
+            # Our default port was filled in for us, so it is left out
+            port=None if self.port == default_port else self.port,
+            # A topic keeps its slashes, so a comma is between each of them
+            fullpath="/"
+            + ",".join(self.quote(x, safe="/") for x in self.topics),
+            params=params,
+            privacy=privacy,
         )
 
     def __len__(self):
@@ -662,7 +642,7 @@ class NotifyMQTT(NotifyBase):
         try:
             # Acquire topic(s)
             results["targets"] = parse_list(
-                NotifyMQTT.unquote(results["fullpath"].lstrip("/"))
+                url_decode(results["fullpath"].lstrip("/"))
             )
 
         except AttributeError:
@@ -671,13 +651,11 @@ class NotifyMQTT(NotifyBase):
 
         # The MQTT protocol version to use
         if "version" in results["qsd"] and len(results["qsd"]["version"]):
-            results["version"] = NotifyMQTT.unquote(results["qsd"]["version"])
+            results["version"] = results["qsd"]["version"]
 
         # The MQTT Client ID
         if "client_id" in results["qsd"] and len(results["qsd"]["client_id"]):
-            results["client_id"] = NotifyMQTT.unquote(
-                results["qsd"]["client_id"]
-            )
+            results["client_id"] = results["qsd"]["client_id"]
 
         if "session" in results["qsd"] and len(results["qsd"]["session"]):
             results["session"] = parse_bool(results["qsd"]["session"])
@@ -688,13 +666,11 @@ class NotifyMQTT(NotifyBase):
 
         # The MQTT Quality of Service to use
         if "qos" in results["qsd"] and len(results["qsd"]["qos"]):
-            results["qos"] = NotifyMQTT.unquote(results["qsd"]["qos"])
+            results["qos"] = results["qsd"]["qos"]
 
         # The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"].extend(
-                NotifyMQTT.parse_list(results["qsd"]["to"])
-            )
+            results["targets"].extend(parse_list(results["qsd"]["to"]))
 
         # return results
         return results

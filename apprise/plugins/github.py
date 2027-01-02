@@ -69,7 +69,7 @@ from ..common import NotifyFormat, NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
 from ..utils.json import requests_json_payload
-from ..utils.parse import parse_list, validate_regex
+from ..utils.parse import flatten_values, parse_list, validate_regex
 from .base import NotifyBase
 
 # GitHub-specific HTTP errors
@@ -322,7 +322,19 @@ class NotifyGitHub(NotifyBase):
             raise AppriseImproperlyConfigured(msg)
 
         # Labels and assignees only apply when opening a new issue
-        self.labels = parse_list(labels)
+        # Split on commas only, since a label may hold spaces or brackets,
+        # such as "good first issue" or "[Type] Bug"
+        self.labels = sorted(
+            {
+                label.strip()
+                for entry in flatten_values(labels)
+                if isinstance(entry, str)
+                for label in entry.split(",")
+                if label.strip()
+            }
+        )
+
+        # GitHub user names have no spaces
         self.assignees = parse_list(assignees)
 
         # Category for new discussions
@@ -596,23 +608,22 @@ class NotifyGitHub(NotifyBase):
         if self.category != self.template_args["category"]["default"]:
             params["category"] = self.category
 
-        # Add common Apprise parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        # New issues need no target path
-        path = (
-            f"/{self.kind}/{self.number}"
-            if self.number
-            else (f"/{self.kind}" if self.kind != GitHubKind.ISSUE else "")
-        )
-
-        return "{schema}://{token}@{owner}/{repo}{path}/?{params}".format(
-            schema=self.secure_protocol,
-            token=self.pprint(self.token, privacy, safe=""),
-            owner=NotifyGitHub.quote(self.owner, safe=""),
-            repo=NotifyGitHub.quote(self.repo, safe=""),
-            path=path,
-            params=NotifyGitHub.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.pprint(self.token, privacy, quote=False),
+            host=self.owner,
+            targets=[
+                self.repo,
+                # New issues need no target path
+                (
+                    self.kind
+                    if self.number or self.kind != GitHubKind.ISSUE
+                    else None
+                ),
+                self.number or None,
+            ],
+            params=params,
+            privacy=privacy,
         )
 
     @staticmethod
@@ -623,16 +634,14 @@ class NotifyGitHub(NotifyBase):
             return results
 
         # The owner is stored in the host field
-        results["owner"] = NotifyGitHub.unquote(results["host"])
+        results["owner"] = results["host"]
 
         # The token is stored in the user field
-        results["token"] = (
-            NotifyGitHub.unquote(results["user"]) if results["user"] else None
-        )
+        results["token"] = results["user"] if results["user"] else None
 
         # Let the query string override the user-field token
         if "token" in results["qsd"] and results["qsd"]["token"]:
-            results["token"] = NotifyGitHub.unquote(results["qsd"]["token"])
+            results["token"] = results["qsd"]["token"]
 
         # The remaining path follows a GitHub browser URL
         entries = NotifyGitHub.split_path(results["fullpath"])
@@ -659,17 +668,13 @@ class NotifyGitHub(NotifyBase):
 
         # New issue options
         if "labels" in results["qsd"] and results["qsd"]["labels"]:
-            results["labels"] = NotifyGitHub.unquote(results["qsd"]["labels"])
+            results["labels"] = results["qsd"]["labels"]
 
         if "assignees" in results["qsd"] and results["qsd"]["assignees"]:
-            results["assignees"] = NotifyGitHub.unquote(
-                results["qsd"]["assignees"]
-            )
+            results["assignees"] = results["qsd"]["assignees"]
 
         # New discussion category
         if "category" in results["qsd"] and results["qsd"]["category"]:
-            results["category"] = NotifyGitHub.unquote(
-                results["qsd"]["category"]
-            )
+            results["category"] = results["qsd"]["category"]
 
         return results

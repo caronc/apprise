@@ -98,7 +98,7 @@ apprise_url_tests = (
             "instance": NotifyWhapi,
             "requests_response_text": OK_RESPONSE,
             "privacy_url": f"whapi://A...9/15551234567/{GROUP}@g.us/"
-            "abc@newsletter?preview=no",
+            "abc@newsletter/?preview=no",
         },
     ),
     (

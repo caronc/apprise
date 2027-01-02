@@ -128,8 +128,7 @@ apprise_url_tests = (
         {
             # Other channels and batch mode
             "instance": NotifyCM,
-            "privacy_url": "cm://0...b/15551234567"
-            "?channels=whatsapp%2Csms&batch=yes",
+            "privacy_url": "cm://0...b/15551234567/?channels=whatsapp%2Csms&batch=yes",
         },
     ),
     (
@@ -244,7 +243,7 @@ def test_plugin_cm_round_trip():
         batch=True,
     )
     url = obj.url()
-    assert url.startswith(f"cm://Alerts@{TOKEN}/15551234567/123?")
+    assert url.startswith(f"cm://Alerts@{TOKEN}/15551234567/123/?")
 
     result = NotifyCM.parse_url(url)
     assert result["token"] == TOKEN

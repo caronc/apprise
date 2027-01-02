@@ -148,28 +148,41 @@ def _commonmark_code_spans(text):
     heading or blank line from hiding that block.
     """
     spans = []
+    for start, end in _commonmark_paragraphs(text):
+        spans.extend(_commonmark_code_spans_in_range(text, start, end))
+
+    return spans
+
+
+def _commonmark_paragraphs(text, skip_blocks=True):
+    """Yield where each paragraph of ``text`` starts and ends.
+
+    Lines that start a block, such as a heading or list item, are left out
+    unless ``skip_blocks`` is False.
+    """
     pos = 0
     n = len(text)
     while pos < n:
         line, line_end = _next_line(text, pos, n)
-        if not line.strip() or _looks_like_new_block(line):
+        if not line.strip() or (skip_blocks and _looks_like_new_block(line)):
             pos = line_end + 1
             continue
 
         # Continue through the current paragraph only.
         para_end = line_end
         scan_pos = line_end + 1
-        while scan_pos < n:
+
+        # A heading is one line, so the text below it is not part of it
+        is_heading = _ATX_HEADING_START_RE.match(line)
+        while scan_pos < n and not is_heading:
             next_line, next_line_end = _next_line(text, scan_pos, n)
             if not next_line.strip() or _looks_like_new_block(next_line):
                 break
             para_end = next_line_end
             scan_pos = next_line_end + 1
 
-        spans.extend(_commonmark_code_spans_in_range(text, pos, para_end))
+        yield pos, para_end
         pos = scan_pos
-
-    return spans
 
 
 def _commonmark_code_spans_in_range(text, start, end):

@@ -152,10 +152,10 @@ def test_attach_mimetype():
 
     assert response.mimetype == "image/gif"
 
-    response._mimetype = None
+    # The type is unknown without a filename to work it out from
     response.detected_mimetype = None
-    with mock.patch("mimetypes.guess_type", side_effect=TypeError):
-        assert response.mimetype == "application/octet-stream"
+    response.detected_name = None
+    assert response.mimetype == "application/octet-stream"
 
 
 def test_attach_file():

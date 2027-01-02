@@ -174,6 +174,9 @@ class NotifyMastodon(NotifyBase):
     # This value only get's adjusted if the server sets it that way
     ratelimit_remaining = 1
 
+    # The API path our limits above are for; uploads have their own limit
+    ratelimit_path = None
+
     # Define object templates
     templates = (
         "{schema}://{token}@{host}",
@@ -442,9 +445,6 @@ class NotifyMastodon(NotifyBase):
             "cache": "yes" if self.cache else "no",
         }
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
         if self.spoiler:
             # Our Spoiler if one was specified
             params["spoiler"] = self.spoiler
@@ -460,28 +460,17 @@ class NotifyMastodon(NotifyBase):
         if self.ping:
             params["ping"] = ",".join(self.ping)
 
-        default_port = 443 if self.secure else 80
-        return "{schema}://{token}@{host}{port}/{targets}?{params}".format(
-            schema=(
-                self.secure_protocol[0] if self.secure else self.protocol[0]
+        # Return our constructed URL
+        return self.construct_url(
+            schema=self.secure_protocol[0]
+            if self.secure
+            else self.protocol[0],
+            user=self.pprint(
+                self.token, privacy, mode=PrivacyMode.Secret, quote=False
             ),
-            token=self.pprint(
-                self.token, privacy, mode=PrivacyMode.Secret, safe=""
-            ),
-            # never encode hostname since we're expecting it to be a valid one
-            host=self.host,
-            port=(
-                ""
-                if self.port is None or self.port == default_port
-                else f":{self.port}"
-            ),
-            targets="/".join(
-                [
-                    NotifyMastodon.quote(x, safe="@")
-                    for x in self.targets + self.hashtags
-                ]
-            ),
-            params=NotifyMastodon.urlencode(params),
+            targets=[*self.targets, *self.hashtags],
+            params=params,
+            privacy=privacy,
         )
 
     def __len__(self):
@@ -1103,7 +1092,7 @@ class NotifyMastodon(NotifyBase):
         # By default set wait to None
         wait = None
 
-        if self.ratelimit_remaining == 0:
+        if self.ratelimit_remaining == 0 and self.ratelimit_path == path:
             # Determine how long we should wait for or if we should wait at
             # all. This isn't fool-proof because we can't be sure the client
             # time (calling this script) is completely synced up with the
@@ -1165,9 +1154,13 @@ class NotifyMastodon(NotifyBase):
                 self.ratelimit_remaining = int(
                     r.headers.get("X-RateLimit-Remaining")
                 )
-                self.ratelimit_reset = datetime.fromtimestamp(
-                    int(r.headers.get("X-RateLimit-Limit")), timezone.utc
-                ).replace(tzinfo=None)
+                self.ratelimit_path = path
+
+                # The time is in UTC, such as 2026-01-31T12:30:00.000000Z
+                self.ratelimit_reset = datetime.strptime(
+                    r.headers.get("X-RateLimit-Reset"),
+                    "%Y-%m-%dT%H:%M:%S.%fZ",
+                )
 
             except (TypeError, ValueError):
                 # This is returned if we could not retrieve this information
@@ -1216,10 +1209,10 @@ class NotifyMastodon(NotifyBase):
             return results
 
         if "token" in results["qsd"] and len(results["qsd"]["token"]):
-            results["token"] = NotifyMastodon.unquote(results["qsd"]["token"])
+            results["token"] = results["qsd"]["token"]
 
         elif not results["password"] and results["user"]:
-            results["token"] = NotifyMastodon.unquote(results["user"])
+            results["token"] = results["user"]
 
         # Apply our targets
         results["targets"] = NotifyMastodon.split_path(results["fullpath"])
@@ -1229,32 +1222,26 @@ class NotifyMastodon(NotifyBase):
             results["qsd"]["visibility"]
         ):
             # Simplified version
-            results["visibility"] = NotifyMastodon.unquote(
-                results["qsd"]["visibility"]
-            )
+            results["visibility"] = results["qsd"]["visibility"]
 
         elif results["schema"].startswith("toot"):
             results["visibility"] = MastodonMessageVisibility.PUBLIC
 
         # Get Idempotency Key (if specified)
         if "key" in results["qsd"] and len(results["qsd"]["key"]):
-            results["key"] = NotifyMastodon.unquote(results["qsd"]["key"])
+            results["key"] = results["qsd"]["key"]
 
         # Get Spoiler Text
         if "spoiler" in results["qsd"] and len(results["qsd"]["spoiler"]):
-            results["spoiler"] = NotifyMastodon.unquote(
-                results["qsd"]["spoiler"]
-            )
+            results["spoiler"] = results["qsd"]["spoiler"]
 
         # Get Language (if specified)
         if "language" in results["qsd"] and len(results["qsd"]["language"]):
-            results["language"] = NotifyMastodon.unquote(
-                results["qsd"]["language"]
-            )
+            results["language"] = results["qsd"]["language"]
 
         # Extract ping targets, comma/space separated
         if "ping" in results["qsd"]:
-            results["ping"] = NotifyMastodon.unquote(results["qsd"]["ping"])
+            results["ping"] = results["qsd"]["ping"]
 
         # Get Sensitive Flag (for Attachments)
         results["sensitive"] = parse_bool(
@@ -1280,8 +1267,6 @@ class NotifyMastodon(NotifyBase):
 
         # The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifyMastodon.parse_list(
-                results["qsd"]["to"]
-            )
+            results["targets"] += parse_list(results["qsd"]["to"])
 
         return results

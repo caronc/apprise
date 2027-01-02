@@ -226,14 +226,12 @@ class NotifyPushMe(NotifyBase):
             "status": "yes" if self.status else "no",
         }
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        # Official URLs are easy to assemble
-        return "{schema}://{token}/?{params}".format(
-            schema=self.protocol,
-            token=self.pprint(self.token, privacy, safe=""),
-            params=NotifyPushMe.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            # Official URLs are easy to assemble
+            host=self.pprint(self.token, privacy, quote=False),
+            params=params,
+            privacy=privacy,
         )
 
     @staticmethod
@@ -246,15 +244,15 @@ class NotifyPushMe(NotifyBase):
             return results
 
         # Store our token using the host
-        results["token"] = NotifyPushMe.unquote(results["host"])
+        results["token"] = results["host"]
 
         # The 'token' makes it easier to use yaml configuration
         if "token" in results["qsd"] and len(results["qsd"]["token"]):
-            results["token"] = NotifyPushMe.unquote(results["qsd"]["token"])
+            results["token"] = results["qsd"]["token"]
 
         elif "push_key" in results["qsd"] and len(results["qsd"]["push_key"]):
             # Support 'push_key' if specified
-            results["token"] = NotifyPushMe.unquote(results["qsd"]["push_key"])
+            results["token"] = results["qsd"]["push_key"]
 
         # Get status switch
         results["status"] = parse_bool(results["qsd"].get("status", True))

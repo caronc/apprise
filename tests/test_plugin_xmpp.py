@@ -4481,7 +4481,7 @@ def test_xmpp_muc_url_parsing_and_reconstruction() -> None:
 
     # url() encodes MUC '#' as %23 to avoid URL fragment misparse
     u = n.url()
-    assert "%23room%40conference.example.com" in u
+    assert "/#room@conference.example.com/" in u
     # Verify round-trip: parse_url -> NotifyXMPP reconstructs same targets
     results = NotifyXMPP.parse_url(u)
     assert results is not None

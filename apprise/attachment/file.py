@@ -32,6 +32,7 @@ from typing import Any
 from ..common import ContentLocation
 from ..locale import gettext_lazy as _
 from ..utils.disk import path_decode
+from ..utils.parse import url_decode
 from .base import AttachBase
 
 
@@ -145,5 +146,5 @@ class AttachFile(AttachBase):
         if not match:
             return None
 
-        results["path"] = AttachFile.unquote(match.group("path"))
+        results["path"] = url_decode(match.group("path"))
         return results

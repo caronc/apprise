@@ -110,8 +110,10 @@ apprise_url_tests = (
         {
             # A full Base URL and a sender name
             "instance": NotifyInfobip,
-            "privacy_url": "infobip://0...3@api.infobip.com/"
-            "15551234567/15551234568?from=Alerts",
+            "privacy_url": (
+                "infobip://0...3@api.infobip.com/15551234567/"
+                "15551234568/?from=Alerts"
+            ),
         },
     ),
     (
@@ -236,7 +238,7 @@ def test_plugin_infobip_round_trip():
     )
     url = obj.url()
     assert url.startswith(
-        f"infobip://{APIKEY}@xyz123.api.infobip.com/15551234567/123?"
+        f"infobip://{APIKEY}@xyz123.api.infobip.com/15551234567/123/?"
     )
     assert "from=Alerts" in url
 

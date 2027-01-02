@@ -76,7 +76,15 @@ from ..common import NotifyFormat, NotifyType
 from ..conversion import convert_between
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
-from ..utils.parse import formataddr, is_email, parse_emails, validate_regex
+from ..utils.parse import (
+    format_emails,
+    formataddr,
+    is_email,
+    parse_emails,
+    parse_sender,
+    rename_sender,
+    validate_regex,
+)
 from ..utils.sanitize import sanitize_payload
 from .base import NotifyBase
 
@@ -158,7 +166,7 @@ class NotifyGroundmail(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Target Emails"),
                 "type": "list:string",
             },
         },
@@ -242,23 +250,19 @@ class NotifyGroundmail(NotifyBase):
         # For tracking our email -> name lookups
         self.names = {}
 
-        result = is_email(from_addr)
-        if not result:
+        # The sender is one address, which may have a name
+        sender = parse_sender(from_addr)
+        if not (sender and sender[1]):
             # Invalid from
-            msg = f"Invalid ~From~ email specified: {from_addr}"
+            msg = f"Invalid ~From~ email specified: {from_addr!r}"
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 
         # initialize our from address
-        self.from_addr = (
-            result["name"] if result["name"] is not None else False,
-            result["full_email"],
-        )
+        self.from_addr = sender
 
         # Update our Name if specified
-        self.names[self.from_addr[1]] = (
-            result["name"] if result["name"] else False
-        )
+        self.names[self.from_addr[1]] = self.from_addr[0] or False
 
         # Acquire our targets
         targets = parse_emails(targets)
@@ -271,7 +275,7 @@ class NotifyGroundmail(NotifyBase):
                     continue
 
                 self.logger.warning(
-                    "Dropped invalid email (%s) specified.", recipient
+                    "Dropped invalid email (%r) specified.", recipient
                 )
                 self.invalid_targets.append(recipient)
 
@@ -292,7 +296,7 @@ class NotifyGroundmail(NotifyBase):
                 continue
 
             self.logger.warning(
-                "Dropped invalid Carbon Copy email (%s) specified.",
+                "Dropped invalid Carbon Copy email (%r) specified.",
                 recipient,
             )
 
@@ -304,7 +308,7 @@ class NotifyGroundmail(NotifyBase):
                 continue
 
             self.logger.warning(
-                "Dropped invalid Blind Carbon Copy email (%s) specified.",
+                "Dropped invalid Blind Carbon Copy email (%r) specified.",
                 recipient,
             )
 
@@ -321,7 +325,7 @@ class NotifyGroundmail(NotifyBase):
                 continue
 
             self.logger.warning(
-                "Dropped invalid Reply To email (%s) specified.", recipient
+                "Dropped invalid Reply To email (%r) specified.", recipient
             )
 
         return
@@ -339,19 +343,11 @@ class NotifyGroundmail(NotifyBase):
         """Returns the URL built dynamically based on specified arguments."""
 
         # Our URL parameters
-        params = self.url_parameters(privacy=privacy, *args, **kwargs)
+        params = {}
 
         if self.cc:
             # Handle our Carbon Copy Addresses
-            params["cc"] = ",".join(
-                [
-                    formataddr(
-                        (self.names.get(e, False), e),
-                        charset="utf-8",
-                    )
-                    for e in self.cc
-                ]
-            )
+            params["cc"] = format_emails(self.cc, self.names)
 
         if len(self.bcc) > 0:
             # Handle our Blind Carbon Copy Addresses
@@ -359,15 +355,7 @@ class NotifyGroundmail(NotifyBase):
 
         if self.reply_to:
             # Handle our Reply-To Addresses
-            params["reply"] = ",".join(
-                [
-                    formataddr(
-                        (self.names.get(e, False), e),
-                        charset="utf-8",
-                    )
-                    for e in self.reply_to
-                ]
-            )
+            params["reply"] = format_emails(self.reply_to, self.names)
 
         # a simple boolean check as to whether we display our target emails
         # or not
@@ -379,26 +367,24 @@ class NotifyGroundmail(NotifyBase):
             # A custom name was provided
             params["name"] = self.from_addr[0]
 
-        return "{schema}://{apikey}:{from_addr}/{targets}?{params}".format(
-            schema=self.secure_protocol,
-            apikey=self.pprint(self.apikey, privacy, safe=""),
-            # never encode email since it plays a huge role in our hostname
-            from_addr=self.from_addr[1],
+        # What is ahead of our sender's @ is read back as a password
+        sender, _, domain = self.from_addr[1].rpartition("@")
+
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.pprint(self.apikey, privacy, quote=False),
+            # Our sender is not a secret
+            password=sender,
+            password_privacy=None,
+            host=domain,
             targets=(
-                ""
-                if not has_targets
-                else "/".join(
-                    [NotifyGroundmail.quote(x, safe="@") for x in self.targets]
-                    # Recipients that were dropped are written back too, so
-                    # the URL still reads as having recipients rather than
-                    # falling back to the sender's own address
-                    + [
-                        NotifyGroundmail.quote(x, safe="")
-                        for x in self.invalid_targets
-                    ]
-                )
+                # Recipients that were dropped are written back too, so
+                # the URL still reads as having recipients rather than
+                # falling back to the sender's own address
+                [*self.targets, *self.invalid_targets] if has_targets else None
             ),
-            params=NotifyGroundmail.urlencode(params),
+            params=params,
+            privacy=privacy,
         )
 
     def __len__(self) -> int:
@@ -439,8 +425,13 @@ class NotifyGroundmail(NotifyBase):
         # format decides which field receives the original body.
         use_html = self.resolve_format(body_format) == NotifyFormat.HTML
 
+        # Prepare our from_name; use our application name if none was given
+        from_name = self.from_addr[0] if self.from_addr[0] else self.app_id
+
         payload_ = {
-            "from": formataddr(self.from_addr, charset="utf-8"),
+            "from": formataddr(
+                (from_name, self.from_addr[1]), charset="utf-8"
+            ),
             # A subject is a requirement, so if none is specified we must
             # set a default with at least 1 character or Groundmail will
             # deny our request
@@ -663,45 +654,32 @@ class NotifyGroundmail(NotifyBase):
 
         # Prepare our API Key
         if "apikey" in results["qsd"] and len(results["qsd"]["apikey"]):
-            results["apikey"] = NotifyGroundmail.unquote(
-                results["qsd"]["apikey"]
-            )
+            results["apikey"] = results["qsd"]["apikey"]
 
         else:
-            results["apikey"] = NotifyGroundmail.unquote(results["user"])
+            results["apikey"] = results["user"]
 
         # Our Targets
         results["targets"] = []
 
         # Attempt to detect 'from' email address
         if "from" in results["qsd"] and len(results["qsd"]["from"]):
-            results["from_addr"] = NotifyGroundmail.unquote(
-                results["qsd"]["from"]
-            )
+            results["from_addr"] = results["qsd"]["from"]
 
             if results.get("host"):
-                results["targets"].append(
-                    NotifyGroundmail.unquote(results["host"])
-                )
+                results["targets"].append(results["host"])
 
         else:
             # Prepare our From Email Address
             results["from_addr"] = "{}@{}".format(
-                NotifyGroundmail.unquote(
-                    results["password"]
-                    if results["password"]
-                    else results["user"]
-                ),
-                NotifyGroundmail.unquote(results["host"]),
+                results["password"] or results["user"] or "",
+                results["host"],
             )
 
         if "name" in results["qsd"] and len(results["qsd"]["name"]):
-            results["from_addr"] = formataddr(
-                (
-                    NotifyGroundmail.unquote(results["qsd"]["name"]),
-                    results["from_addr"],
-                ),
-                charset="utf-8",
+            results["from_addr"] = rename_sender(
+                results["from_addr"],
+                results["qsd"]["name"],
             )
 
         # Acquire our targets
@@ -711,8 +689,8 @@ class NotifyGroundmail(NotifyBase):
 
         # The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifyGroundmail.parse_list(
-                results["qsd"]["to"]
+            results["targets"] += parse_emails(
+                results["qsd"]["to"], unique=True
             )
 
         # Handle Carbon Copy Addresses

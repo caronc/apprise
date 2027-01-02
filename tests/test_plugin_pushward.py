@@ -1155,7 +1155,7 @@ def test_plugin_pushward_e2ee_url_privacy():
     private_url = obj.url(privacy=True)
     assert E2EE_KEY not in private_url
     # Not even the first and last characters are shown
-    assert "key=%2A%2A%2A%2A" in private_url
+    assert "key=****" in private_url
     assert "e2ee=no" in private_url
 
     # With nothing set neither is emitted

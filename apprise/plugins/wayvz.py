@@ -112,7 +112,7 @@ class NotifyWAYVZ(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Target Phone Numbers"),
                 "type": "list:string",
                 "required": True,
             },
@@ -334,21 +334,12 @@ class NotifyWAYVZ(NotifyBase):
     def url(self, privacy: bool = False, *args: Any, **kwargs: Any) -> str:
         """Returns the URL built dynamically based on specified arguments."""
 
-        # Extend our parameters
-        params = self.url_parameters(privacy=privacy, *args, **kwargs)
-
-        return "{schema}://{source}@{apikey}/{targets}/?{params}".format(
-            schema=self.secure_protocol,
-            source=NotifyWAYVZ.quote(self.source, safe=""),
-            apikey=self.pprint(self.apikey, privacy, safe=""),
-            # Refused numbers are written back after the valid ones
-            targets="/".join(
-                [
-                    NotifyWAYVZ.quote(x, safe="")
-                    for x in self.targets + self.invalid_targets
-                ]
-            ),
-            params=NotifyWAYVZ.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.source,
+            host=self.pprint(self.apikey, privacy, quote=False),
+            targets=[*self.targets, *self.invalid_targets],
+            privacy=privacy,
         )
 
     def __len__(self) -> int:
@@ -373,29 +364,27 @@ class NotifyWAYVZ(NotifyBase):
             # We're done early as we couldn't load the results
             return results
 
-        # Get our entries; split_path() looks after unquoting content for us
+        # Get our entries; split_path() decodes each one for us
         # by default
         results["targets"] = NotifyWAYVZ.split_path(results["fullpath"])
 
         # The hostname is our API key
-        results["apikey"] = NotifyWAYVZ.unquote(results["host"])
+        results["apikey"] = results["host"]
 
         # The user (before the @) is our sender ID
         if results.get("user"):
-            results["source"] = NotifyWAYVZ.unquote(results["user"])
+            results["source"] = results["user"]
 
         # Support the 'from' and 'source' variables
         if "from" in results["qsd"] and len(results["qsd"]["from"]):
-            results["source"] = NotifyWAYVZ.unquote(results["qsd"]["from"])
+            results["source"] = results["qsd"]["from"]
 
         elif "source" in results["qsd"] and len(results["qsd"]["source"]):
-            results["source"] = NotifyWAYVZ.unquote(results["qsd"]["source"])
+            results["source"] = results["qsd"]["source"]
 
         # Support the 'to' variable so that we can support targets this way too
         # The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifyWAYVZ.parse_phone_no(
-                results["qsd"]["to"]
-            )
+            results["targets"] += parse_phone_no(results["qsd"]["to"])
 
         return results

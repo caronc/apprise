@@ -256,13 +256,10 @@ class NotifyCallMeMCP(NotifyBase):
     def url(self, privacy: bool = False, *args: Any, **kwargs: Any) -> str:
         """Returns the URL built dynamically based on specified arguments."""
 
-        # Our URL parameters
-        params = self.url_parameters(privacy=privacy, *args, **kwargs)
-
-        return "{schema}://{number}/?{params}".format(
-            schema=self.secure_protocol,
-            number=self.pprint(self.number, privacy, safe=""),
-            params=NotifyCallMeMCP.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            host=self.pprint(self.number, privacy, quote=False),
+            privacy=privacy,
         )
 
     @staticmethod
@@ -276,9 +273,9 @@ class NotifyCallMeMCP(NotifyBase):
 
         # 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and results["qsd"]["to"]:
-            results["number"] = NotifyCallMeMCP.unquote(results["qsd"]["to"])
+            results["number"] = results["qsd"]["to"]
 
         else:
-            results["number"] = NotifyCallMeMCP.unquote(results["host"])
+            results["number"] = results["host"]
 
         return results

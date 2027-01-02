@@ -735,9 +735,6 @@ class NotifyKook(NotifyBase):
         if self.mode != KookMode.BOT:
             params["mode"] = self.mode
 
-        # Append standard Apprise URL parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
         # Reconstruct the targets list from channels and DM users
         all_targets = list(self.channels) + [
             f"{KOOK_DM_PREFIX}{uid}" for uid in self.dm_users
@@ -746,19 +743,19 @@ class NotifyKook(NotifyBase):
         all_targets += self._invalid_targets
 
         if all_targets:
-            return "{schema}://{token}/{targets}/?{params}".format(
-                schema=self.secure_protocol,
-                token=self.pprint(self.token, privacy, safe=""),
-                targets="/".join(
-                    NotifyKook.quote(t, safe="@") for t in all_targets
-                ),
-                params=NotifyKook.urlencode(params),
+            # Return our constructed URL
+            return self.construct_url(
+                host=self.pprint(self.token, privacy, quote=False),
+                targets=all_targets,
+                params=params,
+                privacy=privacy,
             )
 
-        return "{schema}://{token}/?{params}".format(
-            schema=self.secure_protocol,
-            token=self.pprint(self.token, privacy, safe=""),
-            params=NotifyKook.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            host=self.pprint(self.token, privacy, quote=False),
+            params=params,
+            privacy=privacy,
         )
 
     @staticmethod
@@ -771,22 +768,22 @@ class NotifyKook(NotifyBase):
             return results
 
         # The host field holds the bot token / webhook key
-        results["token"] = NotifyKook.unquote(results["host"])
+        results["token"] = results["host"]
 
         # Allow ?token= to override the host-supplied token
         if "token" in results["qsd"] and results["qsd"]["token"]:
-            results["token"] = NotifyKook.unquote(results["qsd"]["token"])
+            results["token"] = results["qsd"]["token"]
 
         # Collect path entries as targets
         results["targets"] = NotifyKook.split_path(results["fullpath"])
 
         # Allow ?to= as a comma-separated alias for targets
         if "to" in results["qsd"] and results["qsd"]["to"]:
-            results["targets"] += NotifyKook.parse_list(results["qsd"]["to"])
+            results["targets"] += parse_list(results["qsd"]["to"])
 
         # Extract operating mode
         if "mode" in results["qsd"] and results["qsd"]["mode"]:
-            results["mode"] = NotifyKook.unquote(results["qsd"]["mode"])
+            results["mode"] = results["qsd"]["mode"]
 
         return results
 

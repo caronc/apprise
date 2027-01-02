@@ -100,6 +100,9 @@ apprise_url_tests = (
         "hassio://localhost/?token=long.lived.token&prefix=/ha&to=service",
         {
             "instance": NotifyHomeAssistant,
+            # Targets are split on a slash, so one inside a target is written
+            # as %252F
+            "encoded_lists": ("to",),
         },
     ),
     (
@@ -130,7 +133,7 @@ apprise_url_tests = (
         {
             "instance": NotifyHomeAssistant,
             # Our expected url(privacy=True) startswith() response:
-            "privacy_url": "hassio://user:****@localhost/l...n",
+            "privacy_url": "hassio://user:****@localhost:8123/l...n",
         },
     ),
     (
@@ -143,7 +146,7 @@ apprise_url_tests = (
         "hassio://user@localhost:8123/long.lived.token",
         {
             "instance": NotifyHomeAssistant,
-            "privacy_url": "hassio://user@localhost/l...n",
+            "privacy_url": "hassio://user@localhost:8123/l...n",
         },
     ),
     (
@@ -180,7 +183,7 @@ apprise_url_tests = (
             "instance": NotifyHomeAssistant,
             # Default port; so it's stripped off
             # token was specified as kwarg
-            "privacy_url": "hassio://localhost/l...n",
+            "privacy_url": "hassio://localhost:8123/l...n",
         },
     ),
     (
@@ -690,3 +693,37 @@ def test_plugin_homeassistant_no_targets():
         )
         assert obj.targets == [PERSISTENT_ENTRY]
         assert Apprise.instantiate(obj.url()).targets == [PERSISTENT_ENTRY]
+
+
+@mock.patch("requests.post")
+def test_plugin_homeassistant_prefix(mock_post):
+    """A path prefix is part of every address we post to."""
+    mock_post.return_value = mock.Mock(
+        content=b"", status_code=requests.codes.ok
+    )
+
+    for target, service in (
+        ("", "persistent_notification/create"),
+        ("service", "notify/service"),
+    ):
+        for prefix, path in (
+            ("/ha", "/ha"),
+            ("/ha/", "/ha"),
+            ("ha", "/ha"),
+            ("/a/b", "/a/b"),
+            ("/", ""),
+        ):
+            obj = Apprise.instantiate(
+                f"hassios://localhost/long.lived.token/{target}"
+                f"?prefix={prefix}"
+            )
+
+            # The same address is used after a round trip
+            for entry in (obj, Apprise.instantiate(obj.url())):
+                mock_post.reset_mock()
+                assert entry.notify(body="test") is True
+                assert mock_post.call_count == 1
+                assert (
+                    mock_post.call_args[0][0]
+                    == f"https://localhost{path}/api/services/{service}"
+                )

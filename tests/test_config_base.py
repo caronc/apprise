@@ -727,7 +727,7 @@ def test_config_base_config_parse_text_with_url():
     assert len(result[0].tags) == 0
 
     # Verify our URL is correctly captured
-    assert "%2Barg=http%3A%2F%2Fexample.com%3Farg2%3D1" in result[0].url()
+    assert "%2Barg=http://example.com%3Farg2%3D1" in result[0].url()
     assert "json://user:pass@localhost/" in result[0].url()
 
     # There were no include entries defined
@@ -740,7 +740,7 @@ def test_config_base_config_parse_text_with_url():
     assert isinstance(result, list)
     assert len(result) == 1
     assert len(result[0].tags) == 0
-    assert "%2Barg=http%3A%2F%2Fexample.com%3Farg2%3D1" in result[0].url()
+    assert "%2Barg=http://example.com%3Farg2%3D1" in result[0].url()
     assert "json://user:pass@localhost/" in result[0].url()
 
     assert len(config) == 0
@@ -1412,6 +1412,67 @@ include:
     assert "http://localhost/apprise/cfg01" in config
     assert "http://localhost/apprise/cfg02" in config
     assert "http://localhost/apprise/cfg03" in config
+
+
+@pytest.mark.parametrize(
+    "include, expected",
+    [
+        # A folder or file name may hold spaces
+        ("- /srv/my config/home.yml", ["/srv/my config/home.yml"]),
+        ("- my config/home alerts.yml", ["my config/home alerts.yml"]),
+        (
+            "- C:\\Users\\Pat Doe\\home.yml",
+            ["C:\\Users\\Pat Doe\\home.yml"],
+        ),
+        ("/srv/my config/home.yml", ["/srv/my config/home.yml"]),
+        # Several paths may still share an entry
+        (
+            "- /srv/my config/a.yml, /srv/b.yml /srv/c d.yml",
+            ["/srv/my config/a.yml", "/srv/b.yml", "/srv/c d.yml"],
+        ),
+        ("- a.yml, b c.yml; d.yml", ["a.yml", "b c.yml", "d.yml"]),
+        (
+            "- a.yml b.YAML my config/c.conf",
+            ["a.yml", "b.YAML", "my config/c.conf"],
+        ),
+        ("a.yml\n  b.cfg\n  sub/c.txt", ["a.yml", "b.cfg", "sub/c.txt"]),
+        # URLs are split the same as before
+        (
+            "- http://localhost/a,b file:///srv/my config/c.yml",
+            ["http://localhost/a,b", "file:///srv/my config/c.yml"],
+        ),
+    ],
+)
+def test_yaml_include_keeps_spaces_in_paths(include, expected):
+    """A space inside an included path does not cut the path in two."""
+    _, configs = ConfigBase.config_parse_yaml(f"include:\n  {include}\n")
+    assert configs == expected
+
+
+@pytest.mark.parametrize(
+    "name, content",
+    [
+        ("main.cfg", "include {path}\n"),
+        ("main.yml", "include:\n  - {path}\n"),
+        ("main.yml", "include: {path}\n"),
+    ],
+)
+@pytest.mark.parametrize("relative", [True, False])
+def test_include_from_folder_with_spaces(tmp_path, name, content, relative):
+    """TEXT and YAML both load a file from a folder with a space in it."""
+    folder = tmp_path / "my config"
+    folder.mkdir()
+    child = folder / "home alerts.yml"
+    child.write_text("urls:\n  - json://localhost\n", encoding="utf-8")
+
+    path = child.relative_to(tmp_path) if relative else child
+    main = tmp_path / name
+    main.write_text(content.format(path=path), encoding="utf-8")
+
+    config = AppriseConfig(paths=str(main), recursion=1)
+    assert [s.url() for s in config.services()] == [
+        Apprise.instantiate("json://localhost").url()
+    ]
 
 
 def test_config_base_yaml_includes(
@@ -3354,6 +3415,115 @@ def test_yaml_alias_depth_is_refused():
 
 
 @pytest.mark.parametrize(
+    "content, services, includes",
+    (
+        # Spaces around the equal sign
+        ("alerts = json://localhost", 1, 0),
+        ("alerts =\tjson://localhost", 1, 0),
+        ("= json://localhost", 1, 0),
+        # Spaces around the line
+        ("  json://localhost", 1, 0),
+        ("\t alerts = json://localhost \t", 1, 0),
+        ("\n\n    2:alerts = json://localhost", 1, 0),
+        ("  family = me, wife\u00a0\nme=json://localhost", 1, 0),
+        # A priority does not make it YAML
+        ("1:alerts = json://localhost", 1, 0),
+        ("2:family=me,wife\nme=json://localhost", 1, 0),
+        ("1:oncall = me\nme=json://localhost", 1, 0),
+        ("1:oncall, 2:team = me\nme=json://localhost", 1, 0),
+        # Any kind of space may surround the equal sign
+        ("2:family\u00a0=\u00a0me\nme=json://localhost", 1, 0),
+        ("family\u00a0=\u00a0me\nme=json://localhost", 1, 0),
+        ("alerts\u00a0=\u00a0json://localhost", 1, 0),
+        # An include comes first
+        ("include /etc/apprise.cfg", 0, 1),
+        ("include\thttp://localhost/cfg\njson://localhost", 1, 1),
+        ("# comment\n  Include other.cfg\njson://localhost", 1, 1),
+    ),
+)
+def test_config_text_detected_as_parsed(content, services, includes):
+    """A first line that TEXT parsing accepts is detected as TEXT."""
+    assert ConfigBase.detect_config_format(content) is ConfigFormat.TEXT
+
+    # No format is given here, so it has to be detected
+    result, config = ConfigBase.config_parse(content)
+    assert len(result) == services
+    assert len(config) == includes
+
+    # Raw text can only be added once its format is known
+    ac = AppriseConfig()
+    assert ac.add_config(content) is True
+    assert len(ac.services()) == services
+
+
+@pytest.mark.parametrize(
+    "content, includes",
+    (
+        ("include other", ["other"]),
+        ("  Include\tother  ", ["other"]),
+        ("include my other file", ["my other file"]),
+        # An equal sign makes it a tag, or a group of tags
+        ("include = json://localhost", []),
+        ("include other = json://localhost", []),
+        ("include other = a, b", []),
+        ("group = include other", []),
+        # There is nothing to include
+        ("include", []),
+    ),
+)
+def test_config_text_include_plain_name(content, includes):
+    """An include may be a name without a dot or a slash."""
+    _, config = ConfigBase.config_parse_text(content)
+    assert config == includes
+
+
+def test_config_text_include_plain_name_loads(tmpdir):
+    """A plain file name is read from beside the file including it."""
+    tmpdir.join("other").write("json://localhost")
+    main = tmpdir.join("main.cfg")
+    main.write("include other")
+
+    ac = AppriseConfig(paths=str(main), recursion=1)
+    assert len(ac.services()) == 1
+
+
+@pytest.mark.parametrize(
+    "garbage",
+    ("this is garbage", "  <html>", '{"a": 1}', "alerts = !", "include"),
+)
+def test_config_detection_stops_on_garbage(garbage):
+    """The first invalid line ends detection, whatever follows it."""
+    content = f"# comment\n{garbage}\n" + "a = json://localhost\n" * 3
+
+    with mock.patch.object(ConfigBase.logger, "error") as error:
+        assert ConfigBase.detect_config_format(content) is None
+
+    # Only the garbage line was reported
+    error.assert_called_once()
+    assert "line 2." in error.call_args[0][0]
+
+
+@pytest.mark.parametrize(
+    "content, detected",
+    (
+        # The YAML keyword is followed by a colon
+        ("include: /etc/apprise.cfg", ConfigFormat.YAML),
+        ("include:\n  - http://localhost/cfg", ConfigFormat.YAML),
+        # A space before the colon does not make it a TEXT include
+        ("include : /etc/apprise.cfg", None),
+        # There is nothing to include
+        ("include", None),
+        ("include ", None),
+        # Not the include keyword
+        ("includes /etc/apprise.cfg", None),
+    ),
+)
+def test_config_include_detection(content, detected):
+    """Only a TEXT include line is detected as TEXT."""
+    assert ConfigBase.detect_config_format(content) is detected
+
+
+@pytest.mark.parametrize(
     "content,detected",
     (
         (" " * 131000 + "!", None),
@@ -3375,6 +3545,46 @@ def test_config_text_whitespace_performance(content, detected):
     assert config == []
     # The generous limit allows slower CI while catching nonlinear behavior.
     assert elapsed < 5.0
+
+
+@pytest.mark.parametrize(
+    "content",
+    (
+        # The last character rules out TEXT, but only after every space
+        # before it was read
+        "include" + " " * 131000 + ":",
+        "alerts =" + " " * 131000 + "json:/",
+        "alerts = " + "json" * 32000 + ":/",
+        "family" + "\u00a0" * 131000 + "=" + "\u00a0" * 131000 + "!",
+        "family" + "\u00a0 " * 65000 + "=" + "\u00a0 " * 65000 + "!",
+        "family=" + " " * 131000 + "!",
+        "family" + "\u00a0" * 131000 + "=json:/",
+    ),
+)
+def test_config_detection_performance(content):
+    """Refusing a very long line stays fast."""
+    start = time.time()
+    assert ConfigBase.detect_config_format(content) is None
+
+    # The generous limit allows slower CI while catching nonlinear behavior.
+    assert time.time() - start < 5.0
+
+
+@pytest.mark.parametrize(
+    "content",
+    (
+        "1:" + "a:" * 65000 + "a=!",
+        "1:a" + " " * 131000 + "!",
+        "1:a=" + "b " * 65000 + "!",
+        "1:a" + "\u00a0" * 131000 + "=" + "\u00a0" * 131000 + "!",
+        "1:a" + "\u00a0 " * 65000 + "=" + "\u00a0 " * 65000 + "!",
+    ),
+)
+def test_config_detection_priority_performance(content):
+    """Ruling out a very long priority group stays fast."""
+    start = time.time()
+    assert ConfigBase.detect_config_format(content) is ConfigFormat.YAML
+    assert time.time() - start < 5.0
 
 
 def test_config_text_whitespace_handling():
@@ -3481,6 +3691,109 @@ def test_config_group_membership_limit(monkeypatch):
     result, config = ConfigBase.config_parse_yaml(yaml_config(4))
     assert result == []
     assert config == []
+
+
+@pytest.mark.parametrize(
+    "groups",
+    (
+        # TEXT
+        "a,b=x,y\nc={}\nx=json://localhost",
+        # YAML groups as a dictionary, then as a list
+        "groups:\n  a,b: x,y\n  c: {}\nurls:\n"
+        "  - json://localhost:\n    - tag: x\n",
+        "groups:\n  - a,b: [x, y]\n  - c: {}\nurls:\n"
+        "  - json://localhost:\n    - tag: x\n",
+    ),
+)
+def test_config_group_assignment_limit(monkeypatch, groups):
+    """Too many tags assigned to groups refuses the config."""
+    monkeypatch.setattr(ConfigBase, "max_group_assignments", 5)
+
+    # Two groups with two tags each, and a third with one, is 5
+    result, _ = ConfigBase.config_parse(groups.format("x"))
+    assert len(result) == 1
+    assert {"a", "b", "c"} <= result[0].tags
+
+    # One more tag makes 6, so nothing is loaded
+    assert ConfigBase.config_parse(groups.format("x,y")) == ([], [])
+
+
+def test_config_group_assignment_limit_counts_repeats(monkeypatch):
+    """Assigning the same tag to a group again counts towards the limit."""
+    monkeypatch.setattr(ConfigBase, "max_group_assignments", 3)
+    service = "x=json://localhost"
+
+    result, _ = ConfigBase.config_parse_text("a=x\n" * 3 + service)
+    assert len(result) == 1
+    assert ConfigBase.config_parse_text("a=x\n" * 4 + service) == ([], [])
+
+
+@pytest.mark.parametrize("prefix", ("  ", "  - "))
+@pytest.mark.parametrize("tag", ("x", "y", "z", "5"))
+def test_config_yaml_groups_share_tags(prefix, tag):
+    """YAML: every group in one entry is given the same tags."""
+    result, _ = ConfigBase.config_parse_yaml(
+        f"groups:\n{prefix}a,b:\n"
+        '      - "x, y": ignored\n        5: ignored\n      - z\n'
+        f"urls:\n  - json://localhost:\n    - tag: '{tag}'\n"
+    )
+    assert len(result) == 1
+    assert result[0].tags == {"a", "b", tag}
+
+
+@pytest.mark.parametrize(
+    "assigned, expected",
+    (
+        # Not quoted, so no tag was set
+        ("0", {"0"}),
+        ("[0]", {"0"}),
+        ("[{0: ignored}]", {"0"}),
+        # Quoted, so it is a tag named 0
+        ("'0'", {"0", "a"}),
+        ("['0']", {"0", "a"}),
+        ("[{'0': ignored}]", {"0", "a"}),
+    ),
+)
+def test_config_yaml_groups_zero(assigned, expected):
+    """YAML: a bare 0 is not a tag, but a quoted one is."""
+    result, _ = ConfigBase.config_parse_yaml(
+        f"groups:\n  a: {assigned}\n"
+        "urls:\n  - json://localhost:\n    - tag: '0'\n"
+    )
+    assert len(result) == 1
+    assert result[0].tags == expected
+
+
+@pytest.mark.parametrize(
+    "template",
+    (
+        "{}={}\nt0=json://localhost",
+        "groups:\n  ? {}\n  : {}\nurls:\n"
+        "  - json://localhost:\n    - tag: t0\n",
+    ),
+)
+def test_config_group_assignment_memory(template, caplog):
+    """A short config can not assign its way through all of the memory."""
+    # 2,000 groups that each list 2,000 tags is 4 million assignments
+    content = template.format(
+        ",".join(f"g{i}" for i in range(2000)),
+        ",".join(f"t{i}" for i in range(2000)),
+    )
+    logging.disable(logging.NOTSET)
+    tracemalloc.start()
+    try:
+        with caplog.at_level(logging.ERROR, logger="apprise"):
+            assert ConfigBase.config_parse(content) == ([], [])
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+        logging.disable(logging.CRITICAL)
+
+    # The limit is what refused it
+    assert "Tag groups assign more than" in caplog.text
+
+    # About 10MB normally; storing every assignment needs several hundred
+    assert peak < 64 * 1024 * 1024
 
 
 def test_config_group_cycles():
@@ -3674,7 +3987,7 @@ def test_config_yaml_numeric_payload_name(secure):
         asset=AppriseAsset(secure_logging=secure),
     )
     assert len(services) == 1
-    assert "%3A123=ordinary" in services[0].url(privacy=True)
+    assert ":123=ordinary" in services[0].url(privacy=True)
 
 
 @pytest.mark.parametrize(
@@ -4064,3 +4377,41 @@ def test_config_text_invalid_line(caplog):
 
     finally:
         logging.disable(logging.CRITICAL)
+
+
+@pytest.mark.parametrize(
+    "group, expected",
+    (
+        ("2:family=me", {"family": 2, "me": 0}),
+        ("1:oncall, 2:team = me", {"oncall": 1, "team": 2, "me": 0}),
+    ),
+)
+def test_config_base_priority_group_loads(group, expected):
+    """A group keeps its priority when the format is detected."""
+    result, _ = ConfigBase.config_parse(f"{group}\nme=json://localhost")
+    assert len(result) == 1
+
+    priorities = {str(tag): tag.priority for tag in result[0].tags}
+    assert priorities == expected
+
+
+@pytest.mark.parametrize(
+    "entry",
+    (
+        "1: a=b",
+        "1:a: b=c",
+        "1:",
+        "1:a=b: c",
+        # TEXT only separates tags with spaces and tabs
+        "tag: ops\u00a0team=json://localhost",
+        "tag: ops\u00a0=json://localhost",
+        "tag: ops\u00a0 =json://localhost",
+    ),
+)
+def test_config_base_detect_yaml_key(entry):
+    """A YAML key is not mistaken for a tag assignment."""
+    content = f"{entry}\nurls:\n  - json://localhost\n"
+    assert ConfigBase.detect_config_format(content) is ConfigFormat.YAML
+
+    result, _ = ConfigBase.config_parse(content)
+    assert len(result) == 1

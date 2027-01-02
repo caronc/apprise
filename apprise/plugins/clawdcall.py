@@ -129,7 +129,7 @@ class NotifyClawdCall(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Target Phone Numbers"),
                 "type": "list:string",
                 "required": True,
             },
@@ -350,25 +350,14 @@ class NotifyClawdCall(NotifyBase):
         if self.intro:
             params["intro"] = self.intro
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        # Refused phone numbers are written back after the valid ones so
-        # loading this URL again still refuses them
-        return "{schema}://{apikey}/{targets}?{params}".format(
-            schema=self.secure_protocol,
-            apikey=self.pprint(self.apikey, privacy, safe=""),
-            targets="/".join(
-                [
-                    NotifyClawdCall.quote(f"+{x}", safe="+")
-                    for x in self.targets
-                ]
-                + [
-                    NotifyClawdCall.quote(x, safe="")
-                    for x in self.invalid_targets
-                ]
-            ),
-            params=NotifyClawdCall.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            # Refused phone numbers are written back after the valid ones so
+            # loading this URL again still refuses them
+            host=self.pprint(self.apikey, privacy, quote=False),
+            targets=[*(f"+{x}" for x in self.targets), *self.invalid_targets],
+            params=params,
+            privacy=privacy,
         )
 
     def __len__(self) -> int:
@@ -390,25 +379,21 @@ class NotifyClawdCall(NotifyBase):
 
         if "key" in results["qsd"] and results["qsd"]["key"]:
             # The API Key was given as ?key=, so the host is a phone number
-            results["apikey"] = NotifyClawdCall.unquote(results["qsd"]["key"])
+            results["apikey"] = results["qsd"]["key"]
             if results["host"]:
-                results["targets"].insert(
-                    0, NotifyClawdCall.unquote(results["host"])
-                )
+                results["targets"].insert(0, results["host"])
 
         else:
             # The API Key is the host
-            results["apikey"] = NotifyClawdCall.unquote(results["host"])
+            results["apikey"] = results["host"]
 
         # Support the 'to' variable so that we can support targets this way
         # too.  The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and results["qsd"]["to"]:
-            results["targets"] += NotifyClawdCall.parse_phone_no(
-                results["qsd"]["to"]
-            )
+            results["targets"] += parse_phone_no(results["qsd"]["to"])
 
         # The opening line of the call
         if "intro" in results["qsd"] and results["qsd"]["intro"]:
-            results["intro"] = NotifyClawdCall.unquote(results["qsd"]["intro"])
+            results["intro"] = results["qsd"]["intro"]
 
         return results

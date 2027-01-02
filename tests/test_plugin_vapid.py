@@ -2328,7 +2328,7 @@ def test_plugin_vapid_inline_endpoint_forms(endpoint, form):
 
     # The URL it writes holds the endpoint encoded, and reads back whole
     url = obj.url(privacy=False)
-    assert NotifyVapid.quote(endpoint, safe="") in url
+    assert NotifyVapid.quote(endpoint, safe=":") in url
 
     again = Apprise.instantiate(url)
     assert again.inline.endpoint == endpoint
@@ -2629,7 +2629,7 @@ def test_plugin_vapid_key_kept_with_files():
     """A key given as text survives a rebuilt URL that uses files.
 
     - The key is written as ?key= and reads back the same.
-    - A privacy URL hides it.
+    - A privacy URL hides it, through the plugin's pprint.
     """
     obj = Apprise.instantiate(
         f"vapid://user@example.com/phone?key={INLINE_KEY}"
@@ -2643,6 +2643,32 @@ def test_plugin_vapid_key_kept_with_files():
     assert again.targets == ["phone"]
 
     assert INLINE_KEY not in obj.url(privacy=True)
+
+    # Masked by the instance's pprint, as every other value is
+    with mock.patch.object(obj, "pprint", wraps=obj.pprint) as pprint:
+        obj.url(privacy=True)
+    assert INLINE_KEY in [call.args[0] for call in pprint.call_args_list]
+
+
+@pytest.mark.skipif(
+    "cryptography" not in sys.modules, reason="Requires cryptography"
+)
+def test_plugin_vapid_key_encoded_once():
+    """A key ending in = is encoded once, and a saved URL still loads."""
+    key = f"{INLINE_KEY}="
+    base = f"vapid://user@example.com/phone?key={INLINE_KEY}"
+
+    # Typed by hand, encoded once, and encoded twice in a saved URL
+    for ending in ("=", "%3D", "%253D"):
+        obj = Apprise.instantiate(f"{base}{ending}")
+        assert obj.key == key
+
+        # It is always written back encoded once
+        assert f"key={INLINE_KEY}%3D&" in f"{obj.url()}&"
+        assert Apprise.instantiate(obj.url()).key == key
+
+        # A privacy URL shows none of it
+        assert "key=****&" in f"{obj.url(privacy=True)}&"
 
 
 @pytest.mark.skipif(

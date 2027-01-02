@@ -255,13 +255,10 @@ class NotifyServerChan(NotifyBase):
     def url(self, privacy: bool = False, *args: Any, **kwargs: Any) -> str:
         """Returns the URL built dynamically based on specified arguments."""
 
-        # Keep the URL options (verify=, format=, overflow=, ...)
-        params = self.url_parameters(privacy=privacy, *args, **kwargs)
-
-        return "{schema}://{token}/?{params}".format(
-            schema=self.secure_protocol,
-            token=self.pprint(self.token, privacy, safe=""),
-            params=NotifyServerChan.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            host=self.pprint(self.token, privacy, quote=False),
+            privacy=privacy,
         )
 
     @staticmethod
@@ -276,12 +273,10 @@ class NotifyServerChan(NotifyBase):
         # Read the token from ?token= or the host, keeping its case
         # because ServerChan Max keys are case-sensitive
         if "token" in results["qsd"] and len(results["qsd"]["token"]):
-            results["token"] = NotifyServerChan.unquote(
-                results["qsd"]["token"]
-            )
+            results["token"] = results["qsd"]["token"]
 
         else:
-            results["token"] = NotifyServerChan.unquote(results["host"])
+            results["token"] = results["host"]
 
         # Clear host so url_fields() does not report token twice
         results["host"] = None

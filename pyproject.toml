@@ -58,6 +58,7 @@ keywords = [
     "46elks",
     "800.com",
     "ActivitySmith",
+    "Adafruit IO",
     "Africas Talking",
     "Alerts",
     "Amonit",
@@ -114,6 +115,7 @@ keywords = [
     "Fluxer",
     "Form",
     "Free Mobile",
+    "GatewayAPI",
     "GitHub",
     "Gnome",
     "GoAlert",
@@ -187,6 +189,7 @@ keywords = [
     "PagerDuty",
     "PagerTree",
     "ParsePlatform",
+    "pingaling",
     "Pinglet",
     "Pingram",
     "Plivo",
@@ -470,6 +473,9 @@ testpaths = ["tests"]
 python_files = ["test_*.py", "tests/test_*.py"]
 filterwarnings = [
     "once::Warning",
+    # Our own plugins never use the helpers that URLBase only keeps for older
+    # plugins people wrote themselves.
+    "error:URLBase\\..+ is deprecated:DeprecationWarning",
     # Ignore warnings from PGPy's dependencies and unfinished checks, which
     # Apprise cannot resolve.
     "ignore::Warning:pgpy(\\.|$)",

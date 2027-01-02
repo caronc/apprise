@@ -30,6 +30,7 @@
 # Notifications: https://github.com/MediaBrowser/Emby/wiki/Remote-control
 import hashlib
 from json import dumps, loads
+from typing import Any
 
 import requests
 
@@ -37,7 +38,6 @@ from .. import __version__ as VERSION
 from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
-from ..url import PrivacyMode
 from ..utils.parse import parse_bool
 from .base import NotifyBase
 
@@ -117,7 +117,7 @@ class NotifyEmby(NotifyBase):
         },
     )
 
-    def __init__(self, modal=False, **kwargs):
+    def __init__(self, modal: bool = False, **kwargs: Any) -> None:
         """Initialize Emby Object."""
         # Our access token does not get created until we first
         # authenticate with our Emby server. The same goes for the
@@ -125,6 +125,9 @@ class NotifyEmby(NotifyBase):
         # still works when the setup below is refused.
         self.access_token = None
         self.user_id = None
+
+        # Set when the list of sessions could not be read
+        self.sessions_failed = False
 
         super().__init__(**kwargs)
 
@@ -280,7 +283,9 @@ class NotifyEmby(NotifyBase):
         # No user was found matching the specified
         return self.is_authenticated
 
-    def sessions(self, user_controlled=True):
+    def sessions(
+        self, user_controlled: bool = True
+    ) -> dict[str, dict[str, Any]]:
         """Acquire our Session Identifiers and store them in a dictionary
         indexed by the session id itself."""
         # A single session might look like this:
@@ -344,6 +349,9 @@ class NotifyEmby(NotifyBase):
         # are stored inside.
         sessions = {}
 
+        # Assume a failure until the list has been read
+        self.sessions_failed = True
+
         if not self.is_authenticated and not self.login():
             # Authenticate if we aren't already
             return sessions
@@ -399,6 +407,12 @@ class NotifyEmby(NotifyBase):
 
                 self.logger.debug(f"Response Details:\r\n{r.content}")
 
+                if r.status_code == requests.codes.unauthorized:
+                    # Our login is not accepted; forget it so the next
+                    # attempt logs in again
+                    self.access_token = None
+                    self.user_id = None
+
                 # Return; we're done
                 return sessions
 
@@ -425,11 +439,17 @@ class NotifyEmby(NotifyBase):
             # We need to abort at this point
             return sessions
 
+        if not isinstance(results, list):
+            # Valid JSON, but not a list of sessions
+            return sessions
+
         for entry in results:
             session = entry.get("Id")
             if session:
                 sessions[session] = entry
 
+        # The list was read, even if it holds nobody to notify
+        self.sessions_failed = False
         return sessions
 
     def logout(self, **kwargs):
@@ -508,7 +528,13 @@ class NotifyEmby(NotifyBase):
         self.user_id = None
         return True
 
-    def send(self, body, title="", notify_type=NotifyType.INFO, **kwargs):
+    def send(
+        self,
+        body: str,
+        title: str = "",
+        notify_type: NotifyType = NotifyType.INFO,
+        **kwargs: Any,
+    ) -> bool:
         """Perform Emby Notification."""
         if not self.is_authenticated and not self.login():
             # Authenticate if we aren't already
@@ -516,6 +542,11 @@ class NotifyEmby(NotifyBase):
 
         # Acquire our list of sessions
         sessions = self.sessions().keys()
+        if self.sessions_failed:
+            # We can not tell who there is to notify
+            self.logger.warning("The Emby sessions could not be read.")
+            return False
+
         if not sessions:
             self.logger.warning("There were no Emby sessions to notify.")
             # We don't need to fail; there really is no one to notify
@@ -640,34 +671,10 @@ class NotifyEmby(NotifyBase):
             "modal": "yes" if self.modal else "no",
         }
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        # Determine Authentication
-        auth = ""
-        if self.user and self.password:
-            auth = "{user}:{password}@".format(
-                user=NotifyEmby.quote(self.user, safe=""),
-                password=self.pprint(
-                    self.password, privacy, mode=PrivacyMode.Secret, safe=""
-                ),
-            )
-        else:  # self.user is set
-            auth = "{user}@".format(
-                user=NotifyEmby.quote(self.user, safe=""),
-            )
-
-        return "{schema}://{auth}{hostname}{port}/?{params}".format(
-            schema=self.secure_protocol if self.secure else self.protocol,
-            auth=auth,
-            hostname=self.host,
-            port=(
-                ""
-                if self.port is None
-                or self.port == self.template_tokens["port"]["default"]
-                else f":{self.port}"
-            ),
-            params=NotifyEmby.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            params=params,
+            privacy=privacy,
         )
 
     @property

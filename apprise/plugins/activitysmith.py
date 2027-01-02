@@ -144,7 +144,7 @@ class NotifyActivitySmith(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Channels"),
                 "type": "list:string",
                 "group": ["target_channel"],
             },
@@ -396,17 +396,12 @@ class NotifyActivitySmith(NotifyBase):
         if self.xtags:
             params["xtags"] = ",".join(self.xtags)
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        return "{schema}://{apikey}/{targets}?{params}".format(
-            schema=self.secure_protocol,
-            apikey=self.pprint(self.apikey, privacy, safe=""),
-            targets="".join(
-                "{}/".format(NotifyActivitySmith.quote(t, safe=""))
-                for t in self.targets
-            ),
-            params=NotifyActivitySmith.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            host=self.pprint(self.apikey, privacy, quote=False),
+            targets=self.targets,
+            params=params,
+            privacy=privacy,
         )
 
     @staticmethod
@@ -420,16 +415,14 @@ class NotifyActivitySmith(NotifyBase):
 
         # The host is our API key, and each path entry is a channel
         entries = [
-            NotifyActivitySmith.unquote(results["host"]),
+            results["host"],
             *NotifyActivitySmith.split_path(results["fullpath"]),
         ]
 
         # Support ?key= so the key can be set in yaml.  The host is then a
         # channel like the rest.
         if "key" in results["qsd"] and results["qsd"]["key"]:
-            results["apikey"] = NotifyActivitySmith.unquote(
-                results["qsd"]["key"]
-            )
+            results["apikey"] = results["qsd"]["key"]
 
         else:
             results["apikey"] = entries.pop(0)
@@ -439,15 +432,11 @@ class NotifyActivitySmith(NotifyBase):
 
         # Support ?to= as a list of channels
         if "to" in results["qsd"] and results["qsd"]["to"]:
-            results["targets"] += parse_list(
-                NotifyActivitySmith.unquote(results["qsd"]["to"]), sort=False
-            )
+            results["targets"] += parse_list(results["qsd"]["to"], sort=False)
 
         for option in ("level", "sound", "click", "icon", "xtags"):
             if option in results["qsd"] and results["qsd"][option]:
-                results[option] = NotifyActivitySmith.unquote(
-                    results["qsd"][option]
-                )
+                results[option] = results["qsd"][option]
 
         # Include images with our message
         results["include_image"] = parse_bool(

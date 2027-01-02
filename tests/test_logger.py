@@ -378,6 +378,23 @@ def test_apprise_log_file_captures(tmpdir):
     logging.disable(logging.CRITICAL)
 
 
+def test_apprise_log_file_captures_utf8(tmpdir):
+    """Captured log files are read as UTF-8, whatever the system encoding"""
+
+    # Ensure we're not running in a disabled state
+    logging.disable(logging.NOTSET)
+
+    log_file = tmpdir.join("capture.log")
+    with LogCapture(
+        path=str(log_file), level=logging.INFO, fmt="%(message)s"
+    ) as fp:
+        logger.info("日本語 café ✅")
+        assert fp.read() == "日本語 café ✅\n"
+
+    # Disable Logging
+    logging.disable(logging.CRITICAL)
+
+
 @mock.patch("requests.request")
 def test_apprise_secure_logging(mock_request):
     """

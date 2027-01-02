@@ -42,7 +42,7 @@ Apprise provides one consistent URL format and notification interface for your a
   </picture>
 </a>
 
-For example, one message to the `family` tag reaches everyone in the family, on the service each one already uses:
+For example, a message sent to the `family` tag goes to every service with that tag in your configuration:
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/caronc/apprise/master/Apprise-family-dark.svg">
@@ -89,6 +89,7 @@ The table below identifies the services this tool supports and some example serv
 | Notification Service | Service ID | Default Port | Example Syntax |
 | -------------------- | ---------- | ------------ | -------------- |
 | [ActivitySmith](https://appriseit.com/services/activitysmith/) | activitysmith:// | (TCP) 443 | activitysmith://ApiKey<br />activitysmith://ApiKey/Channel<br />activitysmith://ApiKey/Channel1/Channel2/ChannelN<br />activitysmith://ApiKey?level=time-sensitive&click=https://example.com
+| [Adafruit IO](https://appriseit.com/services/adafruitio/) | adafruitio:// | (TCP) 443 | adafruitio://username:io_key@feed_key<br />adafruitio://username:io_key@feed_key1/feed_key2<br />adafruitio://username:io_key@feed_key?mode=severity
 | [Amonit](https://appriseit.com/services/amonit/) | amonit:// | (TCP) 443 | amonit://Token@Instance<br />amonit://Token@Instance?priority=P1<br />amonit://Token@Instance?alias=key
 | [AMQP](https://appriseit.com/services/amqp/) | amqp:// or amqps:// | (TCP) 5672 or 5671 | amqp://hostname/queue<br />amqp://user:pass@hostname/queue1/queue2<br />amqps://user:pass@hostname/?exchange=alerts<br />amqps://user:pass@hostname/?version=1.0&to=/queues/name
 | [anypush](https://appriseit.com/services/anypush/) | anypush:// | (TCP) 443 | anypush://Token
@@ -182,6 +183,7 @@ The table below identifies the services this tool supports and some example serv
 | [PagerDuty](https://appriseit.com/services/pagerduty/) | pagerduty:// | (TCP) 443 | pagerduty://IntegrationKey@ApiKey<br/>pagerduty://IntegrationKey@ApiKey/Source/Component
 | [PagerTree](https://appriseit.com/services/pagertree/) | pagertree:// | (TCP) 443 | pagertree://integration_id
 | [ParsePlatform](https://appriseit.com/services/parseplatform/) | parsep:// or parseps:// | (TCP) 80 or 443 | parsep://AppID:MasterKey@Hostname<br/>parseps://AppID:MasterKey@Hostname
+| [pingaling](https://appriseit.com/services/pingaling/) | pingaling://   | (TCP) 443   | pingaling://hostname/token<br />pingaling://hostname:port/token
 | [Pingram](https://appriseit.com/services/pingram/) | pingram://  | (TCP) 443   | pingram://ApiKey/Target<br />pingram://ApiKey/Target1/Target2/TargetN<br />pingram://MessageType@ApiKey/Target
 | [Pinglet](https://appriseit.com/services/pinglet/) | pinglet:// or pinglets:// | (TCP) 80 or 443 | pinglets://apikey@hostname/namespace/topic<br/>pinglets://apikey@hostname:port/namespace/topic
 | [Postmark](https://appriseit.com/services/postmark/) | postmark://  | (TCP) 443   | postmark://APIToken:FromEmail/<br />postmark://APIToken:FromEmail/ToEmail<br />postmark://APIToken:FromEmail/ToEmail1/ToEmail2/ToEmailN/
@@ -276,6 +278,7 @@ SMS Notifications for the most part do not have a both a `title` and `body`.  Th
 | [Exotel](https://appriseit.com/services/exotel/) | exotel://  | (TCP) 443   | exotel://sid:token@FromPhoneNo<br/>exotel://sid:token@FromPhoneNo/ToPhoneNo<br/>exotel://sid:token@FromPhoneNo/ToPhoneNo1/ToPhoneNo2/ToPhoneNoN
 | [Faraz SMS](https://appriseit.com/services/farazsms/) | farazsms://  | (TCP) 443   | farazsms://ApiKey/FromPhoneNo/ToPhoneNo<br/>farazsms://ApiKey/FromPhoneNo/ToPhoneNo1/ToPhoneNo2/ToPhoneNoN
 | [Free-Mobile](https://appriseit.com/services/freemobile/)  | freemobile://   | (TCP) 443   | freemobile://user@password/
+| [GatewayAPI](https://appriseit.com/services/gatewayapi/) | gatewayapi://  | (TCP) 443   | gatewayapi://ApiToken/ToPhoneNo<br/>gatewayapi://SenderID@ApiToken/ToPhoneNo<br/>gatewayapi://SenderID@ApiToken/ToPhoneNo1/ToPhoneNo2/ToPhoneNoN/
 | [httpSMS](https://appriseit.com/services/httpsms/) | httpsms://  | (TCP) 443   | httpsms://ApiKey@FromPhoneNo<br/>httpsms://ApiKey@FromPhoneNo/ToPhoneNo<br/>httpsms://ApiKey@FromPhoneNo/ToPhoneNo1/ToPhoneNo2/ToPhoneNoN/
 | [Infobip](https://appriseit.com/services/infobip/) | infobip://  | (TCP) 443   | infobip://ApiKey@BaseURL/ToPhoneNo<br/>infobip://ApiKey@BaseURL/ToPhoneNo1/ToPhoneNo2/ToPhoneNoN/?from=SenderID
 | [Kaleyra](https://appriseit.com/services/kaleyra/) | kaleyra:// or klr://  | (TCP) 443   | kaleyra://SID:ApiKey@SenderID/ToPhoneNo<br/>kaleyra://SID:ApiKey@SenderID/ToPhoneNo1/ToPhoneNo2/ToPhoneNoN/<br/>kaleyra://SID:ApiKey@SenderID/ToPhoneNo?region=in&template=TemplateID
@@ -870,7 +873,7 @@ apprise storage
 apprise storage prune
 
 # You can do a hard reset (and wipe all persistent storage) with:
-apprise storage clean
+apprise storage clear
 
 ```
 
@@ -903,7 +906,7 @@ apprise storage list ab
 # knowing our filter is safe, we could remove it
 # the below command would not obstruct our other to URLs and would only
 # remove our stale one:
-apprise storage clean ab
+apprise storage clear ab
 
 # Entries can be filtered by tag as well:
 apprise storage list --tag=team

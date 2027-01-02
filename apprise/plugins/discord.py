@@ -60,13 +60,17 @@ from ..common import NotifyFormat, NotifyImageSize, NotifyType
 from ..conversion import commonmark_sections
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
-from ..utils.parse import parse_bool, parse_list, validate_regex
+from ..url import PrivacyMode
+from ..utils.parse import parse_bool, parse_list, url_decode, validate_regex
 from ..utils.templates import TemplateType, apply_template
 from .base import NotifyBase
 
 # Used to detect user/role IDs and @here/@everyone tokens.
+# An @ right after a letter or number is skipped, as in an email address.
 USER_ROLE_DETECTION_RE = re.compile(
-    r"\s*(?:<?@(?P<role>&?)(?P<id>[0-9]+)>?|@(?P<value>[a-z0-9]+))", re.I
+    r"(?:<|(?<![^\W_]))@"
+    r"(?:(?P<role>&?)(?P<id>[0-9]+)>?|(?P<value>[a-z0-9]+))",
+    re.I,
 )
 
 # Discord draws any :name: it recognizes as an emoji, even in the middle
@@ -130,6 +134,9 @@ class NotifyDiscord(NotifyBase):
     # The 2000 characters above defined by the body_maxlen include that of the
     # title.  Setting this to True ensures overflow options behave properly
     overflow_amalgamate_title = True
+
+    # A line break joins the title and body
+    overflow_buffer = 2
 
     # Discord has a limit of the number of fields you can include in an
     # embeds message. This value allows the discord message to safely
@@ -240,11 +247,18 @@ class NotifyDiscord(NotifyBase):
                 "map_to": "include_image",
             },
             # Explicit ping targets. Examples:
-            #  - ping=12345,67890
-            #  - ping=<@12345>,<@&67890>,@here
+            #  - ping=@12345,@%2667890
+            #  - ping=<@12345>,<@%2667890>,@here
             "ping": {
                 "name": _("Ping Users/Roles"),
                 "type": "list:string",
+            },
+            # When True (default) mentions written in the message ping too.
+            # Set to no/false to only ping those listed in ping=.
+            "parse": {
+                "name": _("Parse Mentions"),
+                "type": "bool",
+                "default": True,
             },
             "template": {
                 "name": _("Template Path"),
@@ -288,6 +302,7 @@ class NotifyDiscord(NotifyBase):
         template: str | None = None,
         tokens: dict | None = None,
         batch: bool | None = None,
+        parse: bool | None = None,
         **kwargs: Any,
     ) -> None:
         """Initialize Discord Object."""
@@ -356,6 +371,17 @@ class NotifyDiscord(NotifyBase):
         # Ping targets (tokens from URL, already split by parse_list)
         self.ping: list[str] = parse_list(ping)
 
+        # When True, mentions written in the message ping too; False only
+        # pings those listed in ping=
+        self.parse = (
+            self.template_args["parse"]["default"]
+            if parse is None
+            else parse_bool(
+                parse,
+                default=self.template_args["parse"]["default"],
+            )
+        )
+
         # When True, group multiple attachments into a single message
         # where count and size limits allow; False reverts to one per
         # message (old behaviour)
@@ -401,6 +427,13 @@ class NotifyDiscord(NotifyBase):
             raise AppriseImproperlyConfigured(msg)
 
         # else: NoneType - this is okay
+
+        if not self.template and self._format_override != (
+            NotifyFormat.MARKDOWN
+        ):
+            # Leave room for the mentions added to the first message
+            mentions = self.ping_payload(" ".join(self.ping))
+            self.body_reserved = len(mentions.get("content", ""))
 
         return
 
@@ -596,19 +629,21 @@ class NotifyDiscord(NotifyBase):
         # Template mode bypasses ping detection and embed construction;
         # the template defines the complete payload content.
         if not self.template:
+            # A long message can be split up; ping= is only added to the first
+            ping = "" if kwargs.get("index") else " ".join(self.ping)
+
+            # Mentions in the message do not ping; ping= is the full list.
+            if not self.parse:
+                payload.update(self.ping_payload(ping))
+
             # Embed mode can detect pings; ping= is additive there and
             # explicit for regular content.
-            if use_embeds:
-                if self.ping:
-                    payload.update(
-                        self.ping_payload(body, " ".join(self.ping))
-                    )
-                else:
-                    payload.update(self.ping_payload(body))
+            elif use_embeds:
+                payload.update(self.ping_payload(body, ping))
 
             # Regular content: no body parsing, ping= is exclusive.
-            elif self.ping:
-                payload.update(self.ping_payload(" ".join(self.ping)))
+            else:
+                payload.update(self.ping_payload(ping))
 
         if self.template:
             # Generate our payload from the user-supplied template file
@@ -621,6 +656,12 @@ class NotifyDiscord(NotifyBase):
             if template_payload is False:
                 # gen_payload() already logged the error; bail early
                 return False
+
+            if not self.parse:
+                # Only ping= may ping, unless the template sets its own rules
+                payload["allowed_mentions"] = self.ping_payload(
+                    " ".join(self.ping)
+                )["allowed_mentions"]
 
             # Merge template content over our base payload
             payload.update(template_payload)
@@ -710,6 +751,8 @@ class NotifyDiscord(NotifyBase):
 
             # Send remaining fields (if any)
             if fields:
+                # The first message already pinged everyone it needed to
+                payload.pop("content", None)
                 payload["embeds"][0]["description"] = ""
                 for i in range(0, len(fields), self.discord_max_fields):
                     # Each extra message of fields is tracked on its own
@@ -932,9 +975,10 @@ class NotifyDiscord(NotifyBase):
                 ).replace(tzinfo=None)
                 ratelimit_updated = True
 
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError, OSError):
                 # This is returned if we could not retrieve this
-                # information gracefully accept this state and move on
+                # information (or the date is out of range); gracefully
+                # accept this state and move on
                 pass
 
             if r.status_code not in (
@@ -956,17 +1000,16 @@ class NotifyDiscord(NotifyBase):
                     # limit), means the reset headers can't tell us
                     # when to retry.  Use Retry-After instead.
                     if not ratelimit_updated or self.ratelimit_remaining > 0.0:
-                        # Wait at least a second if Retry-After is
-                        # missing or unreadable
-                        delay = 1.0
-                        with suppress(TypeError, ValueError):
-                            delay = max(
-                                1.0, float(r.headers.get("Retry-After"))
-                            )
-
-                        # Make the retry below wait out the delay
+                        # Make the retry below wait out the delay; this is
+                        # a second if Retry-After is missing or unusable
                         self.ratelimit_remaining = 0.0
-                        self.ratelimit_reset = now + timedelta(seconds=delay)
+                        self.ratelimit_reset = now + timedelta(seconds=1.0)
+                        with suppress(TypeError, ValueError, OverflowError):
+                            self.ratelimit_reset = now + timedelta(
+                                seconds=max(
+                                    1.0, float(r.headers.get("Retry-After"))
+                                )
+                            )
 
                     # Work out the wait the same way the retry below
                     # does, so the log reports the real block time
@@ -1053,6 +1096,7 @@ class NotifyDiscord(NotifyBase):
             "image": "yes" if self.include_image else "no",
             "fields": "yes" if self.fields else "no",
             "batch": "yes" if self.batch else "no",
+            "parse": "yes" if self.parse else "no",
         }
 
         if self.avatar_url:
@@ -1078,24 +1122,14 @@ class NotifyDiscord(NotifyBase):
         # Store any template token entries if specified
         params.update(self.url_kwargs(":", self.tokens, privacy))
 
-        # Ensure our botname is set
-        botname = (
-            f"{NotifyDiscord.quote(self.user, safe='')}@" if self.user else ""
-        )
-
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        return (
-            "{schema}://{bname}{webhook_id}/{webhook_token}/?{params}".format(
-                schema=self.secure_protocol,
-                bname=botname,
-                webhook_id=self.pprint(self.webhook_id, privacy, safe=""),
-                webhook_token=self.pprint(
-                    self.webhook_token, privacy, safe=""
-                ),
-                params=NotifyDiscord.urlencode(params),
-            )
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.user,
+            host=self.pprint(self.webhook_id, privacy, quote=False),
+            targets=self.webhook_token,
+            target_privacy=PrivacyMode.Outer,
+            params=params,
+            privacy=privacy,
         )
 
     @property
@@ -1116,7 +1150,7 @@ class NotifyDiscord(NotifyBase):
             return results
 
         # Store our webhook ID
-        webhook_id = NotifyDiscord.unquote(results["host"])
+        webhook_id = results["host"]
 
         # Now fetch our tokens
         try:
@@ -1162,36 +1196,42 @@ class NotifyDiscord(NotifyBase):
 
         if "flags" in results["qsd"]:
             # Alias to User
-            results["flags"] = NotifyDiscord.unquote(results["qsd"]["flags"])
+            results["flags"] = results["qsd"]["flags"]
 
         # Extract avatar url if it was specified
         if "avatar_url" in results["qsd"]:
-            results["avatar_url"] = NotifyDiscord.unquote(
-                results["qsd"]["avatar_url"]
-            )
+            results["avatar_url"] = results["qsd"]["avatar_url"]
 
         # Extract url if it was specified
         if "href" in results["qsd"]:
-            results["href"] = NotifyDiscord.unquote(results["qsd"]["href"])
+            results["href"] = results["qsd"]["href"]
 
         elif "url" in results["qsd"]:
-            results["href"] = NotifyDiscord.unquote(results["qsd"]["url"])
+            results["href"] = results["qsd"]["url"]
             # Markdown is implied
             results["format"] = NotifyFormat.MARKDOWN
 
         # Extract thread id if it was specified
         if "thread" in results["qsd"]:
-            results["thread"] = NotifyDiscord.unquote(results["qsd"]["thread"])
+            results["thread"] = results["qsd"]["thread"]
             # Markdown is implied
             results["format"] = NotifyFormat.MARKDOWN
 
         # Extract ping targets, comma/space separated
         if "ping" in results["qsd"]:
-            results["ping"] = NotifyDiscord.unquote(results["qsd"]["ping"])
+            results["ping"] = results["qsd"]["ping"]
+
+        # Ping those mentioned in the message
+        results["parse"] = parse_bool(
+            results["qsd"].get(
+                "parse", NotifyDiscord.template_args["parse"]["default"]
+            ),
+            default=NotifyDiscord.template_args["parse"]["default"],
+        )
 
         # Template Handling
         if "template" in results["qsd"] and results["qsd"]["template"]:
-            results["template"] = NotifyDiscord.unquote(
+            results["template"] = url_decode(
                 results["qsd"]["template"], normalize=True
             )
 
@@ -1247,7 +1287,8 @@ class NotifyDiscord(NotifyBase):
         pinging the users detected within.
 
         This returns a dict that may contain:
-          - allow_mentions
+          - allow_mentions (parse=yes)
+          - allowed_mentions (parse=no, always present)
           - content (starting with "👉 " and containing mention tokens)
         """
 
@@ -1273,15 +1314,27 @@ class NotifyDiscord(NotifyBase):
                 else:  # is_user
                     users.add(no)
 
+        if not self.parse:
+            # Discord only pings those listed here, so empty lists ping
+            # nobody.  Its "everyone" covers both @everyone and @here.
+            payload["allowed_mentions"] = {
+                "parse": ["everyone"] if parse & {"everyone", "here"} else [],
+                "users": sorted(users),
+                "roles": sorted(roles),
+            }
+
         if not (roles or users or parse):
             # Nothing to add
             return payload
 
-        payload["allow_mentions"] = {
-            "parse": list(parse),
-            "users": list(users),
-            "roles": list(roles),
-        }
+        if self.parse:
+            # Discord does not read this field.  It pings every mention found
+            # in the content.
+            payload["allow_mentions"] = {
+                "parse": list(parse),
+                "users": list(users),
+                "roles": list(roles),
+            }
 
         payload["content"] = "👉 " + " ".join(
             chain(

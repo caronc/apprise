@@ -82,8 +82,10 @@ from ..utils.parse import (
 from .base import NotifyBase
 
 # Used to detect user/role IDs and @here/@everyone tokens.
+# An @ right after a letter or number is skipped, as in an email address.
 USER_ROLE_DETECTION_RE = re.compile(
-    r"\s*(?:<?@(?P<role>&?)(?P<id>[0-9]+)>?|@(?P<value>[a-z0-9]+))",
+    r"(?:<|(?<![^\W_]))@"
+    r"(?:(?P<role>&?)(?P<id>[0-9]+)>?|(?P<value>[a-z0-9]+))",
     re.I,
 )
 
@@ -146,6 +148,9 @@ class NotifyFluxer(NotifyBase):
     # The 2000 characters above defined by the body_maxlen include that of the
     # title. Setting this to True ensures overflow options behave properly
     overflow_amalgamate_title = True
+
+    # A line break joins the title and body
+    overflow_buffer = 2
 
     # Fluxer limit for number of embed fields per message
     fluxer_max_fields = 10
@@ -293,6 +298,13 @@ class NotifyFluxer(NotifyBase):
                 "name": _("Ping Users/Roles"),
                 "type": "list:string",
             },
+            # When True (default) mentions written in the message ping too.
+            # Set to no/false to only ping those listed in ping=.
+            "parse": {
+                "name": _("Parse Mentions"),
+                "type": "bool",
+                "default": True,
+            },
             "name": {
                 "alias_of": "botname",
             },
@@ -317,6 +329,7 @@ class NotifyFluxer(NotifyBase):
         thread_name: str | None = None,
         flags: int | None = None,
         ping: list[str] | None = None,
+        parse: bool | None = None,
         **kwargs: Any,
     ) -> None:
         """Initialize Fluxer Object."""
@@ -463,6 +476,22 @@ class NotifyFluxer(NotifyBase):
 
         self.ping: list[str] = parse_list(ping)
 
+        # When True, mentions written in the message ping too; False only
+        # pings those listed in ping=
+        self.parse = (
+            self.template_args["parse"]["default"]
+            if parse is None
+            else parse_bool(
+                parse,
+                default=self.template_args["parse"]["default"],
+            )
+        )
+
+        if self.notify_format != NotifyFormat.MARKDOWN:
+            # Leave room for the mentions added to the first message
+            mentions = self.ping_payload(" ".join(self.ping))
+            self.body_reserved = len(mentions.get("content", ""))
+
         self.ratelimit_reset = datetime.now(timezone.utc).replace(tzinfo=None)
         self.ratelimit_remaining = self.default_delay_sec
 
@@ -501,14 +530,17 @@ class NotifyFluxer(NotifyBase):
 
         params = {"thread_id": self.thread_id} if self.thread_id else None
 
-        if self.notify_format == NotifyFormat.MARKDOWN:
-            if self.ping:
-                payload.update(self.ping_payload(body, " ".join(self.ping)))
-            else:
-                payload.update(self.ping_payload(body))
+        # A long message can be split up; ping= is only added to the first
+        ping = "" if kwargs.get("index") else " ".join(self.ping)
 
-        elif self.ping:
-            payload.update(self.ping_payload(" ".join(self.ping)))
+        # Text inside an embed can not ping, so the mentions written there are
+        # gathered along with those of ping=.
+        if self.notify_format == NotifyFormat.MARKDOWN and self.parse:
+            payload.update(self.ping_payload(body, ping))
+
+        # Regular content is sent as is, so only ping= is added to it.
+        else:
+            payload.update(self.ping_payload(ping))
 
         if body or title:
             fields: list[dict[str, str]] = []
@@ -582,6 +614,8 @@ class NotifyFluxer(NotifyBase):
 
             # Send remaining fields (if any)
             if fields:
+                # The first message already pinged everyone it needed to
+                payload.pop("content", None)
                 payload["embeds"][0]["description"] = ""
                 for i in range(0, len(fields), self.fluxer_max_fields):
                     # Each extra message of fields is tracked on its own
@@ -613,7 +647,9 @@ class NotifyFluxer(NotifyBase):
             # Remove our text/title based content for attachment use
             #
             payload.pop("embeds", None)
-            payload.pop("allow_mentions", None)
+
+            # The filename becomes the content, and should never ping anyone
+            payload["allowed_mentions"] = {}
 
             #
             # Send our attachments
@@ -664,7 +700,9 @@ class NotifyFluxer(NotifyBase):
                 prefix += f":{self.port}"
 
             # Add the configured API path.
-            prefix += self.fullpath.rstrip("/")
+            prefix += NotifyFluxer.quote(
+                self.fullpath.rstrip("/"), safe=URL_PATH_SAFE_CHARS
+            )
 
         notify_url = self.notify_url.format(
             prefix=prefix,
@@ -765,23 +803,23 @@ class NotifyFluxer(NotifyBase):
             )
 
             if r.status_code == requests.codes.too_many_requests:
-                # Determine a delay (seconds) using Retry-After
-                delay = self.default_delay_sec
-                try:
-                    ra = r.headers.get("Retry-After")
-                    if ra is not None:
-                        delay = float(ra)
-
-                except (TypeError, ValueError):
-                    delay = self.default_delay_sec
-
-                # Enforce a minimum delay
-                delay = max(self.default_delay_sec, delay)
-
                 # Put ourselves into a blocked state until ratelimit_reset
                 now = datetime.now(timezone.utc).replace(tzinfo=None)
                 self.ratelimit_remaining = 0.0
-                self.ratelimit_reset = now + timedelta(seconds=delay)
+
+                try:
+                    # Use Retry-After (seconds), but never less than our
+                    # minimum delay
+                    delay = max(
+                        self.default_delay_sec,
+                        float(r.headers.get("Retry-After")),
+                    )
+                    self.ratelimit_reset = now + timedelta(seconds=delay)
+
+                except (TypeError, ValueError, OverflowError):
+                    # Missing or unusable
+                    delay = self.default_delay_sec
+                    self.ratelimit_reset = now + timedelta(seconds=delay)
 
                 self.logger.warning(
                     "Fluxer rate limiting in effect; blocking for %.2f "
@@ -873,6 +911,7 @@ class NotifyFluxer(NotifyBase):
             "footer_logo": "yes" if self.footer_logo else "no",
             "image": "yes" if self.include_image else "no",
             "fields": "yes" if self.fields else "no",
+            "parse": "yes" if self.parse else "no",
         }
 
         if self.avatar_url:
@@ -893,54 +932,35 @@ class NotifyFluxer(NotifyBase):
         if self.ping:
             params["ping"] = ",".join(self.ping)
 
-        botname = (
-            f"{NotifyFluxer.quote(self.user, safe='')}@" if self.user else ""
-        )
-
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
+        # Our webhook is written after the server, if there is one
+        webhook = (self.webhook_id, self.webhook_token)
+        targets = [self.pprint(x, privacy, quote=False) for x in webhook]
 
         if self.mode == FluxerMode.PRIVATE:
-            # Preserve the root path; otherwise parsing defaults to /api.
+            # Keep an explicit host-root path distinct from the /api default.
             if self.fullpath == "/":
                 params["path"] = "/"
 
-            default_port = 443 if self.secure else 80
-            port = (
-                ""
-                if self.port is None or self.port == default_port
-                else f":{self.port}"
+            # Return our constructed URL
+            return self.construct_url(
+                user=self.user,
+                host=self.host,
+                port=self.port,
+                path=self.fullpath,
+                targets=targets,
+                params=params,
+                privacy=privacy,
             )
 
-            schema = self.secure_protocol if self.secure else self.protocol
-            return (
-                "{schema}://{bname}{host}{port}{fullpath}{webhook_id}"
-                "/{webhook_token}/?{params}".format(
-                    schema=schema,
-                    bname=botname,
-                    host=self.host,
-                    port=port,
-                    fullpath=NotifyFluxer.quote(
-                        self.fullpath, safe=URL_PATH_SAFE_CHARS
-                    ),
-                    webhook_id=self.pprint(self.webhook_id, privacy, safe=""),
-                    webhook_token=self.pprint(
-                        self.webhook_token, privacy, safe=""
-                    ),
-                    params=NotifyFluxer.urlencode(params),
-                )
-            )
-
-        # Cloud Mode
-        return (
-            "{schema}://{bname}{webhook_id}/{webhook_token}/?{params}".format(
-                schema=self.protocol,
-                bname=botname,
-                webhook_id=self.pprint(self.webhook_id, privacy, safe=""),
-                webhook_token=self.pprint(
-                    self.webhook_token, privacy, safe=""
-                ),
-                params=NotifyFluxer.urlencode(params),
-            )
+        # Return our constructed URL
+        return self.construct_url(
+            # Cloud mode
+            schema=self.protocol,
+            user=self.user,
+            host="",
+            targets=targets,
+            params=params,
+            privacy=privacy,
         )
 
     @property
@@ -984,7 +1004,7 @@ class NotifyFluxer(NotifyBase):
 
         # Tokenize our URL
         tokens = [
-            NotifyFluxer.unquote(results["host"]),
+            results["host"],
             *NotifyFluxer.split_path(results["fullpath"]),
         ]
 
@@ -997,9 +1017,7 @@ class NotifyFluxer(NotifyBase):
 
         # Mode override
         if "mode" in results["qsd"] and results["qsd"]["mode"]:
-            results["mode"] = (
-                NotifyFluxer.unquote(results["qsd"]["mode"]).strip().lower()
-            )
+            results["mode"] = results["qsd"]["mode"].strip().lower()
 
         else:
             # We can try to detect the mode based on the validity of the
@@ -1048,19 +1066,17 @@ class NotifyFluxer(NotifyBase):
             results["user"] = results["qsd"]["name"]
 
         if "flags" in results["qsd"]:
-            results["flags"] = NotifyFluxer.unquote(results["qsd"]["flags"])
+            results["flags"] = results["qsd"]["flags"]
 
         if "avatar_url" in results["qsd"]:
-            results["avatar_url"] = NotifyFluxer.unquote(
-                results["qsd"]["avatar_url"]
-            )
+            results["avatar_url"] = results["qsd"]["avatar_url"]
 
         if "href" in results["qsd"]:
-            results["href"] = NotifyFluxer.unquote(results["qsd"]["href"])
+            results["href"] = results["qsd"]["href"]
             results["format"] = NotifyFormat.MARKDOWN
 
         elif "url" in results["qsd"]:
-            results["href"] = NotifyFluxer.unquote(results["qsd"]["url"])
+            results["href"] = results["qsd"]["url"]
             results["format"] = NotifyFormat.MARKDOWN
 
         # Update Avatar Icon
@@ -1071,16 +1087,22 @@ class NotifyFluxer(NotifyBase):
         )
 
         if "thread" in results["qsd"]:
-            results["thread"] = NotifyFluxer.unquote(results["qsd"]["thread"])
+            results["thread"] = results["qsd"]["thread"]
             results["format"] = NotifyFormat.MARKDOWN
 
         if "thread_name" in results["qsd"]:
-            results["thread_name"] = NotifyFluxer.unquote(
-                results["qsd"]["thread_name"]
-            )
+            results["thread_name"] = results["qsd"]["thread_name"]
 
         if "ping" in results["qsd"]:
-            results["ping"] = NotifyFluxer.unquote(results["qsd"]["ping"])
+            results["ping"] = results["qsd"]["ping"]
+
+        # Ping those mentioned in the message
+        results["parse"] = parse_bool(
+            results["qsd"].get(
+                "parse", NotifyFluxer.template_args["parse"]["default"]
+            ),
+            default=NotifyFluxer.template_args["parse"]["default"],
+        )
 
         # Pop our tokens from back to front
         results["webhook_token"] = None if not tokens else tokens.pop()
@@ -1089,7 +1111,7 @@ class NotifyFluxer(NotifyBase):
         # Remaining segments form the self-hosted API path. An omitted path
         # stays unset so initialization can apply the /api default.
         results["fullpath"] = (
-            None if len(tokens) <= 1 else "/{}/".format("/".join(tokens[1:]))
+            None if len(tokens) <= 1 else NotifyFluxer.join_path(tokens[1:])
         )
 
         # path= overrides URL segments and can explicitly select the host root.
@@ -1138,7 +1160,7 @@ class NotifyFluxer(NotifyBase):
         return None
 
     def ping_payload(self, *args: str) -> dict[str, Any]:
-        """Build allow_mentions + mention content."""
+        """Build allowed_mentions + mention content."""
 
         payload: dict[str, Any] = {}
 
@@ -1162,15 +1184,34 @@ class NotifyFluxer(NotifyBase):
                 else:  # is_user
                     users.add(no)
 
-        if not (roles or users or parse):
-            # Nothing to add
-            return payload
+        if self.parse:
+            # Fluxer webhooks only ping users unless told otherwise, so ask
+            # for every kind of mention.
+            payload["allowed_mentions"] = {
+                "parse": ["users", "roles", "everyone"],
+            }
 
-        payload["allow_mentions"] = {
-            "parse": list(parse),
-            "users": list(users),
-            "roles": list(roles),
-        }
+        elif parse & {"everyone", "here"}:
+            # "everyone" covers both @everyone and @here.  Fluxer refuses it
+            # next to a list of IDs, so allow the kinds that were asked for.
+            payload["allowed_mentions"] = {
+                "parse": [
+                    "everyone",
+                    *(["users"] if users else []),
+                    *(["roles"] if roles else []),
+                ],
+            }
+
+        else:
+            # Only those listed here are pinged; empty lists ping nobody.
+            payload["allowed_mentions"] = {
+                "users": sorted(users),
+                "roles": sorted(roles),
+            }
+
+        if not (roles or users or parse):
+            # Nothing to add to the content
+            return payload
 
         payload["content"] = "👉 " + " ".join(
             chain(

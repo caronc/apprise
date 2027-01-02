@@ -662,8 +662,8 @@ def test_plugin_onesignal_targets_sent_separately(mock_post):
     ]
 
     # The prefixes are still kept for our URL
-    assert "/%40user1/" in instance.url()
-    assert "/%23segment1" in instance.url()
+    assert "/@user1/" in instance.url()
+    assert "/#segment1" in instance.url()
 
 
 @mock.patch("requests.post")

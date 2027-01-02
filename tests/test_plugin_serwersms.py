@@ -103,7 +103,7 @@ apprise_url_tests = (
         {
             # Single phone number target
             "instance": NotifySerwerSMS,
-            "privacy_url": "serwersms://u...r:****@SenderA/+48123456789?",
+            "privacy_url": "serwersms://u...r:****@SenderA/+48123456789/?",
             "requests_response_text": SUCCESS_RESPONSE,
         },
     ),
@@ -112,7 +112,7 @@ apprise_url_tests = (
         {
             # Single group ID target (# encoded as %23)
             "instance": NotifySerwerSMS,
-            "privacy_url": "serwersms://u...r:****@SenderA/%23456?",
+            "privacy_url": "serwersms://u...r:****@SenderA/#456/?",
             "requests_response_text": SUCCESS_RESPONSE,
         },
     ),

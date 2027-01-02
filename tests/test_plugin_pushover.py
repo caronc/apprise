@@ -1186,6 +1186,56 @@ def test_plugin_pushover_e2ee(mock_post):
     assert "cryptography" in deps
 
 
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        ("Test", ["<Test>", "<b.gif>"]),
+        ("", ["<a.gif>", "<b.gif>"]),
+    ],
+)
+@mock.patch("apprise.plugins.pushover.PUSHOVER_E2EE_SUPPORT", True)
+@mock.patch("requests.post")
+def test_plugin_pushover_e2ee_attachment_names(
+    mock_post, tmp_path, body, expected
+):
+    """Attachment names are encrypted, and left out of the upload."""
+    response = mock.Mock(status_code=requests.codes.ok, content=b"")
+    payloads = []
+    filenames = []
+
+    def post(*args, **kwargs):
+        # The plugin changes the same payload for the next attachment
+        payloads.append(dict(kwargs["data"]))
+        filenames.append(kwargs["files"]["attachment"][0])
+        return response
+
+    mock_post.side_effect = post
+
+    attach = apprise.AppriseAttachment()
+    for name in ("a.gif", "b.gif"):
+        path = tmp_path / name
+        path.write_bytes(b"GIF89a")
+        assert attach.add(str(path))
+
+    obj = NotifyPushover(
+        user_key="u" * 30, token="a" * 30, encryption_key="ab" * 32
+    )
+    with mock.patch.object(
+        obj, "_encrypt_field", side_effect=lambda text, key: f"<{text}>"
+    ):
+        assert obj.send(body=body, attach=attach) is True
+
+    assert [p["message"] for p in payloads] == expected
+    assert all(p["encrypted"] == 1 for p in payloads)
+    assert filenames == ["attachment.gif", "attachment.gif"]
+
+    # Without encryption, the upload keeps the name of each file
+    filenames.clear()
+    obj = NotifyPushover(user_key="u" * 30, token="a" * 30)
+    assert obj.send(body=body, attach=attach) is True
+    assert filenames == ["a.gif", "b.gif"]
+
+
 def test_plugin_pushover_e2ee_field_encrypt():
     """Exercise _encrypt_field directly; skipped when cryptography absent."""
     import apprise.plugins.pushover as _pover_mod

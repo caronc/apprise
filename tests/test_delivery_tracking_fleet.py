@@ -406,6 +406,13 @@ FLEET = (
         {"status": "OK", "messageIds": ["OK: 0001"]},
     ),
     (
+        "gatewayapi",
+        f"gatewayapi://{TOKEN}/12125550001/12125559999",
+        "12125550001",
+        "12125559999",
+        {},
+    ),
+    (
         "kavenegar",
         "kavenegar://12125550000/12125550001/12125559999",
         "12125550001",
@@ -475,6 +482,13 @@ FLEET = (
         "sfr://user:pass@spaceid/12125550001/12125559999",
         "12125550001",
         "12125559999",
+        {},
+    ),
+    (
+        "adafruitio",
+        "adafruitio://user:aio_key@feed1/feed999",
+        "feed1",
+        "feed999",
         {},
     ),
     (

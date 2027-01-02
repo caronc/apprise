@@ -38,7 +38,7 @@ from .logger import logger
 from .manager_attachment import AttachmentManager
 from .url import URLBase
 from .utils.cwe312 import cwe312_loggable
-from .utils.parse import GET_SCHEMA_RE
+from .utils.parse import GET_SCHEMA_RE, is_valid_text
 
 # Grant access to our Notification Manager Singleton
 A_MGR = AttachmentManager()
@@ -292,6 +292,11 @@ class AppriseAttachment:
         schema = GET_SCHEMA_RE.match(url)
         if schema is None:
             # Plan B is to assume we're dealing with a file
+            if not is_valid_text(url):
+                # A path like this can not be written as a URL
+                logger.warning("Unparseable file path; it is not valid text.")
+                return None
+
             schema = "file"
             url = f"{schema}://{URLBase.quote(url)}"
 

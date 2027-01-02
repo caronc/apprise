@@ -126,7 +126,7 @@ class NotifyEight00com(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Target Phone Numbers"),
                 "type": "list:string",
             },
         },
@@ -445,9 +445,6 @@ class NotifyEight00com(NotifyBase):
         """Returns the URL built dynamically based on specified
         arguments."""
 
-        # Prepare our standard parameters
-        params = self.url_parameters(privacy=privacy, *args, **kwargs)
-
         # Omit the target list when the only target is ourselves
         # Refused phone numbers are written back after the valid ones
         # so that loading this URL again still has nobody to notify
@@ -457,14 +454,12 @@ class NotifyEight00com(NotifyBase):
             else self.targets + self.invalid_targets
         )
 
-        return "{schema}://{token}@{source}/{targets}?{params}".format(
-            schema=self.secure_protocol,
-            token=self.pprint(self.token, privacy, safe=""),
-            source=self.source,
-            targets="/".join(
-                NotifyEight00com.quote(x, safe="+") for x in targets
-            ),
-            params=NotifyEight00com.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.pprint(self.token, privacy, quote=False),
+            host=self.source,
+            targets=targets,
+            privacy=privacy,
         )
 
     def __len__(self):
@@ -484,17 +479,15 @@ class NotifyEight00com(NotifyBase):
         # Support ?from= to specify the source number separately,
         # in which case the hostname becomes an additional target.
         if "from" in results["qsd"] and len(results["qsd"]["from"]):
-            results["source"] = NotifyEight00com.unquote(
-                results["qsd"]["from"]
-            )
+            results["source"] = results["qsd"]["from"]
             results["targets"] = [
-                *NotifyEight00com.parse_phone_no(results["host"]),
+                *parse_phone_no(results["host"]),
                 *NotifyEight00com.split_path(results["fullpath"]),
             ]
 
         else:
             # Hostname is the source (from) phone number
-            results["source"] = NotifyEight00com.unquote(results["host"])
+            results["source"] = results["host"]
             # Path entries are target phone numbers
             results["targets"] = NotifyEight00com.split_path(
                 results["fullpath"]
@@ -502,18 +495,14 @@ class NotifyEight00com(NotifyBase):
 
         # Support ?to= as an alias for targets
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifyEight00com.parse_phone_no(
-                results["qsd"]["to"]
-            )
+            results["targets"] += parse_phone_no(results["qsd"]["to"])
 
         # Support ?token= to override the token in the URL user field
         if "token" in results["qsd"] and len(results["qsd"]["token"]):
-            results["token"] = NotifyEight00com.unquote(
-                results["qsd"]["token"]
-            )
+            results["token"] = results["qsd"]["token"]
 
         else:
             # Token lives in the user position of the URL
-            results["token"] = NotifyEight00com.unquote(results["user"] or "")
+            results["token"] = results["user"] or ""
 
         return results

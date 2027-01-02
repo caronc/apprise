@@ -38,7 +38,6 @@ from ..utils.http import (
     TimedDownload,
     read_bounded_response,
 )
-from ..utils.parse import URL_ENCODED_PATH_SAFE_CHARS
 from .base import ConfigBase
 
 # Support YAML formats
@@ -109,33 +108,19 @@ class ConfigHTTP(ConfigBase):
             "cache": cache,
         }
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
         if self.config_format:
             # A format was enforced; make sure it's passed back with the url
-            params["format"] = self.config_format
+            params["format"] = self.config_format.value
 
         # Append our headers into our args
         params.update(self.url_kwargs("+", self.headers, privacy))
 
-        # Determine Authentication
-        auth = self.url_auth(privacy)
-
-        default_port = 443 if self.secure else 80
-        return "{schema}://{auth}{hostname}{port}{fullpath}/?{params}".format(
-            schema=self.secure_protocol if self.secure else self.protocol,
-            auth=auth,
-            hostname=self.quote(self.host, safe=""),
-            port=(
-                ""
-                if self.port is None or self.port == default_port
-                else f":{self.port}"
-            ),
-            fullpath=self.quote(
-                self.fullpath, safe=URL_ENCODED_PATH_SAFE_CHARS
-            ),
-            params=self.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            # The path is still encoded, and is written as it is
+            fullpath=self.fullpath,
+            params=params,
+            privacy=privacy,
         )
 
     def read(self, **kwargs):
@@ -262,7 +247,7 @@ class ConfigHTTP(ConfigBase):
                         r.encoding or "utf-8", errors="replace"
                     )
 
-                except LookupError:
+                except (LookupError, ValueError):
                     # The server named a character set we don't know
                     response = content.decode("utf-8", errors="replace")
 

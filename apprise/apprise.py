@@ -409,28 +409,23 @@ class Apprise:
             # We already have our result set
             results = url
 
+            if logger.isEnabledFor(logging.TRACE):
+                # Values may hold passwords and recipients, so only their
+                # names are shown unless secure logging is off
+                logger.trace(
+                    "Dictionary unpacked as:%s%s",
+                    os.linesep,
+                    os.linesep.join(
+                        str(k) if asset.secure_logging else f'{k}="{v}"'
+                        for k, v in results.items()
+                    ),
+                )
+
             if results.get("schema") not in N_MGR:
                 # schema is a mandatory dictionary item as it is the only way
                 # we can index into our loaded plugins
                 logger.error('Dictionary does not include a "schema" entry.')
-                logger.trace(
-                    "Invalid dictionary unpacked as:{}{}".format(
-                        os.linesep,
-                        os.linesep.join(
-                            [f'{k}="{v}"' for k, v in results.items()]
-                        ),
-                    )
-                )
                 return None
-
-            logger.trace(
-                "Dictionary unpacked as:{}{}".format(
-                    os.linesep,
-                    os.linesep.join(
-                        [f'{k}="{v}"' for k, v in results.items()]
-                    ),
-                )
-            )
 
         # Otherwise we handle the invalid input specified
         else:
@@ -463,6 +458,10 @@ class Apprise:
                 # URL information
                 plugin = N_MGR[results["schema"]](**results)
 
+                # Refuse a service that can not be written as a URL. The log
+                # entry below may mask the very value that is the problem.
+                plugin.url()
+
                 # Create log entry of loaded URL
                 logger.debug(
                     "Loaded {} URL: {}".format(
@@ -472,8 +471,13 @@ class Apprise:
                 )
 
             except Exception:
-                # CWE-312 (Secure Logging) Handling
-                loggable_url = cwe312_loggable(url, asset.secure_logging)
+                # CWE-312 (Secure Logging) Handling; the values of a dictionary
+                # may be secret, so only its names are shown
+                loggable_url = (
+                    ", ".join(map(str, url))
+                    if asset.secure_logging and isinstance(url, dict)
+                    else cwe312_loggable(url, asset.secure_logging)
+                )
 
                 # the arguments are invalid or can not be used.
                 logger.error(
@@ -2188,8 +2192,15 @@ class Apprise:
         sequence. Configuration containers are never popped by this method.
         When ``index`` identifies one of their services, that service is
         removed from the container while the configuration source remains
-        loaded. An out-of-range index raises :class:`IndexError`.
+        loaded. A negative index counts back from the end, and an
+        out-of-range index raises :class:`IndexError`.
         """
+
+        if index < 0:
+            # Negative indexes count back from the end, as with a list
+            index += len(self)
+            if index < 0:
+                raise IndexError("list index out of range")
 
         # Tracking variables
         prev_offset = -1
@@ -2232,8 +2243,15 @@ class Apprise:
 
         Configuration sources themselves are not addressable here. Their
         discovered services occupy positions in the same sequence as services
-        added directly. An out-of-range index raises :class:`IndexError`.
+        added directly. A negative index counts back from the end, and an
+        out-of-range index raises :class:`IndexError`.
         """
+        if index < 0:
+            # Negative indexes count back from the end, as with a list
+            index += len(self)
+            if index < 0:
+                raise IndexError("list index out of range")
+
         # Tracking variables
         prev_offset = -1
         offset = prev_offset
@@ -2294,12 +2312,11 @@ class Apprise:
         self.locale = state["locale"]
         self.debug = state["debug"]
 
-        # The log callback is never pickled; older pickles have no log_level
+        # The log callback is never pickled; log_level may be missing
         self._log_callback = None
         self._log_level = state.get("log_level")
 
-        # Deprecated: remove once pickles holding a location are no longer
-        # read.  Older releases kept the location beside the asset; it can
+        # Deprecated: a pickle may hold a location beside its asset.  It can
         # only make the asset stricter, so a restriction is never lost.
         location = state.get("location")
         if location is not None:
@@ -2329,8 +2346,8 @@ class Apprise:
                 else ContentLocation.HOSTED
             )
 
-        # Local files may be named.  Older releases reported this as None,
-        # so "if apprise.location:" keeps meaning "restricted".
+        # Local files may be named.  This is reported as None, so that
+        # "if apprise.location:" means "restricted".
         return None
 
     @location.setter

@@ -64,7 +64,6 @@
 # API Reference:
 #   https://marketplace.humhub.com/module/rest/docs/html/post.html
 
-from itertools import chain
 from json import dumps, loads
 
 import requests
@@ -72,7 +71,6 @@ import requests
 from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
-from ..url import PrivacyMode
 from ..utils.parse import parse_list
 from .base import NotifyBase
 
@@ -441,45 +439,13 @@ class NotifyHumHub(NotifyBase):
     def url(self, privacy=False, *args, **kwargs):
         """Returns the URL built dynamically based on specified arguments."""
 
-        # Prepare our parameters
-        params = {}
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        # Default port reference
-        default_port = 443 if self.secure else 80
-
-        # Build the auth portion of the URL
-        if self.password:
-            # Basic auth: user:password@
-            auth = "{user}:{password}@".format(
-                user=self.pprint(self.user, privacy, safe=""),
-                password=self.pprint(
-                    self.password,
-                    privacy,
-                    mode=PrivacyMode.Secret,
-                    safe="",
-                ),
-            )
-        else:
-            # Bearer token: token@
-            auth = "{token}@".format(
-                token=self.pprint(self.user, privacy, safe=""),
-            )
-
-        return "{schema}://{auth}{host}{port}/{targets}/?{params}".format(
-            schema=(self.secure_protocol if self.secure else self.protocol),
-            auth=auth,
-            host=self.host,
-            port=(
-                ""
-                if self.port is None or self.port == default_port
-                else ":{}".format(self.port)
-            ),
-            targets="/".join(
-                NotifyHumHub.quote(t, safe="")
-                for t in chain(self.targets, self._invalid_targets)
-            ),
-            params=NotifyHumHub.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            # A token on its own, or the user of a login
+            user=self.pprint(self.user, privacy, quote=False),
+            password=self.password,
+            targets=[*self.targets, *self._invalid_targets],
+            privacy=privacy,
         )
 
     @staticmethod
@@ -496,6 +462,6 @@ class NotifyHumHub(NotifyBase):
 
         # Support ?to= as a comma-separated list of additional container IDs
         if "to" in results["qsd"] and results["qsd"]["to"]:
-            results["targets"] += NotifyHumHub.parse_list(results["qsd"]["to"])
+            results["targets"] += parse_list(results["qsd"]["to"])
 
         return results

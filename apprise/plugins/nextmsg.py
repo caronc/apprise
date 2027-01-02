@@ -142,7 +142,7 @@ class NotifyNextMsg(NotifyBase):
                 "regex": (r"^[a-z0-9_-]{1,32}$", "i"),
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Channels"),
                 "type": "list:string",
             },
         },
@@ -354,18 +354,12 @@ class NotifyNextMsg(NotifyBase):
     def url(self, privacy: bool = False, *args: Any, **kwargs: Any) -> str:
         """Returns the URL built dynamically based on specified arguments."""
 
-        # Our URL parameters
-        params = self.url_parameters(privacy=privacy, *args, **kwargs)
-
-        return "{schema}://{apikey}/{targets}?{params}".format(
-            schema=self.secure_protocol,
-            apikey=self.pprint(self.apikey, privacy, safe=""),
+        # Return our constructed URL
+        return self.construct_url(
+            host=self.pprint(self.apikey, privacy, quote=False),
             # Refused channels are written back so they stay refused
-            targets="/".join(
-                NotifyNextMsg.quote(x, safe="")
-                for x in self.targets + self.invalid_targets
-            ),
-            params=NotifyNextMsg.urlencode(params),
+            targets=[*self.targets, *self.invalid_targets],
+            privacy=privacy,
         )
 
     def __len__(self) -> int:
@@ -383,21 +377,19 @@ class NotifyNextMsg(NotifyBase):
             return results
 
         # Our key is the host
-        results["apikey"] = NotifyNextMsg.unquote(results["host"])
+        results["apikey"] = results["host"]
 
         # Our channels are the entries on our path
         results["targets"] = NotifyNextMsg.split_path(results["fullpath"])
 
         # The 'key' makes it easier to use yaml configuration
         if "key" in results["qsd"] and results["qsd"]["key"]:
-            results["apikey"] = NotifyNextMsg.unquote(results["qsd"]["key"])
+            results["apikey"] = results["qsd"]["key"]
 
         # Support ?channel= and ?to= for more channels
         for arg in ("channel", "to"):
             if arg in results["qsd"] and results["qsd"][arg]:
-                results["targets"] += NotifyNextMsg.parse_list(
-                    results["qsd"][arg]
-                )
+                results["targets"] += parse_list(results["qsd"][arg])
 
         return results
 

@@ -29,7 +29,7 @@
 import logging
 from unittest import mock
 
-from apprise import AppriseAsset
+from apprise import AppriseAsset, AppriseConfig
 from apprise.config.file import ConfigFile
 from apprise.plugins import NotifyBase
 
@@ -124,3 +124,52 @@ def test_config_file_exceptions(tmpdir):
 
     # Restore default value
     cf.max_buffer_size = max_buffer_size
+
+
+def test_config_file_read_is_bounded(tmpdir):
+    """A file that hides its size is still not read past the limit."""
+    path = tmpdir.join("apprise.txt")
+    path.write("json://localhost")
+    cf = ConfigFile(path=str(path), format="text")
+
+    # Pipes and device files report a size of zero
+    with mock.patch("os.path.getsize", return_value=0):
+        # Exactly at the limit is accepted
+        cf.max_buffer_size = len("json://localhost")
+        assert cf.read() == "json://localhost"
+
+        # One character more is refused
+        cf.max_buffer_size -= 1
+        assert cf.read() is None
+
+        # Zero turns the limit off
+        cf.max_buffer_size = 0
+        assert cf.read() == "json://localhost"
+
+
+def test_config_file_unknown_encoding(tmpdir):
+    """An encoding Python does not know is reported, not raised."""
+    path = tmpdir.join("apprise.txt")
+    path.write("json://localhost")
+
+    for encoding in ("bogus", "base64"):
+        config = AppriseConfig()
+        assert config.add(f"file://{path}?encoding={encoding}") is True
+        assert len(config.services()) == 0
+
+
+def test_config_include_with_invalid_characters(tmpdir):
+    """An include naming an impossible path is skipped, not raised."""
+    path = tmpdir.join("apprise.txt")
+    path.write(
+        "include file://~%00/x\ninclude file:///a%00b\njson://localhost"
+    )
+
+    config = AppriseConfig(recursion=1)
+    assert config.add(str(path)) is True
+    assert len(config.services()) == 1
+
+    # The same path added directly loads nothing
+    config = AppriseConfig()
+    assert config.add("file:///a%00b") is True
+    assert len(config.services()) == 0

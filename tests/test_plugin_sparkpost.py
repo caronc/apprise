@@ -25,7 +25,7 @@
 # ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 # POSSIBILITY OF SUCH DAMAGE.
 
-from json import dumps
+from json import dumps, loads
 
 # Disable logging for a cleaner testing output
 import logging
@@ -411,6 +411,45 @@ def test_plugin_sparkpost_throttling(mock_post):
     assert bool(obj.notify("test")) is False
 
 
+@mock.patch("time.sleep")
+@mock.patch("requests.post")
+def test_plugin_sparkpost_retry_recipients(mock_post, mock_sleep):
+    """Every recipient is still included when a batch is sent again."""
+
+    limited = mock.Mock(
+        status_code=requests.codes.too_many_requests, content=b"{}"
+    )
+    okay = mock.Mock(status_code=requests.codes.ok, content=b"{}")
+
+    # Each batch is rate limited once before it is accepted
+    mock_post.side_effect = (limited, okay, limited, okay)
+
+    obj = Apprise.instantiate(
+        "sparkpost://user@localhost.localdomain/abc123"
+        "/a@example.com/b@example.com?cc=c@example.com"
+    )
+    with mock.patch.object(obj, "logger") as logger:
+        assert obj.send(body="test") is True
+
+    sent = [
+        [
+            entry["address"]["email"]
+            for entry in loads(call.kwargs["data"])["recipients"]
+        ]
+        for call in mock_post.call_args_list
+    ]
+    assert sent == [
+        ["a@example.com", "c@example.com"],
+        ["a@example.com", "c@example.com"],
+        ["b@example.com", "c@example.com"],
+        ["b@example.com", "c@example.com"],
+    ]
+
+    # The warning explains what the error code means
+    assert logger.warning.call_count == 2
+    assert "rate limit" in logger.warning.call_args[0][0]
+
+
 @mock.patch("requests.post")
 def test_plugin_sparkpost_attachments(mock_post):
     """NotifySparkPost() Attachments."""
@@ -531,6 +570,36 @@ def test_plugin_sparkpost_attachments(mock_post):
     assert mock_post.call_count == 1
 
 
+@mock.patch("requests.post")
+def test_plugin_sparkpost_template_tokens(mock_post):
+    """The default tokens are sent along with those in the URL."""
+    mock_post.return_value = mock.Mock(
+        status_code=requests.codes.ok, content=b"{}"
+    )
+    obj = Apprise.instantiate(
+        "sparkpost://user@example.com/{}/a@b.ca/?:software=Apprise".format(
+            "a" * 32
+        )
+    )
+    assert obj.send(body="body", title="title", notify_type=NotifyType.WARNING)
+
+    payload = loads(mock_post.call_args[1]["data"])
+    assert payload["substitution_data"] == {
+        "software": "Apprise",
+        "app_body": "body",
+        "app_title": "title",
+        "app_type": "warning",
+        "app_id": obj.app_id,
+        "app_desc": obj.app_desc,
+        "app_color": obj.color(NotifyType.WARNING),
+        "app_color_hex": obj.color(NotifyType.WARNING),
+        "app_url": obj.app_url,
+    }
+
+    # The defaults belong to one message, so they are not kept in the URL
+    assert obj.tokens == {"software": "Apprise"}
+
+
 def test_plugin_sparkpost_cc_bcc_invalid_branch():
     """NotifySparkPost() CC/BCC validation: invalid entries are dropped."""
 
@@ -569,7 +638,7 @@ def test_plugin_sparkpost_cc_names():
     assert obj.names["plain@example.com"] is False
 
     url = obj.url()
-    assert "Chris%3Al2g%40nuxref.com" in url
+    assert "Chris:l2g%40nuxref.com" in url
 
     # The names survive a round trip through url()
     obj2 = Apprise.instantiate(url)

@@ -26,8 +26,10 @@
 # POSSIBILITY OF SUCH DAMAGE.
 
 # Disable logging for a cleaner testing output
+from concurrent.futures import ThreadPoolExecutor
 import logging
 import sys
+import threading
 import time
 from unittest import mock
 
@@ -45,6 +47,7 @@ from apprise import (
 from apprise.config import ConfigBase
 from apprise.config.file import ConfigFile
 from apprise.config.http import ConfigHTTP
+from apprise.config.memory import ConfigMemory
 from apprise.logger import LogCapture
 from apprise.plugins import NotifyBase
 
@@ -572,7 +575,7 @@ def test_apprise_config_with_apprise_obj(tmpdir):
     N_MGR._schema_map["good"] = GoodNotification
 
     # Create ourselves a config object
-    ac = AppriseConfig(cache=False)
+    ac = AppriseConfig()
 
     # Nothing loaded yet
     assert len(ac) == 0
@@ -1422,6 +1425,104 @@ def test_config_base_parse_url_cache_variants():
     assert r.get("cache") is True
 
 
+@pytest.mark.parametrize(
+    "query, cache, expected",
+    [
+        # Neither the caller nor the URL chose; keep the content
+        ("", None, True),
+        # The caller's choice
+        ("", False, False),
+        ("", 30, 30),
+        ("", True, True),
+        # The URL's choice
+        ("?cache=no", None, False),
+        ("?cache=30", None, 30),
+        # The caller wins over the URL
+        ("?cache=no", True, True),
+        ("?cache=yes", False, False),
+    ],
+)
+def test_apprise_config_cache(tmpdir, query, cache, expected):
+    """
+    API: AppriseConfig() cache applies to the sources it is given
+    """
+    t = tmpdir.join("apprise.cfg")
+    url = f"file://{t!s}{query}"
+
+    # The source can be given right away
+    first = AppriseConfig(url, cache=cache)
+
+    # ... or added afterwards
+    second = AppriseConfig(cache=cache)
+    assert second.add(url) is True
+
+    # ... or have its own cache value that wins over ours
+    third = AppriseConfig(cache=not cache)
+    assert third.add(url, cache=expected) is True
+
+    for ac in (first, second, third):
+        assert ac[0].cache is expected
+
+        t.write("json://first")
+        assert [s.host for s in ac.services()] == ["first"]
+
+        # Only a source that is not cached picks up a change
+        t.write("json://second")
+        assert [s.host for s in ac.services()] == [
+            "first" if expected else "second"
+        ]
+
+
+@pytest.mark.parametrize("cache", [False, True])
+def test_config_overlapping_reads(tmpdir, cache):
+    """
+    API: ConfigBase() threads reading together each get a complete list
+    """
+    t = tmpdir.join("apprise.cfg")
+    t.write("json://first\njson://second")
+
+    ac = AppriseConfig(f"file://{t!s}", cache=cache)
+
+    # Hold every thread inside its read until all of them have arrived
+    count = 4
+    barrier = threading.Barrier(count, timeout=10)
+    read = ConfigFile.read
+
+    def overlapping_read(self, **kwargs):
+        """Read our file at the same time as the other threads"""
+        content = read(self, **kwargs)
+        barrier.wait()
+        return content
+
+    with (
+        mock.patch.object(ConfigFile, "read", overlapping_read),
+        ThreadPoolExecutor(max_workers=count) as pool,
+    ):
+        futures = [pool.submit(ac.services) for _ in range(count)]
+        results = [future.result() for future in futures]
+
+    # Nothing is missing and nothing is repeated
+    for services in results:
+        assert [s.host for s in services] == ["first", "second"]
+
+
+def test_apprise_config_invalid_cache(tmpdir):
+    """
+    API: AppriseConfig() refuses a source with a negative cache value
+    """
+    t = tmpdir.join("apprise.cfg")
+    t.write("json://localhost")
+
+    # The URL's value is checked
+    ac = AppriseConfig()
+    assert ac.add(f"file://{t!s}?cache=-5") is False
+    assert len(ac) == 0
+
+    # The caller's value is used instead of the one in the URL
+    assert ac.add(f"file://{t!s}?cache=-5", cache=True) is True
+    assert len(ac) == 1
+
+
 def test_config_base_parse_url_invalid_format_removed():
     """
     ConfigBase.parse_url(): cover invalid format handling (format removed)
@@ -1535,6 +1636,112 @@ def test_config_path_rules_limit_url_files(tmpdir):
     assert len(config.services()) == 0
 
 
+@pytest.mark.parametrize(
+    "flag, paths, web_loads, file_loads",
+    (
+        # Left out or on, any file may be included
+        (None, {}, 1, 1),
+        (True, {}, 1, 1),
+        ("yes", {}, 1, 1),
+        # Off, only a local file may include another
+        (False, {}, 0, 1),
+        ("no", {}, 0, 1),
+        # An empty reject list is the same as not set
+        (False, {"reject_path": ""}, 0, 1),
+        (False, {"reject_path": []}, 0, 1),
+        (False, {"reject_path": " , "}, 0, 1),
+        (False, {"reject_path": [" "]}, 0, 1),
+        # Once either path list is set, the flag changes nothing
+        (None, {"allow_path": ""}, 0, 0),
+        (True, {"allow_path": ""}, 0, 0),
+        (False, {"allow_path": ""}, 0, 0),
+        (False, {"allow_path": "*"}, 1, 1),
+        (False, {"reject_path": ".git"}, 1, 1),
+        (True, {"reject_path": "child.txt"}, 0, 0),
+    ),
+)
+def test_config_insecure_includes(tmpdir, flag, paths, web_loads, file_loads):
+    """insecure_includes only decides when no path list is set.
+
+    - Each use gives its deprecation notice once
+    """
+    child = tmpdir.join("child.txt")
+    child.write("json://localhost")
+    include = f"include {child}"
+    web = "http://localhost/apprise?format=text"
+
+    # Files that include the child, and the web configuration
+    local = tmpdir.join("file.txt")
+    local.write(include)
+    nested = tmpdir.join("nested.txt")
+    nested.write(f"include {web}")
+
+    args = {"asset": AppriseAsset(**paths), "recursion": 2}
+    flags = {} if flag is None else {"insecure_includes": flag}
+
+    # Remove the global test-suite log suppression for this check
+    logging.disable(logging.NOTSET)
+    try:
+        for source, expected in (
+            (web, web_loads),
+            (str(nested), web_loads),
+            (str(local), file_loads),
+            # In-memory content
+            (None, web_loads),
+        ):
+            for create in ("manager", "source", "plugin"):
+                with (
+                    LogCapture(level=logging.DEPRECATE) as stream,
+                    mock.patch.object(
+                        ConfigHTTP, "read", return_value=include
+                    ),
+                ):
+                    if create == "plugin":
+                        config = (
+                            AppriseConfig.instantiate(source, **args, **flags)
+                            if source
+                            else ConfigMemory(
+                                include, format="text", **args, **flags
+                            )
+                        )
+
+                    else:
+                        # Set on the manager, or on the one source
+                        on_manager = create == "manager"
+                        config = AppriseConfig(
+                            **args, **(flags if on_manager else {})
+                        )
+                        options = {} if on_manager else flags
+                        assert (
+                            config.add(source, **options)
+                            if source
+                            else config.add_config(
+                                include, format="text", **options
+                            )
+                        )
+
+                    loaded = len(config.services())
+                    notices = stream.getvalue().count("is deprecated")
+
+                assert loaded == expected, (source, create)
+                assert notices == len(flags), (source, create)
+
+    finally:
+        # Restore log suppression for the remainder of the test suite
+        logging.disable(logging.CRITICAL)
+
+
+def test_config_yaml_include_keys_that_are_not_text():
+    """A YAML include whose name is a number, date or empty is skipped."""
+    for key in ("5", "1.5", "true", "null", "2020-01-01"):
+        config = AppriseConfig(recursion=1)
+        assert config.add_config(
+            f"include:\n  - {key}: x\nurls:\n  - json://localhost\n",
+            format="yaml",
+        )
+        assert len(config.services()) == 1
+
+
 def test_config_from_the_web_follows_the_path_rules(tmpdir):
     """A configuration read from a URL follows the caller's path rules.
 
@@ -1591,7 +1798,7 @@ def test_config_path_rules_limit_includes(tmpdir):
     - With no folder allowed, none may be
     - In-memory content follows the same rules as a file
     - A web source may still be included
-    - insecure_includes is deprecated and changes nothing
+    - insecure_includes is deprecated and never lifts these rules
     """
     child = tmpdir.join("child.txt")
     child.write("json://localhost")
@@ -1669,3 +1876,52 @@ def test_config_content_is_not_logged():
 
     assert "Loading raw configuration (30 characters)." in logs
     assert "hunter22" not in logs
+
+
+def test_negative_index_counts_from_the_end(tmpdir):
+    """Negative indexes address the flattened service list."""
+    t = tmpdir.mkdir("negative").join("apprise")
+    t.write("json://c1\njson://c2\n")
+    a = Apprise(["json://h0", AppriseConfig(str(t)), "json://h3"])
+
+    # Every negative index matches the same position in a plain list
+    hosts = ["h0", "c1", "c2", "h3"]
+    for index in range(-len(hosts), 0):
+        assert a[index].host == hosts[index]
+
+    # Services are removed from the end, directly added or not
+    assert a.pop(-1).host == "h3"
+    assert a.pop(-1).host == "c2"
+
+    # Going past the start is refused and removes nothing
+    with pytest.raises(IndexError):
+        a[-3]
+    with pytest.raises(IndexError):
+        a.pop(-3)
+    assert [s.host for s in a] == ["h0", "c1"]
+
+    # The first service is reached by the lowest index
+    assert a.pop(-2).host == "h0"
+
+    # Services are counted across every configuration source
+    ac = AppriseConfig([str(t), str(t)])
+    assert ac.service_pop(-3).host == "c2"
+    assert ac.service_pop(-1).host == "c2"
+    with pytest.raises(IndexError):
+        ac.service_pop(-3)
+    assert [s.host for s in ac.services()] == ["c1", "c1"]
+
+    # There is nothing to reach when no services are loaded
+    a = Apprise()
+    with pytest.raises(IndexError):
+        a[-1]
+    with pytest.raises(IndexError):
+        a.pop(-1)
+
+
+def test_negative_index_without_config():
+    """Negative indexes work when every service was added directly."""
+    a = Apprise(["json://h0", "json://h1"])
+    assert a[-1].host == "h1"
+    assert a.pop(-2).host == "h0"
+    assert [s.host for s in a] == ["h1"]

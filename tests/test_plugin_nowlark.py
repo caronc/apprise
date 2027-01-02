@@ -69,7 +69,7 @@ apprise_url_tests = (
         {
             "instance": NotifyNowlark,
             # Our expected url(privacy=True) startswith() response:
-            "privacy_url": "nowlark://****/Apprise?",
+            "privacy_url": "nowlark://****/Apprise/?",
         },
     ),
     (

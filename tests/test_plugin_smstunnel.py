@@ -301,7 +301,7 @@ def test_plugin_smstunnel_edge_cases(mock_post):
 
     # Verify our URL looks good
     assert obj.url().startswith(
-        f"smstunnel://{APIKEY}/+14155550123/+14155550124/12?device={DEVICE}"
+        f"smstunnel://{APIKEY}/+14155550123/+14155550124/12/?device={DEVICE}"
     )
 
     # The phone is only named when one was asked for

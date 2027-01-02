@@ -69,7 +69,6 @@ from apprise.locale import LazyTranslation, gettext_lazy as _
 from apprise.logger import LogCapture
 from apprise.plugins.base import RequirementsSpec
 from apprise.utils.parse import parse_list
-from apprise.utils.pathfilter import PathRuleKind
 
 logging.disable(logging.CRITICAL)
 
@@ -1027,8 +1026,16 @@ def test_apprise_urlbase_object():
     base = URLBase(**results)
     assert base.request_auth == ("", "pass")
     assert base.url().startswith("http://:pass@127.0.0.1/path/")
-    assert base.url_auth() == ":pass@"
-    assert "pass" not in base.url_auth(privacy=True)
+    assert "pass" not in base.url(privacy=True)
+
+    # The older way to write a login still works
+    with pytest.warns(DeprecationWarning, match="url_auth"):
+        assert base.url_auth() == ":pass@"
+    with pytest.warns(DeprecationWarning, match="url_auth"):
+        assert "pass" not in base.url_auth(privacy=True)
+    base = URLBase(**URLBase.parse_url("http://user@localhost/"))
+    with pytest.warns(DeprecationWarning, match="url_auth"):
+        assert base.url_auth() == "user@"
 
     # redirect= defaults to True (follows redirects, matching requests default)
     results = URLBase.parse_url("https://localhost/path/?redirect=yes")
@@ -2902,6 +2909,38 @@ def test_apprise_details_plugin_raw_template_tokens():
                 )
 
 
+def test_apprise_details_field_labels():
+    """Every field has a readable label for forms to show."""
+    for plugin in N_MGR.plugins(include_disabled=True):
+        for section_name in (
+            "template_tokens",
+            "template_args",
+            "template_kwargs",
+        ):
+            for key, token in getattr(plugin, section_name).items():
+                # An alias takes its label from the field it points to
+                if "alias_of" in token:
+                    continue
+
+                label = token["name"]
+                where = f"{plugin.__name__}.{section_name}[{key!r}]"
+
+                # Anything else would still turn into text, such as "None"
+                assert isinstance(label, (str, LazyTranslation)), (
+                    f"{where} label is not text"
+                )
+
+                # Check the English source, whatever language is active
+                name = label if isinstance(label, str) else label.text
+                assert name, f"{where} label is empty"
+
+                # Stray spaces make a second copy of the same translation
+                assert name == name.strip(), f"{where} has stray spaces"
+
+                # The raw key tells the user nothing about the field
+                assert name != key, f"{where} uses its key as its label"
+
+
 def test_apprise_details_email_token_types():
     """Ensure URL email fields declare their token type as ``email``.
 
@@ -3382,7 +3421,7 @@ def test_apprise_location_limits_url_files(url, tmpdir):
     manager = Apprise(asset=shared, location=ContentLocation.HOSTED)
     assert manager.add(local) is False
     assert manager.location == ContentLocation.HOSTED
-    assert shared.path_filter.allow_rules == ((None, PathRuleKind.ANY),)
+    assert shared.path_filter.allow_rules == (None,)
 
     # ... while hosted content is still allowed
     assert hosted.add(remote) is True
@@ -3405,11 +3444,11 @@ def test_apprise_pickle_with_url_lists():
 
 
 def test_apprise_old_pickle_location():
-    """A location saved by an older release is kept when unpickled."""
+    """A location saved beside the asset is kept when unpickled."""
     a = Apprise()
     state = a.__getstate__()
 
-    # Older releases stored the location beside the asset
+    # The location sits beside the asset
     state["location"] = "hosted"
     restored = Apprise.__new__(Apprise)
     restored.__setstate__(state)
@@ -3433,7 +3472,7 @@ def test_apprise_location_setter():
     shared = AppriseAsset()
     a = Apprise(asset=shared)
 
-    # Nothing restricted reads as None, as older releases reported it
+    # Nothing restricted reads as None
     assert a.location is None
 
     a.location = ContentLocation.LOCAL
@@ -3442,7 +3481,7 @@ def test_apprise_location_setter():
 
     a.location = "Hosted"
     assert a.location == ContentLocation.HOSTED
-    assert shared.path_filter.allow_rules == ((None, PathRuleKind.ANY),)
+    assert shared.path_filter.allow_rules == (None,)
 
     a.location = "local"
     assert a.location == ContentLocation.HOSTED

@@ -170,7 +170,7 @@ class NotifyReddit(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Target Subreddits"),
                 "type": "list:string",
                 "required": True,
             },
@@ -368,31 +368,24 @@ class NotifyReddit(NotifyBase):
         if self.flair_text:
             params["flair_text"] = self.flair_text
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        return (
-            "{schema}://{user}:{password}@{app_id}/{app_secret}"
-            "/{targets}/?{params}".format(
-                schema=self.secure_protocol,
-                user=NotifyReddit.quote(self.user, safe=""),
-                password=self.pprint(
-                    self.password, privacy, mode=PrivacyMode.Secret, safe=""
-                ),
-                app_id=self.pprint(
-                    self.client_id, privacy, mode=PrivacyMode.Secret, safe=""
-                ),
-                app_secret=self.pprint(
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.user,
+            password=self.password,
+            host=self.pprint(
+                self.client_id, privacy, mode=PrivacyMode.Secret, quote=False
+            ),
+            targets=[
+                self.pprint(
                     self.client_secret,
                     privacy,
                     mode=PrivacyMode.Secret,
-                    safe="",
+                    quote=False,
                 ),
-                targets="/".join(
-                    [NotifyReddit.quote(x, safe="") for x in self.subreddits]
-                ),
-                params=NotifyReddit.urlencode(params),
-            )
+                *self.subreddits,
+            ],
+            params=params,
+            privacy=privacy,
         )
 
     def __len__(self):
@@ -765,9 +758,7 @@ class NotifyReddit(NotifyBase):
 
         # Kind override
         if "kind" in results["qsd"] and results["qsd"]["kind"]:
-            results["kind"] = (
-                NotifyReddit.unquote(results["qsd"]["kind"]).strip().lower()
-            )
+            results["kind"] = results["qsd"]["kind"].strip().lower()
         else:
             results["kind"] = RedditMessageKind.AUTO
 
@@ -789,29 +780,23 @@ class NotifyReddit(NotifyBase):
         results["spoiler"] = parse_bool(results["qsd"].get("spoiler", False))
 
         if "flair_text" in results["qsd"]:
-            results["flair_text"] = NotifyReddit.unquote(
-                results["qsd"]["flair_text"]
-            )
+            results["flair_text"] = results["qsd"]["flair_text"]
 
         if "flair_id" in results["qsd"]:
-            results["flair_id"] = NotifyReddit.unquote(
-                results["qsd"]["flair_id"]
-            )
+            results["flair_id"] = results["qsd"]["flair_id"]
 
         # The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifyReddit.parse_list(results["qsd"]["to"])
+            results["targets"] += parse_list(results["qsd"]["to"])
 
         if "app_id" in results["qsd"]:
-            results["app_id"] = NotifyReddit.unquote(results["qsd"]["app_id"])
+            results["app_id"] = results["qsd"]["app_id"]
         else:
             # The App/Bot ID is the hostname
-            results["app_id"] = NotifyReddit.unquote(results["host"])
+            results["app_id"] = results["host"]
 
         if "app_secret" in results["qsd"]:
-            results["app_secret"] = NotifyReddit.unquote(
-                results["qsd"]["app_secret"]
-            )
+            results["app_secret"] = results["qsd"]["app_secret"]
         else:
             # The first target identified is the App secret
             results["app_secret"] = (

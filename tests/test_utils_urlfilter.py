@@ -33,7 +33,7 @@ from unittest import mock
 
 import pytest
 
-from apprise import AppriseAsset
+from apprise import Apprise, AppriseAsset
 from apprise.exception import AppriseImproperlyConfigured
 from apprise.logger import LogCapture
 from apprise.utils.urlfilter import (
@@ -923,3 +923,40 @@ def test_url_filter_can_be_pickled():
     af = pickle.loads(pickle.dumps(AppriseURLFilter("*", "evil.com")))
     assert not af.policy.url_filter("https://evil.com/")
     assert af.policy.url_filter("https://example.com/")
+
+
+def test_plugins_can_check_a_url():
+    """is_allowed_url() tells any plugin whether an address may be used.
+
+    - A full address or a host on its own is accepted
+    - Without rules, everything is allowed
+    - A host on the local network is refused when internal is rejected
+    """
+    plugin = Apprise.instantiate("json://localhost")
+    assert plugin.is_allowed_url("http://127.0.0.1/file") is True
+
+    plugin = Apprise.instantiate(
+        "json://localhost",
+        asset=AppriseAsset(allow_url="example.com", reject_url="*/private*"),
+    )
+    assert plugin.is_allowed_url("http://example.com/file") is True
+    assert plugin.is_allowed_url("example.com") is True
+    # A rule without a port does not cover other ports
+    assert plugin.is_allowed_url("example.com:8443") is False
+    assert plugin.is_allowed_url("example.org") is False
+    assert plugin.is_allowed_url("https://example.org/file") is False
+
+    # An address inside the query is not mistaken for the host
+    assert plugin.is_allowed_url("example.com/?u=http://example.org") is True
+    assert plugin.is_allowed_url("example.org/?u=http://example.com") is False
+
+    # Anything that is not a web address is refused
+    for url in (None, 42, "", "file:///etc/passwd", "example.com@example.org"):
+        assert plugin.is_allowed_url(url) is False
+
+    plugin = Apprise.instantiate(
+        "json://localhost", asset=AppriseAsset(reject_url="internal")
+    )
+    for host in ("10.0.0.1", "[::1]", "http://127.0.0.1/file"):
+        assert plugin.is_allowed_url(host) is False
+    assert plugin.is_allowed_url("8.8.8.8") is True

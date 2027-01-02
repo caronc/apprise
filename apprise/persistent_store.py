@@ -27,8 +27,7 @@
 
 import atexit
 import base64
-import builtins
-from collections.abc import Iterator, Sequence, Set as AbstractSet
+from collections.abc import Iterator, KeysView, Sequence, Set as AbstractSet
 import contextlib
 from datetime import datetime, timedelta, timezone
 import glob
@@ -1639,14 +1638,17 @@ class PersistentStore:
                 )
 
         try:
-            # Acquire all of the files in question
+            # Acquire all of the files in question.  An empty entry in the
+            # namespace list matches nothing, so a prune can not widen to
+            # every namespace by mistake.
             namespaces = (
                 [
                     ns
                     for ns in filter(is_namespace, os.listdir(path))
                     if not namespace
                     or next(
-                        (True for n in namespace if ns.startswith(n)), False
+                        (True for n in namespace if n and ns.startswith(n)),
+                        False,
                     )
                 ]
                 if closest
@@ -2022,7 +2024,12 @@ class PersistentStore:
         if self._cache is None and not self.__load_cache():
             raise KeyError("Could not initialize cache")
 
-        if key not in self._cache and not self.set(key, value):
+        # An expired entry counts as missing, so it is replaced with one that
+        # never expires.  A memory-only entry is still kept off the disk.
+        entry = self._cache.get(key)
+        if not entry and not self.set(
+            key, value, persistent=entry is None or entry.persistent
+        ):
             raise KeyError("Could not set cache")
 
         else:
@@ -2054,13 +2061,14 @@ class PersistentStore:
 
         return result
 
-    def keys(self) -> builtins.set[str]:
-        """Returns our keys."""
+    def keys(self) -> KeysView[str]:
+        """Returns the keys that have not expired, in the order added."""
         if self._cache is None and not self.__load_cache():
             # There are no keys to return
             return {}.keys()
 
-        return self._cache.keys()
+        # An entry is False once it has expired
+        return {k: v for k, v in self._cache.items() if v}.keys()
 
     def delete(
         self,

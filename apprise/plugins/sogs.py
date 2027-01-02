@@ -94,6 +94,7 @@ except ImportError:
 from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..url import PrivacyMode
 from ..utils.parse import parse_list
 from .base import NotifyBase
 
@@ -544,33 +545,19 @@ class NotifySessionOGS(NotifyBase):
     def url(self, privacy=False, *args, **kwargs):
         """Returns the URL built dynamically based on specified arguments."""
 
-        # Collect standard URL parameters.
-        params = self.url_parameters(privacy=privacy, *args, **kwargs)
-
         # Determine the schema and default port.
         schema = self.secure_protocol[0] if self.secure else self.protocol
-        default_port = 443 if self.secure else 80
 
-        # public_key goes in the URL user field; seed in the password field
-        # (masked to {first}...{last} when privacy=True).
-        return "{schema}://{public_key}:{seed}@{host}{port}/{rooms}?{params}".format(
+        # Return our constructed URL
+        return self.construct_url(
+            # public_key goes in the URL user field; seed in the password field
+            # (masked to {first}...{last} when privacy=True).
             schema=schema,
-            public_key=NotifySessionOGS.quote(self.public_key, safe=""),
-            seed=self.pprint(self.seed, privacy, safe=""),
-            host=self.host,
-            port=(
-                ""
-                if not self.port or self.port == default_port
-                else f":{self.port}"
-            ),
-            rooms="/".join(
-                [NotifySessionOGS.quote(r, safe="") for r in self.rooms]
-                + [
-                    NotifySessionOGS.quote(r, safe="")
-                    for r in self.invalid_rooms
-                ]
-            ),
-            params=NotifySessionOGS.urlencode(params),
+            user=self.public_key,
+            password=self.seed,
+            password_privacy=PrivacyMode.Outer,
+            targets=[*self.rooms, *self.invalid_rooms],
+            privacy=privacy,
         )
 
     @staticmethod
@@ -585,43 +572,33 @@ class NotifySessionOGS(NotifyBase):
 
         # The URL user field carries the public_key (Curve25519 public key).
         results["public_key"] = (
-            NotifySessionOGS.unquote(results["user"])
-            if results.get("user")
-            else None
+            results["user"] if results.get("user") else None
         )
 
         # The URL password field carries the bot's Ed25519 seed.
         results["seed"] = (
-            NotifySessionOGS.unquote(results["password"])
-            if results.get("password")
-            else None
+            results["password"] if results.get("password") else None
         )
 
         # ?key= is the short query-string alias for the public_key.
         if "key" in results["qsd"] and results["qsd"]["key"]:
-            results["public_key"] = NotifySessionOGS.unquote(
-                results["qsd"]["key"]
-            )
+            results["public_key"] = results["qsd"]["key"]
 
         # ?public_key= matches Session's own join-link terminology and
         # overrides ?key= when both are present.
         if "public_key" in results["qsd"] and results["qsd"]["public_key"]:
-            results["public_key"] = NotifySessionOGS.unquote(
-                results["qsd"]["public_key"]
-            )
+            results["public_key"] = results["qsd"]["public_key"]
 
         # ?seed= query param overrides the URL password field.
         if "seed" in results["qsd"] and results["qsd"]["seed"]:
-            results["seed"] = NotifySessionOGS.unquote(results["qsd"]["seed"])
+            results["seed"] = results["qsd"]["seed"]
 
         # All path segments are room tokens.
         results["targets"] = NotifySessionOGS.split_path(results["fullpath"])
 
         # ?to= is the project-wide alias for additional room tokens.
         if "to" in results["qsd"] and results["qsd"]["to"]:
-            results["targets"] += NotifySessionOGS.parse_list(
-                results["qsd"]["to"]
-            )
+            results["targets"] += parse_list(results["qsd"]["to"])
 
         return results
 

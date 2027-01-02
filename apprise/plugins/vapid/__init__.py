@@ -26,7 +26,6 @@
 # POSSIBILITY OF SUCH DAMAGE.
 
 import contextlib
-from itertools import chain
 from json import dumps
 import re
 import time
@@ -50,6 +49,7 @@ from ...utils.parse import (
     is_email,
     parse_bool,
     parse_list,
+    url_decode,
 )
 from ..base import NotifyBase
 from . import subscription
@@ -257,7 +257,7 @@ class NotifyVapid(NotifyBase):
             # 0 (Zero) - message will be delivered only if the device is
             # reacheable
             "ttl": {
-                "name": _("ttl"),
+                "name": _("Time To Live (seconds)"),
                 "type": "int",
                 "default": 0,
                 "min": 0,
@@ -807,81 +807,66 @@ class NotifyVapid(NotifyBase):
         if self.key and not self.inline:
             # A key given as text is kept, so a rebuilt URL signs with the
             # same key. A subscription in the URL writes it in the path below
-            params["key"] = NotifyVapid.pprint(
-                self.key, privacy, mode=PrivacyMode.Secret, safe=""
+            params["key"] = self.pprint(
+                self.key, privacy, mode=PrivacyMode.Secret, quote=False
             )
 
         if self.subfile and self.subfile_specified:
             # Keep an explicit path, but omit machine-specific internal paths.
             params["subfile"] = self.subfile
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
+        # Our subscriber's address is where the user and host are
+        user, _, domain = self.subscriber.rpartition("@")
 
         if self.inline:
-            # The endpoint is always written as one encoded part, so one
-            # holding its own ?query (such as Edge's) reads back whole
-            parts = [
-                NotifyVapid.pprint(
+            targets = [
+                self.label,
+                self.pprint(
                     self.inline.p256dh,
                     privacy,
                     mode=PrivacyMode.Secret,
-                    safe="",
+                    quote=False,
                 ),
-                NotifyVapid.pprint(
+                self.pprint(
                     self.inline.auth,
                     privacy,
                     mode=PrivacyMode.Secret,
-                    safe="",
+                    quote=False,
                 ),
-                NotifyVapid.pprint(self.inline.endpoint, privacy, safe=""),
+                # The endpoint is always written as one encoded part, so one
+                # holding its own ?query (such as Edge's) reads back whole
+                self.pprint(self.inline.endpoint, privacy, quote=False),
             ]
-
-            if self.label:
-                parts.insert(0, NotifyVapid.quote(self.label, safe=""))
-
             if self.key:
-                parts.append(
-                    NotifyVapid.pprint(
-                        self.key, privacy, mode=PrivacyMode.Secret, safe=""
+                targets.append(
+                    self.pprint(
+                        self.key,
+                        privacy,
+                        mode=PrivacyMode.Secret,
+                        quote=False,
                     )
                 )
 
-            return "{schema}://{subscriber}/{parts}/?{params}".format(
-                schema=self.secure_protocol,
-                subscriber=NotifyVapid.quote(self.subscriber, safe="@"),
-                parts="/".join(parts),
-                params=NotifyVapid.urlencode(params),
-            )
-
-        # The subscriber is left out when it is the only target, since a
-        # URL with no targets notifies the subscriber anyway. Not when some
-        # were refused: those are written below, and alone they would read
-        # back as nobody instead of the subscriber
-        targets = (
-            self.targets
-            if not (
-                len(self.targets) == 1
+        else:
+            # The subscriber is left out when it is the only target, since a
+            # URL with no targets notifies the subscriber anyway. Not when some
+            # were refused: those are written below, and alone they would read
+            # back as nobody instead of the subscriber
+            targets = (
+                []
+                if len(self.targets) == 1
                 and self.targets[0].lower() == self.subscriber.lower()
                 and not self._invalid_targets
+                else [*map(str, self.targets), *self._invalid_targets]
             )
-            else []
-        )
-        return "{schema}://{subscriber}/{targets}?{params}".format(
-            schema=self.secure_protocol,
-            subscriber=NotifyVapid.quote(self.subscriber, safe="@"),
-            targets="/".join(
-                chain(
-                    # Each target is quoted as one path segment, so a name
-                    # such as team/red is not read back as team and red
-                    [NotifyVapid.quote(str(t), safe="@") for t in targets],
-                    [
-                        NotifyVapid.quote(x, safe="@")
-                        for x in self._invalid_targets
-                    ],
-                )
-            ),
-            params=NotifyVapid.urlencode(params),
+
+        # Return our constructed URL
+        return self.construct_url(
+            user=user,
+            host=domain,
+            targets=targets,
+            params=params,
+            privacy=privacy,
         )
 
     def __len__(self):
@@ -901,25 +886,25 @@ class NotifyVapid(NotifyBase):
         # Prepare our targets
         results["targets"] = []
         if "from" in results["qsd"] and len(results["qsd"]["from"]):
-            results["subscriber"] = NotifyVapid.unquote(results["qsd"]["from"])
+            results["subscriber"] = results["qsd"]["from"]
 
             if results["user"] and results["host"]:
                 # whatever is left on the URL goes
                 results["targets"].append(
                     "{}@{}".format(
-                        NotifyVapid.unquote(results["user"]),
-                        NotifyVapid.unquote(results["host"]),
+                        results["user"] or "",
+                        results["host"],
                     )
                 )
 
             elif results["host"]:
-                results["targets"].append(NotifyVapid.unquote(results["host"]))
+                results["targets"].append(results["host"])
 
         else:
             # Acquire our subscriber information
             results["subscriber"] = "{}@{}".format(
-                NotifyVapid.unquote(results["user"]),
-                NotifyVapid.unquote(results["host"]),
+                results["user"] or "",
+                results["host"],
             )
 
         results["targets"].extend(NotifyVapid.split_path(results["fullpath"]))
@@ -980,11 +965,9 @@ class NotifyVapid(NotifyBase):
             if results["qsd"].get(name):
                 results[name] = results["qsd"][name]
 
-        # Our signing key; url() writes this one encoded twice
+        # Our signing key, which may be encoded once or twice
         if results["qsd"].get("key"):
-            results["key"] = NotifyVapid.unquote(
-                results["qsd"]["key"], normalize=True
-            )
+            results["key"] = url_decode(results["qsd"]["key"], normalize=True)
 
         # Get our mode
         results["mode"] = results["qsd"].get("mode")
@@ -998,19 +981,19 @@ class NotifyVapid(NotifyBase):
 
         # The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifyVapid.parse_list(results["qsd"]["to"])
+            results["targets"] += parse_list(results["qsd"]["to"])
 
         # Our Private Keyfile (PEM)
         if "keyfile" in results["qsd"] and results["qsd"]["keyfile"]:
-            results["keyfile"] = NotifyVapid.unquote(results["qsd"]["keyfile"])
+            results["keyfile"] = results["qsd"]["keyfile"]
 
         # Our Subscription File (JSON)
         if "subfile" in results["qsd"] and results["qsd"]["subfile"]:
-            results["subfile"] = NotifyVapid.unquote(results["qsd"]["subfile"])
+            results["subfile"] = results["qsd"]["subfile"]
 
         # Support the 'ttl' variable
         if "ttl" in results["qsd"] and len(results["qsd"]["ttl"]):
-            results["ttl"] = NotifyVapid.unquote(results["qsd"]["ttl"])
+            results["ttl"] = results["qsd"]["ttl"]
 
         return results
 

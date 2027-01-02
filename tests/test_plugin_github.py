@@ -24,6 +24,7 @@
 # CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
 # ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 # POSSIBILITY OF SUCH DAMAGE.
+
 # Disable logging for a cleaner testing output
 from json import dumps, loads
 import logging
@@ -326,6 +327,32 @@ def test_plugin_github_new_issue(mock_post):
     assert obj2.url_identifier == obj.url_identifier
     assert obj2.labels == obj.labels
     assert obj2.assignees == obj.assignees
+
+
+@mock.patch("requests.post")
+def test_plugin_github_labels_with_spaces(mock_post):
+    """Test that a label holding spaces or brackets is kept whole."""
+    mock_post.return_value = _mk_resp({"number": 1}, requests.codes.created)
+
+    # Blank and repeated labels are dropped
+    labels = ["[Type] Bug", "bug", "good first issue", "help wanted"]
+    obj = Apprise.instantiate(
+        f"github://{TOKEN}@caronc/apprise"
+        "?labels=help%20wanted,%20bug,,bug,good%20first%20issue"
+        ",%5BType%5D%20Bug"
+    )
+    assert obj.notify(title="title", body="body")
+    payload = loads(mock_post.call_args[1]["data"])
+    assert payload["labels"] == labels
+
+    # The URL round trips
+    assert Apprise.instantiate(obj.url()).labels == labels
+
+    # Labels can be given as a list too
+    obj = NotifyGitHub(
+        token=TOKEN, owner="caronc", repo="apprise", labels=labels
+    )
+    assert obj.labels == labels
 
 
 @mock.patch("requests.post")

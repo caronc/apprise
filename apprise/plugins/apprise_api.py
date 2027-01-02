@@ -35,7 +35,13 @@ from .. import exception
 from ..common import NotifyFormat, NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
-from ..utils.parse import URL_PATH_SAFE_CHARS, parse_list, validate_regex
+from ..url import PrivacyMode
+from ..utils.parse import (
+    URL_PATH_SAFE_CHARS,
+    is_config_id,
+    parse_list,
+    validate_regex,
+)
 from ..utils.sanitize import sanitize_payload
 from .base import NotifyBase
 
@@ -152,7 +158,13 @@ class NotifyAppriseAPI(NotifyBase):
                 "type": "string",
                 "required": True,
                 "private": True,
-                "regex": (r"^[A-Z0-9_-]{1,128}$", "i"),
+                # Letters and numbers of any language, dashes and
+                # underscores; nothing blank or hidden.
+                "regex": (
+                    r"^[^\s\x00-,./:-@\[-^`{-\x7f\u115f\u1160\u200b-\u200f"
+                    r"\u202a-\u202e\u2060-\u206f\u3164\ufeff\uffa0]{1,128}$",
+                    "i",
+                ),
             },
         },
     )
@@ -210,7 +222,9 @@ class NotifyAppriseAPI(NotifyBase):
         self.token = validate_regex(
             token, *self.template_tokens["token"]["regex"]
         )
-        if not self.token:
+        # Apply the same rules as the server; the pattern above only guides
+        # the forms that read it
+        if not is_config_id(self.token):
             msg = "An invalid Apprise API token was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
@@ -257,46 +271,19 @@ class NotifyAppriseAPI(NotifyBase):
             "version": self.version,
         }
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
         # Append our headers into our parameters
         params.update(self.url_kwargs("+", self.headers, privacy))
 
         if self.__tags:
             params["tags"] = ",".join(list(self.__tags))
 
-        # Determine Authentication
-        auth = self.url_auth(privacy)
-
-        default_port = 443 if self.secure else 80
-
-        fullpath = self.fullpath.strip("/")
-        return (
-            "{schema}://{auth}{hostname}{port}{fullpath}{token}"
-            "/?{params}".format(
-                schema=self.secure_protocol if self.secure else self.protocol,
-                auth=auth,
-                # never encode hostname since we're expecting it to be a
-                # valid one
-                hostname=self.host,
-                port=(
-                    ""
-                    if self.port is None or self.port == default_port
-                    else f":{self.port}"
-                ),
-                fullpath=(
-                    "/{}/".format(
-                        NotifyAppriseAPI.quote(
-                            fullpath, safe=URL_PATH_SAFE_CHARS
-                        )
-                    )
-                    if fullpath
-                    else "/"
-                ),
-                token=self.pprint(self.token, privacy, safe=""),
-                params=NotifyAppriseAPI.urlencode(params),
-            )
+        # Return our constructed URL
+        return self.construct_url(
+            path=self.fullpath,
+            targets=self.token,
+            target_privacy=PrivacyMode.Outer,
+            params=params,
+            privacy=privacy,
         )
 
     def resolve_format(
@@ -442,16 +429,23 @@ class NotifyAppriseAPI(NotifyBase):
             url += f":{self.port}"
 
         fullpath = self.fullpath.strip("/")
-        url += "{}".format("/" + fullpath) if fullpath else ""
+        if fullpath:
+            url += "/" + NotifyAppriseAPI.quote(
+                fullpath, safe=URL_PATH_SAFE_CHARS
+            )
+
         url += "/notify"
+
+        # Our configuration ID may hold letters from any language
+        token = NotifyAppriseAPI.quote(self.token, safe="")
 
         if self.version == AppriseAPIVersion.V1:
             # Version 1 places the configuration ID in the request path.
-            url += f"/{self.token}"
+            url += f"/{token}"
 
         else:
             # Version 2 keeps the ID out of the request URL and access logs.
-            headers["X-Apprise-Config-ID"] = self.token
+            headers["X-Apprise-Config-ID"] = token
 
         # Some entries can not be over-ridden
         headers.update(
@@ -552,27 +546,20 @@ class NotifyAppriseAPI(NotifyBase):
             return results
 
         # Add our headers that the user can potentially over-ride if they wish
-        # to to our returned result set and tidy entries by unquoting them
-        results["headers"] = {
-            NotifyAppriseAPI.unquote(x): NotifyAppriseAPI.unquote(y)
-            for x, y in results["qsd+"].items()
-        }
+        # to our returned result set
+        results["headers"] = results["qsd+"]
 
         # Support the passing of tags in the URL
         if "tags" in results["qsd"] and len(results["qsd"]["tags"]):
-            results["tags"] = NotifyAppriseAPI.parse_list(
-                results["qsd"]["tags"]
-            )
+            results["tags"] = parse_list(results["qsd"]["tags"])
 
         # Support the 'to' & 'token' variable so that we can support rooms
         # this way too.
         if "token" in results["qsd"] and len(results["qsd"]["token"]):
-            results["token"] = NotifyAppriseAPI.unquote(
-                results["qsd"]["token"]
-            )
+            results["token"] = results["qsd"]["token"]
 
         elif "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["token"] = NotifyAppriseAPI.unquote(results["qsd"]["to"])
+            results["token"] = results["qsd"]["to"]
 
         else:
             # Start with a list of path entries to work with
@@ -585,21 +572,17 @@ class NotifyAppriseAPI(NotifyBase):
                 entries = entries[:-1]
 
                 # re-assemble our full path
-                results["fullpath"] = "/".join(entries)
+                results["fullpath"] = NotifyAppriseAPI.join_path(entries)
 
         # Set method if specified
         if "method" in results["qsd"] and len(results["qsd"]["method"]):
-            results["method"] = NotifyAppriseAPI.unquote(
-                results["qsd"]["method"]
-            )
+            results["method"] = results["qsd"]["method"]
 
         # Support the same long and short version arguments as Matrix.
         if "version" in results["qsd"] and len(results["qsd"]["version"]):
-            results["version"] = NotifyAppriseAPI.unquote(
-                results["qsd"]["version"]
-            )
+            results["version"] = results["qsd"]["version"]
 
         elif "v" in results["qsd"] and len(results["qsd"]["v"]):
-            results["version"] = NotifyAppriseAPI.unquote(results["qsd"]["v"])
+            results["version"] = results["qsd"]["v"]
 
         return results

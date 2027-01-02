@@ -72,7 +72,13 @@ from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
 from ..url import PrivacyMode
 from ..utils.base64 import base64_urlencode
-from ..utils.parse import parse_bool, parse_choice, parse_list, validate_regex
+from ..utils.parse import (
+    parse_bool,
+    parse_choice,
+    parse_list,
+    url_decode,
+    validate_regex,
+)
 from .base import NotifyBase
 
 # Extend HTTP Error Messages
@@ -774,13 +780,11 @@ class NotifyPushWard(NotifyBase):
         if not self.e2ee:
             params["e2ee"] = "no"
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        return "{schema}://{apikey}/?{params}".format(
-            schema=self.secure_protocol,
-            apikey=self.pprint(self.apikey, privacy, safe=""),
-            params=NotifyPushWard.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            host=self.pprint(self.apikey, privacy, quote=False),
+            params=params,
+            privacy=privacy,
         )
 
     @staticmethod
@@ -794,28 +798,24 @@ class NotifyPushWard(NotifyBase):
 
         # The Integration Key is in the host position (case is preserved
         # because verify_host=False skips hostname normalization)
-        results["apikey"] = NotifyPushWard.unquote(results["host"])
+        results["apikey"] = results["host"]
 
         # Allow ?apikey= to override the host-supplied key
         if "apikey" in results["qsd"] and results["qsd"]["apikey"]:
-            results["apikey"] = NotifyPushWard.unquote(
-                results["qsd"]["apikey"]
-            )
+            results["apikey"] = results["qsd"]["apikey"]
 
         # Allow the level to be set (forces every notification type)
         if "level" in results["qsd"] and results["qsd"]["level"]:
-            results["level"] = NotifyPushWard.unquote(results["qsd"]["level"])
+            results["level"] = results["qsd"]["level"]
 
         # Allow per-notification-type level overrides
         for key in ("info", "success", "warning", "failure"):
             if key in results["qsd"] and results["qsd"][key]:
-                results[key] = NotifyPushWard.unquote(results["qsd"][key])
+                results[key] = results["qsd"][key]
 
         # Allow the volume to be set
         if "volume" in results["qsd"] and results["qsd"]["volume"]:
-            results["volume"] = NotifyPushWard.unquote(
-                results["qsd"]["volume"]
-            )
+            results["volume"] = results["qsd"]["volume"]
 
         # Allow an acknowledgement to be required
         if "ack" in results["qsd"] and results["qsd"]["ack"]:
@@ -823,55 +823,42 @@ class NotifyPushWard(NotifyBase):
 
         # Seconds between repeats of an acknowledge notification
         if "repeat" in results["qsd"] and results["qsd"]["repeat"]:
-            results["repeat"] = NotifyPushWard.unquote(
-                results["qsd"]["repeat"]
-            )
+            results["repeat"] = results["qsd"]["repeat"]
 
         # Seconds before an acknowledge notification stops repeating
         if "expire" in results["qsd"] and results["qsd"]["expire"]:
-            results["expire"] = NotifyPushWard.unquote(
-                results["qsd"]["expire"]
-            )
+            results["expire"] = results["qsd"]["expire"]
 
         # Stored as supplemental_url because results["url"] already holds
-        # the Apprise URL.  The value is already decoded, so it is not
-        # unquoted again, which would corrupt any escapes in the link.
+        # the Apprise URL.
         if "url" in results["qsd"] and results["qsd"]["url"]:
             results["supplemental_url"] = results["qsd"]["url"]
 
         # The line shown under the title
         if "subtitle" in results["qsd"] and results["qsd"]["subtitle"]:
-            results["subtitle"] = NotifyPushWard.unquote(
-                results["qsd"]["subtitle"]
-            )
+            results["subtitle"] = results["qsd"]["subtitle"]
 
         # Group notifications together
         if "thread" in results["qsd"] and results["qsd"]["thread"]:
-            results["thread_id"] = NotifyPushWard.unquote(
-                results["qsd"]["thread"]
-            )
+            results["thread_id"] = results["qsd"]["thread"]
 
         # Replace an earlier notification with the same collapse id
         if "collapse" in results["qsd"] and results["qsd"]["collapse"]:
-            results["collapse_id"] = NotifyPushWard.unquote(
-                results["qsd"]["collapse"]
-            )
+            results["collapse_id"] = results["qsd"]["collapse"]
 
         # Snooze durations in minutes, as a comma separated list
         if "snooze" in results["qsd"] and results["qsd"]["snooze"]:
-            results["snooze"] = NotifyPushWard.unquote(
-                results["qsd"]["snooze"]
-            )
+            results["snooze"] = results["qsd"]["snooze"]
 
         # A blank key= is passed on so that it is refused, not ignored
         if "key" in results["qsd"]:
-            results["encryption_key"] = NotifyPushWard.unquote(
+            results["encryption_key"] = url_decode(
                 results["qsd"]["key"], normalize=True
             )
 
         # Allow encryption to be turned off even though a key is set
         if "e2ee" in results["qsd"] and results["qsd"]["e2ee"]:
-            results["e2ee"] = NotifyPushWard.unquote(results["qsd"]["e2ee"])
+            results["e2ee"] = results["qsd"]["e2ee"]
 
         return results
 

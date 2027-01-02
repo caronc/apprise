@@ -54,6 +54,7 @@ from ..common import NotifyFormat, NotifyType
 from ..conversion import commonmark_decode_backslash_escapes
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..url import PrivacyMode
 from ..utils.parse import parse_choice, validate_regex
 from .base import NotifyBase
 
@@ -376,17 +377,16 @@ class NotifyIncidentIO(NotifyBase):
         if self.click:
             params["click"] = self.click
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
         # Our metadata is passed along as +key=value entries
         params.update(self.url_kwargs("+", self.metadata, privacy))
 
-        return "{schema}://{source}/{token}/?{params}".format(
-            schema=self.secure_protocol,
-            source=NotifyIncidentIO.quote(self.source, safe=""),
-            token=self.pprint(self.token, privacy, safe=""),
-            params=NotifyIncidentIO.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            host=self.source,
+            targets=self.token,
+            target_privacy=PrivacyMode.Outer,
+            params=params,
+            privacy=privacy,
         )
 
     @staticmethod
@@ -399,7 +399,7 @@ class NotifyIncidentIO(NotifyBase):
             return results
 
         # Our alert source ID is kept in the host
-        results["source"] = NotifyIncidentIO.unquote(results["host"])
+        results["source"] = results["host"]
 
         # Our token is the first path entry
         entries = NotifyIncidentIO.split_path(results["fullpath"])
@@ -407,35 +407,22 @@ class NotifyIncidentIO(NotifyBase):
 
         # Support ?source= and ?token= for an easier yaml configuration
         if "source" in results["qsd"] and results["qsd"]["source"]:
-            results["source"] = NotifyIncidentIO.unquote(
-                results["qsd"]["source"]
-            )
+            results["source"] = results["qsd"]["source"]
 
         if "token" in results["qsd"] and results["qsd"]["token"]:
-            results["token"] = NotifyIncidentIO.unquote(
-                results["qsd"]["token"]
-            )
+            results["token"] = results["qsd"]["token"]
 
         if "action" in results["qsd"] and results["qsd"]["action"]:
-            results["action"] = NotifyIncidentIO.unquote(
-                results["qsd"]["action"]
-            )
+            results["action"] = results["qsd"]["action"]
 
         if "dedup" in results["qsd"] and results["qsd"]["dedup"]:
-            results["dedup"] = NotifyIncidentIO.unquote(
-                results["qsd"]["dedup"]
-            )
+            results["dedup"] = results["qsd"]["dedup"]
 
         if "click" in results["qsd"] and results["qsd"]["click"]:
-            results["click"] = NotifyIncidentIO.unquote(
-                results["qsd"]["click"]
-            )
+            results["click"] = results["qsd"]["click"]
 
         # Store our +key=value metadata entries
-        results["metadata"] = {
-            NotifyIncidentIO.unquote(x): NotifyIncidentIO.unquote(y)
-            for x, y in results["qsd+"].items()
-        }
+        results["metadata"] = results["qsd+"]
 
         return results
 

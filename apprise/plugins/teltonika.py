@@ -151,7 +151,7 @@ class NotifyTeltonika(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Target Phone Numbers"),
                 "type": "list:string",
                 "required": True,
             },
@@ -519,21 +519,11 @@ class NotifyTeltonika(NotifyBase):
         if self.modem:
             params["modem"] = self.modem
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        return "{schema}://{auth}{hostname}{port}/{targets}?{params}".format(
-            schema=self.secure_protocol if self.secure else self.protocol,
-            auth=self.url_auth(privacy),
-            # never encode hostname since we're expecting it to be a valid one
-            hostname=self.host,
-            port="" if not self.port else f":{self.port}",
-            # Refused phone numbers are written back after the valid ones
-            targets="/".join(
-                NotifyTeltonika.quote(x, safe="+")
-                for x in self.targets + self.invalid_targets
-            ),
-            params=NotifyTeltonika.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            targets=[*self.targets, *self.invalid_targets],
+            params=params,
+            privacy=privacy,
         )
 
     @staticmethod
@@ -545,19 +535,17 @@ class NotifyTeltonika(NotifyBase):
             # We're done early as we couldn't load the results
             return results
 
-        # Get our entries; split_path() looks after unquoting content for us
+        # Get our entries; split_path() decodes each one for us
         # by default
         results["targets"] = NotifyTeltonika.split_path(results["fullpath"])
 
         # Support the 'to' variable so that we can support targets this way
         # too.  The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifyTeltonika.parse_phone_no(
-                results["qsd"]["to"]
-            )
+            results["targets"] += parse_phone_no(results["qsd"]["to"])
 
         # The modem to send from
         if "modem" in results["qsd"] and len(results["qsd"]["modem"]):
-            results["modem"] = NotifyTeltonika.unquote(results["qsd"]["modem"])
+            results["modem"] = results["qsd"]["modem"]
 
         return results

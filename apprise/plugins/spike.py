@@ -1,4 +1,3 @@
-#
 # BSD 2-Clause License
 #
 # Apprise - Push Notification Library.
@@ -100,11 +99,13 @@ class NotifySpike(NotifyBase):
 
     def url(self, privacy=False, *args, **kwargs):
         """Returns the URL built dynamically based on specified arguments."""
-        params = self.url_parameters(privacy=privacy, *args, **kwargs)
-        return (
-            f"{self.secure_protocol}://"
-            f"{self.pprint(self.token, privacy, mode=PrivacyMode.Secret)}/"
-            f"?{self.urlencode(params)}"
+
+        # Return our constructed URL
+        return self.construct_url(
+            host=self.pprint(
+                self.token, privacy, mode=PrivacyMode.Secret, quote=False
+            ),
+            privacy=privacy,
         )
 
     def send(self, body, title="", notify_type=NotifyType.INFO, **kwargs):
@@ -158,10 +159,10 @@ class NotifySpike(NotifyBase):
         # Access token
         if "token" in results["qsd"] and len(results["qsd"]["token"]):
             # Extract the account sid from an argument
-            results["token"] = NotifySpike.unquote(results["qsd"]["token"])
+            results["token"] = results["qsd"]["token"]
         else:
             # Retrieve the token from the host
-            results["token"] = NotifySpike.unquote(results["host"])
+            results["token"] = results["host"]
 
         return results
 

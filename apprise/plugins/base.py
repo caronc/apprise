@@ -279,6 +279,10 @@ class NotifyBase(URLBase):
     # The maximum allowable characters allowed in the body per message
     body_maxlen = 32768
 
+    # How much of body_maxlen to leave free in the first message. Set this if
+    # the plugin adds text of its own there, such as a list of mentions.
+    body_reserved = 0
+
     # Defines the maximum allowable characters in the title; set this to zero
     # if a title can't be used. Titles that are not used but are defined are
     # automatically placed into the body
@@ -1205,18 +1209,23 @@ class NotifyBase(URLBase):
             text: str, mode: Union[str, OverflowMode]
         ) -> list[list[dict[str, str]]]:
             """Return the title and text sized for the service."""
+            chunks = self._apply_overflow(
+                body=text,
+                title=title,
+                overflow=mode,
+                body_format=body_format,
+                body_passthrough=body_passthrough,
+                _payload_precapped=_payload_precapped,
+            )
             return [
                 self._apply_dialect_overflow(
-                    chunk, mode, body_format, body_passthrough
+                    chunk,
+                    mode,
+                    body_format,
+                    body_passthrough,
+                    reserved=self.body_reserved if idx == 0 else 0,
                 )
-                for chunk in self._apply_overflow(
-                    body=text,
-                    title=title,
-                    overflow=mode,
-                    body_format=body_format,
-                    body_passthrough=body_passthrough,
-                    _payload_precapped=_payload_precapped,
-                )
+                for idx, chunk in enumerate(chunks)
             ]
 
         # Apply overflow and dialect resizing to every chunk first so plugins
@@ -1311,9 +1320,10 @@ class NotifyBase(URLBase):
         if 0 < self.body_max_line_count < body.count("\n") + 1:
             return False
 
-        size = text_size(body, self.maxlen_in_bytes)
-        if self.overflow_amalgamate_title:
-            # The title takes its share of the same limit
+        size = text_size(body, self.maxlen_in_bytes) + self.body_reserved
+        if self.overflow_amalgamate_title and message["title"]:
+            # The title takes its share of the same limit, along with what
+            # joins it to the body
             size += self.overflow_buffer
             size += text_size(message["title"], self.maxlen_in_bytes)
 
@@ -1503,10 +1513,11 @@ class NotifyBase(URLBase):
             response.append({"body": body, "title": title})
             return response
 
-        # a value of '2' allows for the \r\n that is applied when amalgamating
+        # Without a title there is nothing to join to the body, so the body may
+        # use the whole limit
         overflow_buffer = (
-            max(2, self.overflow_buffer)
-            if (self.title_maxlen == 0 and len(title))
+            0
+            if self.overflow_amalgamate_title and not title
             else self.overflow_buffer
         )
 
@@ -1517,15 +1528,30 @@ class NotifyBase(URLBase):
         # Every size below is in the unit the service counts in
         in_bytes = self.maxlen_in_bytes
 
+        # Only SPLIT adds a counter to the title
+        counter_width = (
+            self.overflow_max_display_count_width
+            if overflow == OverflowMode.SPLIT
+            else 0
+        )
+
         # Handle situations where body and title are amalgamated
         title_maxlen = (
             self.title_maxlen
             if not self.overflow_amalgamate_title
             else min(
-                text_size(title, in_bytes)
-                + self.overflow_max_display_count_width,
+                text_size(title, in_bytes) + counter_width,
                 self.title_maxlen,
-                self.body_maxlen,
+                (
+                    max(
+                        0,
+                        self.body_maxlen
+                        - self.body_reserved
+                        - overflow_buffer,
+                    )
+                    if self.body_reserved
+                    else self.body_maxlen
+                ),
             )
         )
 
@@ -1553,9 +1579,23 @@ class NotifyBase(URLBase):
                 else (self.body_maxlen - overflow_buffer)
             )
 
+        # The first message may have less room than those after it. Without a
+        # title it always gets some text, since an empty one is never sent.
+        first_maxlen = (
+            max(body_maxlen - self.body_reserved, 0 if title else 1)
+            if self.body_reserved
+            else body_maxlen
+        )
+
         # If the body fits, we are done
         body_size = text_size(body, in_bytes)
-        if body_maxlen > 0 and body_size <= body_maxlen:
+        if first_maxlen > 0 and body_size <= first_maxlen:
+            response.append({"body": body, "title": title})
+            return response
+
+        # The size above leaves room for a counter, which is only needed if the
+        # title and body do not fit together
+        if self._fits_one_message({"body": body, "title": title}):
             response.append({"body": body, "title": title})
             return response
 
@@ -1568,7 +1608,7 @@ class NotifyBase(URLBase):
             resize = type(self).dialect_convert is NotifyBase.dialect_convert
 
             # Markdown repair may add characters, so cut shorter if it must
-            room = body_maxlen
+            room = first_maxlen
             while True:
                 # Find where to cut without dividing a character
                 cut_at = (
@@ -1593,7 +1633,7 @@ class NotifyBase(URLBase):
 
                 # Repair truncated constructs before dialect conversion.
                 # Bounded discarded text can identify a possible closer.
-                lookahead_end = cut_at + body_maxlen * 8
+                lookahead_end = cut_at + first_maxlen * 8
                 # Include trimmed whitespace, since a marker that follows it
                 # cannot close emphasis.
                 lookahead = body[len(prefix) : lookahead_end]
@@ -1609,10 +1649,10 @@ class NotifyBase(URLBase):
 
                 # Stop once it fits, or when there is nothing left to trim
                 size = text_size(truncated, in_bytes)
-                if not resize or size <= body_maxlen or room <= 1:
+                if not resize or size <= first_maxlen or room <= 1:
                     break
 
-                room = min(room - 1, room * body_maxlen // size)
+                room = min(room - 1, room * first_maxlen // size)
 
             response.append({"body": truncated, "title": title})
             return response
@@ -1639,7 +1679,9 @@ class NotifyBase(URLBase):
             # Decide whether to show a counter (legacy condition)
             show_counter = (
                 title
-                and body_size > body_maxlen
+                and body_size > first_maxlen
+                # The room a counter needs must leave some for the text
+                and body_maxlen > overflow_buffer
                 and (
                     (
                         self.overflow_amalgamate_title
@@ -1664,11 +1706,12 @@ class NotifyBase(URLBase):
             if show_counter:
                 # introduce padding for the counter
                 effective_body_maxlen -= overflow_buffer
+                first_maxlen -= overflow_buffer
 
             # Use smart splitting instead of naive slicing
             chunks = self._split_body(
                 body,
-                effective_body_maxlen,
+                first_maxlen,
                 effective_body_maxlen,
                 body_format,
                 repair,
@@ -1714,14 +1757,14 @@ class NotifyBase(URLBase):
             # (this covers both overflow_display_title_once=True
             #  and the edge case body_maxlen <= 0 with amalgamated title)
             #
-            # First chunk uses body_maxlen (which already accounts for the
-            # title). If body_maxlen <= 0, it sends the title only, and the
+            # First chunk uses first_maxlen (which already accounts for the
+            # title). If first_maxlen <= 0, it sends the title only, and the
             # body still follows.
             #
             # Remaining chunks: no title, use the full body_maxlen of the
             # service
             chunks = self._split_body(
-                body, body_maxlen, self.body_maxlen, body_format, repair
+                body, first_maxlen, self.body_maxlen, body_format, repair
             )
             response = [
                 {"body": chunk_body, "title": title if idx == 0 else ""}
@@ -1754,9 +1797,6 @@ class NotifyBase(URLBase):
 
         if first_limit <= 0:
             # No room for text yet; the other pieces carry all of it
-            if limit <= 0 or not body:
-                return [""]
-
             return [
                 "",
                 *self._split_body(body, limit, limit, body_format, repair),
@@ -1764,22 +1804,21 @@ class NotifyBase(URLBase):
 
         if not repair:
             # Nothing is added to the text, so every cut fits as it is
-            texts = smart_split(body, first_limit, body_format, in_bytes)
-            if first_limit != limit:
-                # Only the first piece shares its room with the title
-                rest = body[len(texts[0]) :]
-                texts = [
-                    texts[0],
-                    *smart_split(rest, limit, body_format, in_bytes),
-                ]
-
+            # Only the first piece shares its room with the title
+            texts = smart_split(
+                body, limit, body_format, in_bytes, first_limit
+            )
             return [tidy(text) for text in texts]
 
         def cut(start: int, room: int) -> str:
             """Return the piece of ``body`` that begins at ``start``."""
             # Splitting never looks further ahead than this
-            end = start + room * 2 + HTML_ENTITY_MAXLEN + 1
-            return smart_split(body[start:end], room, body_format, in_bytes)[0]
+            end = start + room + max(room, limit) + HTML_ENTITY_MAXLEN + 1
+
+            # The piece after this one has all the room the service allows
+            return smart_split(
+                body[start:end], limit, body_format, in_bytes, room
+            )[0]
 
         # A service with its own dialect is sized again after its conversion
         resize = type(self).dialect_convert is NotifyBase.dialect_convert
@@ -1848,9 +1887,11 @@ class NotifyBase(URLBase):
         overflow: Union[str, OverflowMode],
         body_format: Optional[NotifyFormat],
         body_passthrough: bool,
+        reserved: int = 0,
     ) -> list[dict[str, str]]:
         """Re-split or re-truncate one chunk after ``dialect_convert()``.
 
+        ``reserved`` is the room to leave free for what the plugin adds.
         Passthrough bodies and plugins without an override remain unchanged.
         The first piece keeps its title. Later pieces keep it only when the
         source chunk requested a repeated title.
@@ -1866,13 +1907,14 @@ class NotifyBase(URLBase):
 
         # A title sharing the body's limit takes some of the room, along with
         # the line break after it
-        limit = self.body_maxlen
+        limit = self.body_maxlen - reserved
         if self.overflow_amalgamate_title and chunk["title"]:
             used = text_size(chunk["title"], self.maxlen_in_bytes)
             limit -= used + max(2, self.overflow_buffer)
-            if limit <= 0:
-                # The title alone fills the message; size the body by itself
-                limit = self.body_maxlen
+
+        if limit <= 0 < self.body_maxlen:
+            # Nothing is left for the body; size it by itself
+            limit = self.body_maxlen
 
         if overflow == OverflowMode.SPLIT:
             bodies = split_dialect_chunk(
@@ -2038,18 +2080,32 @@ class NotifyBase(URLBase):
         Child classes should call this method via ``super()`` and then
         layer their own parameter extraction on top of the returned dict.
 
+        What is returned is already decoded, except for the path:
+          - host, user, password and all of the qsd values can be used as
+            they are. Do not decode them again.
+          - fullpath, path, query and url are still encoded. Use split_path()
+            to get the decoded entries of a path.
+          - Each decoded value is a URLDecodedStr, which is never decoded
+            twice. Changing one, such as with join() or lower(), returns a
+            normal string. If that becomes the host, user, password or
+            fullpath, wrap it in URLDecodedStr() again.
+
         Args:
             url (str): The URL you want to fully parse.
-            verify_host (:obj:`bool`, optional): a flag kept with the parsed
-                 URL which some child classes will later use to verify SSL
-                 keys (if SSL transactions take place).  Unless under very
-                 specific circumstances, it is strongly recomended that
-                 you leave this default value set to True.
+            verify_host (:obj:`bool`, optional): refuse a URL if its host is
+                 not a valid hostname or IP address. Set this to False when
+                 the host holds something else, such as a token. This has
+                 nothing to do with SSL; see ?verify= for that.
 
         Returns:
             A dictionary is returned containing the URL fully parsed if
             successful, otherwise None is returned.
         """
+        if isinstance(url, str):
+            # A # directly after a slash is part of a target, not the end of
+            # the URL
+            url = url.replace("/#", "/%23")
+
         results = URLBase.parse_url(
             url, verify_host=verify_host, plus_to_space=plus_to_space
         )

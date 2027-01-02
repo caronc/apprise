@@ -142,7 +142,7 @@ class NotifyVK(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Target IDs"),
                 "type": "list:string",
                 "required": True,
             },
@@ -577,18 +577,12 @@ class NotifyVK(NotifyBase):
             "preview": "yes" if self.preview else "no",
         }
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        return "{schema}://{token}/{targets}?{params}".format(
-            schema=self.secure_protocol,
-            token=self.pprint(self.token, privacy, safe=""),
-            # Refused targets are written back after the valid ones
-            targets="/".join(
-                NotifyVK.quote(x, safe="-")
-                for x in self.targets + self.invalid_targets
-            ),
-            params=NotifyVK.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            host=self.pprint(self.token, privacy, quote=False),
+            targets=[*self.targets, *self.invalid_targets],
+            params=params,
+            privacy=privacy,
         )
 
     @staticmethod
@@ -601,16 +595,16 @@ class NotifyVK(NotifyBase):
             return results
 
         # Our access token is stored in the hostname
-        results["token"] = NotifyVK.unquote(results["host"])
+        results["token"] = results["host"]
 
-        # Get our entries; split_path() looks after unquoting content for us
+        # Get our entries; split_path() decodes each one for us
         # by default
         results["targets"] = NotifyVK.split_path(results["fullpath"])
 
         # Support the 'to' variable so that we can support targets this way
         # too.  The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifyVK.parse_list(results["qsd"]["to"])
+            results["targets"] += parse_list(results["qsd"]["to"])
 
         # Show a preview of the first link in the message
         if "preview" in results["qsd"] and len(results["qsd"]["preview"]):

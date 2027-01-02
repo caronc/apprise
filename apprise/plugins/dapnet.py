@@ -136,7 +136,7 @@ class NotifyDapnet(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Target Callsigns"),
                 "type": "list:string",
                 "required": True,
             },
@@ -337,24 +337,15 @@ class NotifyDapnet(NotifyBase):
             "txgroups": ",".join(self.txgroups),
         }
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        # Setup Authentication
-        auth = "{user}:{password}@".format(
-            user=NotifyDapnet.quote(self.user, safe=""),
-            password=self.pprint(
-                self.password, privacy, mode=PrivacyMode.Secret, safe=""
-            ),
-        )
-
-        return "{schema}://{auth}{targets}?{params}".format(
-            schema=self.secure_protocol,
-            auth=auth,
-            targets="/".join(
-                [self.pprint(x, privacy, safe="") for x in self.targets]
-            ),
-            params=NotifyDapnet.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.user,
+            password=self.password,
+            host="",
+            targets=self.targets,
+            target_privacy=PrivacyMode.Outer,
+            params=params,
+            privacy=privacy,
         )
 
     @property
@@ -390,7 +381,7 @@ class NotifyDapnet(NotifyBase):
             return results
 
         # All elements are targets
-        results["targets"] = [NotifyDapnet.unquote(results["host"])]
+        results["targets"] = [results["host"]]
 
         # All entries after the hostname are additional targets
         results["targets"].extend(NotifyDapnet.split_path(results["fullpath"]))
@@ -398,20 +389,17 @@ class NotifyDapnet(NotifyBase):
         # Support the 'to' variable so that we can support rooms this way too
         # The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifyDapnet.parse_list(results["qsd"]["to"])
+            results["targets"] += parse_list(results["qsd"]["to"])
 
         # Set our priority
         if "priority" in results["qsd"] and len(results["qsd"]["priority"]):
-            results["priority"] = NotifyDapnet.unquote(
-                results["qsd"]["priority"]
-            )
+            results["priority"] = results["qsd"]["priority"]
 
         # Check for one or multiple transmitter groups (comma separated)
         # and split them up, when necessary
         if "txgroups" in results["qsd"]:
             results["txgroups"] = [
-                x.lower()
-                for x in NotifyDapnet.parse_list(results["qsd"]["txgroups"])
+                x.lower() for x in parse_list(results["qsd"]["txgroups"])
             ]
 
         # Get Batch Mode Flag

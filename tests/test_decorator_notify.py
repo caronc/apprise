@@ -31,6 +31,7 @@ from os.path import dirname, join
 from unittest import mock
 
 import pytest
+import yaml
 
 from apprise import (
     Apprise,
@@ -1238,3 +1239,112 @@ def test_notify_unsupported_options(captured):
     assert apobj.notify("body")
     assert "format" not in captured[0]["meta"]
     assert captured[0]["meta"]["qsd"]["format"] == "bogus"
+
+
+def test_notify_defaults_not_shared(captured):
+    """One URL never sees the options that were given to another."""
+
+    @notify(on="shared://base/?x=1")
+    def my_func(body, title, notify_type, meta, *args, **kwargs):
+        captured.append(meta)
+
+    for url, expected in (
+        ("shared://", {"x": "1"}),
+        ("shared://one/?x=2&pass=secret", {"x": "2", "pass": "secret"}),
+        ("shared://two/", {"x": "1"}),
+    ):
+        aobj = Apprise()
+        assert aobj.add(url)
+        assert aobj.notify(body="test")
+        assert captured[-1]["qsd"] == expected
+
+    # The first service was not changed by those that followed it
+    assert captured[0]["qsd"] == {"x": "1"}
+    assert "password" not in captured[-1]
+
+    N_MGR.remove("shared")
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "decoded://me:p%40ss%2Fw%2520d@my%20host/a%2Fb",
+        "decoded://my%20host/a%2Fb?user=me&pass=p%40ss%2Fw%2520d",
+    ],
+)
+def test_notify_login_decoded(captured, url):
+    """The login reads the same wherever it was placed in the URL."""
+
+    @notify(on="decoded")
+    def my_func(body, title, notify_type, meta, *args, **kwargs):
+        captured.append(meta)
+
+    aobj = Apprise()
+    assert aobj.add(url)
+    assert aobj.notify(body="test")
+    meta = captured[-1]
+    assert meta["user"] == "me"
+    assert meta["password"] == "p@ss/w%20d"
+    assert meta["host"] == "my host"
+
+    # The path is left for the function to split
+    assert meta["fullpath"] == "/a%2Fb"
+
+    # The URL is still a valid one
+    assert meta["url"].startswith(
+        "decoded://me:p%40ss%2Fw%2520d@my%20host/a%2Fb"
+    )
+
+    N_MGR.remove("decoded")
+
+
+@pytest.mark.parametrize("how", ["url", "decorator", "yaml"])
+def test_notify_meta_plain_strings(how):
+    """The function is given normal strings and never our own type."""
+    url = "plain://us%20er:p%40ss@my%20host/a%2Fb?key=a%2520b&+x=y&-z=1"
+    calls = []
+
+    @notify(on=url if how == "decorator" else "plain")
+    def my_func(body, title, notify_type, meta, *args, **kwargs):
+        calls.append(meta)
+
+    aobj = Apprise()
+    if how == "yaml":
+        # The same URL with an extra option set below it
+        config = AppriseConfig()
+        assert config.add_config(
+            f'urls:\n  - "{url}":\n     - tag: team\n       extra: a%20b\n',
+            format="yaml",
+        )
+        assert aobj.add(config)
+
+    else:
+        assert aobj.add("plain://" if how == "decorator" else url)
+
+    assert aobj.notify(body="test", tag="all")
+    meta = calls[0]
+
+    # The values were read correctly and were not decoded a second time
+    assert meta["user"] == "us er"
+    assert meta["password"] == "p@ss"
+    assert meta["host"] == "my host"
+    assert meta["qsd"]["key"] == "a%20b"
+
+    # Check the exact type of every name and value, however deep it is
+    pending = [meta]
+    while pending:
+        value = pending.pop()
+        if isinstance(value, dict):
+            pending.extend([*value.keys(), *value.values()])
+
+        elif isinstance(value, (list, tuple, set)):
+            pending.extend(value)
+
+        elif isinstance(value, str):
+            assert type(value) is str, value
+
+    # A strict tool can store what we were given
+    login = {key: meta[key] for key in ("user", "password", "host", "qsd")}
+    assert yaml.safe_load(yaml.safe_dump(login)) == login
+
+    N_MGR.remove("plain")

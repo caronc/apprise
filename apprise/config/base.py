@@ -31,6 +31,7 @@ from collections.abc import Callable, Iterable
 import os
 import re
 import time
+from typing import Optional
 
 from .. import common, plugins
 from ..asset import AppriseAsset
@@ -47,13 +48,14 @@ from ..tag import AppriseTag
 from ..template import NotifyTemplate
 from ..url import URL_TOKEN_ALIASES, URLBase
 from ..utils.cwe312 import cwe312_loggable
-from ..utils.disk import path_decode
 from ..utils.parse import (
     GET_SCHEMA_RE,
     QSD_FULL_MODE_KEYS,
     URLDecodedStr,
+    is_valid_text,
     parse_bool,
     parse_list,
+    parse_paths,
     parse_urls,
 )
 from ..utils.template import (
@@ -80,6 +82,13 @@ from ..utils.yaml import (
 
 # Test whether token is valid or not
 VALID_TOKEN = re.compile(r"(?P<token>[a-z0-9][a-z0-9_]+)", re.I)
+
+# The space after a configuration file, which ends its path when several are
+# written in one include (such as "a.yml b.yml")
+INCLUDE_FILE_END_RE = re.compile(
+    r"(?:(?<=\.cfg)|(?<=\.txt)|(?<=\.yml)|(?<=\.conf)|(?<=\.yaml))\s",
+    re.I,
+)
 
 # Grant access to our Notification Manager Singleton
 N_MGR = NotificationManager()
@@ -112,6 +121,11 @@ class ConfigBase(URLBase):
     # thousands of groups would otherwise take minutes and gigabytes.
     max_group_memberships = 100000
 
+    # The most tags that may be assigned to groups in one configuration. One
+    # short line can assign thousands of tags to thousands of groups, which
+    # would otherwise take gigabytes.
+    max_group_assignments = 100000
+
     # the config path manages the handling of relative include
     config_path = os.getcwd()
 
@@ -119,6 +133,8 @@ class ConfigBase(URLBase):
         self,
         cache: bool | int = True,
         recursion: int = 0,
+        # Deprecated: remove along with the AppriseConfig() one
+        insecure_includes: Optional[bool] = None,
         **kwargs: object,
     ) -> None:
         """Initialize behavior shared by all configuration plugins.
@@ -155,6 +171,15 @@ class ConfigBase(URLBase):
 
         # Initialize our recursion value
         self.recursion = recursion
+
+        # Deprecated: remove along with the AppriseConfig() one
+        if insecure_includes is not None:
+            self.logger.deprecate(
+                "%s(insecure_includes=) is deprecated;"
+                " use AppriseAsset(allow_path=) instead.",
+                type(self).__name__,
+            )
+        self.insecure_includes = insecure_includes
 
         if "encoding" in kwargs:
             # Store the encoding
@@ -212,8 +237,9 @@ class ConfigBase(URLBase):
             # We already have cached results to return; use them
             return self._cached_services
 
-        # Our cached response object
-        self._cached_services = []
+        # Our response object; it is only shared once it is complete so that
+        # threads reading at the same time never mix their results together
+        response = []
 
         # read() causes the child class to do whatever it takes for the
         # config plugin to load the data source and return unparsed content
@@ -224,7 +250,8 @@ class ConfigBase(URLBase):
             self._cached_time = time.time()
 
             # Nothing more to do; return our empty cache list
-            return self._cached_services
+            self._cached_services = response
+            return response
 
         # Our Configuration format uses a default if one wasn't one detected
         # or enfored.
@@ -248,7 +275,17 @@ class ConfigBase(URLBase):
         del content
 
         # Add entry to our service list
-        self._cached_services.extend(services)
+        response.extend(services)
+
+        # Deprecated: remove along with the AppriseConfig() one
+        # When off, only a local file may include local files, unless the
+        # asset was given an allow_path or reject_path
+        refuse_files = (
+            self.insecure_includes is not None
+            and not parse_bool(self.insecure_includes)
+            and "file" not in self.schemas()
+            and asset.path_filter is AppriseAsset._path_filter
+        )
 
         # Configuration files were detected; recursively populate them
         # If we have been configured to do so
@@ -259,6 +296,13 @@ class ConfigBase(URLBase):
                 schema = GET_SCHEMA_RE.match(url)
                 if schema is None:
                     # Plan B is to assume we're dealing with a file
+                    if not is_valid_text(url):
+                        # A path like this can not be written as a URL
+                        ConfigBase.logger.error(
+                            "Unparseable include path; it is not valid text."
+                        )
+                        continue
+
                     schema = "file"
                     if not os.path.isabs(url):
                         # We're dealing with a relative path; prepend
@@ -293,8 +337,10 @@ class ConfigBase(URLBase):
                 # An included local file must also sit inside the program's
                 # allowed folders
                 if schema == "file":
-                    real_path = asset.accepted_path(
-                        path_decode(results["path"])
+                    real_path = (
+                        None
+                        if refuse_files
+                        else asset.accepted_path(results["path"])
                     )
                     if real_path is None:
                         ConfigBase.logger.warning(
@@ -332,8 +378,11 @@ class ConfigBase(URLBase):
                     self.logger.debug(f"Loading Exception: {e!s}")
                     continue
 
+                # Deprecated: remove along with the AppriseConfig() one
+                cfg_plugin.insecure_includes = self.insecure_includes
+
                 # Add services found in the included configuration.
-                self._cached_services.extend(cfg_plugin.services(asset=asset))
+                response.extend(cfg_plugin.services(asset=asset))
 
             else:
                 # CWE-312 (Secure Logging) Handling
@@ -344,9 +393,9 @@ class ConfigBase(URLBase):
                     loggable_url,
                 )
 
-        if self._cached_services:
+        if response:
             self.logger.debug(
-                f"Loaded {len(self._cached_services)} entries from"
+                f"Loaded {len(response)} entries from"
                 f" {self.url(privacy=asset.secure_logging)}"
             )
         else:
@@ -358,7 +407,9 @@ class ConfigBase(URLBase):
         # Set the time our content was cached at
         self._cached_time = time.time()
 
-        return self._cached_services
+        # Keep our completed list
+        self._cached_services = response
+        return response
 
     def read(self) -> str | None:
         """This object should be implimented by the child classes."""
@@ -384,6 +435,39 @@ class ConfigBase(URLBase):
         # If we reach here our configuration should be considered
         # missing and/or expired.
         return True
+
+    @staticmethod
+    def __tag_group_assign(
+        group_tags: dict[str, set[str]],
+    ) -> Callable[[str, set[str]], bool]:
+        """Return a function that adds tags to a group in ``group_tags``.
+
+        - It returns True once the tags are added.
+        - It returns False, and adds nothing, once the configuration has
+          assigned more than ``max_group_assignments`` tags.
+        - Assigning the same tag to a group again still counts.
+        """
+        # Every tag given to a group counts against one budget for the whole
+        # configuration
+        remaining = ConfigBase.max_group_assignments
+
+        def assign(group: str, tags: set[str]) -> bool:
+            # Add these tags to the group, or refuse once over budget
+            nonlocal remaining
+
+            remaining -= len(tags)
+            if remaining < 0:
+                ConfigBase.logger.error(
+                    "Tag groups assign more than %d tags in this"
+                    " configuration.",
+                    ConfigBase.max_group_assignments,
+                )
+                return False
+
+            group_tags.setdefault(group, set()).update(tags)
+            return True
+
+        return assign
 
     @staticmethod
     def __tag_group_lookup(
@@ -540,28 +624,47 @@ class ConfigBase(URLBase):
         #  - Detection begins on the first non-comment and non blank line
         #     matched.
         #  - If we find a string followed by a colon, we know we're dealing
-        #     with a YAML file.
+        #     with a YAML file. The exception is a tag with a priority, such
+        #     as "2:family=me", which is TEXT.
         #  - If we find a string that starts with a URL, or our tag
         #     definitions (accepting commas) followed by an equal sign we know
         #     we're dealing with a TEXT format.
+        #  - The include keyword followed by a space is a TEXT format too; it
+        #     is followed by a colon in a YAML file.
 
         # Define what a valid line should look like.
         # The tag group allows an optional "N:" priority prefix so that
         # "2:endpoint=ntfy://..." is recognised as TEXT format.
         # A tag group assignment such as "family=me,wife" carries tags instead
         # of a URL on the right hand side; it is TEXT format as well.
+        # Spaces may follow the equal sign, the same as when TEXT is parsed.
         # YAML document markers ("---" and "...") and directives ("%YAML 1.1",
         # "%TAG ...") carry no format of their own; they are skipped like
         # comments so detection still begins on the first real entry.
-        # Leading whitespace is stripped before matching; matching it here
-        # is very slow on long runs of spaces.
+        # Whitespace around the line is stripped before matching, the same as
+        # when TEXT is parsed; matching it here is very slow on long runs of
+        # spaces.
+        # Only spaces and tabs separate tags, but any whitespace may surround
+        # the equal sign. "[^\S \t]" is whitespace other than those two; it
+        # keeps each space matching in one place only.
         valid_line_re = re.compile(
             r"^(?P<line>([;#]+(?P<comment>.*))|"
             r"((-{3}|\.{3})(\s.*)?)|"
             r"(%[^\r\n]*)|"
-            r"(?P<text>((?P<tag>[ \t,a-z0-9_:-]*)=)?[a-z0-9]+://.*)|"
-            r"((?P<yaml>[a-z0-9]+):.*)|"
-            r"(?P<assign>[ \t,a-z0-9_:-]*=[a-z0-9, \t_-]+))?$",
+            # The second choice allows other whitespace before the equal sign,
+            # except after a YAML key such as "tag: ".
+            r"(?P<text>(([ \t,a-z0-9_:-]*|"
+            r"(?![a-z0-9]+:\s)[ \t,a-z0-9_:-]*[^\S \t]\s*)=\s*)?"
+            r"[a-z0-9]+://.*|"
+            r"include\s+[^\s:].*)|"
+            # A "2:family=me" priority group is left to the assign group.
+            # A colon followed by a space is a YAML key, so it stays YAML.
+            # The whole line has to be an assignment; "1:a=b: c" is YAML too.
+            r"((?P<yaml>(?!\d+:[a-z0-9_-](?:[ \t,a-z0-9_-]|:(?!\s))*"
+            r"(?:[^\S \t]\s*)?=(?:\s*[^\S \t])?[ \t,a-z0-9_-]+$)"
+            r"[a-z0-9]+):.*)|"
+            r"(?P<assign>[ \t,a-z0-9_:-]*([^\S \t]\s*)?="
+            r"(\s*[^\S \t])?[ \t,a-z0-9_-]+))?$",
             re.I,
         )
 
@@ -585,7 +688,7 @@ class ConfigBase(URLBase):
         # iterate over each line of the file to attempt to detect it
         # stop the moment a the type has been determined
         for line, entry in enumerate(content, start=1):
-            result = valid_line_re.match(entry.lstrip())
+            result = valid_line_re.match(entry.strip())
             if not result:
                 # Invalid syntax
                 ConfigBase.logger.error(
@@ -703,6 +806,7 @@ class ConfigBase(URLBase):
 
         # Track all of the tags we want to assign later on
         group_tags = {}
+        assign_group = ConfigBase.__tag_group_assign(group_tags)
 
         # Track our entries to preload
         preloaded = []
@@ -716,9 +820,12 @@ class ConfigBase(URLBase):
         # Each line is stripped first, and tag lists are words separated by
         # spaces or tabs; letting whitespace match in more than one place is
         # very slow on long runs of spaces.
+        # Without an equal sign, "include other" names a file to include; it
+        # is not a list of tags.
         valid_line_re = re.compile(
             r"^(?P<line>([;#]+(?P<comment>.*))|"
-            r"((?P<tags>[a-z0-9,_:-]+([ \t]+[a-z0-9,_:-]+)*)\s*=|=)?\s*"
+            r"((?P<tags>[a-z0-9,_:-]+([ \t]+[a-z0-9,_:-]+)*)\s*=|=|"
+            r"(?!include\s))\s*"
             r"((?P<url>[a-z0-9]{1,32}://.*)|"
             r"(?P<assign>[a-z0-9,_-]+([ \t]+[a-z0-9,_-]+)*))|"
             r"include\s+(?P<config>.+))?$",
@@ -801,11 +908,10 @@ class ConfigBase(URLBase):
 
                 # Update our tag group map
                 for tag_group in groups:
-                    if tag_group not in group_tags:
-                        group_tags[tag_group] = set()
-
                     # ensure our tag group is never included in the assignment
-                    group_tags[tag_group] |= tags - {tag_group}
+                    if not assign_group(tag_group, tags - {tag_group}):
+                        # Too many tags assigned; refuse the configuration
+                        return ([], [])
                 continue
 
             # Acquire our url tokens
@@ -875,6 +981,10 @@ class ConfigBase(URLBase):
                 # parsed URL information
                 plugin = N_MGR[results["schema"]](**results)
 
+                # Refuse a service that can not be written as a URL. The log
+                # entry below may mask the very value that is the problem.
+                plugin.url()
+
                 # Create log entry of loaded URL.  The URL is built even when
                 # it is not shown, since a service that can not describe
                 # itself is refused.
@@ -935,6 +1045,7 @@ class ConfigBase(URLBase):
 
         # Group Assignments
         group_tags = {}
+        assign_group = ConfigBase.__tag_group_assign(group_tags)
 
         # Track our entries to preload
         preloaded = []
@@ -1236,66 +1347,43 @@ class ConfigBase(URLBase):
         groups = result.get("groups", None)
         if isinstance(groups, dict):
             #
-            # Dictionary
+            # Dictionary; handle it as a list with a single entry
             #
-            for groups_, tags in groups.items():
+            groups = [groups]
+
+        elif not isinstance(groups, (list, tuple)):
+            # Not a problem; we simply have no groups
+            groups = []
+
+        #
+        # List of Dictionaries
+        #
+
+        # Iterate over each group defined and store it
+        for no, entry in enumerate(groups):
+            if not isinstance(entry, dict):
+                # The entry itself is not shown since a misplaced URL
+                # may hold a password
+                ConfigBase.logger.warning(
+                    "No assignment for group entry #%d", no + 1
+                )
+                continue
+
+            for groups_, tags in entry.items():
+                # Read the tags once; every group listed gets the same ones.
+                # As with every YAML tag, a bare 0 means no tag was set; a tag
+                # named "0" has to be quoted. This is not the priority, which
+                # is the number before the colon in "0:family".
+                tags_ = set()
+                for e in tags if isinstance(tags, (list, tuple)) else [tags]:
+                    # A dictionary lists its tags as keys
+                    names = e if isinstance(e, dict) else [e]
+                    tags_.update(parse_list(*names, cast=str))
+
                 for group in parse_list(groups_, cast=str):
-                    if isinstance(tags, (list, tuple)):
-                        tags_ = set()
-                        for e in tags:
-                            if isinstance(e, dict):
-                                tags_ |= set(e.keys())
-                            else:
-                                tags_ |= set(parse_list(e, cast=str))
-
-                        # Final assignment
-                        tags = tags_
-
-                    else:
-                        tags = set(parse_list(tags, cast=str))
-
-                    if group not in group_tags:
-                        group_tags[group] = tags
-
-                    else:
-                        group_tags[group] |= tags
-
-        elif isinstance(groups, (list, tuple)):
-            #
-            # List of Dictionaries
-            #
-
-            # Iterate over each group defined and store it
-            for no, entry in enumerate(groups):
-                if not isinstance(entry, dict):
-                    # The entry itself is not shown since a misplaced URL
-                    # may hold a password
-                    ConfigBase.logger.warning(
-                        "No assignment for group entry #%d", no + 1
-                    )
-                    continue
-
-                for groups_, tags in entry.items():
-                    for group in parse_list(groups_, cast=str):
-                        if isinstance(tags, (list, tuple)):
-                            tags_ = set()
-                            for e in tags:
-                                if isinstance(e, dict):
-                                    tags_ |= set(e.keys())
-                                else:
-                                    tags_ |= set(parse_list(e, cast=str))
-
-                            # Final assignment
-                            tags = tags_
-
-                        else:
-                            tags = set(parse_list(tags, cast=str))
-
-                        if group not in group_tags:
-                            group_tags[group] = tags
-
-                        else:
-                            group_tags[group] |= tags
+                    if not assign_group(group, tags_):
+                        # Too many tags assigned; refuse the configuration
+                        return ([], [])
 
         # include root directive
         #
@@ -1303,7 +1391,7 @@ class ConfigBase(URLBase):
         if isinstance(includes, str):
             # Support a single inline string or multiple ones separated by a
             # comma and/or space
-            includes = parse_urls(includes)
+            includes = ConfigBase.split_includes(includes)
 
         elif not isinstance(includes, (list, tuple)):
             # Not a problem; we simply have no includes
@@ -1314,11 +1402,11 @@ class ConfigBase(URLBase):
             if isinstance(url, str):
                 # Support a single inline string or multiple ones separated by
                 # a comma and/or space
-                configs.extend(parse_urls(url))
+                configs.extend(ConfigBase.split_includes(url))
 
             elif isinstance(url, dict):
                 # Store the url and ignore arguments associated
-                configs.extend(u for u in url)
+                configs.extend(u for u in url if isinstance(u, str))
 
         #
         # urls root directive
@@ -1944,6 +2032,10 @@ class ConfigBase(URLBase):
                 # parsed URL information
                 plugin = N_MGR[results["schema"]](**results)
 
+                # Refuse a service that can not be written as a URL. The log
+                # entry below may mask the very value that is the problem.
+                plugin.url()
+
                 # Create log entry of loaded URL.  The URL is built even when
                 # it is not shown, since a service that can not describe
                 # itself is refused.
@@ -2037,6 +2129,23 @@ class ConfigBase(URLBase):
             total += services * text
 
         return total
+
+    @staticmethod
+    def split_includes(text: str) -> list[str]:
+        """Return the URLs or file paths written in one YAML include.
+
+        Folder and file names may hold spaces, so a space only ends a path
+        when another one starts right after it, or when it follows a
+        configuration file such as ``a.yml``.
+        """
+        if "://" in text:
+            return parse_urls(text)
+
+        return [
+            path
+            for paths in parse_paths(text)
+            for path in parse_paths(INCLUDE_FILE_END_RE.split(paths))
+        ]
 
     @staticmethod
     def _special_token_handler(

@@ -1242,6 +1242,95 @@ def test_plugin_discord_markdown_no_mentions_has_no_allow_mentions(mock_post):
     assert "content" not in payload
 
 
+@pytest.mark.parametrize("fmt", ["text", "markdown"])
+@pytest.mark.parametrize(
+    ("ping", "expected"),
+    [
+        ("", {"parse": [], "users": [], "roles": []}),
+        ("@joe", {"parse": [], "users": [], "roles": []}),
+        ("@here", {"parse": ["everyone"], "users": [], "roles": []}),
+        (
+            "@everyone,<@333>,<@%26444>",
+            {"parse": ["everyone"], "users": ["333"], "roles": ["444"]},
+        ),
+    ],
+)
+@mock.patch("requests.post")
+def test_plugin_discord_parse_off(mock_post, ping, expected, fmt):
+    """Only those listed in ping= are pinged when parse=no."""
+    mock_post.return_value = requests.Request()
+    mock_post.return_value.status_code = requests.codes.ok
+
+    obj = Apprise.instantiate(
+        f"discord://{'A' * 24}/{'B' * 64}/?parse=no&format={fmt}&ping={ping}"
+    )
+
+    # The option survives a round trip
+    assert "parse=no" in obj.url()
+    obj = Apprise.instantiate(obj.url())
+    assert obj.parse is False
+
+    assert obj.notify(body="@everyone <@111>") is True
+    payload = loads(mock_post.call_args_list[0][1]["data"])
+    assert payload["allowed_mentions"] == expected
+    assert "allow_mentions" not in payload
+
+    # An embed never copies the mentions of the message to the ping line
+    if fmt == "markdown":
+        assert "<@111>" not in payload.get("content", "")
+
+
+@pytest.mark.parametrize("fmt", ["text", "markdown"])
+@mock.patch("requests.post")
+def test_plugin_discord_parse_default(mock_post, fmt):
+    """Discord is left to ping every mention unless parse=no."""
+    mock_post.return_value = requests.Request()
+    mock_post.return_value.status_code = requests.codes.ok
+
+    obj = Apprise.instantiate(
+        f"discord://{'A' * 24}/{'B' * 64}/?format={fmt}&ping=<@333>"
+    )
+    assert obj.parse is True
+    assert "parse=yes" in obj.url()
+    assert NotifyDiscord("A" * 24, "B" * 64, parse="no").parse is False
+
+    assert obj.notify(body="@everyone <@111>") is True
+    payload = loads(mock_post.call_args_list[0][1]["data"])
+    assert "allowed_mentions" not in payload
+    for mention in ("@everyone", "<@111>", "<@333>"):
+        assert mention in payload["content"]
+
+
+@mock.patch("requests.post")
+def test_plugin_discord_parse_template(mock_post, tmpdir):
+    """A template follows parse=no unless it sets its own rules."""
+    mock_post.return_value = requests.Request()
+    mock_post.return_value.status_code = requests.codes.ok
+
+    template = tmpdir.join("template.json")
+    url = (
+        f"discord://{'A' * 24}/{'B' * 64}/"
+        f"?template={template!s}&ping=<@333>&parse="
+    )
+
+    # Sends a message and returns the mentions Discord may ping
+    def allowed(parse):
+        mock_post.reset_mock()
+        assert Apprise.instantiate(url + parse).notify(body="@everyone")
+        payload = loads(mock_post.call_args_list[0][1]["data"])
+        return payload.get("allowed_mentions")
+
+    template.write('{"content": "{{app_body}}"}')
+    assert allowed("yes") is None
+    assert allowed("no") == {"parse": [], "users": ["333"], "roles": []}
+
+    # The rules of the template win
+    template.write(
+        '{"content": "{{app_body}}", "allowed_mentions": {"parse": ["roles"]}}'
+    )
+    assert allowed("no") == {"parse": ["roles"]}
+
+
 @mock.patch("requests.post")
 def test_plugin_discord_markdown_single_field_posts_once(mock_post):
     webhook_id = "A" * 24
@@ -2524,3 +2613,134 @@ def test_plugin_discord_title_and_code_limit(mocker, overflow):
     assert mock_post.call_count >= 1
     for call in mock_post.call_args_list:
         assert len(loads(call.kwargs["data"])["content"]) <= 2000
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [("", True), ("garbage", True), ("yes", True), ("no", False)],
+)
+def test_plugin_discord_parse_values(value, expected):
+    """parse= is read the same way from a URL and from Python."""
+    webhook_id, webhook_token = "A" * 24, "B" * 64
+    obj = Apprise.instantiate(
+        f"discord://{webhook_id}/{webhook_token}/?parse={value}"
+    )
+    assert obj.parse is expected
+    obj = NotifyDiscord(webhook_id, webhook_token, parse=value)
+    assert obj.parse is expected
+
+
+@mock.patch("requests.post")
+def test_plugin_discord_extra_fields_ping_once(mock_post):
+    """Only the first message pings when fields span several messages."""
+    mock_post.return_value = mock.Mock(
+        status_code=requests.codes.ok, headers={}, content=b""
+    )
+    webhook_id, webhook_token = "A" * 24, "B" * 64
+    obj = Apprise.instantiate(
+        f"discord://{webhook_id}/{webhook_token}/?format=markdown&ping=<@333>"
+    )
+    body = "# H1\nv1\n# H2\nv2\n# H3\nv3\n"
+    with (
+        mock.patch.object(NotifyDiscord, "discord_max_fields", 1),
+        mock.patch.object(obj, "throttle"),
+    ):
+        assert obj.send(body=body) is True
+
+    sent = [loads(c[1]["data"]) for c in mock_post.call_args_list]
+    assert [p.get("content") for p in sent] == ["👉 <@333>", None, None]
+    assert all(p["embeds"][0]["fields"] for p in sent)
+
+
+@pytest.mark.parametrize("value", ["inf", "nan", "1e12"])
+@mock.patch("requests.post")
+def test_plugin_discord_retry_after_out_of_range(mock_post, value):
+    """An unusable wait time falls back to one second."""
+    webhook_id, webhook_token = "A" * 24, "B" * 64
+    obj = NotifyDiscord(webhook_id, webhook_token)
+    mock_post.side_effect = [
+        mock.Mock(
+            status_code=requests.codes.too_many_requests,
+            headers={"Retry-After": value},
+            content=b"",
+        ),
+        mock.Mock(status_code=requests.codes.ok, headers={}, content=b""),
+    ]
+    with (
+        mock.patch.object(obj, "clock_skew", timedelta()),
+        mock.patch.object(obj, "throttle") as mock_throttle,
+        mock.patch(
+            "apprise.plugins.discord.datetime", wraps=datetime
+        ) as clock,
+    ):
+        # Time stands still, so the wait is exact
+        clock.now.return_value = datetime.now(timezone.utc)
+        assert obj.send(body="test") is True
+
+    wait = mock_throttle.call_args_list[1].kwargs["wait"]
+    assert wait == 1.0
+
+
+@mock.patch("requests.post")
+def test_plugin_discord_reset_time_out_of_range(mock_post):
+    """A delivered message is a success, even with an unusable reset time."""
+    mock_post.return_value = mock.Mock(
+        status_code=requests.codes.ok,
+        headers={"X-RateLimit-Remaining": "5", "X-RateLimit-Reset": "9" * 30},
+        content=b"",
+    )
+    assert NotifyDiscord("A" * 24, "B" * 64).send(body="test") is True
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("support@everyone.example", None),
+        ("bob@gmail.com and 1@123.com", None),
+        ("(@here)", "👉 @here"),
+        ("_@everyone_", "👉 @everyone"),
+        ("hi<@12>", "👉 <@12>"),
+        ("hi<@&34>", "👉 <@&34>"),
+    ],
+)
+def test_plugin_discord_mention_boundaries(text, expected):
+    """An email address is not mistaken for a mention."""
+    obj = NotifyDiscord("A" * 24, "B" * 64)
+    assert obj.ping_payload(text).get("content") == expected
+
+
+@pytest.mark.parametrize("parse", ["yes", "no"])
+@pytest.mark.parametrize("fmt", ["text", "markdown"])
+@mock.patch("requests.post")
+def test_plugin_discord_split_message_pings_once(mock_post, fmt, parse):
+    """A split message does not repeat its pings.
+
+    - ping= is only added to the first part.
+    - A mention in the message pings from the part it is written in.
+    """
+    mock_post.return_value = mock.Mock(
+        status_code=requests.codes.ok, headers={}, content=b""
+    )
+    webhook_id, webhook_token = "A" * 24, "B" * 64
+    obj = Apprise.instantiate(
+        f"discord://{webhook_id}/{webhook_token}/"
+        f"?overflow=split&ping=<@333>&format={fmt}&parse={parse}"
+    )
+    with mock.patch.object(obj, "throttle"):
+        assert obj.notify(body="word " * 1800 + "<@111>") is True
+
+    sent = [loads(c[1]["data"]) for c in mock_post.call_args_list]
+    others = len(sent) - 1
+    assert others > 0
+
+    content = [p.get("content", "") for p in sent]
+    assert ["<@333>" in c for c in content] == [True] + [False] * others
+
+    if parse == "yes":
+        assert ["<@111>" in c for c in content] == [False] * others + [True]
+
+    else:
+        # The last part may show the mention, but nobody is pinged by it
+        assert sent[0]["allowed_mentions"]["users"] == ["333"]
+        for part in sent[1:]:
+            assert not any(part["allowed_mentions"].values())

@@ -96,7 +96,7 @@ apprise_url_tests = (
             # A # with no project name after it
             "instance": NotifyVikunja,
             "notify_response": False,
-            "privacy_url": "vikunjas://t...f/%23",
+            "privacy_url": "vikunjas://t...f/#",
         },
     ),
     (
@@ -145,7 +145,7 @@ apprise_url_tests = (
             "instance": NotifyVikunja,
             "requests_response_text": OK_TASK,
             # Our expected url(privacy=True) startswith() response
-            "privacy_url": "vikunjas://t...f/%231",
+            "privacy_url": "vikunjas://t...f/#1",
         },
     ),
     (
@@ -172,7 +172,7 @@ apprise_url_tests = (
             # A project and a task on a server of our own
             "instance": NotifyVikunja,
             "requests_response_text": OK_TASK,
-            "privacy_url": "vikunja://t...f@localhost:3456/%231/42",
+            "privacy_url": "vikunja://t...f@localhost:3456/#1/42",
         },
     ),
     (
@@ -191,7 +191,7 @@ apprise_url_tests = (
             # Every option
             "instance": NotifyVikunja,
             "requests_response_text": OK_TASK,
-            "privacy_url": "vikunjas://t...f@vikunja.example.com/%231",
+            "privacy_url": "vikunjas://t...f@vikunja.example.com/#1",
         },
     ),
     (
@@ -200,7 +200,7 @@ apprise_url_tests = (
             # Everything given as arguments
             "instance": NotifyVikunja,
             "requests_response_text": OK_TASK,
-            "privacy_url": "vikunjas://t...f@vikunja.example.com/%231/42",
+            "privacy_url": "vikunjas://t...f@vikunja.example.com/#1/42",
         },
     ),
     (
@@ -293,7 +293,7 @@ def test_plugin_vikunja_options():
     assert obj2.targets == obj.targets
     assert obj2.labels == obj.labels
     assert obj2.assignees == obj.assignees
-    assert "/%23Home%2FWork/42/%23Inbox?" in obj.url()
+    assert "/#Home%2FWork/42/#Inbox/?" in obj.url()
 
     # Lists (even nested ones, as YAML can give) are read entry by entry
     listed = NotifyVikunja(token=TOKEN, targets=[["#A [x]; y", 42], "7,#B"])
@@ -496,7 +496,7 @@ def test_plugin_vikunja_targets():
     assert obj.invalid_targets == ["#"]
 
     # An invalid target is kept, so it is not lost in a round trip
-    assert "/42/%23Home%20Chores/7/%23?" in obj.url()
+    assert "/42/#Home%20Chores/7/#/?" in obj.url()
     assert Apprise.instantiate(obj.url()).invalid_targets == ["#"]
 
     # Spaces typed as they are work as well as %20

@@ -1062,3 +1062,13 @@ def test_notification_manager_no_import_failures():
 
     # Leave the manager in a clean state for subsequent tests
     N_MGR.unload_modules()
+
+
+def test_unload_after_removing_disabled_schema():
+    """Removing a disabled schema leaves nothing behind for the next unload."""
+    manager = NotificationManager()
+    manager.unload_modules()
+    manager.disable("json")
+    manager.remove("json")
+    manager.unload_modules()
+    assert "json" in manager

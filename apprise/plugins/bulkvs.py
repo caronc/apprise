@@ -39,7 +39,6 @@ import requests
 from ..common import NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
-from ..url import PrivacyMode
 from ..utils.parse import is_phone_no, parse_bool, parse_phone_no
 from .base import NotifyBase
 
@@ -108,7 +107,7 @@ class NotifyBulkVS(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Target Phone Numbers"),
                 "type": "list:string",
                 "required": True,
             },
@@ -350,9 +349,6 @@ class NotifyBulkVS(NotifyBase):
             "batch": "yes" if self.batch else "no",
         }
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
         # A nice way of cleaning up the URL length a bit
         # Refused phone numbers are written back after the valid ones
         # so that loading this URL again still has nobody to notify
@@ -362,19 +358,14 @@ class NotifyBulkVS(NotifyBase):
             else self.targets + self.invalid_targets
         )
 
-        return (
-            "{schema}://{user}:{password}@{source}/{targets}?{params}".format(
-                schema=self.secure_protocol,
-                source=self.source,
-                user=self.pprint(self.user, privacy, safe=""),
-                password=self.pprint(
-                    self.password, privacy, mode=PrivacyMode.Secret, safe=""
-                ),
-                targets="/".join(
-                    [NotifyBulkVS.quote(f"{x}", safe="+") for x in targets]
-                ),
-                params=NotifyBulkVS.urlencode(params),
-            )
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.pprint(self.user, privacy, quote=False),
+            password=self.password,
+            host=self.source,
+            targets=targets,
+            params=params,
+            privacy=privacy,
         )
 
     def __len__(self):
@@ -405,17 +396,17 @@ class NotifyBulkVS(NotifyBase):
         # targets this way too.
         # The 'from' makes it easier to use yaml configuration
         if "from" in results["qsd"] and len(results["qsd"]["from"]):
-            results["source"] = NotifyBulkVS.unquote(results["qsd"]["from"])
+            results["source"] = results["qsd"]["from"]
 
             # hostname will also be a target in this case
             results["targets"] = [
-                *NotifyBulkVS.parse_phone_no(results["host"]),
+                *parse_phone_no(results["host"]),
                 *NotifyBulkVS.split_path(results["fullpath"]),
             ]
 
         else:
             # store our source
-            results["source"] = NotifyBulkVS.unquote(results["host"])
+            results["source"] = results["host"]
 
             # store targets
             results["targets"] = NotifyBulkVS.split_path(results["fullpath"])
@@ -423,9 +414,7 @@ class NotifyBulkVS(NotifyBase):
         # Support the 'to' variable so that we can support targets this way too
         # The 'to' makes it easier to use yaml configuration
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
-            results["targets"] += NotifyBulkVS.parse_phone_no(
-                results["qsd"]["to"]
-            )
+            results["targets"] += parse_phone_no(results["qsd"]["to"])
 
         # Get Batch Mode Flag
         results["batch"] = parse_bool(

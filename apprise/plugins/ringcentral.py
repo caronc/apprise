@@ -223,7 +223,7 @@ class NotifyRingCentral(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Target Phone Numbers"),
                 "type": "list:string",
             },
         },
@@ -747,36 +747,25 @@ class NotifyRingCentral(NotifyBase):
             "mode": str(self.mode),
         }
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        return (
-            "{schema}://{source}:{token}@{client_id}"
-            "/{client_secret}/{targets}/?{params}".format(
-                schema=self.secure_protocol,
-                source=NotifyRingCentral.quote(self.source, safe=""),
-                token=self.pprint(
-                    self.token,
-                    privacy,
-                    mode=(
-                        PrivacyMode.Secret
-                        if self.mode == RingCentralAuthMode.BASIC
-                        else PrivacyMode.Outer
-                    ),
-                    safe="",
-                ),
-                client_id=self.pprint(self.client_id, privacy, safe=""),
-                client_secret=self.pprint(
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.source,
+            password=self.token,
+            password_privacy=PrivacyMode.Secret
+            if self.mode == RingCentralAuthMode.BASIC
+            else PrivacyMode.Outer,
+            host=self.pprint(self.client_id, privacy, quote=False),
+            targets=[
+                self.pprint(
                     self.client_secret,
                     privacy,
                     mode=PrivacyMode.Secret,
-                    safe="",
+                    quote=False,
                 ),
-                targets="/".join(
-                    NotifyRingCentral.quote(x, safe="") for x in self.targets
-                ),
-                params=NotifyRingCentral.urlencode(params),
-            )
+                *self.targets,
+            ],
+            params=params,
+            privacy=privacy,
         )
 
     def __len__(self):
@@ -802,7 +791,7 @@ class NotifyRingCentral(NotifyBase):
         results["targets"] = NotifyRingCentral.split_path(results["fullpath"])
 
         # Host is the client_id
-        results["client_id"] = NotifyRingCentral.unquote(results["host"])
+        results["client_id"] = results["host"]
 
         # First path segment is the client_secret
         results["client_secret"] = (
@@ -815,29 +804,25 @@ class NotifyRingCentral(NotifyBase):
             results["source"] = (
                 results["targets"].pop(0) if results["targets"] else None
             )
-            results["token"] = NotifyRingCentral.unquote(results["user"])
+            results["token"] = results["user"]
         else:
             # ringc://source_phone:token@client_id/secret[/targets]
-            results["source"] = NotifyRingCentral.unquote(results["user"])
-            results["token"] = NotifyRingCentral.unquote(results["password"])
+            results["source"] = results["user"]
+            results["token"] = results["password"]
 
         # Environment (from ?env= query parameter)
         if "env" in results["qsd"] and results["qsd"]["env"]:
-            results["environment"] = NotifyRingCentral.unquote(
-                results["qsd"]["env"]
-            )
+            results["environment"] = results["qsd"]["env"]
 
         # ?token= overrides the token extracted from the URL path;
         # must be applied before mode auto-detection so that a JWT
         # supplied via query parameter is detected correctly
         if "token" in results["qsd"] and results["qsd"]["token"]:
-            results["token"] = NotifyRingCentral.unquote(
-                results["qsd"]["token"]
-            )
+            results["token"] = results["qsd"]["token"]
 
         # Auth mode: ?mode= wins; otherwise auto-detect from token length
         if "mode" in results["qsd"] and results["qsd"]["mode"]:
-            results["mode"] = NotifyRingCentral.unquote(results["qsd"]["mode"])
+            results["mode"] = results["qsd"]["mode"]
         elif results.get("token") and len(results["token"]) > 60:
             # JWT tokens are significantly longer than passwords
             results["mode"] = RingCentralAuthMode.JWT
@@ -846,24 +831,16 @@ class NotifyRingCentral(NotifyBase):
 
         # ?secret= overrides the client secret extracted from the path
         if "secret" in results["qsd"] and results["qsd"]["secret"]:
-            results["client_secret"] = NotifyRingCentral.unquote(
-                results["qsd"]["secret"]
-            )
+            results["client_secret"] = results["qsd"]["secret"]
 
         # ?from= / ?source= override source phone number
         if "from" in results["qsd"] and results["qsd"]["from"]:
-            results["source"] = NotifyRingCentral.unquote(
-                results["qsd"]["from"]
-            )
+            results["source"] = results["qsd"]["from"]
         if "source" in results["qsd"] and results["qsd"]["source"]:
-            results["source"] = NotifyRingCentral.unquote(
-                results["qsd"]["source"]
-            )
+            results["source"] = results["qsd"]["source"]
 
         # ?to= appends additional target phone numbers
         if "to" in results["qsd"] and results["qsd"]["to"]:
-            results["targets"] += NotifyRingCentral.parse_phone_no(
-                results["qsd"]["to"]
-            )
+            results["targets"] += parse_phone_no(results["qsd"]["to"])
 
         return results

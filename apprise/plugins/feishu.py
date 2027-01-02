@@ -78,6 +78,9 @@ class NotifyFeishu(NotifyBase):
     # the same limit.  A card shows the title in its own header instead.
     overflow_amalgamate_title = True
 
+    # A line break joins the title and body
+    overflow_buffer = 2
+
     # Card header colours, keyed by the notification type
     card_colors = {
         NotifyType.INFO: "blue",
@@ -273,13 +276,10 @@ class NotifyFeishu(NotifyBase):
     def url(self, privacy=False, *args, **kwargs):
         """Returns the URL built dynamically based on specified arguments."""
 
-        # Prepare our parameters
-        params = self.url_parameters(privacy=privacy, *args, **kwargs)
-
-        return "{schema}://{token}/?{params}".format(
-            schema=self.secure_protocol,
-            token=self.pprint(self.token, privacy, safe=""),
-            params=NotifyFeishu.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            host=self.pprint(self.token, privacy, quote=False),
+            privacy=privacy,
         )
 
     @staticmethod
@@ -296,9 +296,9 @@ class NotifyFeishu(NotifyBase):
 
         # Allow over-ride
         if "token" in results["qsd"] and len(results["qsd"]["token"]):
-            results["token"] = NotifyFeishu.unquote(results["qsd"]["token"])
+            results["token"] = results["qsd"]["token"]
 
         else:
-            results["token"] = NotifyFeishu.unquote(results["host"])
+            results["token"] = results["host"]
 
         return results

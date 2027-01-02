@@ -137,7 +137,7 @@ class NotifyEasySendSMS(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Target Phone Numbers"),
                 "type": "list:string",
                 "required": True,
             },
@@ -426,19 +426,12 @@ class NotifyEasySendSMS(NotifyBase):
             "batch": "yes" if self.batch else "no",
         }
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        return "{schema}://{apikey}/{sender}/{targets}?{params}".format(
-            schema=self.secure_protocol,
-            apikey=self.pprint(self.apikey, privacy, safe=""),
-            sender=self.quote(self.sender, safe=""),
-            # Refused phone numbers are written back after the valid ones
-            targets="/".join(
-                self.quote(x, safe="")
-                for x in self.targets + self.invalid_targets
-            ),
-            params=self.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            host=self.pprint(self.apikey, privacy, quote=False),
+            targets=[self.sender, *self.targets, *self.invalid_targets],
+            params=params,
+            privacy=privacy,
         )
 
     def __len__(self) -> int:
@@ -461,7 +454,7 @@ class NotifyEasySendSMS(NotifyBase):
 
         # Get our path entries
         entries = NotifyBase.split_path(results["fullpath"])
-        host = NotifyBase.unquote(results["host"])
+        host = results["host"]
 
         # API Key
         if results["qsd"].get("key"):

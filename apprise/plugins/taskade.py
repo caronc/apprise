@@ -127,7 +127,7 @@ class NotifyTaskade(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Project IDs"),
                 "type": "list:string",
                 "required": True,
             },
@@ -418,17 +418,11 @@ class NotifyTaskade(NotifyBase):
     def url(self, privacy: bool = False, *args: Any, **kwargs: Any) -> str:
         """Returns the URL built dynamically based on specified arguments."""
 
-        # Our URL parameters
-        params = self.url_parameters(privacy=privacy, *args, **kwargs)
-
-        return "{schema}://{token}/{targets}/?{params}".format(
-            schema=self.secure_protocol,
-            token=self.pprint(self.token, privacy, safe=""),
-            targets="/".join(
-                NotifyTaskade.quote(x, safe="")
-                for x in self.targets + self.invalid_targets
-            ),
-            params=NotifyTaskade.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            host=self.pprint(self.token, privacy, quote=False),
+            targets=[*self.targets, *self.invalid_targets],
+            privacy=privacy,
         )
 
     @staticmethod
@@ -446,20 +440,16 @@ class NotifyTaskade(NotifyBase):
         if results["qsd"].get("token"):
             # The token was given with ?token=, so what sits in the host
             # spot is a project
-            results["token"] = NotifyTaskade.unquote(results["qsd"]["token"])
+            results["token"] = results["qsd"]["token"]
             if results["host"]:
-                results["targets"].insert(
-                    0, NotifyTaskade.unquote(results["host"])
-                )
+                results["targets"].insert(0, results["host"])
 
         else:
             # Our token is the host
-            results["token"] = NotifyTaskade.unquote(results["host"])
+            results["token"] = results["host"]
 
         # Support ?to= for more projects
         if results["qsd"].get("to"):
-            results["targets"] += NotifyTaskade.parse_list(
-                results["qsd"]["to"]
-            )
+            results["targets"] += parse_list(results["qsd"]["to"])
 
         return results

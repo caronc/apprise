@@ -330,13 +330,11 @@ class NotifyLauther(NotifyBase):
         if self.route:
             params["route"] = self.route
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        return "{schema}://{token}/?{params}".format(
-            schema=self.secure_protocol,
-            token=self.pprint(self.token, privacy, safe=""),
-            params=NotifyLauther.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            host=self.pprint(self.token, privacy, quote=False),
+            params=params,
+            privacy=privacy,
         )
 
     @property
@@ -361,39 +359,37 @@ class NotifyLauther(NotifyBase):
         # Allow over-ride; template_args advertises `token` as an argument,
         # so a URL of the form lauther://?token=lpt_... has to work.
         if "token" in results["qsd"] and len(results["qsd"]["token"]):
-            results["token"] = NotifyLauther.unquote(results["qsd"]["token"])
+            results["token"] = results["qsd"]["token"]
 
         else:
-            results["token"] = NotifyLauther.unquote(results["host"])
+            results["token"] = results["host"]
 
         # Get our priority (if defined)
         if "priority" in results["qsd"] and len(results["qsd"]["priority"]):
-            results["priority"] = NotifyLauther.unquote(
-                results["qsd"]["priority"]
-            )
+            results["priority"] = results["qsd"]["priority"]
 
         # Get our sound (if defined)
         if "sound" in results["qsd"] and len(results["qsd"]["sound"]):
-            results["sound"] = NotifyLauther.unquote(results["qsd"]["sound"])
+            results["sound"] = results["qsd"]["sound"]
 
         # Get our click-through URL (if defined)
         if "click" in results["qsd"] and len(results["qsd"]["click"]):
-            results["click"] = NotifyLauther.unquote(results["qsd"]["click"])
+            results["click"] = results["qsd"]["click"]
 
         # Get our icon URL (if defined)
         if "icon" in results["qsd"] and len(results["qsd"]["icon"]):
-            results["icon"] = NotifyLauther.unquote(results["qsd"]["icon"])
+            results["icon"] = results["qsd"]["icon"]
 
         # Get our color (if defined)
         if "color" in results["qsd"] and len(results["qsd"]["color"]):
-            results["color"] = NotifyLauther.unquote(results["qsd"]["color"])
+            results["color"] = results["qsd"]["color"]
 
         # Get our grouping/collapse key (if defined)
         if "group" in results["qsd"] and len(results["qsd"]["group"]):
-            results["group"] = NotifyLauther.unquote(results["qsd"]["group"])
+            results["group"] = results["qsd"]["group"]
 
         # Get our paired-site route (if defined)
         if "route" in results["qsd"] and len(results["qsd"]["route"]):
-            results["route"] = NotifyLauther.unquote(results["qsd"]["route"])
+            results["route"] = results["qsd"]["route"]
 
         return results

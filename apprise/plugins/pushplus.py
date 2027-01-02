@@ -1,4 +1,3 @@
-#
 # BSD 2-Clause License
 #
 # Apprise - Push Notification Library.
@@ -777,62 +776,27 @@ class NotifyPushplus(NotifyBase):
         if self.callback_url:
             params["callback"] = self.callback_url
 
-        # Merge in standard Apprise URL parameters (verify, format, etc.)
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
         # Build targets path from #topics, @friends, and invalid entries
         targets = (
             [f"#{t}" for t in self.topics]
             + [f"@{f}" for f in self.friends]
-            + list(self.invalid_targets)
+            + self.invalid_targets
         )
 
-        # Masked token for the URL
-        token_str = self.pprint(
-            self.token,
-            privacy,
-            mode=PrivacyMode.Secret,
-            safe="",
-        )
-
-        # When using the webhook prefix form, the endpoint name goes in the
-        # user@ position (schema://name@token) -- channel=webhook and ?name=
-        # are both implied by the user@ presence and omitted from params.
-        if webhook_prefix:
-            name_str = NotifyPushplus.quote(self.option, safe="")
-            if targets:
-                return "{schema}://{name}@{token}/{targets}/?{params}".format(
-                    schema=self.secure_protocol[0],
-                    name=name_str,
-                    token=token_str,
-                    targets="/".join(
-                        NotifyPushplus.quote(t, safe="@#") for t in targets
-                    ),
-                    params=NotifyPushplus.urlencode(params),
-                )
-            return "{schema}://{name}@{token}/?{params}".format(
-                schema=self.secure_protocol[0],
-                name=name_str,
-                token=token_str,
-                params=NotifyPushplus.urlencode(params),
-            )
-
-        if targets:
-            # One or more targets: include them in the URL path
-            return "{schema}://{token}/{targets}/?{params}".format(
-                schema=self.secure_protocol[0],
-                token=token_str,
-                targets="/".join(
-                    NotifyPushplus.quote(t, safe="@#") for t in targets
-                ),
-                params=NotifyPushplus.urlencode(params),
-            )
-
-        # No targets -- simple personal notification URL
-        return "{schema}://{token}/?{params}".format(
-            schema=self.secure_protocol[0],
-            token=token_str,
-            params=NotifyPushplus.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            # When using the webhook prefix form, the endpoint name goes in the
+            # user@ position (schema://name@token) -- channel=webhook and
+            # ?name= are both implied by the user@ presence and omitted from
+            # params.
+            user=self.option if webhook_prefix else None,
+            # Masked token for the URL
+            host=self.pprint(
+                self.token, privacy, mode=PrivacyMode.Secret, quote=False
+            ),
+            targets=targets,
+            params=params,
+            privacy=privacy,
         )
 
     @staticmethod
@@ -847,46 +811,40 @@ class NotifyPushplus(NotifyBase):
         # Prefer ?token= query parameter over the URL host field
         if "token" in results["qsd"] and results["qsd"]["token"]:
             # Token was supplied as a query parameter
-            results["token"] = NotifyPushplus.unquote(results["qsd"]["token"])
+            results["token"] = results["qsd"]["token"]
         else:
             # Token is the URL host
-            results["token"] = NotifyPushplus.unquote(results["host"])
+            results["token"] = results["host"]
 
         # Collect targets from the URL path
         results["targets"] = NotifyPushplus.split_path(results["fullpath"])
 
         # ?to= appends additional targets (comma/space delimited supported)
         if "to" in results["qsd"] and results["qsd"]["to"]:
-            results["targets"] += NotifyPushplus.parse_list(
-                results["qsd"]["to"]
-            )
+            results["targets"] += parse_list(results["qsd"]["to"])
 
         # ?topic= backward-compat alias also appends topics
         if "topic" in results["qsd"] and results["qsd"]["topic"]:
-            results["targets"] += NotifyPushplus.parse_list(
-                results["qsd"]["topic"]
-            )
+            results["targets"] += parse_list(results["qsd"]["topic"])
 
         # Extract the delivery channel from ?channel= or its alias ?mode=
         # mode= takes lower priority; channel= wins if both are present.
         if "mode" in results["qsd"] and results["qsd"]["mode"]:
-            results["channel"] = NotifyPushplus.unquote(results["qsd"]["mode"])
+            results["channel"] = results["qsd"]["mode"]
         if "channel" in results["qsd"] and results["qsd"]["channel"]:
-            results["channel"] = NotifyPushplus.unquote(
-                results["qsd"]["channel"]
-            )
+            results["channel"] = results["qsd"]["channel"]
 
         # Extract channel configuration option / webhook name:
         if "option" in results["qsd"] and results["qsd"]["option"]:
-            opt = NotifyPushplus.unquote(results["qsd"]["option"])
+            opt = results["qsd"]["option"]
             results["option"] = opt
             results["webhook"] = opt
         elif "webhook" in results["qsd"] and results["qsd"]["webhook"]:
-            opt = NotifyPushplus.unquote(results["qsd"]["webhook"])
+            opt = results["qsd"]["webhook"]
             results["option"] = opt
             results["webhook"] = opt
         elif "name" in results["qsd"] and results["qsd"]["name"]:
-            opt = NotifyPushplus.unquote(results["qsd"]["name"])
+            opt = results["qsd"]["name"]
             results["option"] = opt
             results["webhook"] = opt
 
@@ -896,7 +854,7 @@ class NotifyPushplus(NotifyBase):
         if results.get("user"):
             # Use user@ as the webhook name when no query parameter set one
             if "webhook" not in results:
-                opt = NotifyPushplus.unquote(results["user"])
+                opt = results["user"]
                 results["webhook"] = opt
                 results["option"] = opt
             # Imply webhook channel when no explicit channel was specified
@@ -905,17 +863,13 @@ class NotifyPushplus(NotifyBase):
 
         # Message template
         if "template" in results["qsd"] and results["qsd"]["template"]:
-            results["template"] = NotifyPushplus.unquote(
-                results["qsd"]["template"]
-            )
+            results["template"] = results["qsd"]["template"]
 
         # Callback URL; ?callback= wins over PushPlus's own ?callbackUrl=
         # spelling (query keys arrive lowercased, hence callbackurl)
         for key in ("callbackurl", "callback"):
             if key in results["qsd"] and results["qsd"][key]:
-                results["callback_url"] = NotifyPushplus.unquote(
-                    results["qsd"][key]
-                )
+                results["callback_url"] = results["qsd"][key]
 
         return results
 

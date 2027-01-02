@@ -49,8 +49,10 @@ from .utils.parse import (
     GET_SCHEMA_RE,
     URLDecodedStr,
     is_ipaddr,
+    is_valid_text,
     parse_bool,
     quote_path,
+    url_decode,
 )
 
 # Grant access to our Notification Manager Singleton
@@ -170,15 +172,9 @@ def has_valid_shape(name: str, value: Any, info: dict[str, Any]) -> bool:
     def plain(entry: Any) -> bool:
         """Whether a value is text, a number or True/False."""
         if isinstance(entry, str):
-            try:
-                # Text a URL can't hold, such as half of a surrogate pair
-                # (which JSON can carry), would fail when quoted
-                entry.encode("utf-8")
-
-            except UnicodeEncodeError:
-                return False
-
-            return True
+            # Text a URL can't hold, such as half of a surrogate pair
+            # (which JSON can carry), would fail when quoted
+            return is_valid_text(entry)
 
         if isinstance(entry, int) and not isinstance(entry, bool):
             try:
@@ -299,7 +295,7 @@ def hide_fields(plugin: Any, fields: dict[str, Any]) -> dict[str, Any]:
             shown.partition("?")[2], keep_blank_values=True
         )
     }
-    shown = (shown, URLBase.unquote(shown))
+    shown = (shown, url_decode(shown))
 
     def hide(value: Any) -> Any:
         """Return a value masked wherever the privacy URL hides it."""
@@ -381,11 +377,6 @@ def results_to_fields(
 
     info = details(plugin)
     tokens, args, kwargs = info["tokens"], info["args"], info["kwargs"]
-
-    # The user and password are still quoted; plugins unquote them later
-    for key in ("user", "password"):
-        if isinstance(results.get(key), str):
-            results[key] = URLBase.unquote(results[key])
 
     # Several tokens can set the same value (target_user and target_channel
     # both feed targets); the list that groups them speaks for all of them
@@ -732,9 +723,7 @@ def fields_to_url(fields: dict[str, Any]) -> Optional[str]:
                 # check it themselves.  Only text that would change the URL
                 # is refused.  A service that needs a real hostname refuses
                 # anything else when its URL is read back below
-                if not ipv6 and HOST_DELIMITER_RE.search(
-                    URLBase.unquote(part)
-                ):
+                if not ipv6 and HOST_DELIMITER_RE.search(url_decode(part)):
                     # Text such as example.org/hook or a@example.org would
                     # spill into the path, query or login of the URL the
                     # plugin writes. The plugin unquotes its host, so %2F

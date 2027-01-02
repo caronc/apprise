@@ -64,7 +64,14 @@ from .. import exception
 from ..common import NotifyFormat, NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
-from ..utils.parse import is_email, parse_bool, parse_emails, validate_regex
+from ..utils.parse import (
+    format_email,
+    format_emails,
+    is_email,
+    parse_bool,
+    parse_emails,
+    validate_regex,
+)
 from ..utils.sanitize import sanitize_payload
 from .base import NotifyBase
 
@@ -291,12 +298,13 @@ class NotifySparkPost(NotifyBase):
         # Get our From username (if specified)
         self.from_name = from_name
 
-        # Get our from email address
-        self.from_addr = f"{self.user}@{self.host}"
+        # Get our from email address. The domain is in lowercase, as is_email()
+        # returns it, so the same address always matches
+        self.from_addr = f"{self.user}@{self.host.lower()}"
 
         if not is_email(self.from_addr):
             # Parse Source domain based on from_addr
-            msg = f"Invalid ~From~ email format: {self.from_addr}"
+            msg = f"Invalid ~From~ email format: {self.from_addr!r}"
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
 
@@ -332,7 +340,7 @@ class NotifySparkPost(NotifyBase):
                     continue
 
                 self.logger.warning(
-                    "Dropped invalid To email (%s) specified.", recipient
+                    "Dropped invalid To email (%r) specified.", recipient
                 )
                 self.invalid_targets.append(recipient)
 
@@ -355,7 +363,8 @@ class NotifySparkPost(NotifyBase):
                 continue
 
             self.logger.warning(
-                f"Dropped invalid Carbon Copy email ({recipient}) specified.",
+                "Dropped invalid Carbon Copy email (%r) specified.",
+                recipient,
             )
 
         # Validate recipients (bcc:) and drop bad ones:
@@ -372,7 +381,7 @@ class NotifySparkPost(NotifyBase):
 
             self.logger.warning(
                 "Dropped invalid Blind Carbon Copy email "
-                f"({recipient}) specified.",
+                f"({recipient!r}) specified.",
             )
 
     def __post(self, payload, retry):
@@ -462,7 +471,6 @@ class NotifySparkPost(NotifyBase):
 
                 status_code = r.status_code
 
-                payload["recipients"] = []
                 if status_code == requests.codes.ok:
                     self.logger.info(
                         f"Sent SparkPost notification to {verbose_dest}."
@@ -471,7 +479,7 @@ class NotifySparkPost(NotifyBase):
 
                 # We had a problem if we get here
                 status_str = NotifyBase.http_response_code_lookup(
-                    status_code, SPARKPOST_API_LOOKUP
+                    status_code, SPARKPOST_HTTP_ERROR_MAP
                 )
 
                 self.logger.warning(
@@ -620,7 +628,7 @@ class NotifySparkPost(NotifyBase):
         tokens["app_url"] = self.app_url
 
         # Store our tokens if they're identified
-        payload["substitution_data"] = self.tokens
+        payload["substitution_data"] = tokens
 
         # Create a copy of the targets list
         emails = list(self.targets)
@@ -696,6 +704,9 @@ class NotifySparkPost(NotifyBase):
                     }
                 )
 
+            # Clear the headers of the last delivery, as this one may not
+            # have any
+            payload["content"].pop("headers", None)
             if headers:
                 payload["content"]["headers"] = headers
 
@@ -738,24 +749,13 @@ class NotifySparkPost(NotifyBase):
         # Append our template tokens into our parameters
         params.update(self.url_kwargs(":", self.tokens, privacy))
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
         if self.from_name is not None:
             # from_name specified; pass it back on the url
             params["name"] = self.from_name
 
         if self.cc:
             # Handle our Carbon Copy Addresses
-            params["cc"] = ",".join(
-                [
-                    "{}{}".format(
-                        "" if not self.names.get(e) else f"{self.names[e]}:",
-                        e,
-                    )
-                    for e in self.cc
-                ]
-            )
+            params["cc"] = format_emails(self.cc, self.names, short=True)
 
         if self.bcc:
             # Handle our Blind Carbon Copy Addresses
@@ -767,34 +767,29 @@ class NotifySparkPost(NotifyBase):
             len(self.targets) == 1 and self.targets[0][1] == self.from_addr
         )
 
-        return "{schema}://{user}@{host}/{apikey}/{targets}/?{params}".format(
-            schema=self.secure_protocol,
+        # Return our constructed URL
+        return self.construct_url(
+            user=self.user,
             host=self.host,
-            user=NotifySparkPost.quote(self.user, safe=""),
-            apikey=self.pprint(self.apikey, privacy, safe=""),
-            targets=(
-                ""
-                if not has_targets
-                else "/".join(
+            # Recipients that were dropped are written back too, so the URL
+            # still reads as having recipients rather than falling back to
+            # the sender's own address
+            targets=[
+                self.pprint(self.apikey, privacy, quote=False),
+                *(
                     [
-                        NotifySparkPost.quote(
-                            "{}{}".format(
-                                "" if not e[0] else f"{e[0]}:", e[1]
-                            ),
-                            safe="",
-                        )
-                        for e in self.targets
+                        *(
+                            format_email(e[1], e[0], short=True)
+                            for e in self.targets
+                        ),
+                        *self.invalid_targets,
                     ]
-                    # Recipients that were dropped are written back too, so
-                    # the URL still reads as having recipients rather than
-                    # falling back to the sender's own address
-                    + [
-                        NotifySparkPost.quote(target, safe="")
-                        for target in self.invalid_targets
-                    ]
-                )
-            ),
-            params=NotifySparkPost.urlencode(params),
+                    if has_targets
+                    else []
+                ),
+            ],
+            params=params,
+            privacy=privacy,
         )
 
     def __len__(self):
@@ -820,7 +815,7 @@ class NotifySparkPost(NotifyBase):
             # We're done early as we couldn't load the results
             return results
 
-        # Get our entries; split_path() looks after unquoting content for us
+        # Get our entries; split_path() decodes each one for us
         # by default
         results["targets"] = NotifySparkPost.split_path(results["fullpath"])
 
@@ -834,15 +829,11 @@ class NotifySparkPost(NotifyBase):
 
         if "name" in results["qsd"] and len(results["qsd"]["name"]):
             # Extract from name to associate with from address
-            results["from_name"] = NotifySparkPost.unquote(
-                results["qsd"]["name"]
-            )
+            results["from_name"] = results["qsd"]["name"]
 
         if "region" in results["qsd"] and len(results["qsd"]["region"]):
             # Extract region
-            results["region_name"] = NotifySparkPost.unquote(
-                results["qsd"]["region"]
-            )
+            results["region_name"] = results["qsd"]["region"]
 
         # Handle 'to' email address
         if "to" in results["qsd"] and len(results["qsd"]["to"]):
@@ -858,16 +849,10 @@ class NotifySparkPost(NotifyBase):
 
         # Add our Meta Headers that the user can provide with their outbound
         # emails
-        results["headers"] = {
-            NotifyBase.unquote(x): NotifyBase.unquote(y)
-            for x, y in results["qsd+"].items()
-        }
+        results["headers"] = results["qsd+"]
 
         # Add our template tokens (if defined)
-        results["tokens"] = {
-            NotifyBase.unquote(x): NotifyBase.unquote(y)
-            for x, y in results["qsd:"].items()
-        }
+        results["tokens"] = results["qsd:"]
 
         # Get Batch Mode Flag
         results["batch"] = parse_bool(

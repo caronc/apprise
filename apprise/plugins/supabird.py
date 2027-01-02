@@ -182,7 +182,7 @@ class NotifySupaBird(NotifyBase):
                 "map_to": "targets",
             },
             "targets": {
-                "name": _("Targets"),
+                "name": _("Social Sets"),
                 "type": "list:string",
                 "group": ["social_set"],
             },
@@ -741,17 +741,12 @@ class NotifySupaBird(NotifyBase):
         if self.schedule != SupaBirdSchedule.OFF:
             params["schedule"] = self.schedule
 
-        # Extend our parameters
-        params.update(self.url_parameters(privacy=privacy, *args, **kwargs))
-
-        return "{schema}://{apikey}/{targets}?{params}".format(
-            schema=self.secure_protocol,
-            apikey=self.pprint(self.apikey, privacy, safe=""),
-            targets="".join(
-                "{}/".format(NotifySupaBird.quote(t, safe=""))
-                for t in self.targets
-            ),
-            params=NotifySupaBird.urlencode(params),
+        # Return our constructed URL
+        return self.construct_url(
+            host=self.pprint(self.apikey, privacy, quote=False),
+            targets=self.targets,
+            params=params,
+            privacy=privacy,
         )
 
     @staticmethod
@@ -765,19 +760,17 @@ class NotifySupaBird(NotifyBase):
 
         # The host is our API key, and each path entry is a social set
         entries = [
-            NotifySupaBird.unquote(results["host"]),
+            results["host"],
             *NotifySupaBird.split_path(results["fullpath"]),
         ]
 
         # Support ?key= and ?apikey= so the key can be set in yaml.  The host
         # is then a social set like the rest.
         if "key" in results["qsd"] and results["qsd"]["key"]:
-            results["apikey"] = NotifySupaBird.unquote(results["qsd"]["key"])
+            results["apikey"] = results["qsd"]["key"]
 
         elif "apikey" in results["qsd"] and results["qsd"]["apikey"]:
-            results["apikey"] = NotifySupaBird.unquote(
-                results["qsd"]["apikey"]
-            )
+            results["apikey"] = results["qsd"]["apikey"]
 
         else:
             results["apikey"] = entries.pop(0)
@@ -788,18 +781,14 @@ class NotifySupaBird(NotifyBase):
         # Support ?set= and ?to= as a list of social sets
         for key in ("set", "to"):
             if key in results["qsd"] and results["qsd"][key]:
-                results["targets"] += NotifySupaBird.parse_list(
+                results["targets"] += parse_list(
                     results["qsd"][key], allow_whitespace=False
                 )
 
         if "networks" in results["qsd"] and results["qsd"]["networks"]:
-            results["networks"] = NotifySupaBird.parse_list(
-                results["qsd"]["networks"]
-            )
+            results["networks"] = parse_list(results["qsd"]["networks"])
 
         if "schedule" in results["qsd"] and results["qsd"]["schedule"]:
-            results["schedule"] = NotifySupaBird.unquote(
-                results["qsd"]["schedule"]
-            )
+            results["schedule"] = results["qsd"]["schedule"]
 
         return results

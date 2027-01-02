@@ -5377,8 +5377,8 @@ def test_plugin_matrix_e2ee_olm_account():
     assert restored.identity_key == acct.identity_key
     assert restored.signing_key == acct.signing_key
 
-    # Accounts saved by earlier releases may carry an "otks" entry; it is
-    # ignored on load and no longer written back.
+    # A saved account may carry an "otks" entry; it is ignored on load and
+    # never written back.
     legacy = dict(d, otks={"KID": d["ik"]})
     restored = MatrixOlmAccount.from_dict(legacy)
     assert restored.identity_key == acct.identity_key
@@ -7684,15 +7684,27 @@ def test_plugin_matrix_e2ee_send_attachment_errors(
             def __len__(self):
                 return 4
 
-        with mock.patch(
-            "requests.post",
-            return_value=_mk_resp({"content_uri": "mxc://h/x"}),
+        with (
+            mock.patch(
+                "requests.post",
+                return_value=_mk_resp({"content_uri": "mxc://h/x"}),
+            ) as mock_upload,
+            mock.patch.object(
+                obj_noauth, "_e2ee_encrypt", wraps=obj_noauth._e2ee_encrypt
+            ) as mock_encrypt,
         ):
             mock_put.return_value = _mk_resp({})
             result = obj_noauth._e2ee_send_attachment(
                 _ImageAttach(), "!r:h", sess_noauth
             )
         assert result is True
+
+        # The filename is only found inside the encrypted event
+        assert mock_upload.call_count == 1
+        assert "photo.png" not in str(mock_upload.call_args)
+        assert "photo.png" not in str(mock_put.call_args)
+        content = mock_encrypt.call_args[0][2]["content"]
+        assert content["body"] == "photo.png"
 
     finally:
         os.unlink(tmp_path)
@@ -7985,7 +7997,7 @@ def test_plugin_matrix_dm_url_roundtrip():
     )
     url = obj.url()
     # @ is URL-encoded to %40 inside the path segment
-    assert "%40alice" in url
+    assert "/@alice/" in url
 
     result = NotifyMatrix.parse_url(url)
     assert result is not None
@@ -10253,7 +10265,7 @@ def test_plugin_matrix_target_with_slash_kept_whole():
         "matrix://user:pass@localhost/%23team%2Fred/%40ops%2Fbot:localhost"
     )
     url = obj.url(privacy=False)
-    assert "%23team%2Fred" in url
+    assert "/#team%2Fred/" in url
 
     again = Apprise.instantiate(url)
     assert again.rooms == ["#team/red"]

@@ -29,6 +29,7 @@ from json import dumps
 
 # Disable logging for a cleaner testing output
 import logging
+import time
 from unittest import mock
 
 from helpers import AppriseURLTester
@@ -96,6 +97,8 @@ apprise_url_tests = (
         {
             # valid everything but target numbers
             "instance": NotifyTwilio,
+            # Nobody is left to notify
+            "notify_response": False,
         },
     ),
     (
@@ -204,7 +207,7 @@ apprise_url_tests = (
         },
     ),
     (
-        "twilio://_?sid=AC{}&token={}&from={}&to={}method=call".format(
+        "twilio://_?sid=AC{}&token={}&from={}&to={}&method=call".format(
             "a" * 32, "b" * 32, "5" * 11, "7" * 13
         ),
         {
@@ -419,6 +422,99 @@ def test_plugin_twilio_edge_cases(mock_post):
 
     # We will fail with the above error code
     assert bool(obj.notify("title", "body", "info")) is False
+
+
+@mock.patch("requests.post")
+def test_plugin_twilio_invalid_recipients_kept(mock_post):
+    """NotifyTwilio() never messages its source for a refused number."""
+    mock_post.return_value = mock.Mock(
+        status_code=requests.codes.created, content=b"{}"
+    )
+    base = "twilio://AC{}:{}@15551233456".format("b" * 32, "b" * 32)
+
+    for entries, expected in (
+        # Nobody was given, so we message ourselves
+        ("", ["+15551233456"]),
+        ("?to=;", ["+15551233456"]),
+        # Every number was refused, so nobody is messaged
+        ("123", []),
+        ("?to=123,w:456", []),
+        ("?to=2025550100%202025550101%204420794600%2018", []),
+        # Only the valid number is messaged
+        ("123/18005551234", ["+18005551234"]),
+    ):
+        obj = Apprise.instantiate(f"{base}/{entries}")
+
+        # The result is the same once the URL is written and read back
+        for instance in (obj, Apprise.instantiate(obj.url())):
+            mock_post.reset_mock()
+            assert instance.send(body="test") is bool(expected)
+            assert [
+                call[1]["data"]["To"] for call in mock_post.call_args_list
+            ] == expected
+
+    # WhatsApp can not be used from a short code
+    obj = NotifyTwilio(
+        account_sid="AC{}".format("b" * 32),
+        auth_token="b" * 32,
+        source="12345",
+        targets="w:18005551234",
+    )
+    assert obj.targets == []
+    assert obj.invalid_targets == ["w:18005551234"]
+
+    # A URL is still written for text that can not be encoded
+    obj = NotifyTwilio(
+        account_sid="AC{}".format("b" * 32),
+        auth_token="b" * 32,
+        source="15551233456",
+        targets="abc\ud800",
+    )
+    obj = Apprise.instantiate(obj.url())
+    assert obj.targets == []
+    assert obj.invalid_targets == ["abc?"]
+
+
+def test_plugin_twilio_target_spacing():
+    """NotifyTwilio() reads targets holding spaces and line breaks."""
+
+    def targets(*entries):
+        """Return the targets Twilio accepts out of those given."""
+        return NotifyTwilio(
+            account_sid="AC{}".format("b" * 32),
+            auth_token="b" * 32,
+            source="15551233456",
+            targets=entries,
+        ).targets
+
+    # A line break is read like a space; a bad number is only dropped
+    assert targets("123\n456", "1800555\n1234") == [("T", "+18005551234")]
+
+    # A space after the prefix does not turn WhatsApp into SMS
+    assert targets("18005551234 w: 18005559999") == [
+        ("T", "+18005551234"),
+        ("W", "+18005559999"),
+    ]
+
+    # The same holds in a URL, both in its path and in to=
+    sid, token = "AC{}".format("b" * 32), "b" * 32
+    for entries in (
+        "18005551234/w:%2018005559999",
+        "?to=18005551234,w:%2018005559999",
+        "?to=18005551234%20w:%20%2B18005559999",
+    ):
+        obj = Apprise.instantiate(
+            f"twilio://{sid}:{token}@15551233456/{entries}"
+        )
+        assert obj.targets == [("T", "+18005551234"), ("W", "+18005559999")]
+
+    # A long gap inside a number is read quickly.  Time that grew with the
+    # square of the length would take many minutes.
+    start = time.monotonic()
+    assert targets("1800555" + " " * 200000 + "1234") == [
+        ("T", "+18005551234")
+    ]
+    assert time.monotonic() - start < 30.0
 
 
 @mock.patch("requests.post")
