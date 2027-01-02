@@ -2729,3 +2729,7 @@ msgstr "ชื่อเล่นใน MUC"
 #: apprise/plugins/xmpp/base.py:176
 msgid "SCRAM-PLUS Channel Binding"
 msgstr "การผูกช่องทางแบบ SCRAM-PLUS"
+
+#: apprise/plugins/ibmnotifier.py:54
+msgid "Requires IBM Notifier in /Applications on macOS."
+msgstr "ต้องมี IBM Notifier ใน /Applications บน macOS"

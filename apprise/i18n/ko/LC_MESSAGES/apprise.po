@@ -2730,3 +2730,7 @@ msgstr "MUC 별명"
 #: apprise/plugins/xmpp/base.py:176
 msgid "SCRAM-PLUS Channel Binding"
 msgstr "SCRAM-PLUS 채널 바인딩"
+
+#: apprise/plugins/ibmnotifier.py:54
+msgid "Requires IBM Notifier in /Applications on macOS."
+msgstr "macOS의 /Applications에 IBM Notifier가 필요합니다."
