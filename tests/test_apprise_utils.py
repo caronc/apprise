@@ -207,6 +207,14 @@ def test_parse_url_general():
     assert result["qsd+"] == {}
     assert result["qsd:"] == {}
 
+    # A password may contain colons; only the first one separates it
+    # from the user
+    result = utils.parse.parse_url("http://user:p:ss:word@hostname/path")
+    assert result["user"] == "user"
+    assert result["password"] == "p:ss:word"
+    assert result["host"] == "hostname"
+    assert result["url"] == "http://user:p:ss:word@hostname/path"
+
     # A port that is too large is not valid
     assert (
         utils.parse.parse_url("http://hostname:65536", strict_port=True)

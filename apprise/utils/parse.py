@@ -1281,11 +1281,10 @@ def parse_url(
             :2
         ]
 
-    if result.get("user") is not None:
-        with contextlib.suppress(ValueError):
-            (result["user"], result["password"]) = re.split(
-                r"[:]+", result["user"]
-            )[:2]
+    if result.get("user") is not None and ":" in result["user"]:
+        # Only the first colon separates the user from the password;
+        # passwords may themselves contain colons
+        result["user"], result["password"] = result["user"].split(":", 1)
 
     # Port Parsing. An IPv6 address keeps its square brackets; whatever is
     # inside them (any case, an embedded IPv4 address) is checked by
