@@ -54,6 +54,7 @@ from .. import exception
 from ..common import NotifyFormat, NotifyType
 from ..exception import AppriseImproperlyConfigured
 from ..locale import gettext_lazy as _
+from ..utils.json import requests_json_payload
 from ..utils.parse import (
     format_email,
     format_emails,
@@ -507,10 +508,40 @@ class NotifySMTP2Go(NotifyBase):
                     has_error = True
                     continue
 
-                else:
-                    self.logger.info(
-                        f"Sent SMTP2Go notification to {verbose_dest}."
+                # SMTP2Go answers an email that it failed to send with HTTP 200
+                # as well, so its failures need inspecting too.  A reply that
+                # does not hold them leaves us with only the HTTP status to go
+                # on.
+                # See: https://developers.smtp2go.com/reference/
+                #      send-standard-email
+                result = requests_json_payload(r).get("data")
+                if not isinstance(result, dict):
+                    result = {}
+
+                failed = result.get("failed")
+                failures = result.get("failures")
+                if (isinstance(failed, int) and failed > 0) or (
+                    isinstance(failures, list) and failures
+                ):
+                    # The reasons are free text, so they are kept out of our
+                    # warning
+                    self.logger.warning(
+                        "SMTP2Go failed to send the notification to %s; "
+                        "the reason is in the debug output.",
+                        verbose_dest,
                     )
+
+                    self.logger.debug(
+                        "Response Details:\r\n%r", (r.content or b"")[:2000]
+                    )
+
+                    # Mark our failure
+                    has_error = True
+                    continue
+
+                self.logger.info(
+                    f"Sent SMTP2Go notification to {verbose_dest}."
+                )
 
             except requests.RequestException as e:
                 self.logger.warning(
