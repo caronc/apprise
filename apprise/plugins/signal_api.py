@@ -783,17 +783,20 @@ class NotifySignalAPI(NotifyBase):
 
         # So we can strip out our own phone (if present); create a copy of our
         # targets
-        if len(self.targets) == 1 and self.source in self.targets:
+        if (
+            len(self.targets) == 1
+            and self.source in self.targets
+            and not self.invalid_targets
+        ):
             targets = []
-
-        elif len(self.targets) == 0:
-            # invalid phone-no were specified
-            targets = self.invalid_targets
 
         else:
             # append @ to non-phone number entries as they are groups
-            # Remove group. prefix as well
-            targets = [f"@{x[6:]}" if x[0] != "+" else x for x in self.targets]
+            # Remove group. prefix as well; invalid entries are kept as
+            # they were given
+            targets = [
+                f"@{x[6:]}" if x[0] != "+" else x for x in self.targets
+            ] + self.invalid_targets
 
         # Return our constructed URL
         return self.construct_url(
