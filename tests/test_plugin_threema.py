@@ -33,7 +33,7 @@ from helpers import AppriseURLTester
 import pytest
 import requests
 
-from apprise import Apprise
+from apprise import Apprise, AppriseAsset, PersistentStoreMode
 from apprise.exception import AppriseImproperlyConfigured
 from apprise.plugins.threema import (
     NACL_SUPPORT,
@@ -46,19 +46,19 @@ from apprise.plugins.threema import (
 
 logging.disable(logging.CRITICAL)
 
-# A valid 64-character hex private key (all-zeros for testing)
-VALID_PRIVKEY_HEX = "a" * 64
-VALID_PRIVKEY = f"private:{VALID_PRIVKEY_HEX}"
+# A private key as it is given in an Apprise URL
+PRIVKEY = "0123456789abcdef" * 4
 
-# A valid 64-character hex public key (all-ones for testing)
-VALID_PUBKEY_HEX = "b" * 64
+# A recipient's private key, and the public key Threema returns for it
+RECIPIENT_PRIVKEY = "77" * 32
+RECIPIENT_PUBKEY = (
+    "1cf579aba45a10ba1d1ef06d91fca2aa9ed0a1150515653155405d0b18cb9a67"
+)
 
-# A valid 8-character Gateway ID
-GW_ID = "*THEGWID"
-SECRET = "mysecret"
-
-# A valid 8-character Threema recipient ID
-RECIPIENT_ID = "ABCD1234"
+# Tests that encrypt a message need the optional PyNaCl library
+needs_nacl = pytest.mark.skipif(
+    not NACL_SUPPORT, reason="PyNaCl not installed"
+)
 
 # Our Testing URLs
 apprise_url_tests = (
@@ -81,16 +81,6 @@ apprise_url_tests = (
         {
             # gateway id must be 8 characters in len
             "instance": AppriseImproperlyConfigured,
-        },
-    ),
-    (
-        "threema://THEGWID@secret/{targets}/".format(
-            targets="/".join(["16134442222"])
-        ),
-        {
-            # Valid - asterisk prepended automatically when omitted
-            "instance": NotifyThreema,
-            "privacy_url": "threema://*THEGWID@****/16134442222",
         },
     ),
     (
@@ -167,6 +157,88 @@ apprise_url_tests = (
             "test_requests_exceptions": True,
         },
     ),
+    (
+        "threema://THEGWID@secret/16134443333",
+        {
+            # The asterisk may be left off a Gateway ID
+            "instance": NotifyThreema,
+            "privacy_url": "threema://*THEGWID@****/16134443333",
+        },
+    ),
+    (
+        "threema://ABCDEFGH@secret/16134443333",
+        {
+            # A Gateway ID does not have to start with an asterisk
+            "instance": NotifyThreema,
+            "privacy_url": "threema://ABCDEFGH@****/16134443333",
+        },
+    ),
+    (
+        "threema://*THEGWID@secret/16134443333?mode=invalid",
+        {
+            # Invalid mode
+            "instance": AppriseImproperlyConfigured,
+        },
+    ),
+    (
+        "threema://*THEGWID@secret/abcd1234?mode=e2e",
+        {
+            # End-to-end mode needs a private key
+            "instance": AppriseImproperlyConfigured,
+        },
+    ),
+    (
+        f"threema://*THEGWID@secret/{PRIVKEY[:-1]}/abcd1234",
+        {
+            # A private key that is one character short
+            "instance": AppriseImproperlyConfigured,
+        },
+    ),
+    (
+        f"threema://*THEGWID@secret/16134443333?mode=basic&privkey={PRIVKEY}",
+        {
+            # Basic mode ignores a private key
+            "instance": NotifyThreema,
+            "privacy_url": "threema://*THEGWID@****/16134443333",
+        },
+    ),
+    (
+        f"threema://*THEGWID@secret/{PRIVKEY}/16134443333",
+        {
+            # End-to-end mode can not reach a phone number
+            "instance": NotifyThreema,
+            "notify_response": False,
+        },
+    ),
+    (
+        f"threema://*THEGWID@secret/{PRIVKEY}/abcd1234",
+        {
+            # End-to-end mode with the private key in the path
+            "instance": NotifyThreema,
+            "requests_response_text": RECIPIENT_PUBKEY,
+            "response": NACL_SUPPORT,
+            "privacy_url": (
+                "threema://*THEGWID@****/abcd1234/?mode=e2e&privkey=****"
+            ),
+        },
+    ),
+    (
+        f"threema://*THEGWID@secret/abcd1234?privkey=private:{PRIVKEY}",
+        {
+            # End-to-end mode with the private key as an option
+            "instance": NotifyThreema,
+            "requests_response_text": RECIPIENT_PUBKEY,
+            "response": NACL_SUPPORT,
+        },
+    ),
+    (
+        f"threema://*THEGWID@secret/{PRIVKEY}/abcd1234?mode=e2e",
+        {
+            "instance": NotifyThreema,
+            # Throws a series of errors
+            "test_requests_exceptions": True,
+        },
+    ),
 )
 
 
@@ -233,10 +305,12 @@ def test_plugin_threema_edge_cases(mock_post):
         details[1]["headers"]["Content-Type"]
         == "application/x-www-form-urlencoded; charset=utf-8"
     )
-    assert details[1]["params"]["secret"] == secret
-    assert details[1]["params"]["from"] == gwid
-    assert details[1]["params"]["phone"] == "15551239876"
-    assert details[1]["params"]["text"] == "body 😊".encode()
+    # Everything is sent in the request body, and never in the address
+    assert "params" not in details[1]
+    assert details[1]["data"]["secret"] == secret
+    assert details[1]["data"]["from"] == gwid
+    assert details[1]["data"]["phone"] == "15551239876"
+    assert details[1]["data"]["text"] == "body 😊".encode()
 
 
 @pytest.mark.parametrize("overflow,count", [("split", 2), ("truncate", 1)])
@@ -266,7 +340,7 @@ def test_plugin_threema_message_limit_in_bytes(
     assert isinstance(obj, NotifyThreema)
     assert obj.notify(body=body) is True
 
-    messages = [c[1]["params"]["text"] for c in mock_post.call_args_list]
+    messages = [c[1]["data"]["text"] for c in mock_post.call_args_list]
     assert len(messages) == count
     assert all(len(message) <= 3500 for message in messages)
     assert messages[0].decode("utf-8") == body[:first]
@@ -274,546 +348,782 @@ def test_plugin_threema_message_limit_in_bytes(
         assert b"".join(messages).decode("utf-8") == body
 
 
+def decrypt(payload):
+    """Open an encrypted message the way the recipient's phone does."""
+    from nacl.public import Box, PrivateKey
+
+    content = Box(
+        PrivateKey(bytes.fromhex(RECIPIENT_PRIVKEY)),
+        PrivateKey(bytes.fromhex(PRIVKEY)).public_key,
+    ).decrypt(bytes.fromhex(payload["box"]), bytes.fromhex(payload["nonce"]))
+
+    # The last byte tells how much padding there is, and fills all of it
+    padding = content[-1]
+    assert len(content) >= 32
+    assert content[-padding:] == bytes([padding]) * padding
+
+    # The first byte marks this as a text message
+    assert content[:1] == b"\x01"
+    return content[1:-padding].decode("utf-8")
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        # As raw hex, in the Threema SDK format, and in upper case
+        PRIVKEY,
+        f"private:{PRIVKEY}",
+        PRIVKEY.upper(),
+    ],
+)
+@pytest.mark.parametrize(
+    "url",
+    [
+        "threema://*THEGWID@secret/{key}/ABCD1234/WXYZ9876",
+        "threema://*THEGWID@secret/ABCD1234/{key}/WXYZ9876",
+        "threema://*THEGWID@secret/ABCD1234/WXYZ9876?privkey={key}",
+        "threema://*THEGWID@secret/?to=ABCD1234,WXYZ9876&privkey={key}",
+    ],
+)
+def test_plugin_threema_private_key_forms(url, key):
+    """NotifyThreema() reads a private key from the path or an option."""
+    obj = Apprise.instantiate(url.format(key=key), suppress_exceptions=False)
+    assert obj.mode == ThreemaMode.E2E
+    assert obj.privkey == PRIVKEY
+    assert sorted(t for _, t in obj.targets) == ["ABCD1234", "WXYZ9876"]
+    assert obj.invalid_targets == []
+
+    # Nothing is lost when our URL is loaded again
+    again = Apprise.instantiate(obj.url(), suppress_exceptions=False)
+    assert again.url_identifier == obj.url_identifier
+    assert again.targets == obj.targets
+
+    # A basic account is a different connection
+    basic = NotifyThreema(user="*THEGWID", secret="secret")
+    assert basic.url_identifier != obj.url_identifier
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        PRIVKEY[:-1],
+        f"{PRIVKEY}0",
+        f"private:{PRIVKEY[:-1]}",
+        # The right length, but not 32 bytes of hex
+        "ab " * 21 + "a",
+        "g" * 64,
+        # The letter o in place of a zero
+        f"o{PRIVKEY[1:]}",
+    ],
+)
+def test_plugin_threema_bad_private_key(key, caplog):
+    """NotifyThreema() refuses a bad private key without showing it."""
+    logging.disable(logging.NOTSET)
+    try:
+        with pytest.raises(AppriseImproperlyConfigured) as error:
+            NotifyThreema(
+                user="*THEGWID",
+                secret="secret",
+                targets=["ABCD1234"],
+                privkey=key,
+            )
+
+        assert key not in str(error.value)
+        assert key not in caplog.text
+
+        # The same key in the path is never mistaken for a recipient, which
+        # would send the message without encrypting it
+        with pytest.raises(AppriseImproperlyConfigured):
+            Apprise.instantiate(
+                "threema://*THEGWID@secret/{}/ABCD1234".format(
+                    NotifyThreema.quote(key)
+                ),
+                suppress_exceptions=False,
+            )
+
+        assert key not in caplog.text
+
+    finally:
+        logging.disable(logging.CRITICAL)
+
+
+def test_plugin_threema_path_lists():
+    """A long list of recipients in the path is not read as a private key."""
+
+    targets = "ABCD1234,EFGH5678,IJKL9012,MNOP3456"
+    obj = Apprise.instantiate(f"threema://*THEGWID@secret/{targets}")
+    assert obj.mode == ThreemaMode.BASIC
+    assert sorted(t[1] for t in obj.targets) == targets.split(",")
+
+    # A key inside the list, or pasted with spaces around it, is still found
+    for path in (
+        f"{PRIVKEY},{targets}",
+        f"{PRIVKEY}%0A/{targets}",
+        f"%20{PRIVKEY}/{targets}",
+    ):
+        obj = Apprise.instantiate(f"threema://*THEGWID@secret/{path}")
+        assert obj.mode == ThreemaMode.E2E
+        assert obj.privkey == PRIVKEY
+        assert len(obj) == 4
+
+
+@needs_nacl
+@mock.patch("requests.get")
+@mock.patch("requests.post")
+def test_plugin_threema_e2e_send(mock_post, mock_get):
+    """NotifyThreema() sends messages only the recipient can read."""
+    mock_get.return_value = mock.Mock(
+        content=b"", status_code=requests.codes.ok, text=RECIPIENT_PUBKEY
+    )
+    mock_post.return_value = mock.Mock(
+        content=b"", status_code=requests.codes.ok
+    )
+
+    # Phone numbers and emails are left out, but kept in our URL
+    obj = Apprise.instantiate(
+        f"threema://*THEGWID@secret/{PRIVKEY}/ABCD1234/16134443333/"
+        "user@example.com?redirect=no"
+    )
+    assert len(obj) == 1
+    assert sorted(obj.invalid_targets) == ["16134443333", "user@example.com"]
+    assert "16134443333" in obj.url()
+
+    # Short text, other scripts, and the longest message allowed
+    for body in ("hi", "body 😊", "a" * 3500):
+        mock_post.reset_mock()
+        assert obj.notify(body=body) is True
+        assert mock_post.call_count == 1
+
+        details = mock_post.call_args_list[0]
+        assert details[0][0] == "https://msgapi.threema.ch/send_e2e"
+
+        # An encrypted message is too long for the address
+        assert "params" not in details[1]
+        assert details[1]["allow_redirects"] is False
+
+        payload = details[1]["data"]
+        assert set(payload) == {"secret", "from", "to", "nonce", "box"}
+        assert payload["from"] == "*THEGWID"
+        assert payload["to"] == "ABCD1234"
+        assert decrypt(payload) == body
+
+        # Threema accepts up to 7812 bytes
+        assert len(payload["box"]) / 2 <= 7812
+
+    # The public key was only asked for once
+    assert mock_get.call_count == 1
+    details = mock_get.call_args_list[0]
+    assert details[0][0] == "https://msgapi.threema.ch/pubkeys/ABCD1234"
+    assert details[1]["params"] == {"secret": "secret", "from": "*THEGWID"}
+    assert details[1]["allow_redirects"] is False
+
+
+@needs_nacl
+@mock.patch("requests.get")
+@mock.patch("requests.post")
+def test_plugin_threema_e2e_key_stored(mock_post, mock_get, tmpdir):
+    """NotifyThreema() keeps public keys between restarts."""
+    mock_get.return_value = mock.Mock(
+        content=b"", status_code=requests.codes.ok, text=RECIPIENT_PUBKEY
+    )
+    mock_post.return_value = mock.Mock(
+        content=b"", status_code=requests.codes.ok
+    )
+    asset = AppriseAsset(
+        storage_mode=PersistentStoreMode.FLUSH,
+        storage_path=str(tmpdir),
+    )
+
+    for _ in range(2):
+        obj = Apprise.instantiate(
+            f"threema://*THEGWID@secret/{PRIVKEY}/ABCD1234", asset=asset
+        )
+        assert obj.notify(body="body") is True
+        assert decrypt(mock_post.call_args[1]["data"]) == "body"
+
+    assert mock_post.call_count == 2
+    assert mock_get.call_count == 1
+
+
+@needs_nacl
+@pytest.mark.parametrize(
+    "response",
+    [
+        # Not found, and a code we do not know
+        {"status_code": requests.codes.not_found, "text": ""},
+        {"status_code": 999, "text": ""},
+        # Too short, not hex, and hex that does not add up to 32 bytes
+        {"status_code": requests.codes.ok, "text": "abcd"},
+        {"status_code": requests.codes.ok, "text": "z" * 64},
+        {"status_code": requests.codes.ok, "text": "ab " * 21 + "a"},
+        # A key nothing can be encrypted with
+        {"status_code": requests.codes.ok, "text": "0" * 64},
+    ],
+)
+@mock.patch("requests.get")
+@mock.patch("requests.post")
+def test_plugin_threema_e2e_bad_public_key(mock_post, mock_get, response):
+    """NotifyThreema() sends nothing without a usable public key."""
+    mock_get.return_value = mock.Mock(content=b"", **response)
+
+    obj = Apprise.instantiate(f"threema://*THEGWID@secret/{PRIVKEY}/ABCD1234")
+    assert obj.notify(body="body") is False
+    assert mock_get.call_count == 1
+    assert mock_post.call_count == 0
+
+
+@needs_nacl
+@mock.patch("requests.get")
+def test_plugin_threema_e2e_lookup_address(mock_get):
+    """NotifyThreema() can not be sent to another page by a target."""
+    mock_get.side_effect = requests.RequestException()
+
+    obj = NotifyThreema(
+        user="*THEGWID",
+        secret="secret",
+        targets=["../a?b#c"],
+        privkey=PRIVKEY,
+    )
+    # parse_list() splits on slashes, so place our target directly
+    obj.targets = [("to", "../a?b#c")]
+    assert obj.notify(body="body") is False
+    assert mock_get.call_args[0][0] == (
+        "https://msgapi.threema.ch/pubkeys/..%2Fa%3Fb%23c"
+    )
+
+
+@needs_nacl
+@mock.patch("requests.get")
+@mock.patch("requests.post")
+def test_plugin_threema_e2e_retry(mock_post, mock_get):
+    """NotifyThreema() does not repeat a delivered encrypted message."""
+    mock_get.return_value = mock.Mock(
+        content=b"", status_code=requests.codes.ok, text=RECIPIENT_PUBKEY
+    )
+
+    def post(*args, **kwargs):
+        # Only one of our recipients can be reached
+        return mock.Mock(
+            content=b"",
+            status_code=(
+                requests.codes.ok
+                if kwargs["data"]["to"] == "ABCD1234"
+                else requests.codes.bad_request
+            ),
+        )
+
+    mock_post.side_effect = post
+
+    aobj = Apprise()
+    assert aobj.add(
+        f"threema://*THEGWID@secret/{PRIVKEY}/ABCD1234/WXYZ9876?retry=1&wait=0"
+    )
+    assert not aobj.notify(body="body")
+
+    sent = [c[1]["data"]["to"] for c in mock_post.call_args_list]
+    assert sent.count("ABCD1234") == 1
+    assert sent.count("WXYZ9876") == 2
+
+
+@mock.patch("requests.get")
+@mock.patch("requests.post")
+def test_plugin_threema_without_pynacl(mock_post, mock_get):
+    """NotifyThreema() never sends unencrypted text in E2E mode."""
+    with mock.patch("apprise.plugins.threema.NACL_SUPPORT", False):
+        obj = Apprise.instantiate(
+            f"threema://*THEGWID@secret/{PRIVKEY}/ABCD1234"
+        )
+        assert isinstance(obj, NotifyThreema)
+        assert obj.notify(body="body") is False
+
+    assert mock_get.call_count == 0
+    assert mock_post.call_count == 0
+
+
+@mock.patch("requests.get")
+@mock.patch("requests.post")
+def test_plugin_threema_basic_recipients(mock_post, mock_get):
+    """NotifyThreema() sends basic messages to every kind of recipient."""
+    mock_post.return_value = mock.Mock(
+        content=b"", status_code=requests.codes.ok
+    )
+
+    obj = Apprise.instantiate(
+        "threema://*THEGWID@secret/ABCD1234/16134443333/user@example.com"
+        "?redirect=no"
+    )
+    assert obj.mode == ThreemaMode.BASIC
+    assert len(obj) == 3
+    assert obj.notify(body="body") is True
+    assert mock_post.call_count == 3
+
+    common = {"secret": "secret", "from": "*THEGWID", "text": b"body"}
+    payloads = [c[1]["data"] for c in mock_post.call_args_list]
+    for recipient in (
+        {"to": "ABCD1234"},
+        {"phone": "16134443333"},
+        {"email": "user@example.com"},
+    ):
+        assert {**common, **recipient} in payloads
+
+    for call in mock_post.call_args_list:
+        assert call[0][0] == "https://msgapi.threema.ch/send_simple"
+        assert call[1]["allow_redirects"] is False
+
+    # Only end-to-end mode looks up public keys
+    assert mock_get.call_count == 0
+
+
+@pytest.mark.parametrize(
+    "status,reason",
+    [
+        (400, "Invalid recipient"),
+        (401, "Invalid Gateway ID or API Secret"),
+        (402, "Insufficient credits"),
+        (404, "Recipient not found"),
+        (413, "Message too large"),
+        (429, "Rate limited"),
+        # Codes without a Threema message of their own
+        (500, "error=500"),
+        (999, "error=999"),
+    ],
+)
+@mock.patch("requests.post")
+def test_plugin_threema_basic_errors(mock_post, status, reason, caplog):
+    """NotifyThreema() explains why a basic message was refused."""
+    mock_post.return_value = mock.Mock(content=b"", status_code=status)
+    obj = Apprise.instantiate("threema://*THEGWID@topsecret/ABCD1234")
+
+    logging.disable(logging.NOTSET)
+    try:
+        assert obj.send(body="body") is False
+
+    finally:
+        logging.disable(logging.CRITICAL)
+
+    assert mock_post.call_count == 1
+    warnings = [
+        r.getMessage() for r in caplog.records if r.levelno == logging.WARNING
+    ]
+    assert len(warnings) == 1
+    assert reason in warnings[0]
+    assert "ABCD1234" in warnings[0]
+    assert "topsecret" not in warnings[0]
+
+
+@mock.patch("requests.post")
+def test_plugin_threema_basic_partial_failure(mock_post):
+    """NotifyThreema() tries every basic recipient when one fails."""
+    good = mock.Mock(content=b"", status_code=requests.codes.ok)
+    bad = mock.Mock(content=b"", status_code=500)
+
+    for responses in (
+        [bad, good],
+        [good, bad],
+        [requests.RequestException(), good],
+    ):
+        mock_post.reset_mock()
+        mock_post.side_effect = responses
+        obj = Apprise.instantiate(
+            "threema://*THEGWID@secret/16134442222/16134443333"
+        )
+        assert obj.send(body="body") is False
+        assert mock_post.call_count == 2
+
+
 def test_plugin_threema_modes():
     """NotifyThreema() mode detection and validation."""
 
     # Default mode is basic
-    obj = NotifyThreema(user=GW_ID, secret=SECRET, targets=[RECIPIENT_ID])
+    obj = NotifyThreema(user="*THEGWID", secret="secret", targets=["ABCD1234"])
     assert obj.mode == ThreemaMode.BASIC
+    assert obj.privkey is None
 
     # Explicit basic mode
     obj = NotifyThreema(
-        user=GW_ID, secret=SECRET, targets=[RECIPIENT_ID], mode="basic"
+        user="*THEGWID", secret="secret", targets=["ABCD1234"], mode="basic"
     )
     assert obj.mode == ThreemaMode.BASIC
 
-    # Invalid mode raises
-    with pytest.raises(TypeError):
-        NotifyThreema(
-            user=GW_ID, secret=SECRET, targets=[RECIPIENT_ID], mode="bad"
-        )
+    # Invalid modes, including one that is not text
+    for mode in ("bad", 5):
+        with pytest.raises(AppriseImproperlyConfigured):
+            NotifyThreema(
+                user="*THEGWID",
+                secret="secret",
+                targets=["ABCD1234"],
+                mode=mode,
+            )
 
 
-def test_plugin_threema_parse_privkey():
-    """NotifyThreema._parse_privkey() handles all input forms."""
-
-    # Valid raw hex
-    assert NotifyThreema._parse_privkey(VALID_PRIVKEY_HEX) == VALID_PRIVKEY_HEX
-
-    # Valid with 'private:' prefix
-    assert (
-        NotifyThreema._parse_privkey(f"private:{VALID_PRIVKEY_HEX}")
-        == VALID_PRIVKEY_HEX
-    )
-
-    # Upper-case hex is normalised to lower-case
-    upper = VALID_PRIVKEY_HEX.upper()
-    assert NotifyThreema._parse_privkey(upper) == VALID_PRIVKEY_HEX
-
-    # Wrong length
-    assert NotifyThreema._parse_privkey("aa" * 31) is None
-    assert NotifyThreema._parse_privkey("aa" * 33) is None
-
-    # Non-hex characters
-    assert NotifyThreema._parse_privkey("g" * 64) is None
-
-    # Not a string
-    assert NotifyThreema._parse_privkey(None) is None
-    assert NotifyThreema._parse_privkey(123) is None
-
-
-@pytest.mark.skipif(not NACL_SUPPORT, reason="PyNaCl not installed")
 def test_plugin_threema_e2e_init():
     """NotifyThreema() E2E mode initialisation."""
 
-    # Auto-detect E2E when privkey supplied
-    obj = NotifyThreema(
-        user=GW_ID,
-        secret=SECRET,
-        targets=[RECIPIENT_ID],
-        privkey=VALID_PRIVKEY,
-    )
-    assert obj.mode == ThreemaMode.E2E
-    assert obj._privkey == VALID_PRIVKEY_HEX
-
-    # Explicit e2e mode
-    obj = NotifyThreema(
-        user=GW_ID,
-        secret=SECRET,
-        targets=[RECIPIENT_ID],
-        mode="e2e",
-        privkey=VALID_PRIVKEY,
-    )
-    assert obj.mode == ThreemaMode.E2E
-
-    # E2E mode without a private key raises
-    with pytest.raises(TypeError):
-        NotifyThreema(
-            user=GW_ID,
-            secret=SECRET,
-            targets=[RECIPIENT_ID],
-            mode="e2e",
+    # E2E is detected when a private key is supplied, or can be asked for
+    for mode in (None, "e2e"):
+        obj = NotifyThreema(
+            user="*THEGWID",
+            secret="secret",
+            targets=["ABCD1234"],
+            mode=mode,
+            privkey=f"private:{PRIVKEY}",
         )
+        assert obj.mode == ThreemaMode.E2E
+        assert obj.privkey == PRIVKEY
 
-    # E2E mode with an invalid private key raises
-    with pytest.raises(TypeError):
-        NotifyThreema(
-            user=GW_ID,
-            secret=SECRET,
-            targets=[RECIPIENT_ID],
-            privkey="not-a-valid-key",
-        )
+    # A missing key, one that is not a key, and one that is not text
+    for privkey in (None, "", "not-a-valid-key", 123):
+        with pytest.raises(AppriseImproperlyConfigured):
+            NotifyThreema(
+                user="*THEGWID",
+                secret="secret",
+                targets=["ABCD1234"],
+                mode="e2e",
+                privkey=privkey,
+            )
 
 
-@pytest.mark.skipif(not NACL_SUPPORT, reason="PyNaCl not installed")
 def test_plugin_threema_e2e_url():
     """NotifyThreema() URL round-trip for E2E mode."""
-
     obj = NotifyThreema(
-        user=GW_ID,
-        secret=SECRET,
-        targets=[RECIPIENT_ID],
-        privkey=VALID_PRIVKEY,
+        user="*THEGWID",
+        secret="secret",
+        targets=["ABCD1234"],
+        privkey=f"private:{PRIVKEY}",
     )
 
-    # url() encodes mode and privkey
+    # url() includes the mode and private key
     url = obj.url()
     assert "mode=e2e" in url
-    assert VALID_PRIVKEY_HEX in url
+    assert f"privkey={PRIVKEY}" in url
 
-    # Privacy URL masks the private key
-    priv_url = obj.url(privacy=True)
-    assert VALID_PRIVKEY_HEX not in priv_url
-    assert "key" in priv_url
-
-    # parse_url round-trip
+    # parse_url() reads them back
     results = NotifyThreema.parse_url(url)
-    assert results is not None
     assert results["mode"] == "e2e"
-    assert VALID_PRIVKEY_HEX in results["privkey"]
+    assert results["privkey"] == PRIVKEY
+    assert results["targets"] == ["ABCD1234"]
 
     obj2 = NotifyThreema(**results)
     assert obj2.mode == ThreemaMode.E2E
-    assert obj2._privkey == VALID_PRIVKEY_HEX
+    assert obj2.privkey == PRIVKEY
+    assert obj2.url() == url
 
 
-@pytest.mark.skipif(not NACL_SUPPORT, reason="PyNaCl not installed")
 def test_plugin_threema_e2e_privkey_privacy_masking():
     """url(privacy=True) masks the private key."""
-
     obj = NotifyThreema(
-        user=GW_ID,
-        secret=SECRET,
-        targets=[RECIPIENT_ID],
-        privkey=VALID_PRIVKEY,
+        user="*THEGWID",
+        secret="topsecret",
+        targets=["ABCD1234"],
+        privkey=f"private:{PRIVKEY}",
     )
 
-    priv_url = obj.url(privacy=True)
-
-    # Full 64-char hex must not appear in the privacy URL
-    assert VALID_PRIVKEY_HEX not in priv_url
-    # The SDK-format "private:<hex>" form must not appear either
-    assert VALID_PRIVKEY not in priv_url
-
-    # pprint Outer mode yields "{first_char}...{last_char}" -- verify
-    # the masked token appears verbatim in the URL.
-    expected_mask = obj.pprint(
-        VALID_PRIVKEY_HEX, privacy=True, quote=False, safe="*"
-    )
-    assert expected_mask in priv_url
+    url = obj.url(privacy=True)
+    assert PRIVKEY not in url
+    assert "private:" not in url
+    assert "topsecret" not in url
+    assert "privkey=****" in url
 
 
-@pytest.mark.skipif(not NACL_SUPPORT, reason="PyNaCl not installed")
+@needs_nacl
 @mock.patch("requests.get")
 @mock.patch("requests.post")
-def test_plugin_threema_e2e_send(mock_post, mock_get):
-    """NotifyThreema() E2E send — success path."""
-
-    # Public-key lookup response
-    pubkey_resp = mock.MagicMock()
-    pubkey_resp.status_code = requests.codes.ok
-    pubkey_resp.text = VALID_PUBKEY_HEX
-    mock_get.return_value = pubkey_resp
-
-    # Send response
-    send_resp = mock.MagicMock()
-    send_resp.status_code = requests.codes.ok
-    mock_post.return_value = send_resp
-
-    obj = NotifyThreema(
-        user=GW_ID,
-        secret=SECRET,
-        targets=[RECIPIENT_ID],
-        privkey=VALID_PRIVKEY,
+def test_plugin_threema_e2e_payload(mock_post, mock_get):
+    """NotifyThreema() sends the nonce and message as hex."""
+    mock_get.return_value = mock.Mock(
+        content=b"", status_code=requests.codes.ok, text=RECIPIENT_PUBKEY
+    )
+    mock_post.return_value = mock.Mock(
+        content=b"", status_code=requests.codes.ok
     )
 
+    obj = Apprise.instantiate(f"threema://*THEGWID@secret/{PRIVKEY}/ABCD1234")
     assert obj.send(body="Hello E2E") is True
+    assert obj.send(body="Hello E2E") is True
+    assert mock_post.call_count == 2
 
-    # One GET (pubkey lookup) + one POST (send_e2e)
-    assert mock_get.call_count == 1
-    assert mock_post.call_count == 1
+    payloads = [c[1]["data"] for c in mock_post.call_args_list]
+    for payload in payloads:
+        assert payload["secret"] == "secret"
 
-    get_url = mock_get.call_args[0][0]
-    assert RECIPIENT_ID in get_url
-    assert "pubkeys" in get_url
+        # The nonce is 24 bytes
+        assert len(bytes.fromhex(payload["nonce"])) == 24
+        assert len(bytes.fromhex(payload["box"])) > 0
 
-    post_url = mock_post.call_args[0][0]
-    assert post_url == THREEMA_E2E_URL
+        # The message itself is not readable
+        assert b"Hello" not in bytes.fromhex(payload["box"])
 
-    payload = mock_post.call_args[1]["params"]
-    assert payload["from"] == GW_ID
-    assert payload["to"] == RECIPIENT_ID
-    assert payload["secret"] == SECRET
-    # nonce: 48 hex chars (24 bytes)
-    assert len(payload["nonce"]) == 48
-    # box: non-empty hex
-    assert len(payload["box"]) > 0
-    assert all(c in "0123456789abcdef" for c in payload["box"])
+    # The same text never looks the same twice
+    assert payloads[0]["nonce"] != payloads[1]["nonce"]
+    assert payloads[0]["box"] != payloads[1]["box"]
 
 
-@pytest.mark.skipif(not NACL_SUPPORT, reason="PyNaCl not installed")
+@needs_nacl
 @mock.patch("requests.get")
 @mock.patch("requests.post")
 def test_plugin_threema_e2e_pubkey_cached(mock_post, mock_get):
-    """NotifyThreema() E2E public key is fetched once and cached."""
-
-    pubkey_resp = mock.MagicMock()
-    pubkey_resp.status_code = requests.codes.ok
-    pubkey_resp.text = VALID_PUBKEY_HEX
-    mock_get.return_value = pubkey_resp
-
-    send_resp = mock.MagicMock()
-    send_resp.status_code = requests.codes.ok
-    mock_post.return_value = send_resp
-
-    obj = NotifyThreema(
-        user=GW_ID,
-        secret=SECRET,
-        targets=[RECIPIENT_ID, "XXXXXXXX"],
-        privkey=VALID_PRIVKEY,
+    """NotifyThreema() only looks up public keys it does not have."""
+    mock_get.return_value = mock.Mock(
+        content=b"", status_code=requests.codes.ok, text=RECIPIENT_PUBKEY
+    )
+    mock_post.return_value = mock.Mock(
+        content=b"", status_code=requests.codes.ok
     )
 
-    # Pre-populate the persistent store for RECIPIENT_ID so its pubkey
-    # lookup is skipped — only XXXXXXXX needs a live GET.
-    obj.store.set(
-        f"pubkey_{RECIPIENT_ID}",
-        bytes.fromhex(VALID_PUBKEY_HEX),
+    obj = Apprise.instantiate(
+        f"threema://*THEGWID@secret/{PRIVKEY}/ABCD1234/XXXXXXXX"
     )
+    obj.store.set("pubkey_ABCD1234", bytes.fromhex(RECIPIENT_PUBKEY))
 
     assert obj.send(body="Cached") is True
-    # Only one GET (for XXXXXXXX); RECIPIENT_ID served from cache
-    assert mock_get.call_count == 1
     assert mock_post.call_count == 2
 
+    # ABCD1234 was served from our store
+    assert mock_get.call_count == 1
+    assert mock_get.call_args[0][0] == THREEMA_PUBKEY_URL.format("XXXXXXXX")
 
-@pytest.mark.skipif(not NACL_SUPPORT, reason="PyNaCl not installed")
+
+@needs_nacl
 @mock.patch("requests.get")
-def test_plugin_threema_e2e_encrypt_failure(mock_get):
-    """NotifyThreema() E2E handles exceptions from _encrypt_message."""
+@mock.patch("requests.post")
+def test_plugin_threema_e2e_encrypt_failure(mock_post, mock_get):
+    """NotifyThreema() sends nothing when encryption fails."""
+    from nacl.exceptions import CryptoError
 
-    pubkey_resp = mock.MagicMock()
-    pubkey_resp.status_code = requests.codes.ok
-    pubkey_resp.text = VALID_PUBKEY_HEX
-    mock_get.return_value = pubkey_resp
-
-    obj = NotifyThreema(
-        user=GW_ID,
-        secret=SECRET,
-        targets=[RECIPIENT_ID],
-        privkey=VALID_PRIVKEY,
+    mock_get.return_value = mock.Mock(
+        content=b"", status_code=requests.codes.ok, text=RECIPIENT_PUBKEY
     )
 
-    with mock.patch.object(
-        obj, "_encrypt_message", side_effect=Exception("boom")
+    obj = Apprise.instantiate(f"threema://*THEGWID@secret/{PRIVKEY}/ABCD1234")
+    with mock.patch(
+        "apprise.plugins.threema._NaclBox", side_effect=CryptoError("boom")
     ):
         assert obj.send(body="test") is False
 
+    assert mock_post.call_count == 0
 
-@pytest.mark.skipif(not NACL_SUPPORT, reason="PyNaCl not installed")
+
+@needs_nacl
 @mock.patch("requests.get")
-def test_plugin_threema_e2e_pubkey_fetch_error(mock_get):
-    """NotifyThreema() E2E aborts gracefully when pubkey fetch fails."""
-
-    obj = NotifyThreema(
-        user=GW_ID,
-        secret=SECRET,
-        targets=[RECIPIENT_ID],
-        privkey=VALID_PRIVKEY,
+@mock.patch("requests.post")
+def test_plugin_threema_e2e_pubkey_fetch_error(mock_post, mock_get):
+    """NotifyThreema() recovers once a public key can be fetched."""
+    mock_post.return_value = mock.Mock(
+        content=b"", status_code=requests.codes.ok
     )
+    obj = Apprise.instantiate(f"threema://*THEGWID@secret/{PRIVKEY}/ABCD1234")
 
-    # HTTP error from pubkey endpoint
-    err_resp = mock.MagicMock()
-    err_resp.status_code = requests.codes.not_found
-    mock_get.return_value = err_resp
-    assert obj.send(body="test") is False
+    # An HTTP error, a connection error, and two keys that are not valid
+    mock_get.side_effect = [
+        mock.Mock(content=b"", status_code=requests.codes.not_found, text=""),
+        requests.RequestException("conn error"),
+        mock.Mock(content=b"", status_code=requests.codes.ok, text="abcd"),
+        mock.Mock(content=b"", status_code=requests.codes.ok, text="z" * 64),
+    ]
+    for attempt in range(1, 5):
+        assert obj.send(body="test") is False
+        assert mock_get.call_count == attempt
 
-    # Connection error from pubkey endpoint
-    mock_get.side_effect = requests.RequestException("conn error")
-    assert obj.send(body="test") is False
+    assert mock_post.call_count == 0
 
-    # Invalid pubkey length
+    # None of the failures above were remembered
     mock_get.side_effect = None
-    bad_len_resp = mock.MagicMock()
-    bad_len_resp.status_code = requests.codes.ok
-    bad_len_resp.text = "abcd"  # too short
-    mock_get.return_value = bad_len_resp
-    assert obj.send(body="test") is False
-
-    # Non-hex pubkey
-    bad_hex_resp = mock.MagicMock()
-    bad_hex_resp.status_code = requests.codes.ok
-    bad_hex_resp.text = "z" * 64  # valid length, non-hex
-    mock_get.return_value = bad_hex_resp
-    assert obj.send(body="test") is False
+    mock_get.return_value = mock.Mock(
+        content=b"", status_code=requests.codes.ok, text=RECIPIENT_PUBKEY
+    )
+    assert obj.send(body="test") is True
+    assert decrypt(mock_post.call_args[1]["data"]) == "test"
 
 
-@pytest.mark.skipif(not NACL_SUPPORT, reason="PyNaCl not installed")
+@needs_nacl
 @mock.patch("requests.get")
 @mock.patch("requests.post")
 def test_plugin_threema_e2e_send_http_error(mock_post, mock_get):
-    """NotifyThreema() E2E handles HTTP errors from /send_e2e."""
-
-    pubkey_resp = mock.MagicMock()
-    pubkey_resp.status_code = requests.codes.ok
-    pubkey_resp.text = VALID_PUBKEY_HEX
-    mock_get.return_value = pubkey_resp
-
-    obj = NotifyThreema(
-        user=GW_ID,
-        secret=SECRET,
-        targets=[RECIPIENT_ID],
-        privkey=VALID_PRIVKEY,
+    """NotifyThreema() E2E handles errors from /send_e2e."""
+    mock_get.return_value = mock.Mock(
+        content=b"", status_code=requests.codes.ok, text=RECIPIENT_PUBKEY
     )
+    obj = Apprise.instantiate(f"threema://*THEGWID@secret/{PRIVKEY}/ABCD1234")
 
-    # HTTP 500
-    err_resp = mock.MagicMock()
-    err_resp.status_code = requests.codes.internal_server_error
-    err_resp.content = b""
-    mock_post.return_value = err_resp
-    assert obj.send(body="test") is False
+    # Two HTTP errors, and a connection error
+    mock_post.side_effect = [
+        mock.Mock(content=b"", status_code=500),
+        mock.Mock(content=b"", status_code=999),
+        requests.RequestException("conn"),
+    ]
+    for attempt in range(1, 4):
+        assert obj.send(body="test") is False
+        assert mock_post.call_count == attempt
 
-    # HTTP 999 — pubkey already in store; no new GET needed
-    err_resp.status_code = 999
-    assert obj.send(body="test") is False
-
-    # RequestException from /send_e2e — pubkey already in store
-    mock_post.side_effect = requests.RequestException("conn")
-    assert obj.send(body="test") is False
+    # The public key was kept through all of them
+    assert mock_get.call_count == 1
 
 
-@pytest.mark.skipif(not NACL_SUPPORT, reason="PyNaCl not installed")
+@needs_nacl
 @mock.patch("requests.get")
 @mock.patch("requests.post")
 def test_plugin_threema_e2e_partial_failure(mock_post, mock_get):
     """NotifyThreema() E2E returns False when any target fails."""
-
-    pubkey_resp = mock.MagicMock()
-    pubkey_resp.status_code = requests.codes.ok
-    pubkey_resp.text = VALID_PUBKEY_HEX
-    mock_get.return_value = pubkey_resp
-
-    ok_resp = mock.MagicMock()
-    ok_resp.status_code = requests.codes.ok
-    err_resp = mock.MagicMock()
-    err_resp.status_code = requests.codes.internal_server_error
-    err_resp.content = b""
-
-    # First target succeeds, second fails
-    mock_post.side_effect = [ok_resp, err_resp]
-
-    obj = NotifyThreema(
-        user=GW_ID,
-        secret=SECRET,
-        targets=[RECIPIENT_ID, "XXXXXXXX"],
-        privkey=VALID_PRIVKEY,
+    mock_get.return_value = mock.Mock(
+        content=b"", status_code=requests.codes.ok, text=RECIPIENT_PUBKEY
     )
+    good = mock.Mock(content=b"", status_code=requests.codes.ok)
+    bad = mock.Mock(content=b"", status_code=500)
 
-    assert obj.send(body="test") is False
-    assert mock_post.call_count == 2
+    for responses in ([good, bad], [bad, good]):
+        mock_post.reset_mock()
+        mock_post.side_effect = responses
+        obj = Apprise.instantiate(
+            f"threema://*THEGWID@secret/{PRIVKEY}/ABCD1234/XXXXXXXX"
+        )
+        assert obj.send(body="test") is False
+        assert mock_post.call_count == 2
 
 
-@pytest.mark.skipif(not NACL_SUPPORT, reason="PyNaCl not installed")
+@needs_nacl
 @mock.patch("requests.get")
-def test_plugin_threema_e2e_skip_non_id_targets(mock_get):
-    """NotifyThreema() E2E skips phone/email targets with a warning."""
+@mock.patch("requests.post")
+def test_plugin_threema_e2e_skip_non_id_targets(mock_post, mock_get):
+    """NotifyThreema() E2E has nobody to send to without a Threema ID."""
+    for targets in ([], ["16134442222"], ["user@example.com"]):
+        obj = NotifyThreema(
+            user="*THEGWID",
+            secret="secret",
+            targets=targets,
+            privkey=PRIVKEY,
+        )
+        assert obj.targets == []
+        assert obj.invalid_targets == targets
+        assert obj.send(body="test") is False
 
-    obj = NotifyThreema(
-        user=GW_ID,
-        secret=SECRET,
-        targets=["16134442222"],  # phone number
-        privkey=VALID_PRIVKEY,
-    )
-    # All targets are phones — nothing to send
-    assert obj.send(body="test") is False
-    # No pubkey lookups attempted
+    # Nothing was looked up or sent
     assert mock_get.call_count == 0
+    assert mock_post.call_count == 0
 
 
-@pytest.mark.skipif(not NACL_SUPPORT, reason="PyNaCl not installed")
+@needs_nacl
 @mock.patch("requests.get")
 @mock.patch("requests.post")
 def test_plugin_threema_e2e_mixed_targets(mock_post, mock_get):
-    """NotifyThreema() E2E sends to ID targets and skips phone/email."""
-
-    pubkey_resp = mock.MagicMock()
-    pubkey_resp.status_code = requests.codes.ok
-    pubkey_resp.text = VALID_PUBKEY_HEX
-    mock_get.return_value = pubkey_resp
-
-    send_resp = mock.MagicMock()
-    send_resp.status_code = requests.codes.ok
-    mock_post.return_value = send_resp
-
-    obj = NotifyThreema(
-        user=GW_ID,
-        secret=SECRET,
-        targets=["16134442222", RECIPIENT_ID],  # phone + ID
-        privkey=VALID_PRIVKEY,
+    """NotifyThreema() E2E sends to Threema IDs and skips phone numbers."""
+    mock_get.return_value = mock.Mock(
+        content=b"", status_code=requests.codes.ok, text=RECIPIENT_PUBKEY
+    )
+    mock_post.return_value = mock.Mock(
+        content=b"", status_code=requests.codes.ok
     )
 
+    obj = NotifyThreema(
+        user="*THEGWID",
+        secret="secret",
+        targets=["16134442222", "ABCD1234"],
+        privkey=PRIVKEY,
+    )
     assert obj.send(body="test") is True
-    # Only the Threema ID target should be sent
     assert mock_post.call_count == 1
-
-
-@pytest.mark.skipif(not NACL_SUPPORT, reason="PyNaCl not installed")
-def test_plugin_threema_e2e_no_targets():
-    """NotifyThreema() E2E returns False when there are no ID targets."""
-
-    obj = NotifyThreema(
-        user=GW_ID,
-        secret=SECRET,
-        targets=[],  # no targets at all
-        privkey=VALID_PRIVKEY,
-    )
-    assert obj.send(body="test") is False
+    assert mock_post.call_args[1]["data"]["to"] == "ABCD1234"
 
 
 @pytest.mark.skipif(NACL_SUPPORT, reason="PyNaCl IS installed")
 def test_plugin_threema_e2e_no_nacl():
     """NotifyThreema() loads but send() returns False without PyNaCl."""
-
-    # Plugin should load without error even when PyNaCl is missing
     obj = NotifyThreema(
-        user=GW_ID,
-        secret=SECRET,
-        targets=[RECIPIENT_ID],
-        privkey=VALID_PRIVKEY,
+        user="*THEGWID",
+        secret="secret",
+        targets=["ABCD1234"],
+        privkey=PRIVKEY,
     )
     assert obj.mode == ThreemaMode.E2E
-
-    # send() must fail gracefully with a warning, not raise
     assert obj.send(body="test") is False
 
 
-@pytest.mark.skipif(not NACL_SUPPORT, reason="PyNaCl not installed")
-def test_plugin_threema_e2e_encrypt_message():
-    """NotifyThreema._encrypt_message() returns valid nonce+ciphertext."""
-    from nacl.public import PrivateKey
-
+@needs_nacl
+@mock.patch("requests.get")
+def test_plugin_threema_e2e_encrypt_message(mock_get):
+    """encrypt_message() returns fields the recipient can decrypt."""
+    mock_get.return_value = mock.Mock(
+        content=b"", status_code=requests.codes.ok, text=RECIPIENT_PUBKEY
+    )
     obj = NotifyThreema(
-        user=GW_ID,
-        secret=SECRET,
-        targets=[RECIPIENT_ID],
-        privkey=VALID_PRIVKEY,
+        user="*THEGWID",
+        secret="secret",
+        targets=["ABCD1234"],
+        privkey=PRIVKEY,
     )
 
-    recipient_key = PrivateKey.generate()
-    pubkey_bytes = bytes(recipient_key.public_key)
+    # The shortest and longest padding that can be picked
+    for pick in (0, 254):
+        with mock.patch("secrets.randbelow", return_value=pick):
+            fields = obj.encrypt_message("hello", "ABCD1234")
 
-    sender_key = PrivateKey(bytes.fromhex(VALID_PRIVKEY_HEX))
-
-    nonce, ciphertext = obj._encrypt_message("hello", sender_key, pubkey_bytes)
-
-    assert len(nonce) == 24
-    assert len(ciphertext) > 0
-
-    # Verify ciphertext can be decrypted by the recipient
-    from nacl.public import Box
-
-    box = Box(recipient_key, sender_key.public_key)
-    plaintext = box.decrypt(ciphertext, nonce)
-    # First byte is the type byte (0x01)
-    assert plaintext[0:1] == b"\x01"
-    # Remaining bytes (before padding) contain the message
-    assert b"hello" in plaintext
+        assert set(fields) == {"nonce", "box"}
+        assert decrypt(fields) == "hello"
 
 
-@pytest.mark.skipif(not NACL_SUPPORT, reason="PyNaCl not installed")
 def test_plugin_threema_url_identifier():
-    """NotifyThreema.url_identifier uniquely identifies the plugin instance."""
+    """url_identifier tells two Threema connections apart."""
 
-    obj = NotifyThreema(
-        user=GW_ID,
-        secret=SECRET,
-        targets=[RECIPIENT_ID],
-    )
-    ident = obj.url_identifier
-    assert ident == ("threema", GW_ID, SECRET)
+    def identifier(**kwargs):
+        return NotifyThreema(
+            **{"user": "*THEGWID", "secret": "secret", **kwargs}
+        ).url_identifier
 
-    obj_e2e = NotifyThreema(
-        user=GW_ID,
-        secret=SECRET,
-        targets=[RECIPIENT_ID],
-        privkey=VALID_PRIVKEY,
-    )
-    # url_identifier is the same regardless of mode
-    assert obj_e2e.url_identifier == ident
+    basic = identifier()
+    e2e = identifier(privkey=PRIVKEY)
+    assert basic == ("threema", "basic", "*THEGWID", "secret", None)
+    assert e2e == ("threema", "e2e", "*THEGWID", "secret", PRIVKEY)
+
+    # Recipients are not part of it
+    assert identifier(targets=["ABCD1234"]) == basic
+
+    # Another key is another connection
+    assert identifier(privkey=RECIPIENT_PRIVKEY) != e2e
 
 
 def test_plugin_threema_parse_url_e2e():
-    """NotifyThreema.parse_url() round-trips E2E parameters."""
-
-    url = (
-        f"threema://{GW_ID}@{SECRET}/{RECIPIENT_ID}"
-        f"?mode=e2e&privkey=private:{VALID_PRIVKEY_HEX}"
+    """NotifyThreema.parse_url() reads the E2E parameters."""
+    results = NotifyThreema.parse_url(
+        "threema://*THEGWID@secret/ABCD1234"
+        f"?mode=e2e&privkey=private:{PRIVKEY}"
     )
-    results = NotifyThreema.parse_url(url)
-    assert results is not None
     assert results["mode"] == "e2e"
-    assert VALID_PRIVKEY_HEX in results["privkey"]
-    assert RECIPIENT_ID in results["targets"]
+    assert results["privkey"] == f"private:{PRIVKEY}"
+    assert results["targets"] == ["ABCD1234"]
 
 
 def test_plugin_threema_parse_url_no_privkey():
-    """NotifyThreema.parse_url() without privkey returns no privkey key."""
-
-    url = f"threema://{GW_ID}@{SECRET}/{RECIPIENT_ID}"
-    results = NotifyThreema.parse_url(url)
-    assert results is not None
-    assert "privkey" not in results or not results.get("privkey")
+    """NotifyThreema.parse_url() finds no private key in a basic URL."""
+    results = NotifyThreema.parse_url("threema://*THEGWID@secret/ABCD1234")
+    assert results["targets"] == ["ABCD1234"]
+    assert not results.get("privkey")
+    assert not results.get("mode")
 
 
 def test_plugin_threema_len():
     """NotifyThreema.__len__() returns at least 1."""
-
-    obj = NotifyThreema(user=GW_ID, secret=SECRET, targets=[])
+    obj = NotifyThreema(user="*THEGWID", secret="secret", targets=[])
     assert len(obj) == 1
 
-    obj2 = NotifyThreema(
-        user=GW_ID, secret=SECRET, targets=["16134442222", "16134443333"]
+    obj = NotifyThreema(
+        user="*THEGWID",
+        secret="secret",
+        targets=["16134442222", "16134443333"],
     )
-    assert len(obj2) == 2
+    assert len(obj) == 2
 
 
-@pytest.mark.skipif(not NACL_SUPPORT, reason="PyNaCl not installed")
-def test_plugin_threema_pubkey_url_format():
-    """THREEMA_PUBKEY_URL contains the expected base URL."""
-    url = THREEMA_PUBKEY_URL.format(RECIPIENT_ID)
-    assert "msgapi.threema.ch" in url
-    assert "pubkeys" in url
-    assert RECIPIENT_ID in url
-
-
-@pytest.mark.skipif(not NACL_SUPPORT, reason="PyNaCl not installed")
-def test_plugin_threema_e2e_url_constant():
-    """THREEMA_E2E_URL points at the correct endpoint."""
-    assert "msgapi.threema.ch" in THREEMA_E2E_URL
-    assert "send_e2e" in THREEMA_E2E_URL
-
-
-def test_plugin_threema_recipient_types():
-    """ThreemaRecipientTypes constants have expected values."""
+def test_plugin_threema_constants():
+    """The Threema addresses and recipient fields are as documented."""
+    assert THREEMA_E2E_URL == "https://msgapi.threema.ch/send_e2e"
+    assert (
+        THREEMA_PUBKEY_URL.format("ABCD1234")
+        == "https://msgapi.threema.ch/pubkeys/ABCD1234"
+    )
     assert ThreemaRecipientTypes.THREEMA_ID == "to"
     assert ThreemaRecipientTypes.PHONE == "phone"
     assert ThreemaRecipientTypes.EMAIL == "email"
+
+
+def test_plugin_threema_runtime_deps():
+    """NotifyThreema() lists its optional library."""
+    assert NotifyThreema.runtime_deps() == ("nacl",)
