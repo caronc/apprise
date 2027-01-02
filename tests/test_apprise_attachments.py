@@ -287,6 +287,23 @@ def test_apprise_attachment():
     assert aa.size() == 0
 
 
+def test_apprise_attachment_add_manager():
+    """Append a group of attachments without wrapping it in a list."""
+    first = AttachMemory(content=b"one")
+    second = AttachMemory(content=b"two")
+    third = AttachMemory(content=b"three")
+    group = AppriseAttachment([second, third])
+    attachments = AppriseAttachment(first)
+
+    assert attachments.add(group)
+    assert list(group) == [second, third]
+    assert list(attachments) == [first, second, third]
+
+    copy = AppriseAttachment(group)
+    group.clear()
+    assert list(copy) == [second, third]
+
+
 @mock.patch("requests.request")
 def test_apprise_attachment_truncate(mock_request):
     """

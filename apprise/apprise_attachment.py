@@ -53,6 +53,7 @@ class AppriseAttachment:
             Union[
                 str,
                 AttachBase,
+                "AppriseAttachment",
                 Sequence[Union[str, AttachBase, "AppriseAttachment"]],
                 AbstractSet[Union[str, AttachBase, "AppriseAttachment"]],
             ]
@@ -151,6 +152,9 @@ class AppriseAttachment:
     ) -> bool:
         """Adds one or more attachments into our list.
 
+        Passing another AppriseAttachment appends its entries in order,
+        just as when it is supplied inside a list.
+
         By default we cache our responses so that subsiquent calls does not
         cause the content to be retrieved again.  For local file references
         this makes no difference at all.  But for remote content, this does
@@ -185,7 +189,7 @@ class AppriseAttachment:
             asset.secure_logging if isinstance(asset, AppriseAsset) else True
         )
 
-        if isinstance(attachments, (AttachBase, str)):
+        if isinstance(attachments, (AttachBase, AppriseAttachment, str)):
             # store our instance
             attachments = (attachments,)
 
