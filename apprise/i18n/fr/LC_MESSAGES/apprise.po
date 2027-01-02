@@ -2730,3 +2730,15 @@ msgstr "Pseudonyme MUC"
 #: apprise/plugins/xmpp/base.py:176
 msgid "SCRAM-PLUS Channel Binding"
 msgstr "Liaison de canal SCRAM-PLUS"
+
+#: apprise/plugins/alerter.py:60
+msgid "Requires macOS and the alerter command-line tool."
+msgstr "Nécessite macOS et l’outil en ligne de commande alerter."
+
+#: apprise/plugins/alerter.py:66
+msgid "Display Time (seconds)"
+msgstr "Durée d’affichage (secondes)"
+
+#: apprise/plugins/alerter.py:75
+msgid "Close Button Label"
+msgstr "Libellé du bouton de fermeture"

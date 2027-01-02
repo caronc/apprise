@@ -2729,3 +2729,15 @@ msgstr "MUC 昵称"
 #: apprise/plugins/xmpp/base.py:176
 msgid "SCRAM-PLUS Channel Binding"
 msgstr "SCRAM-PLUS 通道绑定"
+
+#: apprise/plugins/alerter.py:60
+msgid "Requires macOS and the alerter command-line tool."
+msgstr "需要 macOS 和 alerter 命令行工具。"
+
+#: apprise/plugins/alerter.py:66
+msgid "Display Time (seconds)"
+msgstr "显示时长（秒）"
+
+#: apprise/plugins/alerter.py:75
+msgid "Close Button Label"
+msgstr "关闭按钮标签"

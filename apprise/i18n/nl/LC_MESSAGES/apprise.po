@@ -2729,3 +2729,15 @@ msgstr "MUC-bijnaam"
 #: apprise/plugins/xmpp/base.py:176
 msgid "SCRAM-PLUS Channel Binding"
 msgstr "SCRAM-PLUS-kanaalbinding"
+
+#: apprise/plugins/alerter.py:60
+msgid "Requires macOS and the alerter command-line tool."
+msgstr "Vereist macOS en het opdrachtregelprogramma alerter."
+
+#: apprise/plugins/alerter.py:66
+msgid "Display Time (seconds)"
+msgstr "Weergaveduur (seconden)"
+
+#: apprise/plugins/alerter.py:75
+msgid "Close Button Label"
+msgstr "Label van de sluitknop"

@@ -2730,3 +2730,15 @@ msgstr "MUC 별명"
 #: apprise/plugins/xmpp/base.py:176
 msgid "SCRAM-PLUS Channel Binding"
 msgstr "SCRAM-PLUS 채널 바인딩"
+
+#: apprise/plugins/alerter.py:60
+msgid "Requires macOS and the alerter command-line tool."
+msgstr "macOS와 alerter 명령줄 도구가 필요합니다."
+
+#: apprise/plugins/alerter.py:66
+msgid "Display Time (seconds)"
+msgstr "표시 시간(초)"
+
+#: apprise/plugins/alerter.py:75
+msgid "Close Button Label"
+msgstr "닫기 버튼 레이블"

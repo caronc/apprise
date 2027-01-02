@@ -2731,3 +2731,15 @@ msgstr "MUC عرفیت"
 #: apprise/plugins/xmpp/base.py:176
 msgid "SCRAM-PLUS Channel Binding"
 msgstr "SCRAM-PLUS چینل بائنڈنگ"
+
+#: apprise/plugins/alerter.py:60
+msgid "Requires macOS and the alerter command-line tool."
+msgstr "macOS اور alerter کمانڈ لائن ٹول درکار ہیں۔"
+
+#: apprise/plugins/alerter.py:66
+msgid "Display Time (seconds)"
+msgstr "نمائش کا دورانیہ (سیکنڈ)"
+
+#: apprise/plugins/alerter.py:75
+msgid "Close Button Label"
+msgstr "بند کرنے کے بٹن کا لیبل"
