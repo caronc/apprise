@@ -212,8 +212,8 @@ class NotifyNtfy(NotifyBase):
         "{schema}://{user}@{host}:{port}/{targets}",
         "{schema}://{user}:{password}@{host}/{targets}",
         "{schema}://{user}:{password}@{host}:{port}/{targets}",
-        "{schema}://{token}@{host}/{targets}",
-        "{schema}://{token}@{host}:{port}/{targets}",
+        "{schema}://{token}@{host}/{targets}?auth=token",
+        "{schema}://{token}@{host}:{port}/{targets}?auth=token",
     )
 
     # Define our template tokens

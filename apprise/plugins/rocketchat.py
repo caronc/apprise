@@ -148,6 +148,7 @@ class NotifyRocketChat(NotifyBase):
             "webhook": {
                 "name": _("Webhook"),
                 "type": "string",
+                "private": True,
             },
             "target_channel": {
                 "name": _("Target Channel"),

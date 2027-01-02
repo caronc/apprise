@@ -524,3 +524,12 @@ def test_plugin_rocket_chat_retry(mock_post, mock_sleep):
     assert _sent().count("@alice") == 1
     assert _sent().count("roomid") == 1
     assert _sent().count("#ops") == 3
+
+
+def test_plugin_rocket_chat_webhook_is_private():
+    """A webhook is a secret, so it is marked and hidden like one."""
+    assert NotifyRocketChat.template_tokens["webhook"]["private"] is True
+
+    obj = apprise.Apprise.instantiate("rockets://web/token@localhost/#ops")
+    assert "web%2Ftoken@" in obj.url()
+    assert "token@" not in obj.url(privacy=True)
