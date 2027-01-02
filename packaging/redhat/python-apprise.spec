@@ -94,7 +94,7 @@ notification services. It supports sending alerts to platforms such as: \
 `Microsoft Teams`, `Misskey`, `Mobile Message`, \
 `MQTT`, `MSG91`, `MyAndroid`, `Nexmo`, `Nextcloud`, \
 `NextcloudTalk`, `NextMsg`, `Nostr`, `Notica`, `Notifiarr`, `Notifico`, \
-`Notifly`, `Notify!`, `Notifyre`, `Nowlark`, \
+`Notifly`, `Notify!`, `NotifyMe`, `Notifyre`, `Nowlark`, \
 `ntfy`, `Octopush`, `Office365`, `OneBot`, `OneSignal`, \
 `Opsgenie`, `OpsiMate`, `Opush`, `PagerDuty`, \
 `PagerTree`, `ParsePlatform`, `pingaling`, `Pinglet`, `Pingram`, \

@@ -2729,3 +2729,59 @@ msgstr "Biệt danh MUC"
 #: apprise/plugins/xmpp/base.py:176
 msgid "SCRAM-PLUS Channel Binding"
 msgstr "Liên kết kênh SCRAM-PLUS"
+
+#: apprise/plugins/notifyme.py
+msgid "Server URL"
+msgstr "URL máy chủ"
+
+#: apprise/plugins/notifyme.py
+msgid "Subgroup"
+msgstr "Nhóm phụ"
+
+#: apprise/plugins/notifyme.py
+msgid "Big Text"
+msgstr "Văn bản lớn"
+
+#: apprise/plugins/notifyme.py
+msgid "Small Icon"
+msgstr "Biểu tượng nhỏ"
+
+#: apprise/plugins/notifyme.py
+msgid "Large Icon"
+msgstr "Biểu tượng lớn"
+
+#: apprise/plugins/notifyme.py
+msgid "Small To Large"
+msgstr "Biểu tượng nhỏ trên biểu tượng lớn"
+
+#: apprise/plugins/notifyme.py
+msgid "Encrypt Title and Body"
+msgstr "Mã hóa tiêu đề và nội dung"
+
+#: apprise/plugins/notifyme.py
+msgid "Initialization Vector"
+msgstr "Vectơ khởi tạo"
+
+#: apprise/plugins/notifyme.py
+msgid "Invisible"
+msgstr "Ẩn"
+
+#: apprise/plugins/notifyme.py
+msgid "Action Type"
+msgstr "Loại hành động"
+
+#: apprise/plugins/notifyme.py
+msgid "Record"
+msgstr "Ghi nhận"
+
+#: apprise/plugins/notifyme.py
+msgid "Markdown Detail"
+msgstr "Chi tiết Markdown"
+
+#: apprise/plugins/notifyme.py
+msgid "Urgent"
+msgstr "Khẩn cấp"
+
+#: apprise/plugins/notifyme.py
+msgid "Buttons (JSON)"
+msgstr "Nút (JSON)"

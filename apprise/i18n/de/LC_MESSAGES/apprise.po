@@ -2730,3 +2730,59 @@ msgstr "MUC-Spitzname"
 #: apprise/plugins/xmpp/base.py:176
 msgid "SCRAM-PLUS Channel Binding"
 msgstr "SCRAM-PLUS-Kanalbindung"
+
+#: apprise/plugins/notifyme.py
+msgid "Server URL"
+msgstr "Server-URL"
+
+#: apprise/plugins/notifyme.py
+msgid "Subgroup"
+msgstr "Untergruppe"
+
+#: apprise/plugins/notifyme.py
+msgid "Big Text"
+msgstr "Großer Text"
+
+#: apprise/plugins/notifyme.py
+msgid "Small Icon"
+msgstr "Kleines Symbol"
+
+#: apprise/plugins/notifyme.py
+msgid "Large Icon"
+msgstr "Großes Symbol"
+
+#: apprise/plugins/notifyme.py
+msgid "Small To Large"
+msgstr "Kleines Symbol im großen Symbol"
+
+#: apprise/plugins/notifyme.py
+msgid "Encrypt Title and Body"
+msgstr "Titel und Text verschlüsseln"
+
+#: apprise/plugins/notifyme.py
+msgid "Initialization Vector"
+msgstr "Initialisierungsvektor"
+
+#: apprise/plugins/notifyme.py
+msgid "Invisible"
+msgstr "Unsichtbar"
+
+#: apprise/plugins/notifyme.py
+msgid "Action Type"
+msgstr "Aktionstyp"
+
+#: apprise/plugins/notifyme.py
+msgid "Record"
+msgstr "Aufzeichnung"
+
+#: apprise/plugins/notifyme.py
+msgid "Markdown Detail"
+msgstr "Markdown-Details"
+
+#: apprise/plugins/notifyme.py
+msgid "Urgent"
+msgstr "Dringend"
+
+#: apprise/plugins/notifyme.py
+msgid "Buttons (JSON)"
+msgstr "Schaltflächen (JSON)"

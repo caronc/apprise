@@ -2730,3 +2730,59 @@ msgstr "MUC 별명"
 #: apprise/plugins/xmpp/base.py:176
 msgid "SCRAM-PLUS Channel Binding"
 msgstr "SCRAM-PLUS 채널 바인딩"
+
+#: apprise/plugins/notifyme.py
+msgid "Server URL"
+msgstr "서버 URL"
+
+#: apprise/plugins/notifyme.py
+msgid "Subgroup"
+msgstr "하위 그룹"
+
+#: apprise/plugins/notifyme.py
+msgid "Big Text"
+msgstr "큰 텍스트"
+
+#: apprise/plugins/notifyme.py
+msgid "Small Icon"
+msgstr "작은 아이콘"
+
+#: apprise/plugins/notifyme.py
+msgid "Large Icon"
+msgstr "큰 아이콘"
+
+#: apprise/plugins/notifyme.py
+msgid "Small To Large"
+msgstr "큰 아이콘에 작은 아이콘 표시"
+
+#: apprise/plugins/notifyme.py
+msgid "Encrypt Title and Body"
+msgstr "제목 및 본문 암호화"
+
+#: apprise/plugins/notifyme.py
+msgid "Initialization Vector"
+msgstr "초기화 벡터"
+
+#: apprise/plugins/notifyme.py
+msgid "Invisible"
+msgstr "보이지 않음"
+
+#: apprise/plugins/notifyme.py
+msgid "Action Type"
+msgstr "작업 유형"
+
+#: apprise/plugins/notifyme.py
+msgid "Record"
+msgstr "기록"
+
+#: apprise/plugins/notifyme.py
+msgid "Markdown Detail"
+msgstr "Markdown 상세"
+
+#: apprise/plugins/notifyme.py
+msgid "Urgent"
+msgstr "긴급"
+
+#: apprise/plugins/notifyme.py
+msgid "Buttons (JSON)"
+msgstr "버튼 (JSON)"

@@ -2730,3 +2730,59 @@ msgstr "MUC takma adı"
 #: apprise/plugins/xmpp/base.py:176
 msgid "SCRAM-PLUS Channel Binding"
 msgstr "SCRAM-PLUS kanal bağlama"
+
+#: apprise/plugins/notifyme.py
+msgid "Server URL"
+msgstr "Sunucu URL'si"
+
+#: apprise/plugins/notifyme.py
+msgid "Subgroup"
+msgstr "Alt grup"
+
+#: apprise/plugins/notifyme.py
+msgid "Big Text"
+msgstr "Büyük metin"
+
+#: apprise/plugins/notifyme.py
+msgid "Small Icon"
+msgstr "Küçük simge"
+
+#: apprise/plugins/notifyme.py
+msgid "Large Icon"
+msgstr "Büyük simge"
+
+#: apprise/plugins/notifyme.py
+msgid "Small To Large"
+msgstr "Büyük simgede küçük simge"
+
+#: apprise/plugins/notifyme.py
+msgid "Encrypt Title and Body"
+msgstr "Başlığı ve içeriği şifrele"
+
+#: apprise/plugins/notifyme.py
+msgid "Initialization Vector"
+msgstr "Başlatma vektörü"
+
+#: apprise/plugins/notifyme.py
+msgid "Invisible"
+msgstr "Görünmez"
+
+#: apprise/plugins/notifyme.py
+msgid "Action Type"
+msgstr "Eylem türü"
+
+#: apprise/plugins/notifyme.py
+msgid "Record"
+msgstr "Kayıt"
+
+#: apprise/plugins/notifyme.py
+msgid "Markdown Detail"
+msgstr "Markdown ayrıntıları"
+
+#: apprise/plugins/notifyme.py
+msgid "Urgent"
+msgstr "Acil"
+
+#: apprise/plugins/notifyme.py
+msgid "Buttons (JSON)"
+msgstr "Düğmeler (JSON)"

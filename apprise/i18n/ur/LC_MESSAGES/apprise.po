@@ -2731,3 +2731,59 @@ msgstr "MUC عرفیت"
 #: apprise/plugins/xmpp/base.py:176
 msgid "SCRAM-PLUS Channel Binding"
 msgstr "SCRAM-PLUS چینل بائنڈنگ"
+
+#: apprise/plugins/notifyme.py
+msgid "Server URL"
+msgstr "سرور URL"
+
+#: apprise/plugins/notifyme.py
+msgid "Subgroup"
+msgstr "ذیلی گروپ"
+
+#: apprise/plugins/notifyme.py
+msgid "Big Text"
+msgstr "بڑا متن"
+
+#: apprise/plugins/notifyme.py
+msgid "Small Icon"
+msgstr "چھوٹا آئیکن"
+
+#: apprise/plugins/notifyme.py
+msgid "Large Icon"
+msgstr "بڑا آئیکن"
+
+#: apprise/plugins/notifyme.py
+msgid "Small To Large"
+msgstr "بڑے آئیکن میں چھوٹا آئیکن"
+
+#: apprise/plugins/notifyme.py
+msgid "Encrypt Title and Body"
+msgstr "عنوان اور مواد خفیہ کریں"
+
+#: apprise/plugins/notifyme.py
+msgid "Initialization Vector"
+msgstr "ابتدائی ویکٹر"
+
+#: apprise/plugins/notifyme.py
+msgid "Invisible"
+msgstr "پوشیدہ"
+
+#: apprise/plugins/notifyme.py
+msgid "Action Type"
+msgstr "کارروائی کی قسم"
+
+#: apprise/plugins/notifyme.py
+msgid "Record"
+msgstr "ریکارڈ"
+
+#: apprise/plugins/notifyme.py
+msgid "Markdown Detail"
+msgstr "Markdown تفصیلات"
+
+#: apprise/plugins/notifyme.py
+msgid "Urgent"
+msgstr "فوری"
+
+#: apprise/plugins/notifyme.py
+msgid "Buttons (JSON)"
+msgstr "بٹن (JSON)"
