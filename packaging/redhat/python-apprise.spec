@@ -94,7 +94,8 @@ notification services. It supports sending alerts to platforms such as: \
 `PagerTree`, `ParsePlatform`, `pingaling`, `Pinglet`, `Pingram`, \
 `Plivo`, `Prowl`, \
 `Postmark`, `Pushalot`, `PushBullet`, \
-`Pushjet`, `PushMe`, `Pushover`, `Pushplus`, `PushSafer`, `PushWard`, \
+`Pushjet`, `Pushmark`, `PushMe`, `Pushover`, `Pushplus`, `PushSafer`, \
+`PushWard`, \
 `Pushy`, `PushDeer`, \
 `QQ Push`, `Revolt`, `Reddit`, `Resend`, `RingCentral`, `Rocket.Chat`, \
 `RSyslog`, `SelfPing`, `SendGrid`, \
