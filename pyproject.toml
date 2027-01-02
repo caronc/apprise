@@ -284,6 +284,7 @@ keywords = [
     "Whapi.Cloud",
     "WhatsApp",
     "Windows",
+    "Windows Toast",
     "WirePusher",
     "Workflows",
     "WPUSH",
@@ -348,6 +349,10 @@ all-plugins = [
 
     # For xmpp:// support (slixmpp 1.16.0+ needs Python 3.11 or newer)
     "slixmpp >= 1.16.0; python_version >= '3.11'",
+]
+wintoast = [
+    "winrt-Windows.Data.Xml.Dom >= 4!0; sys_platform == 'win32' and python_version >= '3.11'",
+    "winrt-Windows.UI.Notifications >= 4!0; sys_platform == 'win32' and python_version >= '3.11'",
 ]
 windows = [
     "pywin32",

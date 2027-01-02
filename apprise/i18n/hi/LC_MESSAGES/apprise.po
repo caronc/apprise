@@ -2729,3 +2729,11 @@ msgstr "MUC उपनाम"
 #: apprise/plugins/xmpp/base.py:176
 msgid "SCRAM-PLUS Channel Binding"
 msgstr "SCRAM-PLUS चैनल बंधन"
+
+#: apprise/plugins/wintoast.py:88 apprise/plugins/wintoast.py:174
+msgid "Progress"
+msgstr "प्रगति"
+
+#: apprise/plugins/wintoast.py:180
+msgid "Open"
+msgstr "खोलें"

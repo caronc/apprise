@@ -2728,3 +2728,11 @@ msgstr "MUC Nickname"
 #: apprise/plugins/xmpp/base.py:176
 msgid "SCRAM-PLUS Channel Binding"
 msgstr "SCRAM-PLUS Channel Binding"
+
+#: apprise/plugins/wintoast.py:88 apprise/plugins/wintoast.py:174
+msgid "Progress"
+msgstr "Progress"
+
+#: apprise/plugins/wintoast.py:180
+msgid "Open"
+msgstr "Open"
