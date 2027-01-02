@@ -39,6 +39,7 @@ import pytest
 import requests
 
 from apprise import Apprise, AppriseAttachment, NotifyType
+from apprise.attachment.file import AttachFile
 from apprise.config import ConfigBase
 from apprise.conversion import MAX_LINK_DEPTH
 from apprise.exception import AppriseImproperlyConfigured
@@ -508,6 +509,45 @@ def test_notify_signal_plugin_attachments(request_mock):
         is True
     )
     assert request_mock.call_count == 1
+
+
+@pytest.mark.parametrize(
+    ("name", "mimetype", "expected"),
+    [
+        ("report.pdf", None, "application/pdf;filename=report.pdf"),
+        (
+            "my report.pdf",
+            None,
+            "application/pdf;filename*=utf-8''my%20report.pdf",
+        ),
+        (
+            "r\u00e9sum\u00e9;1.txt",
+            None,
+            "text/plain;filename*=utf-8''r%C3%A9sum%C3%A9%3B1.txt",
+        ),
+        ("a/b\\c.txt", None, "text/plain;filename=a_b_c.txt"),
+        ("..", "image/gif", "image/gif"),
+        ("a.txt", "text/plain; charset=utf-8", "text/plain;filename=a.txt"),
+        ("a.txt", "text", "application/octet-stream;filename=a.txt"),
+    ],
+)
+def test_plugin_signal_attachment_names(
+    request_mock, tmp_path, name, mimetype, expected
+):
+    """Attachments keep their name and type."""
+    path = tmp_path / "file"
+    path.write_bytes(b"content")
+    attach = AttachFile(str(path), name=name)
+    # What a web server sends as the type is used as it is
+    attach.detected_mimetype = mimetype
+
+    obj = Apprise.instantiate("signal://localhost/+12512222222/+12513333333")
+    assert obj.notify(body="body", attach=AppriseAttachment(attach)) is True
+
+    payload = loads(request_mock.call_args_list[0][1]["data"])
+    assert payload["base64_attachments"] == [
+        f"data:{expected};base64,Y29udGVudA=="
+    ]
 
 
 def test_plugin_signal_text_mode_markdown_from_url(request_mock):
