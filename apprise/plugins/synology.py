@@ -36,6 +36,7 @@ from ..locale import gettext_lazy as _
 from ..utils.json import requests_json_payload
 from ..utils.parse import (
     URL_SEGMENT_SAFE_CHARS,
+    parse_bool,
 )
 from .base import NotifyBase
 
@@ -131,6 +132,11 @@ class NotifySynology(NotifyBase):
             "token": {
                 "alias_of": "token",
             },
+            "chatplus": {
+                "name": _("ChatPlus"),
+                "type": "bool",
+                "default": False,
+            },
         },
     )
 
@@ -142,7 +148,9 @@ class NotifySynology(NotifyBase):
         },
     }
 
-    def __init__(self, token=None, headers=None, file_url=None, **kwargs):
+    def __init__(
+        self, token=None, headers=None, file_url=None, chatplus=False, **kwargs
+    ):
         """Initialize Synology Chat Object.
 
         headers can be a dictionary of key/value pairs that you want to
@@ -155,6 +163,8 @@ class NotifySynology(NotifyBase):
             msg = "An invalid Synology Token was specified."
             self.logger.warning(msg)
             raise AppriseImproperlyConfigured(msg)
+
+        self.chatplus = parse_bool(chatplus)
 
         # A URL with no path at all (synology://host?token=abc) has no
         # fullpath.  Use "/" for it, just like the trailing slash form,
@@ -188,6 +198,7 @@ class NotifySynology(NotifyBase):
             self.port,
             self.token,
             self.fullpath.rstrip("/"),
+            self.chatplus,
         )
 
     def url(self, privacy=False, *args, **kwargs):
@@ -198,6 +209,9 @@ class NotifySynology(NotifyBase):
 
         if self.file_url:
             params["file_url"] = self.file_url
+
+        if self.chatplus:
+            params["chatplus"] = "yes"
 
         # Append our headers into our parameters
         params.update(self.url_kwargs("+", self.headers, privacy))
@@ -241,9 +255,13 @@ class NotifySynology(NotifyBase):
 
         # Prepare our parameters
         params = {
-            "api": "SYNO.Chat.External",
+            "api": (
+                "SYNO.ChatPlus.External"
+                if self.chatplus
+                else "SYNO.Chat.External"
+            ),
             "method": "incoming",
-            "version": 2,
+            "version": 1 if self.chatplus else 2,
             "token": self.token,
         }
 
@@ -386,5 +404,9 @@ class NotifySynology(NotifyBase):
         # Set upload/file_url if not otherwise set
         if "file_url" in results["qsd"] and len(results["qsd"]["file_url"]):
             results["file_url"] = results["qsd"]["file_url"]
+
+        # Enable ChatPlus mode if specified
+        if "chatplus" in results["qsd"]:
+            results["chatplus"] = parse_bool(results["qsd"]["chatplus"])
 
         return results

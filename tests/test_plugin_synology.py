@@ -73,6 +73,18 @@ apprise_url_tests = (
         },
     ),
     (
+        "synology://localhost/token?chatplus=yes",
+        {
+            "instance": NotifySynology,
+        },
+    ),
+    (
+        "synologys://localhost/token?chatplus=no",
+        {
+            "instance": NotifySynology,
+        },
+    ),
+    (
         "synology://user:pass@localhost/token",
         {
             "instance": NotifySynology,
@@ -270,6 +282,68 @@ def test_plugin_synology_payload_is_url_encoded(mock_post):
     form = parse_qs(body)
     assert list(form.keys()) == ["payload"]
     assert "AT&T 50% off + more" in loads(form["payload"][0])["text"]
+
+
+@mock.patch("requests.post")
+def test_plugin_synology_chatplus(mock_post):
+    """NotifySynology() posts ChatPlus webhooks with the right parameters."""
+
+    response = mock.Mock()
+    response.content = b'{"success": true}'
+    response.status_code = requests.codes.ok
+    mock_post.return_value = response
+
+    # ChatPlus is enabled and round-trips through its generated URL
+    instance = apprise.Apprise.instantiate(
+        "synology://localhost/%22abc%22?chatplus=yes"
+    )
+    assert isinstance(instance, NotifySynology)
+    assert instance.chatplus is True
+    assert "chatplus=yes" in instance.url()
+    rebuilt = apprise.Apprise.instantiate(instance.url())
+    assert isinstance(rebuilt, NotifySynology)
+    assert rebuilt.chatplus is True
+    assert rebuilt.url() == instance.url()
+
+    # Chat and ChatPlus URLs to the same host and token do not collide
+    legacy = apprise.Apprise.instantiate("synology://localhost/%22abc%22")
+    assert isinstance(legacy, NotifySynology)
+    assert legacy.chatplus is False
+    assert "chatplus" not in legacy.url()
+    assert legacy.url_id() != instance.url_id()
+
+    # ChatPlus posts its API parameters and form-encoded payload
+    assert instance.send(title="title", body="ChatPlus body") is True
+    assert mock_post.call_count == 1
+    details = mock_post.call_args_list[0]
+    assert details[0][0] == "http://localhost/webapi/entry.cgi"
+    assert details[1]["params"] == {
+        "api": "SYNO.ChatPlus.External",
+        "method": "incoming",
+        "version": 1,
+        "token": '"abc"',
+    }
+    prepared = requests.Request(
+        "POST",
+        details[0][0],
+        data=details[1]["data"],
+        params=details[1]["params"],
+    ).prepare()
+    assert "token=%22abc%22" in prepared.url
+    form = parse_qs(prepared.body)
+    assert list(form.keys()) == ["payload"]
+    assert loads(form["payload"][0]) == {"text": "ChatPlus body"}
+
+    # The default keeps the legacy Synology Chat API parameters
+    assert legacy.send(title="title", body="Chat body") is True
+    assert mock_post.call_count == 2
+    legacy_details = mock_post.call_args_list[1]
+    assert legacy_details[1]["params"] == {
+        "api": "SYNO.Chat.External",
+        "method": "incoming",
+        "version": 2,
+        "token": '"abc"',
+    }
 
 
 @mock.patch("requests.post")
