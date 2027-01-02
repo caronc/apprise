@@ -6226,6 +6226,26 @@ def test_email_services_sender_name_reload(service, name):
     assert result.invalid_targets == obj.invalid_targets
 
 
+@pytest.mark.parametrize(
+    "sender, expected",
+    (
+        ("me@b.ca", "me@b.ca"),
+        ("Ops", "Ops <me@b.ca>"),
+        ("", "Apprise <me@b.ca>"),
+    ),
+)
+@mock.patch("smtplib.SMTP")
+def test_plugin_email_from_header_reload(mock_smtp, sender, expected):
+    """The From header does not change once a URL is saved and loaded."""
+    sendmail = mock_smtp.return_value.sendmail
+    sendmail.return_value = {}
+    obj = Apprise.instantiate(f"mailto://me:pass@b.ca/to@c.ca?from={sender}")
+    for result in (obj, Apprise.instantiate(obj.url())):
+        assert result.notify("body")
+        message = message_from_string(sendmail.call_args[0][2])
+        assert message["From"] == expected
+
+
 @pytest.mark.parametrize("user", ("a/b", "a#b", "a?b", "a%41", "a+b", "o'b"))
 @pytest.mark.parametrize("service", sorted(set(EMAIL_SERVICES) - {"pingram"}))
 def test_email_services_sender_escaped(service, user):
