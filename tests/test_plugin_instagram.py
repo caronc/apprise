@@ -336,3 +336,31 @@ def test_plugin_instagram_retry_tracking(mock_post):
     finally:
         _delivery_memo.reset(memo)
         _delivery_tracker.reset(tracker)
+
+
+@pytest.mark.parametrize(
+    ("body", "pieces"),
+    [
+        # 1000 bytes fit in one message
+        ("a" * 1000, 1),
+        ("\u00e9" * 500, 1),
+        # One more character does not
+        ("a" * 1001, 2),
+        ("\u00e9" * 501, 2),
+    ],
+)
+@mock.patch("requests.post")
+def test_plugin_instagram_limit_in_bytes(mock_post, body, pieces):
+    """A message is split at 1000 bytes, not at 1000 characters."""
+    mock_post.return_value = _mk_resp()
+
+    obj = Apprise.instantiate(f"instagram://{IG_TOKEN}/12345?overflow=split")
+    assert isinstance(obj, NotifyInstagram)
+    assert obj.notify(body=body) is True
+
+    sent = [
+        loads(call[1]["data"])["message"]["text"]
+        for call in mock_post.call_args_list
+    ]
+    assert len(sent) == pieces
+    assert all(len(text.encode("utf-8")) <= 1000 for text in sent)
