@@ -84,7 +84,8 @@ notification services. It supports sending alerts to platforms such as: \
 `Growl`, `Guilded`, `Gupshup`, `Home Assistant`, `hook2push`, \
 `httpSMS`, \
 `HumHub`, `IFTTT`, `ilert`, `incident.io`, `Infobip`, `Instagram`, `IPP`, \
-`IRC`, `Jellyfin`, `Jira`, `Join`, `KakaoTalk`, `Kaleyra`, `Kavenegar`, \
+`IRC`, `ITOC360`, \
+`Jellyfin`, `Jira`, `Join`, `KakaoTalk`, `Kaleyra`, `Kavenegar`, \
 `KODI`, `Kook`, `Kudosity`, `Kumulos`, `LaMetric`, `Lark`, `Lauther`, \
 `LFG Alarm`, `Line`, `MacOSX`, `Mailgun`, \
 `MailerSend`, \
